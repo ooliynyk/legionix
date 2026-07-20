@@ -125,10 +125,16 @@ fn status_line(app: &AppWindow, text: impl Into<SharedString>) {
 }
 
 /// Show and raise the main window from any thread, via the event loop.
+///
+/// Wayland compositors ignore a client trying to un-minimize itself, so a plain
+/// `show()` won't restore a minimized window. Hiding then showing forces the
+/// surface to be re-mapped, which reliably brings it up whether it was
+/// minimized or hidden to the tray.
 fn show_window(weak: &slint::Weak<AppWindow>) {
     let _ = weak.upgrade_in_event_loop(|app| {
-        let _ = app.show();
         app.window().set_minimized(false);
+        let _ = app.hide();
+        let _ = app.show();
     });
 }
 
