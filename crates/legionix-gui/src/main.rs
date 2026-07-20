@@ -1,21 +1,44 @@
 //! legionix-gui — desktop app (Slint window + StatusNotifierItem tray).
 //! Reads state directly from sysfs; all writes go through legionixd (polkit).
 
+mod autostart;
+mod gui_config;
 mod segdigits;
+mod single_instance;
 mod tray;
 
 use std::collections::BTreeMap;
-use std::rc::Rc;
 use std::time::Duration;
 
 use slint::{Model, ModelRc, SharedString, VecModel};
 
-use legionix_core::{client, preset, profile::ProfileInterface, sensors};
+use legionix_core::{client, i18n, labels, preset, profile::ProfileInterface, sensors, system};
+
+use gui_config::GuiConfig;
 
 slint::include_modules!();
 
 fn fmt(v: Option<i64>) -> SharedString {
     v.map(|x| x.to_string()).unwrap_or_else(|| "—".into()).into()
+}
+
+/// Language honoring the user's override, falling back to the system locale.
+fn effective_lang() -> i18n::Lang {
+    match GuiConfig::load().language.as_str() {
+        "uk" => i18n::Lang::Uk,
+        "en" => i18n::Lang::En,
+        _ => i18n::detect(),
+    }
+}
+
+/// Select the bundled translation for static UI strings. "auto" leaves Slint on
+/// the system locale.
+fn apply_language(lang: &str) {
+    match lang {
+        "en" => slint::select_bundled_translation("en").ok(),
+        "uk" => slint::select_bundled_translation("uk").ok(),
+        _ => None,
+    };
 }
 
 fn refresh_sensors(app: &AppWindow) {
@@ -44,19 +67,50 @@ fn refresh_sensors(app: &AppWindow) {
 }
 
 fn load_attrs(app: &AppWindow) {
+    let lang = effective_lang();
+    let cfg = GuiConfig::load();
+    app.set_offset_min(cfg.offset_min as i32);
+    app.set_offset_max(cfg.offset_max as i32);
+
     let rows: Vec<AttrRow> = legionix_core::attributes::list()
         .unwrap_or_default()
         .into_iter()
-        .map(|a| AttrRow {
-            name: a.name.as_str().into(),
-            display: a.display_name.as_str().into(),
-            value: a.current as i32,
-            min: a.min as i32,
-            max: a.max as i32,
-            dirty: false,
+        .map(|a| {
+            let (title, desc, unit) = match labels::label(&a.name) {
+                Some(l) => (l.title(lang).to_string(), l.desc(lang).to_string(), l.unit.to_string()),
+                None => (a.display_name.clone(), String::new(), String::new()),
+            };
+            // widen bounds by the configured offsets, keeping min < max
+            let min = (a.min + cfg.offset_min).min(a.max - 1);
+            let max = a.max + cfg.offset_max;
+            AttrRow {
+                name: a.name.as_str().into(),
+                title: title.into(),
+                desc: desc.into(),
+                unit: unit.into(),
+                value: a.current as i32,
+                min: min as i32,
+                max: max as i32,
+                dirty: false,
+            }
         })
         .collect();
     app.set_attrs(ModelRc::new(VecModel::from(rows)));
+}
+
+fn load_sysinfo(app: &AppWindow) {
+    let lang = effective_lang();
+    let rows: Vec<InfoRow> = system::collect()
+        .into_iter()
+        .map(|it| InfoRow {
+            key: match lang {
+                i18n::Lang::Uk => it.key_uk.into(),
+                i18n::Lang::En => it.key_en.into(),
+            },
+            value: it.value.into(),
+        })
+        .collect();
+    app.set_sysinfo(ModelRc::new(VecModel::from(rows)));
 }
 
 fn load_presets(app: &AppWindow) {
@@ -70,12 +124,40 @@ fn status_line(app: &AppWindow, text: impl Into<SharedString>) {
     app.set_status_text(text.into());
 }
 
+/// Show and raise the main window from any thread, via the event loop.
+fn show_window(weak: &slint::Weak<AppWindow>) {
+    let _ = weak.upgrade_in_event_loop(|app| {
+        let _ = app.show();
+        app.window().set_minimized(false);
+    });
+}
+
 fn main() -> Result<(), slint::PlatformError> {
+    // one process only; a second launch just raises the running window
+    let listener = single_instance::acquire();
+    if listener.is_none() {
+        return Ok(());
+    }
+
+    apply_language(&GuiConfig::load().language);
+
     let app = AppWindow::new()?;
 
     refresh_sensors(&app);
     load_attrs(&app);
     load_presets(&app);
+    load_sysinfo(&app);
+
+    // settings state
+    {
+        let cfg = GuiConfig::load();
+        app.set_language_index(match cfg.language.as_str() {
+            "en" => 1,
+            "uk" => 2,
+            _ => 0,
+        });
+        app.set_autostart(autostart::enabled());
+    }
 
     // periodic sensor refresh
     let timer = slint::Timer::default();
@@ -212,14 +294,54 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    {
+        let weak = app.as_weak();
+        app.on_offsets_changed(move |min, max| {
+            let mut cfg = GuiConfig::load();
+            cfg.offset_min = min as i64;
+            cfg.offset_max = max as i64;
+            cfg.save();
+            if let Some(app) = weak.upgrade() {
+                load_attrs(&app);
+            }
+        });
+    }
+
+    {
+        let weak = app.as_weak();
+        app.on_set_language(move |index| {
+            let mut cfg = GuiConfig::load();
+            cfg.language = match index {
+                1 => "en",
+                2 => "uk",
+                _ => "auto",
+            }
+            .to_string();
+            cfg.save();
+            apply_language(&cfg.language);
+            if let Some(app) = weak.upgrade() {
+                // dynamic labels re-render immediately; static @tr strings pick
+                // up the new bundle on next launch
+                load_attrs(&app);
+                load_sysinfo(&app);
+                let msg = if cfg.language == "uk" {
+                    "Мову змінено — перезапустіть для повного ефекту"
+                } else {
+                    "Language changed — restart for full effect"
+                };
+                status_line(&app, msg);
+            }
+        });
+    }
+
+    {
+        app.on_set_autostart(move |enabled| autostart::set(enabled));
+    }
+
     // tray ------------------------------------------------------------------
     {
         let weak = app.as_weak();
-        let show = Box::new(move || {
-            let _ = weak.upgrade_in_event_loop(|app| {
-                let _ = app.show();
-            });
-        });
+        let show = Box::new(move || show_window(&weak));
         let quit = Box::new(|| {
             let _ = slint::invoke_from_event_loop(|| {
                 let _ = slint::quit_event_loop();
@@ -228,12 +350,17 @@ fn main() -> Result<(), slint::PlatformError> {
         tray::spawn(show, quit);
     }
 
-    // closing the window hides it; the tray keeps the app alive
-    app.window().on_close_requested(|| {
-        slint::CloseRequestResponse::HideWindow
-    });
+    // second launches raise the running window
+    if let Some(listener) = listener {
+        let weak = app.as_weak();
+        single_instance::serve(listener, move || show_window(&weak));
+    }
 
-    app.run()
+    // closing the window hides it to the tray; only tray "Quit" exits
+    app.window().on_close_requested(|| slint::CloseRequestResponse::HideWindow);
+
+    app.show()?;
+    slint::run_event_loop_until_quit()
 }
 
 /// Apply a tunables map through the daemon and summarize the outcome.

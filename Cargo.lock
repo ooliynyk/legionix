@@ -2798,6 +2798,7 @@ version = "0.1.0"
 dependencies = [
  "ksni 0.2.2",
  "legionix-core",
+ "serde",
  "serde_json",
  "slint",
  "slint-build",

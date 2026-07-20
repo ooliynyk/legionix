@@ -114,6 +114,11 @@ impl ksni::Tray for LegionixTray {
         "legionix".into()
     }
 
+    // left click on the tray icon
+    fn activate(&mut self, _x: i32, _y: i32) {
+        (self.show_window)();
+    }
+
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
         vec![render_icon(self.temp, self.rpm, &self.profile)]
     }

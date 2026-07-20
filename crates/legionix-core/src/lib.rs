@@ -10,9 +10,12 @@ pub mod battery;
 #[cfg(feature = "client")]
 pub mod client;
 pub mod error;
+pub mod i18n;
+pub mod labels;
 pub mod llt;
 pub mod preset;
 pub mod profile;
 pub mod sensors;
+pub mod system;
 
 pub use error::{Error, Result};

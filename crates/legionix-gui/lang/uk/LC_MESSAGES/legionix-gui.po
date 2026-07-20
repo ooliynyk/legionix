@@ -1,0 +1,101 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: legionix 0.1.0\n"
+"Language: uk\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<12 || n%100>14) ? 1 : 2);\n"
+
+msgid "Dashboard"
+msgstr "Огляд"
+
+msgid "Performance"
+msgstr "Продуктивність"
+
+msgid "Battery"
+msgstr "Батарея"
+
+msgid "System"
+msgstr "Система"
+
+msgid "Settings"
+msgstr "Налаштування"
+
+msgid "CPU"
+msgstr "ЦП"
+
+msgid "GPU"
+msgstr "ГП"
+
+msgid "NVMe"
+msgstr "NVMe"
+
+msgid "Fan 1"
+msgstr "Кулер 1"
+
+msgid "Fan 2"
+msgstr "Кулер 2"
+
+msgid "Power"
+msgstr "Живлення"
+
+msgid "Platform profile"
+msgstr "Профіль платформи"
+
+msgid "Limits apply in the custom profile (AC power required); changes are applied with the button."
+msgstr "Ліміти діють у профілі custom (потрібна мережа); зміни застосовуються кнопкою."
+
+msgid "Apply preset"
+msgstr "Застосувати пресет"
+
+msgid "Advanced — range offsets"
+msgstr "Розширені — зсуви діапазону"
+
+msgid "Widen slider bounds beyond the firmware-reported range. The kernel driver may reject out-of-range values."
+msgstr "Розширює межі повзунків за заявлений прошивкою діапазон. Ядровий драйвер може відхиляти значення поза межами."
+
+msgid "Min offset"
+msgstr "Мінімальний зсув"
+
+msgid "Max offset"
+msgstr "Максимальний зсув"
+
+msgid "Apply changes"
+msgstr "Застосувати зміни"
+
+msgid "Charge"
+msgstr "Заряд"
+
+msgid "Power source"
+msgstr "Джерело живлення"
+
+msgid "Conservation mode"
+msgstr "Режим збереження"
+
+msgid "Caps the charge (~80%) for mostly-plugged-in use to preserve battery health."
+msgstr "Обмежує заряд (~80%) для роботи переважно від мережі, щоб зберегти батарею."
+
+msgid "Language"
+msgstr "Мова"
+
+msgid "Interface language (full effect after restart)."
+msgstr "Мова інтерфейсу (повний ефект після перезапуску)."
+
+msgid "Automatic"
+msgstr "Автоматично"
+
+msgid "Start on login"
+msgstr "Запуск при вході"
+
+msgid "Launch legionix automatically when you log in."
+msgstr "Запускати legionix автоматично при вході в систему."
+
+msgid "Control Lenovo Legion laptops through the in-tree lenovo-wmi drivers."
+msgstr "Керування ноутбуками Lenovo Legion через штатні драйвери lenovo-wmi."
+
+msgid "Daemon: dev.legionix (system D-Bus, polkit)."
+msgstr "Демон: dev.legionix (системний D-Bus, polkit)."
+
+msgid "Fan curve is intentionally unsupported — see README."
+msgstr "Крива кулерів свідомо не підтримується — див. README."
