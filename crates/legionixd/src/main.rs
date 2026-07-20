@@ -81,6 +81,15 @@ impl Service {
         attributes::set(&name, value).map_err(to_fdo)
     }
 
+    async fn set_battery_conservation(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        enabled: bool,
+    ) -> fdo::Result<()> {
+        self.authorize(&header).await?;
+        legionix_core::battery::set_conservation(enabled).map_err(to_fdo)
+    }
+
     /// Apply a map of tunables (JSON object: attribute -> value). The platform
     /// profile is switched to `custom` first, as tunables only apply there.
     /// Returns per-attribute outcomes as JSON.

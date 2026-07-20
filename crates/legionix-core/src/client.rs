@@ -1,6 +1,6 @@
-//! Thin blocking client for the legionixd system service. Write operations
-//! prefer the daemon (polkit handles authorization — no sudo needed); callers
-//! fall back to direct sysfs access when the daemon is not running.
+//! Blocking client for the legionixd system service. Callers prefer the daemon
+//! for writes (polkit authorizes an active session without passwords) and fall
+//! back to direct sysfs access when it is not running.
 
 use zbus::blocking::Connection;
 use zbus::proxy;
@@ -15,6 +15,7 @@ pub trait Manager {
     fn set_profile(&self, profile: &str) -> zbus::Result<()>;
     fn set_attribute(&self, name: &str, value: i64) -> zbus::Result<()>;
     fn apply_tunables(&self, tunables_json: &str) -> zbus::Result<String>;
+    fn set_battery_conservation(&self, enabled: bool) -> zbus::Result<()>;
 }
 
 /// Connect to legionixd if it is up; `None` means "fall back to sysfs".

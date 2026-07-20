@@ -1,4 +1,4 @@
-mod daemon;
+
 
 use std::path::PathBuf;
 
@@ -42,6 +42,11 @@ enum Command {
         /// Backup directory (or direct path to godmode.json)
         path: PathBuf,
     },
+    /// Get or set battery conservation mode (charge cap)
+    Battery {
+        /// `on` or `off` (omit to print the current state)
+        state: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -71,7 +76,28 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::Attr { name, value } => attr_cmd(name, value, cli.json),
         Command::Preset { action } => preset_cmd(action, cli.json),
         Command::Import { path } => import_cmd(&path),
+        Command::Battery { state } => battery_cmd(state),
     }
+}
+
+fn battery_cmd(state: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
+    use legionix_core::battery;
+    match state.as_deref() {
+        None => println!(
+            "conservation: {}",
+            if battery::conservation()? { "on" } else { "off" }
+        ),
+        Some(s @ ("on" | "off")) => {
+            let enabled = s == "on";
+            match legionix_core::client::connect() {
+                Some(proxy) => proxy.set_battery_conservation(enabled)?,
+                None => battery::set_conservation(enabled)?,
+            }
+            println!("conservation set: {s}");
+        }
+        Some(other) => return Err(format!("expected on|off, got '{other}'").into()),
+    }
+    Ok(())
 }
 
 fn preset_cmd(action: PresetAction, json: bool) -> Result<(), Box<dyn std::error::Error>> {
@@ -104,7 +130,7 @@ fn preset_cmd(action: PresetAction, json: bool) -> Result<(), Box<dyn std::error
         }
         PresetAction::Apply { name } => {
             let p = store.find(&name).ok_or(format!("no preset '{name}'"))?.clone();
-            let failed = match daemon::connect() {
+            let failed = match legionix_core::client::connect() {
                 Some(proxy) => apply_via_daemon(&proxy, &p)?,
                 None => apply_direct(&p)?,
             };
@@ -128,7 +154,7 @@ fn preset_cmd(action: PresetAction, json: bool) -> Result<(), Box<dyn std::error
 /// Apply through legionixd (polkit authorizes — no sudo). Returns `true` if
 /// any tunable failed.
 fn apply_via_daemon(
-    proxy: &daemon::ManagerProxyBlocking<'_>,
+    proxy: &legionix_core::client::ManagerProxyBlocking<'_>,
     p: &preset::Preset,
 ) -> Result<bool, Box<dyn std::error::Error>> {
     let outcomes_json = proxy.apply_tunables(&serde_json::to_string(&p.attrs)?)?;
@@ -256,7 +282,7 @@ fn profile_cmd(name: Option<String>, json: bool) -> Result<(), Box<dyn std::erro
             }
         }
         Some(profile) => {
-            match daemon::connect() {
+            match legionix_core::client::connect() {
                 Some(proxy) => proxy.set_profile(&profile)?,
                 None => iface.set(&profile)?,
             }
@@ -294,7 +320,7 @@ fn attr_cmd(
             }
         }
         (Some(name), Some(value)) => {
-            match daemon::connect() {
+            match legionix_core::client::connect() {
                 Some(proxy) => proxy.set_attribute(&name, value)?,
                 None => attributes::set(&name, value)?,
             }

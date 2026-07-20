@@ -22,6 +22,7 @@ pub struct Snapshot {
     pub fan2_rpm: Option<i64>,
     pub ac_online: Option<bool>,
     pub battery_percent: Option<i64>,
+    pub battery_conservation: Option<bool>,
 }
 
 fn hwmon_by_name(wanted: &str) -> Option<PathBuf> {
@@ -64,6 +65,7 @@ pub fn snapshot() -> Result<Snapshot> {
         .map(|v| v == 1);
     snap.battery_percent =
         read_i64(&PathBuf::from("/sys/class/power_supply/BAT0/capacity")).ok();
+    snap.battery_conservation = crate::battery::conservation().ok();
 
     Ok(snap)
 }

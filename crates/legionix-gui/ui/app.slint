@@ -1,0 +1,320 @@
+import { Slider, ComboBox, Switch, ScrollView } from "std-widgets.slint";
+
+export struct AttrRow {
+    name: string,
+    display: string,
+    value: int,
+    min: int,
+    max: int,
+    dirty: bool,
+}
+
+component NavItem inherits Rectangle {
+    in property <string> glyph;
+    in property <string> label;
+    in property <bool> active;
+    callback clicked;
+
+    height: 42px;
+    border-radius: 8px;
+    background: active ? #26262c : (ta.has-hover ? #1f1f24 : transparent);
+
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+    Rectangle {
+        visible: root.active;
+        x: 0; y: (parent.height - 20px) / 2;
+        width: 3px; height: 20px;
+        border-radius: 2px;
+        background: #e2231a;
+    }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 10px;
+        spacing: 12px;
+        Text {
+            text: root.glyph;
+            color: root.active ? #f2f2f4 : #8a8a92;
+            font-size: 16px;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.label;
+            color: root.active ? #f2f2f4 : #a8a8b0;
+            font-size: 14px;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component StatCard inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <string> unit;
+    background: #1f1f24;
+    border-radius: 12px;
+    min-height: 96px;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 4px;
+        Text { text: root.label; color: #8a8a92; font-size: 12px; }
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            Text { text: root.value; color: #f2f2f4; font-size: 30px; font-weight: 600; }
+            Text { text: root.unit; color: #8a8a92; font-size: 13px; vertical-alignment: bottom; }
+        }
+    }
+}
+
+component ProfileButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked;
+    height: 36px;
+    border-radius: 8px;
+    background: active ? #e2231a : (ta.has-hover ? #2a2a30 : #222228);
+    ta := TouchArea { clicked => { root.clicked(); } }
+    Text {
+        text: root.label;
+        color: root.active ? #ffffff : #c0c0c8;
+        font-size: 13px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component ActionButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 36px;
+    border-radius: 8px;
+    background: !root.enabled ? #222228 : (ta.has-hover ? #f03428 : #e2231a);
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+    Text {
+        text: root.label;
+        color: root.enabled ? #ffffff : #66666e;
+        font-size: 13px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "legionix";
+    preferred-width: 940px;
+    preferred-height: 640px;
+    background: #17171a;
+
+    in property <string> profile: "?";
+    in property <[string]> choices: [];
+    in property <string> cpu-temp: "—";
+    in property <string> gpu-temp: "—";
+    in property <string> nvme-temp: "—";
+    in property <string> fan1: "—";
+    in property <string> fan2: "—";
+    in property <string> ac-state: "—";
+    in property <string> battery: "—";
+    in property <bool> conservation: false;
+    in property <[AttrRow]> attrs: [];
+    in property <[string]> presets: [];
+    in property <string> status-text: "";
+    in-out property <int> page: 0;
+
+    callback set-profile(string);
+    callback attr-edited(int, int);
+    callback apply-tunables();
+    callback apply-preset(string);
+    callback set-conservation(bool);
+    callback refresh-attrs();
+
+    HorizontalLayout {
+        // ── nav rail ──────────────────────────────────────────────
+        Rectangle {
+            width: 210px;
+            background: #141417;
+            VerticalLayout {
+                padding: 12px;
+                spacing: 4px;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-top: 8px;
+                    padding-bottom: 18px;
+                    spacing: 8px;
+                    Text { text: "⬡"; color: #e2231a; font-size: 20px; }
+                    Text { text: "legionix"; color: #f2f2f4; font-size: 18px; font-weight: 700; }
+                }
+                NavItem { glyph: "▦"; label: "Dashboard";   active: root.page == 0; clicked => { root.page = 0; } }
+                NavItem { glyph: "⚡"; label: "Performance"; active: root.page == 1; clicked => { root.page = 1; root.refresh-attrs(); } }
+                NavItem { glyph: "▯"; label: "Battery";     active: root.page == 2; clicked => { root.page = 2; } }
+                NavItem { glyph: "⚙"; label: "Settings";    active: root.page == 3; clicked => { root.page = 3; } }
+                Rectangle { }
+                Text {
+                    text: root.status-text;
+                    color: #8a8a92;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        // ── content ───────────────────────────────────────────────
+        Rectangle {
+            background: #17171a;
+
+            // Dashboard
+            if root.page == 0 : VerticalLayout {
+                padding: 24px;
+                spacing: 16px;
+                Text { text: "Dashboard"; color: #f2f2f4; font-size: 22px; font-weight: 700; }
+                GridLayout {
+                    spacing: 12px;
+                    Row {
+                        StatCard { label: "CPU";  value: root.cpu-temp;  unit: "°C"; }
+                        StatCard { label: "GPU";  value: root.gpu-temp;  unit: "°C"; }
+                        StatCard { label: "NVMe"; value: root.nvme-temp; unit: "°C"; }
+                    }
+                    Row {
+                        StatCard { label: "Fan 1"; value: root.fan1; unit: "RPM"; }
+                        StatCard { label: "Fan 2"; value: root.fan2; unit: "RPM"; }
+                        StatCard { label: "Power"; value: root.battery; unit: root.ac-state; }
+                    }
+                }
+                Text { text: "Профіль платформи"; color: #8a8a92; font-size: 13px; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    for c[i] in root.choices : ProfileButton {
+                        width: (parent.width - 8px * 4) / 5;
+                        label: c;
+                        active: c == root.profile;
+                        clicked => { root.set-profile(c); }
+                    }
+                }
+                Rectangle { }
+            }
+
+            // Performance
+            if root.page == 1 : VerticalLayout {
+                padding: 24px;
+                spacing: 14px;
+                Text { text: "Performance"; color: #f2f2f4; font-size: 22px; font-weight: 700; }
+                Text {
+                    text: "Ліміти діють у профілі custom (потрібна мережа). Зміни застосовуються кнопкою.";
+                    color: #8a8a92; font-size: 12px;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    combo := ComboBox {
+                        width: 260px;
+                        model: root.presets;
+                    }
+                    ActionButton {
+                        width: 170px;
+                        label: "Застосувати пресет";
+                        enabled: root.presets.length > 0;
+                        clicked => { root.apply-preset(combo.current-value); }
+                    }
+                }
+                ScrollView {
+                    VerticalLayout {
+                        spacing: 10px;
+                        for a[i] in root.attrs : Rectangle {
+                            background: #1f1f24;
+                            border-radius: 10px;
+                            height: 64px;
+                            HorizontalLayout {
+                                padding: 14px;
+                                spacing: 14px;
+                                VerticalLayout {
+                                    width: 300px;
+                                    spacing: 2px;
+                                    Text { text: a.name; color: #f2f2f4; font-size: 13px; }
+                                    Text { text: a.display; color: #77777e; font-size: 11px; overflow: elide; }
+                                }
+                                Slider {
+                                    minimum: a.min;
+                                    maximum: a.max;
+                                    value: a.value;
+                                    changed(v) => { root.attr-edited(i, Math.round(v)); }
+                                }
+                                Text {
+                                    width: 46px;
+                                    text: "\{a.value}";
+                                    color: a.dirty ? #e2a11a : #f2f2f4;
+                                    font-size: 15px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: right;
+                                }
+                            }
+                        }
+                    }
+                }
+                ActionButton {
+                    width: 200px;
+                    label: "Застосувати зміни";
+                    clicked => { root.apply-tunables(); }
+                }
+            }
+
+            // Battery
+            if root.page == 2 : VerticalLayout {
+                padding: 24px;
+                spacing: 16px;
+                Text { text: "Battery"; color: #f2f2f4; font-size: 22px; font-weight: 700; }
+                GridLayout {
+                    spacing: 12px;
+                    Row {
+                        StatCard { label: "Заряд"; value: root.battery; unit: "%"; }
+                        StatCard { label: "Живлення"; value: root.ac-state; unit: ""; }
+                    }
+                }
+                Rectangle {
+                    background: #1f1f24;
+                    border-radius: 12px;
+                    height: 72px;
+                    HorizontalLayout {
+                        padding: 18px;
+                        spacing: 12px;
+                        VerticalLayout {
+                            spacing: 2px;
+                            Text { text: "Conservation mode"; color: #f2f2f4; font-size: 14px; }
+                            Text { text: "Обмежує заряд (~80%) для роботи від мережі — береже батарею"; color: #77777e; font-size: 11px; }
+                        }
+                        Switch {
+                            checked: root.conservation;
+                            toggled => { root.set-conservation(self.checked); }
+                        }
+                    }
+                }
+                Rectangle { }
+            }
+
+            // Settings
+            if root.page == 3 : VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                Text { text: "Settings"; color: #f2f2f4; font-size: 22px; font-weight: 700; }
+                Rectangle {
+                    background: #1f1f24;
+                    border-radius: 12px;
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 6px;
+                        Text { text: "legionix 0.1.0"; color: #f2f2f4; font-size: 14px; }
+                        Text { text: "Керування Lenovo Legion через in-tree lenovo-wmi драйвери."; color: #8a8a92; font-size: 12px; }
+                        Text { text: "Демон: dev.legionix (system D-Bus, polkit)"; color: #8a8a92; font-size: 12px; }
+                        Text { text: "Крива кулерів свідомо не підтримується — див. README."; color: #8a8a92; font-size: 12px; }
+                    }
+                }
+                Rectangle { }
+            }
+        }
+    }
+}

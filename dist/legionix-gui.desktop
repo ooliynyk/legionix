@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=legionix
+Comment=Lenovo Legion control: profiles, limits, telemetry
+Exec=/usr/local/bin/legionix-gui
+Icon=preferences-system-power
+Categories=System;Settings;HardwareSettings;
+StartupNotify=false

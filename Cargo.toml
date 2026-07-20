@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/legionix-core", "crates/legionix", "crates/legionixd"]
+members = ["crates/legionix-core", "crates/legionix", "crates/legionixd", "crates/legionix-gui"]
 
 [workspace.package]
 version = "0.1.0"

@@ -6,6 +6,9 @@
 //! generation that path hard-kills the machine (verified the hard way).
 
 pub mod attributes;
+pub mod battery;
+#[cfg(feature = "client")]
+pub mod client;
 pub mod error;
 pub mod llt;
 pub mod preset;

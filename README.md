@@ -15,7 +15,10 @@ Control Lenovo Legion laptops on Linux: platform profiles, firmware tunables
   polkit: an active local session manages settings without passwords. The CLI
   automatically routes writes through the daemon and falls back to direct
   sysfs (root) when it is not running.
-- GUI (Slint): planned.
+- **`legionix-gui`** — Slint desktop app: dashboard with live telemetry,
+  platform profile switching, tunable sliders with presets, battery
+  conservation toggle — plus a tray icon showing the CPU temperature inside
+  a fan-speed gauge ring, with a profile menu.
 
 ## Notes
 
