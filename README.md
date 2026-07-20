@@ -33,15 +33,16 @@ fan RPM (the `yogafan` hwmon driver floors low speeds on some models).
 
 ## Install from a GitHub build
 
-No need to compile — grab the binaries built by CI:
+No need to compile — grab the latest binaries from the **rolling-release**,
+which is rebuilt on every push to `main`:
 
-1. Open the repo's **Actions** tab and pick the latest green run on `main`.
-2. Download the **legionix-linux-x86_64** artifact and unzip it. It contains the
-   binaries under `target/release/` and the service files under `dist/`.
-3. From the unzipped directory:
+1. Download `legionix-rolling-x86_64.tar.gz` from the
+   [Releases page](../../releases/tag/rolling-release) (asset of the
+   *Rolling release*), and extract it.
+2. From the extracted directory:
 
    ```sh
-   sudo install -m755 target/release/legionix{,d,-gui} /usr/local/bin/
+   sudo install -m755 bin/legionix bin/legionixd bin/legionix-gui /usr/local/bin/
    sudo install -m644 dist/dev.legionix.conf   /usr/share/dbus-1/system.d/
    sudo install -m644 dist/dev.legionix.policy /usr/share/polkit-1/actions/
    sudo install -m644 dist/legionixd.service   /etc/systemd/system/
@@ -49,11 +50,14 @@ No need to compile — grab the binaries built by CI:
    sudo systemctl daemon-reload && sudo systemctl enable --now legionixd
    ```
 
-4. (Optional, for accurate low fan RPM) install the `acpi_call` module — e.g.
+3. (Optional, for accurate low fan RPM) install the `acpi_call` module — e.g.
    `acpi_call-dkms` on Arch, `acpi-call-dkms` on Debian/Ubuntu.
 
 Launch the GUI from your app menu (*legionix*) or run `legionix-gui`; use the
 CLI with `legionix status`.
+
+> The CI **Actions** tab also has a `legionix-linux-x86_64` artifact per run if
+> you want the binaries from a specific commit.
 
 ## Build from source
 
