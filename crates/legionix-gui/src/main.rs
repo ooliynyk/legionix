@@ -362,15 +362,26 @@ fn apply_map(attrs: &BTreeMap<String, i64>) -> String {
             let outcomes: Vec<serde_json::Value> =
                 serde_json::from_str(&outcomes_json).unwrap_or_default();
             let total = outcomes.len();
+            let clamped = outcomes.iter().filter(|o| o["status"] == "clamped").count();
             let failed: Vec<String> = outcomes
                 .iter()
                 .filter(|o| o["status"] == "failed")
                 .map(|o| format!("{}: {}", o["attr"].as_str().unwrap_or("?"), o["detail"]))
                 .collect();
-            if failed.is_empty() {
+            let uk = effective_lang() == i18n::Lang::Uk;
+            if !failed.is_empty() {
+                let head = if uk { "помилки" } else { "errors" };
+                format!("{head}: {}", failed.join("; "))
+            } else if clamped > 0 {
+                if uk {
+                    format!("застосовано ({total}), обмежено прошивкою: {clamped}")
+                } else {
+                    format!("applied ({total}), clamped by firmware: {clamped}")
+                }
+            } else if uk {
                 format!("застосовано ({total})")
             } else {
-                format!("помилки: {}", failed.join("; "))
+                format!("applied ({total})")
             }
         }
         Err(e) => e.to_string(),

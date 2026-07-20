@@ -33,8 +33,10 @@ pub struct Store {
 #[derive(Debug)]
 pub enum ApplyStatus {
     Applied,
-    /// Firmware already holds the desired value — no write needed.
-    Unchanged,
+    /// Requested value was outside the firmware range and clamped to `.0`.
+    Clamped(i64),
+    /// Firmware already holds the effective value `.0` — no write needed.
+    Unchanged(i64),
     /// Attribute not present in sysfs right now (e.g. dGPU asleep) — not an error.
     Skipped(String),
     Failed(String),
@@ -144,14 +146,25 @@ pub fn apply(preset: &Preset) -> Vec<ApplyOutcome> {
         .iter()
         .map(|(attr, &value)| {
             let status = match attributes::get(attr) {
-                Ok(current) if current.current == value => ApplyStatus::Unchanged,
+                // clamp to the firmware range: the driver rejects out-of-range
+                // writes outright, so a clamped write is better than silently
+                // doing nothing
+                Ok(a) => {
+                    let target = value.clamp(a.min, a.max);
+                    if a.current == target {
+                        ApplyStatus::Unchanged(target)
+                    } else {
+                        match attributes::set(attr, target) {
+                            Ok(()) if target != value => ApplyStatus::Clamped(target),
+                            Ok(()) => ApplyStatus::Applied,
+                            Err(e) => ApplyStatus::Failed(e.to_string()),
+                        }
+                    }
+                }
                 Err(Error::UnknownAttribute(_)) => {
                     ApplyStatus::Skipped("attribute not present right now".into())
                 }
-                _ => match attributes::set(attr, value) {
-                    Ok(()) => ApplyStatus::Applied,
-                    Err(e) => ApplyStatus::Failed(e.to_string()),
-                },
+                Err(e) => ApplyStatus::Failed(e.to_string()),
             };
             ApplyOutcome {
                 attr: attr.clone(),

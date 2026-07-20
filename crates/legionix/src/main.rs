@@ -162,14 +162,16 @@ fn apply_via_daemon(
     let mut failed = false;
     for o in &outcomes {
         let attr = o["attr"].as_str().unwrap_or("?");
-        let value = &o["value"];
+        let value = o["value"].as_i64().unwrap_or_default();
+        let detail = o["detail"].as_str().unwrap_or("");
         match o["status"].as_str().unwrap_or("?") {
             "applied" => println!("  {attr:16} -> {value}"),
-            "unchanged" => println!("  {attr:16} =  {value}  (already set)"),
-            "skipped" => println!("  {attr:16} -> {value}  skipped: {}", o["detail"]),
+            "clamped" => println!("  {attr:16} -> {detail}  (clamped from {value}, firmware limit)"),
+            "unchanged" => println!("  {attr:16} =  {detail}  (already set)"),
+            "skipped" => println!("  {attr:16} -> {value}  skipped: {detail}"),
             _ => {
                 failed = true;
-                println!("  {attr:16} -> {value}  FAILED: {}", o["detail"]);
+                println!("  {attr:16} -> {value}  FAILED: {detail}");
             }
         }
     }
@@ -192,8 +194,11 @@ fn apply_direct(p: &preset::Preset) -> Result<bool, Box<dyn std::error::Error>> 
     for o in preset::apply(p) {
         match &o.status {
             preset::ApplyStatus::Applied => println!("  {:16} -> {}", o.attr, o.value),
-            preset::ApplyStatus::Unchanged => {
-                println!("  {:16} =  {}  (already set)", o.attr, o.value)
+            preset::ApplyStatus::Clamped(v) => {
+                println!("  {:16} -> {}  (clamped from {}, firmware limit)", o.attr, v, o.value)
+            }
+            preset::ApplyStatus::Unchanged(v) => {
+                println!("  {:16} =  {}  (already set)", o.attr, v)
             }
             preset::ApplyStatus::Skipped(why) => {
                 println!("  {:16} -> {}  skipped: {why}", o.attr, o.value)
