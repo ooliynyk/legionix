@@ -3,8 +3,8 @@
 
 use tiny_skia::{Color, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
+use legionix_core::client;
 use legionix_core::i18n::Lang;
-use legionix_core::{client, sensors};
 
 use crate::segdigits;
 
@@ -227,7 +227,7 @@ pub fn spawn(show_window: Box<dyn Fn() + Send>, quit: Box<dyn Fn() + Send>) {
             };
 
             loop {
-                let snap = sensors::snapshot().unwrap_or_default();
+                let snap = crate::snapshot();
                 let (profile, choices) = match legionix_core::profile::ProfileInterface::discover()
                 {
                     Ok(iface) => (

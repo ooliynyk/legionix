@@ -257,9 +257,26 @@ fn import_cmd(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> 
     Ok(())
 }
 
+/// Sensors preferring the daemon (root — reads true EC fan RPM), falling back
+/// to a local read.
+fn snapshot() -> sensors::Snapshot {
+    if let Some(proxy) = legionix_core::client::connect() {
+        if let Ok(json) = proxy.status() {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&json) {
+                if let Some(s) = v.get("sensors") {
+                    if let Ok(snap) = serde_json::from_value(s.clone()) {
+                        return snap;
+                    }
+                }
+            }
+        }
+    }
+    sensors::snapshot().unwrap_or_default()
+}
+
 fn status(json: bool) -> Result<(), Box<dyn std::error::Error>> {
     let iface = ProfileInterface::discover()?;
-    let snap = sensors::snapshot()?;
+    let snap = snapshot();
     let attrs = attributes::list().unwrap_or_default();
 
     if json {

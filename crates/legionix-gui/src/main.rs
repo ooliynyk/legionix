@@ -51,8 +51,26 @@ fn has_tray_host() -> bool {
     .unwrap_or(false)
 }
 
+/// Snapshot preferring the daemon (root — reads true EC fan RPM), falling back
+/// to a local read (fan speed limited by the yogafan floor).
+pub fn snapshot() -> sensors::Snapshot {
+    if let Some(proxy) = client::connect() {
+        if let Ok(json) = proxy.status() {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&json) {
+                if let Some(s) = v.get("sensors") {
+                    if let Ok(snap) = serde_json::from_value(s.clone()) {
+                        return snap;
+                    }
+                }
+            }
+        }
+    }
+    sensors::snapshot().unwrap_or_default()
+}
+
 fn refresh_sensors(app: &AppWindow) {
-    if let Ok(snap) = sensors::snapshot() {
+    {
+        let snap = snapshot();
         app.set_cpu_temp(fmt(snap.cpu_temp_c));
         app.set_gpu_temp(fmt(snap.gpu_temp_c));
         app.set_nvme_temp(fmt(snap.nvme_temp_c));

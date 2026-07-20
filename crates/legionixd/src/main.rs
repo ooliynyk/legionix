@@ -148,6 +148,12 @@ fn to_fdo(e: legionix_core::Error) -> fdo::Error {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // acpi_call lets us read true fan RPM from the EC (yogafan floors low speeds
+    // on this model). Best-effort: falls back to yogafan if unavailable.
+    let _ = std::process::Command::new("modprobe")
+        .arg("acpi_call")
+        .status();
+
     zbus::block_on(async {
         let connection = connection::Connection::system().await?;
         let authority = AuthorityProxy::new(&connection).await?;
