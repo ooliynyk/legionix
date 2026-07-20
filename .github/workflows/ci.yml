@@ -49,4 +49,5 @@ jobs:
             target/release/legionix
             target/release/legionixd
             target/release/legionix-gui
+            dist/**
           if-no-files-found: error
