@@ -362,6 +362,13 @@ fn main() -> Result<(), slint::PlatformError> {
     // with a tray, closing hides to it; without one (e.g. GNOME lacking the
     // AppIndicator extension) closing must quit so the window isn't lost
     let tray_host = has_tray_host();
+    app.set_tray_available(tray_host);
+    if !tray_host {
+        let gnome = std::env::var("XDG_CURRENT_DESKTOP")
+            .map(|d| d.to_uppercase().contains("GNOME"))
+            .unwrap_or(false);
+        app.set_tray_warning(strings::tray_warning(effective_lang(), gnome).into());
+    }
     app.window().on_close_requested(move || {
         if tray_host {
             slint::CloseRequestResponse::HideWindow

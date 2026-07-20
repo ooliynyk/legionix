@@ -5,6 +5,16 @@ use legionix_core::i18n::Lang;
 
 use crate::UiText;
 
+/// Warning shown when no StatusNotifierItem host is running (no tray icon).
+pub fn tray_warning(lang: Lang, gnome: bool) -> &'static str {
+    match (lang, gnome) {
+        (Lang::Uk, true) => "Системний трей не виявлено. Встановіть розширення GNOME «AppIndicator and KStatusNotifierItem Support», щоб бачити іконку в треї.",
+        (Lang::En, true) => "No system tray detected. Install the GNOME “AppIndicator and KStatusNotifierItem Support” extension to get the tray icon.",
+        (Lang::Uk, false) => "Системний трей не виявлено — іконка трею недоступна у цьому середовищі.",
+        (Lang::En, false) => "No system tray detected — the tray icon is unavailable in this environment.",
+    }
+}
+
 pub fn ui_text(lang: Lang) -> UiText {
     match lang {
         Lang::En => UiText {
