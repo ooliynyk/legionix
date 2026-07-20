@@ -10,16 +10,32 @@ pub struct GuiConfig {
     /// "auto" | "en" | "uk"
     #[serde(default = "default_language")]
     pub language: String,
+    /// "auto" | "dark" | "light"
+    #[serde(default = "default_theme")]
+    pub theme_preference: String,
+    /// 0.9 | 1.0 | 1.15 | 1.3
+    #[serde(default = "default_font_scale")]
+    pub font_scale: f32,
 }
 
 fn default_language() -> String {
     "auto".to_string()
 }
 
+fn default_theme() -> String {
+    "auto".to_string()
+}
+
+fn default_font_scale() -> f32 {
+    1.0
+}
+
 impl Default for GuiConfig {
     fn default() -> Self {
         Self {
             language: default_language(),
+            theme_preference: default_theme(),
+            font_scale: default_font_scale(),
         }
     }
 }

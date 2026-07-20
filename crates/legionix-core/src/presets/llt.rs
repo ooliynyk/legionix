@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::error::{Error, Result};
-use crate::preset::Preset;
+use crate::presets::preset::Preset;
 
 /// LLT slider name -> lenovo-wmi-other firmware attribute.
 const FIELD_MAP: &[(&str, &str)] = &[

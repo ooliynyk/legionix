@@ -7,8 +7,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::attributes;
 use crate::error::{Error, Result};
+use crate::firmware::attributes;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Preset {

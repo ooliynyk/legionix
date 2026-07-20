@@ -1,0 +1,12 @@
+import { Theme } from "../theme.slint";
+
+export component ProfileButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked;
+    height: 36px;
+    border-radius: 8px;
+    background: active ? Theme.accent : (ta.has-hover ? Theme.bg-button-hover : Theme.bg-button);
+    ta := TouchArea { clicked => { root.clicked(); } }
+    Text { text: root.label; color: root.active ? Theme.text-on-accent : Theme.text-inactive; font-size: Theme.font-body; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+}

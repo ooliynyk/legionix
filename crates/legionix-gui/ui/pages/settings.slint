@@ -1,0 +1,117 @@
+import { ComboBox, Switch } from "std-widgets.slint";
+import { UiText } from "../types.slint";
+import { Theme } from "../theme.slint";
+
+export component SettingsPage inherits VerticalLayout {
+    in property <UiText> t;
+    in property <int> language-index;
+    in property <bool> autostart;
+    in property <int> font-scale-index;
+    in property <int> theme-index;
+    callback set-language(int);
+    callback set-autostart(bool);
+    callback set-font-scale(int);
+    callback set-theme(int);
+
+    padding: 24px;
+    spacing: 12px;
+
+    Text { text: root.t.settings; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 700; }
+
+    Rectangle {
+        background: Theme.bg-card;
+        border-radius: 12px;
+        min-height: 72px;
+        HorizontalLayout {
+            padding: 18px;
+            spacing: 12px;
+            VerticalLayout {
+                spacing: 2px;
+                alignment: center;
+                Text { text: root.t.language; color: Theme.text-primary; font-size: Theme.font-nav; }
+                Text { text: root.t.language-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
+            }
+            ComboBox {
+                width: 200px;
+                model: [root.t.automatic, "English", "Українська"];
+                current-index: root.language-index;
+                selected(v) => { root.set-language(self.current-index); }
+            }
+        }
+    }
+
+    Rectangle {
+        background: Theme.bg-card;
+        border-radius: 12px;
+        min-height: 72px;
+        HorizontalLayout {
+            padding: 18px;
+            spacing: 12px;
+            VerticalLayout {
+                spacing: 2px;
+                alignment: center;
+                Text { text: root.t.theme; color: Theme.text-primary; font-size: Theme.font-nav; }
+                Text { text: root.t.theme-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
+            }
+            ComboBox {
+                width: 200px;
+                model: [root.t.theme-auto, root.t.theme-dark, root.t.theme-light];
+                current-index: root.theme-index;
+                selected(v) => { root.set-theme(self.current-index); }
+            }
+        }
+    }
+
+    Rectangle {
+        background: Theme.bg-card;
+        border-radius: 12px;
+        min-height: 72px;
+        HorizontalLayout {
+            padding: 18px;
+            spacing: 12px;
+            VerticalLayout {
+                spacing: 2px;
+                alignment: center;
+                Text { text: root.t.font-size; color: Theme.text-primary; font-size: Theme.font-nav; }
+                Text { text: root.t.font-size-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
+            }
+            ComboBox {
+                width: 200px;
+                model: [root.t.font-small, root.t.font-normal, root.t.font-large, root.t.font-xl];
+                current-index: root.font-scale-index;
+                selected(v) => { root.set-font-scale(self.current-index); }
+            }
+        }
+    }
+
+    Rectangle {
+        background: Theme.bg-card;
+        border-radius: 12px;
+        min-height: 72px;
+        HorizontalLayout {
+            padding: 18px;
+            spacing: 12px;
+            VerticalLayout {
+                spacing: 2px;
+                alignment: center;
+                Text { text: root.t.start-on-login; color: Theme.text-primary; font-size: Theme.font-nav; }
+                Text { text: root.t.start-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
+            }
+            Switch { checked: root.autostart; toggled => { root.set-autostart(self.checked); } }
+        }
+    }
+
+    Rectangle {
+        background: Theme.bg-card;
+        border-radius: 12px;
+        VerticalLayout {
+            padding: 18px;
+            spacing: 6px;
+            Text { text: "legionix 0.1.0"; color: Theme.text-primary; font-size: Theme.font-nav; }
+            Text { text: root.t.about-desc; color: Theme.text-secondary; font-size: Theme.font-caption; wrap: word-wrap; }
+            Text { text: root.t.daemon-desc; color: Theme.text-secondary; font-size: Theme.font-caption; wrap: word-wrap; }
+            Text { text: root.t.fan-note; color: Theme.text-secondary; font-size: Theme.font-caption; wrap: word-wrap; }
+        }
+    }
+    Rectangle { }
+}

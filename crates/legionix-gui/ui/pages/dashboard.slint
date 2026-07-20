@@ -1,0 +1,47 @@
+import { UiText } from "../types.slint";
+import { Theme } from "../theme.slint";
+import { StatCard } from "../components/stat-card.slint";
+import { ProfileButton } from "../components/profile-button.slint";
+
+export component DashboardPage inherits VerticalLayout {
+    in property <UiText> t;
+    in property <string> cpu-temp;
+    in property <string> gpu-temp;
+    in property <string> nvme-temp;
+    in property <string> fan1;
+    in property <string> fan2;
+    in property <string> battery;
+    in property <string> ac-state;
+    in property <string> profile;
+    in property <[string]> choices;
+    callback set-profile(string);
+
+    padding: 24px;
+    spacing: 16px;
+
+    Text { text: root.t.dashboard; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 700; }
+    GridLayout {
+        spacing: 12px;
+        Row {
+            StatCard { label: root.t.cpu;  value: root.cpu-temp;  unit: "°C"; }
+            StatCard { label: root.t.gpu;  value: root.gpu-temp;  unit: "°C"; }
+            StatCard { label: root.t.nvme; value: root.nvme-temp; unit: "°C"; }
+        }
+        Row {
+            StatCard { label: root.t.fan1; value: root.fan1; unit: "RPM"; }
+            StatCard { label: root.t.fan2; value: root.fan2; unit: "RPM"; }
+            StatCard { label: root.t.power; value: root.battery; unit: root.ac-state; }
+        }
+    }
+    Text { text: root.t.platform-profile; color: Theme.text-secondary; font-size: Theme.font-body; }
+    HorizontalLayout {
+        spacing: 8px;
+        for c[i] in root.choices : ProfileButton {
+            width: (parent.width - 8px * 4) / 5;
+            label: c;
+            active: c == root.profile;
+            clicked => { root.set-profile(c); }
+        }
+    }
+    Rectangle { }
+}

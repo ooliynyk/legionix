@@ -1,0 +1,49 @@
+import { ComboBox, ScrollView } from "std-widgets.slint";
+import { AttrRow, UiText } from "../types.slint";
+import { Theme } from "../theme.slint";
+import { AttrCard } from "../components/attr-card.slint";
+import { ActionButton } from "../components/action-button.slint";
+
+export component PerformancePage inherits VerticalLayout {
+    in property <UiText> t;
+    in property <[AttrRow]> cpu-attrs;
+    in property <[AttrRow]> gpu-attrs;
+    in property <[string]> presets;
+    callback attr-edited(string, int);
+    callback apply-preset(string);
+    callback apply-tunables();
+
+    padding: 24px;
+    spacing: 14px;
+
+    Text { text: root.t.performance; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 700; }
+    Text { text: root.t.perf-hint; color: Theme.text-secondary; font-size: Theme.font-caption; wrap: word-wrap; }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        combo := ComboBox { width: 260px; model: root.presets; }
+        ActionButton {
+            width: 190px;
+            label: root.t.apply-preset;
+            enabled: root.presets.length > 0;
+            clicked => { root.apply-preset(combo.current-value); }
+        }
+    }
+    ScrollView {
+        VerticalLayout {
+            spacing: 10px;
+            Text { text: root.t.cpu; color: Theme.accent; font-size: Theme.font-body; font-weight: 700; }
+            for a[i] in root.cpu-attrs : AttrCard {
+                a: a;
+                edited(name, v) => { root.attr-edited(name, v); }
+            }
+            Rectangle { height: 6px; }
+            Text { text: root.t.gpu; color: Theme.accent; font-size: Theme.font-body; font-weight: 700; }
+            for a[i] in root.gpu-attrs : AttrCard {
+                a: a;
+                edited(name, v) => { root.attr-edited(name, v); }
+            }
+        }
+    }
+    ActionButton { width: 200px; label: root.t.apply-changes; clicked => { root.apply-tunables(); } }
+}

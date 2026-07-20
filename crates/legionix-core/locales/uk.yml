@@ -1,0 +1,109 @@
+_version: 1
+
+nav:
+  dashboard: Огляд
+  performance: Продуктивність
+  battery: Батарея
+  system: Система
+  settings: Налаштування
+
+card:
+  cpu: ЦП
+  gpu: ГП
+  nvme: NVMe
+  fan1: Кулер 1
+  fan2: Кулер 2
+  power: Живлення
+  charge: Заряд
+  power_source: Джерело живлення
+  platform_profile: Профіль платформи
+
+perf:
+  hint: "Ліміти діють у профілі custom (потрібна мережа); зміни застосовуються кнопкою."
+  apply_preset: Застосувати пресет
+  apply_changes: Застосувати зміни
+
+battery:
+  conservation: Режим збереження
+  conservation_desc: "Обмежує заряд (~80%) для роботи переважно від мережі, щоб зберегти батарею."
+
+settings:
+  language: Мова
+  language_desc: Мова інтерфейсу.
+  automatic: Автоматично
+  start_on_login: Запуск при вході
+  start_desc: Запускати legionix автоматично при вході в систему.
+  font_size: Розмір шрифту
+  font_size_desc: Розмір шрифту інтерфейсу.
+  font_small: Малий
+  font_normal: Звичайний
+  font_large: Великий
+  font_xl: Дуже великий
+  theme: Тема
+  theme_desc: Кольори застосунку — за замовчуванням слідують за системою.
+  theme_auto: Автоматично
+  theme_dark: Темна
+  theme_light: Світла
+
+system:
+  about_desc: Керування ноутбуками Lenovo Legion через штатні драйвери lenovo-wmi.
+  daemon_desc: "Демон: dev.legionix (системний D-Bus, polkit)."
+  fan_note: Крива кулерів свідомо не підтримується — див. README.
+
+tray:
+  open: Відкрити legionix
+  quit: Вийти
+  no_host_gnome: 'Системний трей не виявлено. Встановіть розширення GNOME «AppIndicator and KStatusNotifierItem Support», щоб бачити іконку в треї.'
+  no_host_generic: Системний трей не виявлено — іконка трею недоступна у цьому середовищі.
+
+sysinfo:
+  model: Модель
+  cpu: Процесор
+  gpu_driver: Драйвер ГП
+  memory: Пам'ять
+  storage: Накопичувач
+  bios: BIOS
+  ec_firmware: Прошивка EC
+  os: ОС
+  kernel: Ядро
+  legion_driver: Драйвер Legion
+  threads: потоків
+
+status:
+  no_changes: немає змін
+  daemon_not_running: legionixd не запущений
+  profile: "профіль: %{name}"
+  error: "помилка: %{detail}"
+  errors: "помилки: %{detail}"
+  applied: застосовано (%{total})
+  applied_clamped: "застосовано (%{total}), обмежено прошивкою: %{clamped}"
+  no_preset: "немає пресету '%{name}'"
+
+attr:
+  cpu_temp:
+    title: Обмеження температури ЦП
+    desc: Максимальна температура, до якої може нагрітись ЦП, перш ніж знизяться частота й потужність.
+  gpu_temp:
+    title: Обмеження температури ГП
+    desc: Максимальна температура, до якої може нагрітись ГП, перш ніж знизяться частота й потужність.
+  ppt_pl1_spl:
+    title: Тривале обмеження потужності ЦП (PL1)
+    desc: Довгострокова потужність, яку ЦП може підтримувати постійно.
+  ppt_pl2_sppt:
+    title: Короткочасне обмеження потужності ЦП (PL2)
+    desc: Потужність, яку ЦП може споживати під час коротких сплесків навантаження.
+  ppt_pl3_fppt:
+    title: Пікове обмеження потужності ЦП (PL3)
+    desc: Максимальна потужність, яку ЦП може споживати в короткі піки.
+  ppt_cpu_cl:
+    title: Обмеження потужності ЦП при перехресному навантаженні
+    desc: Максимальна потужність ЦП, коли ЦП і ГП навантажені одночасно.
+  gpu_nv_ctgp:
+    title: TGP, що налаштовується (ГП)
+    desc: Додаткова потужність, яку ГП може використати понад базовий бюджет.
+  gpu_nv_ppab:
+    title: Динамічне прискорення ГП
+    desc: Додаткова потужність, що динамічно виділяється ГП залежно від навантаження ЦП.
+  gpu_nv_ac_offset:
+    title: Цільова сумарна потужність ГП від мережі
+    desc: Точка, з якої ЦП запускає динамічне регулювання потужності ГП.

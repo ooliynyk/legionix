@@ -1,0 +1,38 @@
+import { Slider } from "std-widgets.slint";
+import { AttrRow } from "../types.slint";
+import { Theme } from "../theme.slint";
+
+export component AttrCard inherits Rectangle {
+    in property <AttrRow> a;
+    callback edited(string, int);
+    background: Theme.bg-card;
+    border-radius: 10px;
+    min-height: 74px;
+    HorizontalLayout {
+        padding: 14px;
+        spacing: 14px;
+        VerticalLayout {
+            width: 340px;
+            spacing: 3px;
+            alignment: center;
+            Text { text: root.a.title; color: Theme.text-primary; font-size: Theme.font-body; wrap: word-wrap; }
+            Text { text: root.a.desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
+        }
+        Slider {
+            vertical-stretch: 0;
+            minimum: root.a.min;
+            maximum: root.a.max;
+            value: root.a.value;
+            changed(v) => { root.edited(root.a.name, Math.round(v)); }
+        }
+        Text {
+            width: 74px;
+            text: "\{root.a.value} \{root.a.unit}";
+            color: root.a.dirty ? Theme.text-dirty : Theme.text-primary;
+            font-size: Theme.font-attr-value;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+        }
+    }
+}

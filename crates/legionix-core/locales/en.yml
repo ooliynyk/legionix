@@ -1,0 +1,109 @@
+_version: 1
+
+nav:
+  dashboard: Dashboard
+  performance: Performance
+  battery: Battery
+  system: System
+  settings: Settings
+
+card:
+  cpu: CPU
+  gpu: GPU
+  nvme: NVMe
+  fan1: Fan 1
+  fan2: Fan 2
+  power: Power
+  charge: Charge
+  power_source: Power source
+  platform_profile: Platform profile
+
+perf:
+  hint: "Limits apply in the custom profile (AC power required); changes are applied with the button."
+  apply_preset: Apply preset
+  apply_changes: Apply changes
+
+battery:
+  conservation: Conservation mode
+  conservation_desc: "Caps the charge (~80%) for mostly-plugged-in use to preserve battery health."
+
+settings:
+  language: Language
+  language_desc: Interface language.
+  automatic: Automatic
+  start_on_login: Start on login
+  start_desc: Launch legionix automatically when you log in.
+  font_size: Font size
+  font_size_desc: Interface font size.
+  font_small: Small
+  font_normal: Normal
+  font_large: Large
+  font_xl: Extra Large
+  theme: Theme
+  theme_desc: Application colors — follow the system by default.
+  theme_auto: Automatic
+  theme_dark: Dark
+  theme_light: Light
+
+system:
+  about_desc: Control Lenovo Legion laptops through the in-tree lenovo-wmi drivers.
+  daemon_desc: "Daemon: dev.legionix (system D-Bus, polkit)."
+  fan_note: Fan curve is intentionally unsupported — see README.
+
+tray:
+  open: Open legionix
+  quit: Quit
+  no_host_gnome: 'No system tray detected. Install the GNOME "AppIndicator and KStatusNotifierItem Support" extension to get the tray icon.'
+  no_host_generic: No system tray detected — the tray icon is unavailable in this environment.
+
+sysinfo:
+  model: Model
+  cpu: CPU
+  gpu_driver: GPU driver
+  memory: Memory
+  storage: Storage
+  bios: BIOS
+  ec_firmware: EC firmware
+  os: OS
+  kernel: Kernel
+  legion_driver: Legion driver
+  threads: threads
+
+status:
+  no_changes: no changes
+  daemon_not_running: legionixd is not running
+  profile: "profile: %{name}"
+  error: "error: %{detail}"
+  errors: "errors: %{detail}"
+  applied: applied (%{total})
+  applied_clamped: "applied (%{total}), clamped by firmware: %{clamped}"
+  no_preset: "no preset '%{name}'"
+
+attr:
+  cpu_temp:
+    title: CPU temperature limit
+    desc: The maximum temperature the CPU may reach before frequency and power are reduced.
+  gpu_temp:
+    title: GPU temperature limit
+    desc: The maximum temperature the GPU may reach before frequency and power are reduced.
+  ppt_pl1_spl:
+    title: CPU sustained power limit (PL1)
+    desc: The long-term power the CPU may sustain continuously.
+  ppt_pl2_sppt:
+    title: CPU short-term power limit (PL2)
+    desc: The power the CPU may draw during shorter bursts of load.
+  ppt_pl3_fppt:
+    title: CPU peak power limit (PL3)
+    desc: The maximum power the CPU may draw in brief peaks.
+  ppt_cpu_cl:
+    title: CPU cross-loading power limit
+    desc: The maximum power the CPU may reach when both CPU and GPU are fully loaded.
+  gpu_nv_ctgp:
+    title: GPU configurable TGP (cTGP)
+    desc: Extra power the GPU may use on top of its base power budget.
+  gpu_nv_ppab:
+    title: GPU dynamic boost
+    desc: Extra power dynamically allocated to the GPU depending on CPU usage.
+  gpu_nv_ac_offset:
+    title: GPU total power target on AC
+    desc: The point at which the CPU triggers dynamic power adjustment for the GPU.

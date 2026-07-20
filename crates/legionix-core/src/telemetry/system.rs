@@ -4,10 +4,12 @@ use std::path::Path;
 
 use serde::Serialize;
 
+use crate::t;
+
 #[derive(Debug, Clone, Serialize)]
 pub struct InfoItem {
-    pub key_en: String,
-    pub key_uk: String,
+    /// Translation key under `sysinfo.*` in the locale bundles.
+    pub key: &'static str,
     pub value: String,
 }
 
@@ -115,15 +117,11 @@ fn driver_status() -> String {
     }
 }
 
-fn item(key_en: &str, key_uk: &str, value: Option<String>) -> Option<InfoItem> {
-    value.map(|value| InfoItem {
-        key_en: key_en.into(),
-        key_uk: key_uk.into(),
-        value,
-    })
+fn item(key: &'static str, value: Option<String>) -> Option<InfoItem> {
+    value.map(|value| InfoItem { key, value })
 }
 
-pub fn collect() -> Vec<InfoItem> {
+pub fn collect(lang: crate::i18n::Lang) -> Vec<InfoItem> {
     let mut items = Vec::new();
     let vendor = dmi("sys_vendor");
     let product = dmi("product_name");
@@ -133,33 +131,25 @@ pub fn collect() -> Vec<InfoItem> {
         (Some(v), None, Some(p)) => Some(format!("{v} {p}")),
         _ => product.clone(),
     };
+    let threads_word = t!("sysinfo.threads", locale = lang.code()).into_owned();
 
-    items.extend(item("Model", "Модель", model));
+    items.extend(item("sysinfo.model", model));
     items.extend(item(
-        "CPU",
-        "Процесор",
-        cpu_model().map(|m| format!("{m} · {} threads", cpu_threads())),
+        "sysinfo.cpu",
+        cpu_model().map(|m| format!("{m} · {} {threads_word}", cpu_threads())),
     ));
     let gpus = gpus();
     if !gpus.is_empty() {
-        items.extend(item("GPU driver", "Драйвер ГП", Some(gpus.join(", "))));
+        items.extend(item("sysinfo.gpu_driver", Some(gpus.join(", "))));
     }
-    items.extend(item("Memory", "Пам'ять", mem_total_gib()));
+    items.extend(item("sysinfo.memory", mem_total_gib()));
     for disk in storage() {
-        items.extend(item("Storage", "Накопичувач", Some(disk)));
+        items.extend(item("sysinfo.storage", Some(disk)));
     }
-    items.extend(item("BIOS", "BIOS", dmi("bios_version")));
-    items.extend(item(
-        "EC firmware",
-        "Прошивка EC",
-        dmi("ec_firmware_release"),
-    ));
-    items.extend(item("OS", "ОС", distro()));
-    items.extend(item("Kernel", "Ядро", read("/proc/sys/kernel/osrelease")));
-    items.extend(item(
-        "Legion driver",
-        "Драйвер Legion",
-        Some(driver_status()),
-    ));
+    items.extend(item("sysinfo.bios", dmi("bios_version")));
+    items.extend(item("sysinfo.ec_firmware", dmi("ec_firmware_release")));
+    items.extend(item("sysinfo.os", distro()));
+    items.extend(item("sysinfo.kernel", read("/proc/sys/kernel/osrelease")));
+    items.extend(item("sysinfo.legion_driver", Some(driver_status())));
     items
 }

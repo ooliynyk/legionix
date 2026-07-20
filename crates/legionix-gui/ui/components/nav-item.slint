@@ -1,0 +1,28 @@
+import { Theme } from "../theme.slint";
+
+export component NavItem inherits Rectangle {
+    in property <string> glyph;
+    in property <string> label;
+    in property <bool> active;
+    callback clicked;
+
+    height: 42px;
+    border-radius: 8px;
+    background: active ? Theme.bg-hover : (ta.has-hover ? Theme.bg-hover-alt : transparent);
+
+    ta := TouchArea { clicked => { root.clicked(); } }
+    Rectangle {
+        visible: root.active;
+        x: 0; y: (parent.height - 20px) / 2;
+        width: 3px; height: 20px;
+        border-radius: 2px;
+        background: Theme.accent;
+    }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 10px;
+        spacing: 12px;
+        Text { text: root.glyph; color: root.active ? Theme.text-primary : Theme.text-secondary; font-size: Theme.font-nav-glyph; vertical-alignment: center; }
+        Text { text: root.label; color: root.active ? Theme.text-primary : Theme.text-inactive; font-size: Theme.font-nav; vertical-alignment: center; overflow: elide; }
+    }
+}

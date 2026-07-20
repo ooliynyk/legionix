@@ -5,22 +5,9 @@ use tiny_skia::{Color, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
 use legionix_core::client;
 use legionix_core::i18n::Lang;
+use legionix_core::t;
 
 use crate::segdigits;
-
-fn tr_open(lang: Lang) -> String {
-    match lang {
-        Lang::Uk => "Відкрити legionix".into(),
-        Lang::En => "Open legionix".into(),
-    }
-}
-
-fn tr_quit(lang: Lang) -> String {
-    match lang {
-        Lang::Uk => "Вийти".into(),
-        Lang::En => "Quit".into(),
-    }
-}
 
 const SIZE: u32 = 64;
 const MAX_RPM: f32 = 7000.0;
@@ -157,7 +144,7 @@ impl ksni::Tray for LegionixTray {
 
         items.push(
             StandardItem {
-                label: tr_open(self.lang),
+                label: t!("tray.open", locale = self.lang.code()).into_owned(),
                 activate: Box::new(|tray: &mut Self| (tray.show_window)()),
                 ..Default::default()
             }
@@ -192,7 +179,7 @@ impl ksni::Tray for LegionixTray {
         items.push(MenuItem::Separator);
         items.push(
             StandardItem {
-                label: tr_quit(self.lang),
+                label: t!("tray.quit", locale = self.lang.code()).into_owned(),
                 activate: Box::new(|tray: &mut Self| (tray.quit)()),
                 ..Default::default()
             }
@@ -214,7 +201,7 @@ pub fn spawn(show_window: Box<dyn Fn() + Send>, quit: Box<dyn Fn() + Send>) {
                 rpm: 0,
                 profile: String::from("?"),
                 choices: vec![],
-                lang: crate::effective_lang(),
+                lang: crate::i18n::effective_lang(),
                 show_window,
                 quit,
             };
@@ -227,7 +214,7 @@ pub fn spawn(show_window: Box<dyn Fn() + Send>, quit: Box<dyn Fn() + Send>) {
             };
 
             loop {
-                let snap = crate::snapshot();
+                let snap = crate::service::snapshot();
                 let (profile, choices) = match legionix_core::profile::ProfileInterface::discover()
                 {
                     Ok(iface) => (
@@ -236,7 +223,7 @@ pub fn spawn(show_window: Box<dyn Fn() + Send>, quit: Box<dyn Fn() + Send>) {
                     ),
                     Err(_) => ("?".into(), vec![]),
                 };
-                let lang = crate::effective_lang();
+                let lang = crate::i18n::effective_lang();
                 let updated = handle
                     .update(move |tray| {
                         tray.temp = snap.cpu_temp_c.unwrap_or(0);

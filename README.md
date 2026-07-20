@@ -36,7 +36,7 @@ fan RPM (the `yogafan` hwmon driver floors low speeds on some models).
 No need to compile — grab the latest binaries from the **rolling-release**,
 which is rebuilt on every push to `main`:
 
-1. Download `legionix-rolling-x86_64.tar.gz` from the
+1. Download `legionix-latest-x86_64.tar.gz` from the
    [Releases page](../../releases/tag/rolling-release) (asset of the
    *Rolling release*), and extract it.
 2. From the extracted directory:

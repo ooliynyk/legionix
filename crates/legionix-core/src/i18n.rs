@@ -1,11 +1,18 @@
-//! Locale detection shared by the CLI and GUI. Kept tiny on purpose: the UI's
-//! static strings are translated by Slint's gettext support, this only drives
-//! the dynamic, data-derived labels.
+//! Locale for translated strings served by the crate's YAML bundles.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lang {
     En,
     Uk,
+}
+
+impl Lang {
+    pub fn code(self) -> &'static str {
+        match self {
+            Lang::En => "en",
+            Lang::Uk => "uk",
+        }
+    }
 }
 
 /// Language from the environment locale (`LC_ALL` / `LC_MESSAGES` / `LANG`).
@@ -21,4 +28,9 @@ pub fn detect() -> Lang {
         }
     }
     Lang::En
+}
+
+/// Update the global rust-i18n locale so bare `t!(key)` calls resolve there.
+pub fn set(lang: Lang) {
+    rust_i18n::set_locale(lang.code());
 }

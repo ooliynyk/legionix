@@ -1,0 +1,30 @@
+import { ScrollView } from "std-widgets.slint";
+import { InfoRow, UiText } from "../types.slint";
+import { Theme } from "../theme.slint";
+
+export component SystemPage inherits VerticalLayout {
+    in property <UiText> t;
+    in property <[InfoRow]> sysinfo;
+
+    padding: 24px;
+    spacing: 14px;
+
+    Text { text: root.t.system; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 700; }
+    ScrollView {
+        VerticalLayout {
+            spacing: 8px;
+            for r[i] in root.sysinfo : Rectangle {
+                background: Theme.bg-card;
+                border-radius: 8px;
+                min-height: 48px;
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    spacing: 12px;
+                    Text { width: 200px; text: r.key; color: Theme.text-secondary; font-size: Theme.font-body; vertical-alignment: center; }
+                    Text { text: r.value; color: Theme.text-primary; font-size: Theme.font-body; vertical-alignment: center; wrap: word-wrap; }
+                }
+            }
+        }
+    }
+}
