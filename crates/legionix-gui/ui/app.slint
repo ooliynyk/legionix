@@ -116,6 +116,41 @@ component ActionButton inherits Rectangle {
     Text { text: root.label; color: root.enabled ? #ffffff : #66666e; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
 }
 
+component AttrCard inherits Rectangle {
+    in property <AttrRow> a;
+    callback edited(string, int);
+    background: #1f1f24;
+    border-radius: 10px;
+    min-height: 74px;
+    HorizontalLayout {
+        padding: 14px;
+        spacing: 14px;
+        VerticalLayout {
+            width: 340px;
+            spacing: 3px;
+            alignment: center;
+            Text { text: root.a.title; color: #f2f2f4; font-size: 13px; wrap: word-wrap; }
+            Text { text: root.a.desc; color: #77777e; font-size: 11px; wrap: word-wrap; }
+        }
+        Slider {
+            vertical-stretch: 0;
+            minimum: root.a.min;
+            maximum: root.a.max;
+            value: root.a.value;
+            changed(v) => { root.edited(root.a.name, Math.round(v)); }
+        }
+        Text {
+            width: 74px;
+            text: "\{root.a.value} \{root.a.unit}";
+            color: root.a.dirty ? #e2a11a : #f2f2f4;
+            font-size: 15px;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+        }
+    }
+}
+
 component SettingCard inherits Rectangle {
     in property <string> title;
     in property <string> desc;
@@ -137,6 +172,8 @@ export component AppWindow inherits Window {
 
     in property <UiText> t;
     in property <string> profile: "?";
+    in property <[AttrRow]> cpu-attrs: [];
+    in property <[AttrRow]> gpu-attrs: [];
     in property <[string]> choices: [];
     in property <string> cpu-temp: "—";
     in property <string> gpu-temp: "—";
@@ -146,7 +183,6 @@ export component AppWindow inherits Window {
     in property <string> ac-state: "—";
     in property <string> battery: "—";
     in property <bool> conservation: false;
-    in property <[AttrRow]> attrs: [];
     in property <[string]> presets: [];
     in property <[InfoRow]> sysinfo: [];
     in property <int> language-index: 0;
@@ -155,7 +191,7 @@ export component AppWindow inherits Window {
     in-out property <int> page: 0;
 
     callback set-profile(string);
-    callback attr-edited(int, int);
+    callback attr-edited(string, int);
     callback apply-tunables();
     callback apply-preset(string);
     callback set-conservation(bool);
@@ -244,37 +280,16 @@ export component AppWindow inherits Window {
                 ScrollView {
                     VerticalLayout {
                         spacing: 10px;
-                        for a[i] in root.attrs : Rectangle {
-                            background: #1f1f24;
-                            border-radius: 10px;
-                            min-height: 74px;
-                            HorizontalLayout {
-                                padding: 14px;
-                                spacing: 14px;
-                                VerticalLayout {
-                                    width: 340px;
-                                    spacing: 3px;
-                                    alignment: center;
-                                    Text { text: a.title; color: #f2f2f4; font-size: 13px; wrap: word-wrap; }
-                                    Text { text: a.desc; color: #77777e; font-size: 11px; wrap: word-wrap; }
-                                }
-                                Slider {
-                                    vertical-stretch: 0;
-                                    minimum: a.min;
-                                    maximum: a.max;
-                                    value: a.value;
-                                    changed(v) => { root.attr-edited(i, Math.round(v)); }
-                                }
-                                Text {
-                                    width: 74px;
-                                    text: "\{a.value} \{a.unit}";
-                                    color: a.dirty ? #e2a11a : #f2f2f4;
-                                    font-size: 15px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                    horizontal-alignment: right;
-                                }
-                            }
+                        Text { text: root.t.cpu; color: #e2231a; font-size: 13px; font-weight: 700; }
+                        for a[i] in root.cpu-attrs : AttrCard {
+                            a: a;
+                            edited(name, v) => { root.attr-edited(name, v); }
+                        }
+                        Rectangle { height: 6px; }
+                        Text { text: root.t.gpu; color: #e2231a; font-size: 13px; font-weight: 700; }
+                        for a[i] in root.gpu-attrs : AttrCard {
+                            a: a;
+                            edited(name, v) => { root.attr-edited(name, v); }
                         }
                     }
                 }

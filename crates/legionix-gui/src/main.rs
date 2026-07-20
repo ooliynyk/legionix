@@ -88,7 +88,10 @@ fn load_attrs(app: &AppWindow) {
             }
         })
         .collect();
-    app.set_attrs(ModelRc::new(VecModel::from(rows)));
+    let (gpu, cpu): (Vec<AttrRow>, Vec<AttrRow>) =
+        rows.into_iter().partition(|r| r.name.starts_with("gpu"));
+    app.set_cpu_attrs(ModelRc::new(VecModel::from(cpu)));
+    app.set_gpu_attrs(ModelRc::new(VecModel::from(gpu)));
 }
 
 fn load_sysinfo(app: &AppWindow) {
@@ -199,14 +202,17 @@ fn main() -> Result<(), slint::PlatformError> {
 
     {
         let weak = app.as_weak();
-        app.on_attr_edited(move |index, value| {
+        app.on_attr_edited(move |name, value| {
             if let Some(app) = weak.upgrade() {
-                let model = app.get_attrs();
-                if let Some(mut row) = model.row_data(index as usize) {
-                    if row.value != value {
-                        row.value = value;
-                        row.dirty = true;
-                        model.set_row_data(index as usize, row);
+                for model in [app.get_cpu_attrs(), app.get_gpu_attrs()] {
+                    for i in 0..model.row_count() {
+                        if let Some(mut row) = model.row_data(i) {
+                            if row.name == name && row.value != value {
+                                row.value = value;
+                                row.dirty = true;
+                                model.set_row_data(i, row);
+                            }
+                        }
                     }
                 }
             }
@@ -217,9 +223,10 @@ fn main() -> Result<(), slint::PlatformError> {
         let weak = app.as_weak();
         app.on_apply_tunables(move || {
             let Some(app) = weak.upgrade() else { return };
-            let model = app.get_attrs();
-            let changes: BTreeMap<String, i64> = model
+            let changes: BTreeMap<String, i64> = app
+                .get_cpu_attrs()
                 .iter()
+                .chain(app.get_gpu_attrs().iter())
                 .filter(|r| r.dirty)
                 .map(|r| (r.name.to_string(), r.value as i64))
                 .collect();
