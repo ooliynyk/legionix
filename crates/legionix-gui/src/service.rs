@@ -17,6 +17,17 @@ fn fmt(v: Option<i64>) -> SharedString {
         .into()
 }
 
+fn translate_profile(name: &str, lang: Lang) -> String {
+    let key = format!("profile.{name}");
+    let translated = t!(&key, locale = lang.code());
+    // t! returns the key itself when missing — use raw name in that case.
+    if translated == key {
+        name.to_string()
+    } else {
+        translated.into_owned()
+    }
+}
+
 /// Snapshot preferring the daemon (root — reads true EC fan RPM), falling back
 /// to a local read (fan speed limited by the yogafan floor).
 pub fn snapshot() -> sensors::Snapshot {
@@ -52,8 +63,15 @@ pub fn refresh_sensors(app: &AppWindow) {
         if let Ok(current) = iface.current() {
             app.set_profile(current.into());
         }
+        let lang = crate::i18n::effective_lang();
         let choices: Vec<SharedString> = iface.choices.iter().map(|c| c.as_str().into()).collect();
+        let choices_display: Vec<SharedString> = iface
+            .choices
+            .iter()
+            .map(|c| translate_profile(c, lang).into())
+            .collect();
         app.set_choices(ModelRc::new(VecModel::from(choices)));
+        app.set_choices_display(ModelRc::new(VecModel::from(choices_display)));
     }
 }
 
@@ -66,16 +84,22 @@ pub fn load_attrs(app: &AppWindow, lang: Lang) {
                 Some(l) => (l.title, l.desc, l.unit.to_string()),
                 None => (a.display_name.clone(), String::new(), String::new()),
             };
-            let min = a.min.min(a.current);
-            let max = a.max.max(a.current);
+            let live = a.current as i32;
+            let min_i = a.min as i32;
+            let max_i = a.max as i32;
+            let out_of_range = live < min_i || live > max_i;
+            let display_min = min_i.min(live);
+            let display_max = max_i.max(live);
             AttrRow {
                 name: a.name.as_str().into(),
                 title: title.into(),
                 desc: desc.into(),
                 unit: unit.into(),
-                value: a.current as i32,
-                min: min as i32,
-                max: max as i32,
+                value: live,
+                min: display_min,
+                max: display_max,
+                live,
+                out_of_range,
                 dirty: false,
             }
         })
@@ -98,10 +122,26 @@ pub fn load_sysinfo(app: &AppWindow, lang: Lang) {
 }
 
 pub fn load_presets(app: &AppWindow) {
-    let names: Vec<SharedString> = preset::Store::load()
-        .map(|s| s.presets.iter().map(|p| p.name.as_str().into()).collect())
+    let store = preset::Store::load().unwrap_or_default();
+    let names: Vec<SharedString> = store
+        .presets
+        .iter()
+        .map(|p| p.name.as_str().into())
+        .collect();
+    let live: BTreeMap<String, i64> = attributes::list()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|a| (a.name, a.current))
+        .collect();
+    let active_idx = store
+        .find_active(&live)
+        .and_then(|active| store.presets.iter().position(|p| p.name == active.name));
+    let active_name: SharedString = active_idx
+        .and_then(|i| store.presets.get(i).map(|p| p.name.as_str().into()))
         .unwrap_or_default();
     app.set_presets(ModelRc::new(VecModel::from(names)));
+    app.set_active_preset_index(active_idx.map(|i| i as i32).unwrap_or(-1));
+    app.set_active_preset_name(active_name);
 }
 
 pub fn status_line(app: &AppWindow, text: impl Into<SharedString>) {
@@ -122,7 +162,6 @@ pub fn apply_map(attrs: &BTreeMap<String, i64>) -> String {
             let outcomes: Vec<serde_json::Value> =
                 serde_json::from_str(&outcomes_json).unwrap_or_default();
             let total = outcomes.len();
-            let clamped = outcomes.iter().filter(|o| o["status"] == "clamped").count();
             let failed: Vec<String> = outcomes
                 .iter()
                 .filter(|o| o["status"] == "failed")
@@ -130,8 +169,6 @@ pub fn apply_map(attrs: &BTreeMap<String, i64>) -> String {
                 .collect();
             if !failed.is_empty() {
                 t!("status.errors", detail = failed.join("; ")).into_owned()
-            } else if clamped > 0 {
-                t!("status.applied_clamped", total = total, clamped = clamped).into_owned()
             } else {
                 t!("status.applied", total = total).into_owned()
             }

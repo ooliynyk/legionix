@@ -18,6 +18,7 @@ pub struct LegionixTray {
     pub profile: String,
     pub choices: Vec<String>,
     pub lang: Lang,
+    pub active_preset: String,
     pub show_window: Box<dyn Fn() + Send>,
     pub quit: Box<dyn Fn() + Send>,
 }
@@ -130,8 +131,16 @@ impl ksni::Tray for LegionixTray {
     }
 
     fn tool_tip(&self) -> ksni::ToolTip {
+        let preset = if self.active_preset.is_empty() {
+            String::new()
+        } else {
+            format!(" · {}", self.active_preset)
+        };
         ksni::ToolTip {
-            title: format!("{} · CPU {}°C · {} RPM", self.profile, self.temp, self.rpm),
+            title: format!(
+                "{} · CPU {}°C · {} RPM{preset}",
+                self.profile, self.temp, self.rpm
+            ),
             description: String::new(),
             icon_name: String::new(),
             icon_pixmap: vec![],
@@ -154,10 +163,19 @@ impl ksni::Tray for LegionixTray {
 
         for choice in &self.choices {
             let c = choice.clone();
+            let display = {
+                let key = format!("profile.{choice}");
+                let translated = t!(&key, locale = self.lang.code());
+                if translated == key {
+                    choice.clone()
+                } else {
+                    translated.into_owned()
+                }
+            };
             let label = if *choice == self.profile {
-                format!("● {choice}")
+                format!("● {display}")
             } else {
-                format!("   {choice}")
+                format!("   {display}")
             };
             items.push(
                 StandardItem {
@@ -202,6 +220,7 @@ pub fn spawn(show_window: Box<dyn Fn() + Send>, quit: Box<dyn Fn() + Send>) {
                 profile: String::from("?"),
                 choices: vec![],
                 lang: crate::i18n::effective_lang(),
+                active_preset: String::new(),
                 show_window,
                 quit,
             };
@@ -224,6 +243,18 @@ pub fn spawn(show_window: Box<dyn Fn() + Send>, quit: Box<dyn Fn() + Send>) {
                     Err(_) => ("?".into(), vec![]),
                 };
                 let lang = crate::i18n::effective_lang();
+                let active_preset = legionix_core::preset::Store::load()
+                    .ok()
+                    .and_then(|store| {
+                        let live: std::collections::BTreeMap<String, i64> =
+                            legionix_core::attributes::list()
+                                .unwrap_or_default()
+                                .into_iter()
+                                .map(|a| (a.name, a.current))
+                                .collect();
+                        store.find_active(&live).map(|p| p.name.clone())
+                    })
+                    .unwrap_or_default();
                 let updated = handle
                     .update(move |tray| {
                         tray.temp = snap.cpu_temp_c.unwrap_or(0);
@@ -231,6 +262,7 @@ pub fn spawn(show_window: Box<dyn Fn() + Send>, quit: Box<dyn Fn() + Send>) {
                         tray.profile = profile.clone();
                         tray.choices = choices.clone();
                         tray.lang = lang;
+                        tray.active_preset = active_preset;
                     })
                     .await;
                 if updated.is_none() {

@@ -9,6 +9,7 @@ export component PerformancePage inherits VerticalLayout {
     in property <[AttrRow]> cpu-attrs;
     in property <[AttrRow]> gpu-attrs;
     in property <[string]> presets;
+    in property <int> active-preset-index: -1;
     callback attr-edited(string, int);
     callback apply-preset(string);
     callback apply-tunables();
@@ -21,7 +22,7 @@ export component PerformancePage inherits VerticalLayout {
     HorizontalLayout {
         spacing: 8px;
         alignment: start;
-        combo := ComboBox { width: 260px; model: root.presets; }
+        combo := ComboBox { width: 260px; model: root.presets; current-index: root.active-preset-index >= 0 ? root.active-preset-index : 0; }
         ActionButton {
             width: 190px;
             label: root.t.apply-preset;

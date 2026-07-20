@@ -220,7 +220,17 @@ impl AppState {
                 }
             });
         }
-        app.on_set_autostart(autostart::set);
+        {
+            let weak = self.weak.clone();
+            app.on_set_autostart(move |enabled| {
+                let ok = autostart::set(enabled);
+                if !ok {
+                    if let Some(app) = weak.upgrade() {
+                        app.set_autostart(autostart::enabled());
+                    }
+                }
+            });
+        }
         {
             let weak = self.weak.clone();
             app.on_set_theme(move |index| {

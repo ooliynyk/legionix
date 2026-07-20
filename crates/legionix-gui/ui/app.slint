@@ -26,6 +26,7 @@ export component AppWindow inherits Window {
     in property <[AttrRow]> cpu-attrs: [];
     in property <[AttrRow]> gpu-attrs: [];
     in property <[string]> choices: [];
+    in property <[string]> choices-display: [];
     in property <string> cpu-temp: "—";
     in property <string> gpu-temp: "—";
     in property <string> nvme-temp: "—";
@@ -45,6 +46,8 @@ export component AppWindow inherits Window {
     in property <string> status-text: "";
     in property <int> theme-scheme: 0;
     in property <int> theme-index: 0;
+    in property <int> active-preset-index: -1;
+    in property <string> active-preset-name: "";
     in-out property <int> page: 0;
 
     callback set-profile(string);
@@ -115,6 +118,8 @@ export component AppWindow inherits Window {
                 ac-state: root.ac-state;
                 profile: root.profile;
                 choices: root.choices;
+                choices-display: root.choices-display;
+                active-preset-name: root.active-preset-name;
                 set-profile(p) => { root.set-profile(p); }
             }
 
@@ -124,6 +129,7 @@ export component AppWindow inherits Window {
                 cpu-attrs: root.cpu-attrs;
                 gpu-attrs: root.gpu-attrs;
                 presets: root.presets;
+                active-preset-index: root.active-preset-index;
                 attr-edited(n, v) => { root.attr-edited(n, v); }
                 apply-preset(name) => { root.apply-preset(name); }
                 apply-tunables => { root.apply-tunables(); }

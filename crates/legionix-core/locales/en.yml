@@ -23,6 +23,14 @@ perf:
   apply_preset: Apply preset
   apply_changes: Apply changes
 
+profile:
+  performance: Performance
+  balanced: Balanced
+  quiet: Quiet
+  low-power: Battery Saver
+  custom: Custom
+  max-power: Max Performance
+
 battery:
   conservation: Conservation mode
   conservation_desc: "Caps the charge (~80%) for mostly-plugged-in use to preserve battery health."
@@ -76,7 +84,6 @@ status:
   error: "error: %{detail}"
   errors: "errors: %{detail}"
   applied: applied (%{total})
-  applied_clamped: "applied (%{total}), clamped by firmware: %{clamped}"
   no_preset: "no preset '%{name}'"
 
 attr:

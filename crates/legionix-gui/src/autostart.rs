@@ -24,14 +24,30 @@ pub fn enabled() -> bool {
     path().exists()
 }
 
-pub fn set(enabled: bool) {
+/// Enable/disable the autostart entry. Returns `true` if the state on disk
+/// matches the requested state after the call.
+pub fn set(enabled: bool) -> bool {
     let p = path();
     if enabled {
         if let Some(dir) = p.parent() {
-            let _ = std::fs::create_dir_all(dir);
+            if let Err(e) = std::fs::create_dir_all(dir) {
+                eprintln!("autostart: create_dir_all({}) failed: {e}", dir.display());
+                return false;
+            }
         }
-        let _ = std::fs::write(p, ENTRY);
+        if let Err(e) = std::fs::write(&p, ENTRY) {
+            eprintln!("autostart: write({}) failed: {e}", p.display());
+            return false;
+        }
+        p.exists()
     } else {
-        let _ = std::fs::remove_file(p);
+        match std::fs::remove_file(&p) {
+            Ok(()) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+            Err(e) => {
+                eprintln!("autostart: remove({}) failed: {e}", p.display());
+                false
+            }
+        }
     }
 }

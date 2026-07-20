@@ -1,32 +1,156 @@
-import { Slider } from "std-widgets.slint";
 import { AttrRow } from "../types.slint";
 import { Theme } from "../theme.slint";
+
+component TrackSlider inherits Rectangle {
+    in property <int> min;
+    in property <int> max;
+    in property <int> value;
+    in property <int> live;
+    in property <bool> out-of-range;
+    in property <string> unit;
+    callback edited(int);
+
+    height: 44px;
+
+    // Range guard: avoid division by zero when min == max.
+    private property <int> range: root.max > root.min ? root.max - root.min : 1;
+
+    // Map an int value to an x-position within the track.
+    // Divides length by 1px to get a dimensionless float ratio, then scales back.
+    pure function t(v: int) -> length {
+        (self.width - 16px) * ((v - root.min) * 1.0 / root.range) + 8px
+    }
+
+    property <length> value-x: root.t(root.value);
+    property <length> live-x: root.t(root.live);
+
+    // Pre-computed overlay geometry to avoid calling max/min in complex nested expressions.
+    private property <length> oor-x: root.live > root.max ? root.t(root.max) : 8px;
+    private property <length> oor-w-hi: (root.width - 8px) - root.t(root.max);
+    private property <length> oor-w-lo: root.t(root.min) - 8px;
+
+    // Clamped badge x so it stays within track bounds.
+    private property <length> badge-raw: root.live-x - 34px;
+    private property <length> badge-max-x: root.width - 68px - 4px;
+    private property <length> badge-x: root.badge-raw < 4px ? 4px
+        : root.badge-raw > root.badge-max-x ? root.badge-max-x
+        : root.badge-raw;
+
+    // track background
+    Rectangle {
+        y: (parent.height - 6px) / 2;
+        height: 6px;
+        width: parent.width;
+        border-radius: 3px;
+        background: Theme.bg-hover;
+    }
+
+    // out-of-range overlay: highlights the portion outside firmware [min..max]
+    Rectangle {
+        visible: root.out-of-range;
+        y: (parent.height - 6px) / 2;
+        height: 6px;
+        x: root.oor-x;
+        width: root.live > root.max ? root.oor-w-hi : root.oor-w-lo;
+        border-radius: 3px;
+        background: #e2231a80;
+    }
+
+    // live-value tick
+    Rectangle {
+        x: root.live-x - 1.5px;
+        y: (parent.height - 12px) / 2;
+        width: 3px;
+        height: 12px;
+        border-radius: 1.5px;
+        background: Theme.text-primary;
+    }
+
+    // live-value badge above the tick
+    Rectangle {
+        x: root.badge-x;
+        y: 0;
+        width: 68px;
+        height: 16px;
+        border-radius: 4px;
+        background: Theme.bg-hover;
+        Text {
+            width: parent.width;
+            text: "live: \{root.live} \{root.unit}";
+            color: Theme.text-primary;
+            font-size: Theme.font-small;
+            horizontal-alignment: center;
+        }
+    }
+
+    // draggable handle at value-x
+    Rectangle {
+        x: root.value-x - 8px;
+        y: (parent.height - 16px) / 2;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: Theme.accent;
+    }
+
+    TouchArea {
+        moved => {
+            if (self.pressed) {
+                let ratio = (self.mouse-x - 8px) / (parent.width - 16px);
+                let v = clamp(root.min + Math.round(ratio * root.range), root.min, root.max);
+                root.edited(v);
+            }
+        }
+        clicked => {
+            let ratio = (self.mouse-x - 8px) / (parent.width - 16px);
+            let v = clamp(root.min + Math.round(ratio * root.range), root.min, root.max);
+            root.edited(v);
+        }
+    }
+}
 
 export component AttrCard inherits Rectangle {
     in property <AttrRow> a;
     callback edited(string, int);
     background: Theme.bg-card;
     border-radius: 10px;
-    min-height: 74px;
+
     HorizontalLayout {
         padding: 14px;
         spacing: 14px;
         VerticalLayout {
-            width: 340px;
-            spacing: 3px;
+            width: 320px;
+            spacing: 4px;
             alignment: center;
-            Text { text: root.a.title; color: Theme.text-primary; font-size: Theme.font-body; wrap: word-wrap; }
-            Text { text: root.a.desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
+            Text {
+                text: root.a.title;
+                color: Theme.text-primary;
+                font-size: Theme.font-body;
+                font-weight: 500;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.a.desc;
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
         }
-        Slider {
-            vertical-stretch: 0;
-            minimum: root.a.min;
-            maximum: root.a.max;
-            value: root.a.value;
-            changed(v) => { root.edited(root.a.name, Math.round(v)); }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            TrackSlider {
+                min: root.a.min;
+                max: root.a.max;
+                value: root.a.value;
+                live: root.a.live;
+                out-of-range: root.a.out-of-range;
+                unit: root.a.unit;
+                edited(v) => { root.edited(root.a.name, v); }
+            }
         }
         Text {
-            width: 74px;
+            width: 80px;
             text: "\{root.a.value} \{root.a.unit}";
             color: root.a.dirty ? Theme.text-dirty : Theme.text-primary;
             font-size: Theme.font-attr-value;

@@ -136,6 +136,37 @@ impl Store {
             self.presets.push(preset);
         }
     }
+
+    /// Find the preset whose attrs best match the live snapshot. Returns None
+    /// if no preset is within tolerance across the attrs it declares.
+    ///
+    /// Tolerance per attr: `|preset - live| <= max(1, preset / 20)` (5%).
+    /// Presets whose attrs are all within tolerance qualify; the one with the
+    /// most matched attrs wins, with the store's declaration order as a
+    /// tiebreaker.
+    pub fn find_active(&self, live: &BTreeMap<String, i64>) -> Option<&Preset> {
+        let mut best: Option<(usize, &Preset)> = None;
+        for p in &self.presets {
+            let mut matched = 0usize;
+            let mut all_ok = true;
+            for (attr, &want) in &p.attrs {
+                let Some(&got) = live.get(attr) else {
+                    all_ok = false;
+                    break;
+                };
+                let tolerance = std::cmp::max(1, (want.abs() / 20).max(1));
+                if (want - got).abs() > tolerance {
+                    all_ok = false;
+                    break;
+                }
+                matched += 1;
+            }
+            if all_ok && matched > 0 && best.map(|(m, _)| matched > m).unwrap_or(true) {
+                best = Some((matched, p));
+            }
+        }
+        best.map(|(_, p)| p)
+    }
 }
 
 /// Apply every attribute of the preset, continuing on individual failures.
@@ -187,4 +218,55 @@ pub fn from_current(name: &str) -> Result<Preset> {
         fan_table: None,
         fan_full_speed: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn preset(name: &str, attrs: &[(&str, i64)]) -> Preset {
+        Preset {
+            name: name.into(),
+            attrs: attrs.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
+            fan_table: None,
+            fan_full_speed: None,
+        }
+    }
+    fn live(attrs: &[(&str, i64)]) -> BTreeMap<String, i64> {
+        attrs.iter().map(|(k, v)| (k.to_string(), *v)).collect()
+    }
+
+    #[test]
+    fn exact_match_wins() {
+        let store = Store {
+            active: None,
+            presets: vec![
+                preset("Quiet", &[("ppt_pl1_spl", 30)]),
+                preset("Perf", &[("ppt_pl1_spl", 65)]),
+            ],
+        };
+        let active = store.find_active(&live(&[("ppt_pl1_spl", 65)]));
+        assert_eq!(active.map(|p| p.name.as_str()), Some("Perf"));
+    }
+
+    #[test]
+    fn tolerance_5_percent() {
+        let store = Store {
+            active: None,
+            presets: vec![preset("Perf", &[("ppt_pl1_spl", 65)])],
+        };
+        // 65 * 5% = 3.25, floored to 3.
+        assert!(store.find_active(&live(&[("ppt_pl1_spl", 62)])).is_some());
+        assert!(store.find_active(&live(&[("ppt_pl1_spl", 68)])).is_some());
+        assert!(store.find_active(&live(&[("ppt_pl1_spl", 61)])).is_none());
+    }
+
+    #[test]
+    fn missing_attr_disqualifies() {
+        let store = Store {
+            active: None,
+            presets: vec![preset("Perf", &[("ppt_pl1_spl", 65), ("ppt_pl2_sppt", 80)])],
+        };
+        assert!(store.find_active(&live(&[("ppt_pl1_spl", 65)])).is_none());
+    }
 }

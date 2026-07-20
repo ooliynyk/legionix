@@ -23,6 +23,14 @@ perf:
   apply_preset: Застосувати пресет
   apply_changes: Застосувати зміни
 
+profile:
+  performance: Продуктивність
+  balanced: Збалансований
+  quiet: Тихий
+  low-power: Економія батареї
+  custom: Кастомний
+  max-power: Максимальна продуктивність
+
 battery:
   conservation: Режим збереження
   conservation_desc: "Обмежує заряд (~80%) для роботи переважно від мережі, щоб зберегти батарею."
@@ -76,7 +84,6 @@ status:
   error: "помилка: %{detail}"
   errors: "помилки: %{detail}"
   applied: застосовано (%{total})
-  applied_clamped: "застосовано (%{total}), обмежено прошивкою: %{clamped}"
   no_preset: "немає пресету '%{name}'"
 
 attr:
