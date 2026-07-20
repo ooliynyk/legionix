@@ -38,6 +38,19 @@ fn refresh_text(app: &AppWindow) {
     app.set_t(strings::ui_text(effective_lang()));
 }
 
+/// Whether a StatusNotifierItem host is present (KDE natively; GNOME only with
+/// the AppIndicator extension). When absent, closing the window must quit —
+/// otherwise it would vanish with no tray icon to bring it back.
+fn has_tray_host() -> bool {
+    use zbus::blocking::{fdo::DBusProxy, Connection};
+    (|| -> zbus::Result<bool> {
+        let conn = Connection::session()?;
+        let dbus = DBusProxy::new(&conn)?;
+        Ok(dbus.name_has_owner("org.kde.StatusNotifierWatcher".try_into()?)?)
+    })()
+    .unwrap_or(false)
+}
+
 fn refresh_sensors(app: &AppWindow) {
     if let Ok(snap) = sensors::snapshot() {
         app.set_cpu_temp(fmt(snap.cpu_temp_c));
@@ -346,9 +359,17 @@ fn main() -> Result<(), slint::PlatformError> {
         single_instance::serve(listener, move || show_window(&weak));
     }
 
-    // closing the window hides it to the tray; only tray "Quit" exits
-    app.window()
-        .on_close_requested(|| slint::CloseRequestResponse::HideWindow);
+    // with a tray, closing hides to it; without one (e.g. GNOME lacking the
+    // AppIndicator extension) closing must quit so the window isn't lost
+    let tray_host = has_tray_host();
+    app.window().on_close_requested(move || {
+        if tray_host {
+            slint::CloseRequestResponse::HideWindow
+        } else {
+            let _ = slint::quit_event_loop();
+            slint::CloseRequestResponse::KeepWindowShown
+        }
+    });
 
     app.show()?;
     slint::run_event_loop_until_quit()

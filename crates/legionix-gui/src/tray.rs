@@ -202,40 +202,55 @@ impl ksni::Tray for LegionixTray {
     }
 }
 
-/// Spawn the tray and its refresh loop.
+/// Spawn the tray and its refresh loop on a dedicated thread running an
+/// async-io executor (ksni 0.3 is async).
 pub fn spawn(show_window: Box<dyn Fn() + Send>, quit: Box<dyn Fn() + Send>) {
-    std::thread::spawn(move || {
-        let tray = LegionixTray {
-            temp: 0,
-            rpm: 0,
-            profile: String::from("?"),
-            choices: vec![],
-            lang: crate::effective_lang(),
-            show_window,
-            quit,
-        };
-        let service = ksni::TrayService::new(tray);
-        let handle = service.handle();
-        service.spawn();
+    use ksni::TrayMethods;
 
-        loop {
-            let snap = sensors::snapshot().unwrap_or_default();
-            let (profile, choices) = match legionix_core::profile::ProfileInterface::discover() {
-                Ok(iface) => (
-                    iface.current().unwrap_or_else(|_| "?".into()),
-                    iface.choices.clone(),
-                ),
-                Err(_) => ("?".into(), vec![]),
+    std::thread::spawn(move || {
+        async_io::block_on(async move {
+            let tray = LegionixTray {
+                temp: 0,
+                rpm: 0,
+                profile: String::from("?"),
+                choices: vec![],
+                lang: crate::effective_lang(),
+                show_window,
+                quit,
             };
-            let lang = crate::effective_lang();
-            handle.update(|tray| {
-                tray.temp = snap.cpu_temp_c.unwrap_or(0);
-                tray.rpm = snap.fan1_rpm.unwrap_or(0).max(snap.fan2_rpm.unwrap_or(0));
-                tray.profile = profile.clone();
-                tray.choices = choices.clone();
-                tray.lang = lang;
-            });
-            std::thread::sleep(std::time::Duration::from_secs(3));
-        }
+            let handle = match tray.spawn().await {
+                Ok(h) => h,
+                Err(e) => {
+                    eprintln!("tray unavailable (no StatusNotifier host?): {e}");
+                    return;
+                }
+            };
+
+            loop {
+                let snap = sensors::snapshot().unwrap_or_default();
+                let (profile, choices) = match legionix_core::profile::ProfileInterface::discover()
+                {
+                    Ok(iface) => (
+                        iface.current().unwrap_or_else(|_| "?".into()),
+                        iface.choices.clone(),
+                    ),
+                    Err(_) => ("?".into(), vec![]),
+                };
+                let lang = crate::effective_lang();
+                let updated = handle
+                    .update(move |tray| {
+                        tray.temp = snap.cpu_temp_c.unwrap_or(0);
+                        tray.rpm = snap.fan1_rpm.unwrap_or(0).max(snap.fan2_rpm.unwrap_or(0));
+                        tray.profile = profile.clone();
+                        tray.choices = choices.clone();
+                        tray.lang = lang;
+                    })
+                    .await;
+                if updated.is_none() {
+                    break; // tray host went away
+                }
+                async_io::Timer::after(std::time::Duration::from_secs(3)).await;
+            }
+        });
     });
 }
