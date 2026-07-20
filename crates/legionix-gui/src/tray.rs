@@ -3,9 +3,24 @@
 
 use tiny_skia::{Color, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
+use legionix_core::i18n::Lang;
 use legionix_core::{client, sensors};
 
 use crate::segdigits;
+
+fn tr_open(lang: Lang) -> String {
+    match lang {
+        Lang::Uk => "Відкрити legionix".into(),
+        Lang::En => "Open legionix".into(),
+    }
+}
+
+fn tr_quit(lang: Lang) -> String {
+    match lang {
+        Lang::Uk => "Вийти".into(),
+        Lang::En => "Quit".into(),
+    }
+}
 
 const SIZE: u32 = 64;
 const MAX_RPM: f32 = 7000.0;
@@ -15,6 +30,7 @@ pub struct LegionixTray {
     pub rpm: i64,
     pub profile: String,
     pub choices: Vec<String>,
+    pub lang: Lang,
     pub show_window: Box<dyn Fn() + Send>,
     pub quit: Box<dyn Fn() + Send>,
 }
@@ -141,7 +157,7 @@ impl ksni::Tray for LegionixTray {
 
         items.push(
             StandardItem {
-                label: "Відкрити legionix".into(),
+                label: tr_open(self.lang),
                 activate: Box::new(|tray: &mut Self| (tray.show_window)()),
                 ..Default::default()
             }
@@ -176,7 +192,7 @@ impl ksni::Tray for LegionixTray {
         items.push(MenuItem::Separator);
         items.push(
             StandardItem {
-                label: "Вийти".into(),
+                label: tr_quit(self.lang),
                 activate: Box::new(|tray: &mut Self| (tray.quit)()),
                 ..Default::default()
             }
@@ -194,6 +210,7 @@ pub fn spawn(show_window: Box<dyn Fn() + Send>, quit: Box<dyn Fn() + Send>) {
             rpm: 0,
             profile: String::from("?"),
             choices: vec![],
+            lang: crate::effective_lang(),
             show_window,
             quit,
         };
@@ -211,11 +228,13 @@ pub fn spawn(show_window: Box<dyn Fn() + Send>, quit: Box<dyn Fn() + Send>) {
                     ),
                     Err(_) => ("?".into(), vec![]),
                 };
+            let lang = crate::effective_lang();
             handle.update(|tray| {
                 tray.temp = snap.cpu_temp_c.unwrap_or(0);
                 tray.rpm = snap.fan1_rpm.unwrap_or(0).max(snap.fan2_rpm.unwrap_or(0));
                 tray.profile = profile.clone();
                 tray.choices = choices.clone();
+                tray.lang = lang;
             });
             std::thread::sleep(std::time::Duration::from_secs(3));
         }

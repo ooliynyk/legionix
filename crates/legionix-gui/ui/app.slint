@@ -16,6 +16,37 @@ export struct InfoRow {
     value: string,
 }
 
+// All translatable UI strings, supplied from Rust so language switches live.
+export struct UiText {
+    dashboard: string,
+    performance: string,
+    battery: string,
+    system: string,
+    settings: string,
+    cpu: string,
+    gpu: string,
+    nvme: string,
+    fan1: string,
+    fan2: string,
+    power: string,
+    platform-profile: string,
+    perf-hint: string,
+    apply-preset: string,
+    apply-changes: string,
+    charge: string,
+    power-source: string,
+    conservation: string,
+    conservation-desc: string,
+    language: string,
+    language-desc: string,
+    automatic: string,
+    start-on-login: string,
+    start-desc: string,
+    about-desc: string,
+    daemon-desc: string,
+    fan-note: string,
+}
+
 component NavItem inherits Rectangle {
     in property <string> glyph;
     in property <string> label;
@@ -39,7 +70,7 @@ component NavItem inherits Rectangle {
         padding-right: 10px;
         spacing: 12px;
         Text { text: root.glyph; color: root.active ? #f2f2f4 : #8a8a92; font-size: 16px; vertical-alignment: center; }
-        Text { text: root.label; color: root.active ? #f2f2f4 : #a8a8b0; font-size: 14px; vertical-alignment: center; }
+        Text { text: root.label; color: root.active ? #f2f2f4 : #a8a8b0; font-size: 14px; vertical-alignment: center; overflow: elide; }
     }
 }
 
@@ -53,7 +84,7 @@ component StatCard inherits Rectangle {
     VerticalLayout {
         padding: 16px;
         spacing: 4px;
-        Text { text: root.label; color: #8a8a92; font-size: 12px; }
+        Text { text: root.label; color: #8a8a92; font-size: 12px; overflow: elide; }
         HorizontalLayout {
             spacing: 4px;
             alignment: start;
@@ -71,7 +102,7 @@ component ProfileButton inherits Rectangle {
     border-radius: 8px;
     background: active ? #e2231a : (ta.has-hover ? #2a2a30 : #222228);
     ta := TouchArea { clicked => { root.clicked(); } }
-    Text { text: root.label; color: root.active ? #ffffff : #c0c0c8; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+    Text { text: root.label; color: root.active ? #ffffff : #c0c0c8; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
 }
 
 component ActionButton inherits Rectangle {
@@ -85,12 +116,26 @@ component ActionButton inherits Rectangle {
     Text { text: root.label; color: root.enabled ? #ffffff : #66666e; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
 }
 
+component SettingCard inherits Rectangle {
+    in property <string> title;
+    in property <string> desc;
+    background: #1f1f24;
+    border-radius: 12px;
+    VerticalLayout {
+        padding: 18px;
+        spacing: 2px;
+        Text { text: root.title; color: #f2f2f4; font-size: 14px; }
+        Text { text: root.desc; color: #77777e; font-size: 11px; wrap: word-wrap; }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "legionix";
-    preferred-width: 960px;
-    preferred-height: 660px;
+    preferred-width: 980px;
+    preferred-height: 680px;
     background: #17171a;
 
+    in property <UiText> t;
     in property <string> profile: "?";
     in property <[string]> choices: [];
     in property <string> cpu-temp: "—";
@@ -134,11 +179,11 @@ export component AppWindow inherits Window {
                     Text { text: "⬡"; color: #e2231a; font-size: 20px; }
                     Text { text: "legionix"; color: #f2f2f4; font-size: 18px; font-weight: 700; }
                 }
-                NavItem { glyph: "▦"; label: @tr("Dashboard");   active: root.page == 0; clicked => { root.page = 0; } }
-                NavItem { glyph: "⚡"; label: @tr("Performance"); active: root.page == 1; clicked => { root.page = 1; root.refresh-attrs(); } }
-                NavItem { glyph: "▯"; label: @tr("Battery");     active: root.page == 2; clicked => { root.page = 2; } }
-                NavItem { glyph: "ⓘ"; label: @tr("System");      active: root.page == 3; clicked => { root.page = 3; } }
-                NavItem { glyph: "⚙"; label: @tr("Settings");    active: root.page == 4; clicked => { root.page = 4; } }
+                NavItem { glyph: "▦"; label: root.t.dashboard;   active: root.page == 0; clicked => { root.page = 0; } }
+                NavItem { glyph: "⚡"; label: root.t.performance; active: root.page == 1; clicked => { root.page = 1; root.refresh-attrs(); } }
+                NavItem { glyph: "▯"; label: root.t.battery;     active: root.page == 2; clicked => { root.page = 2; } }
+                NavItem { glyph: "ⓘ"; label: root.t.system;      active: root.page == 3; clicked => { root.page = 3; } }
+                NavItem { glyph: "⚙"; label: root.t.settings;    active: root.page == 4; clicked => { root.page = 4; } }
                 Rectangle { }
                 Text { text: root.status-text; color: #8a8a92; font-size: 11px; wrap: word-wrap; }
             }
@@ -152,21 +197,21 @@ export component AppWindow inherits Window {
             if root.page == 0 : VerticalLayout {
                 padding: 24px;
                 spacing: 16px;
-                Text { text: @tr("Dashboard"); color: #f2f2f4; font-size: 22px; font-weight: 700; }
+                Text { text: root.t.dashboard; color: #f2f2f4; font-size: 22px; font-weight: 700; }
                 GridLayout {
                     spacing: 12px;
                     Row {
-                        StatCard { label: @tr("CPU");  value: root.cpu-temp;  unit: "°C"; }
-                        StatCard { label: @tr("GPU");  value: root.gpu-temp;  unit: "°C"; }
-                        StatCard { label: @tr("NVMe"); value: root.nvme-temp; unit: "°C"; }
+                        StatCard { label: root.t.cpu;  value: root.cpu-temp;  unit: "°C"; }
+                        StatCard { label: root.t.gpu;  value: root.gpu-temp;  unit: "°C"; }
+                        StatCard { label: root.t.nvme; value: root.nvme-temp; unit: "°C"; }
                     }
                     Row {
-                        StatCard { label: @tr("Fan 1"); value: root.fan1; unit: "RPM"; }
-                        StatCard { label: @tr("Fan 2"); value: root.fan2; unit: "RPM"; }
-                        StatCard { label: @tr("Power"); value: root.battery; unit: root.ac-state; }
+                        StatCard { label: root.t.fan1; value: root.fan1; unit: "RPM"; }
+                        StatCard { label: root.t.fan2; value: root.fan2; unit: "RPM"; }
+                        StatCard { label: root.t.power; value: root.battery; unit: root.ac-state; }
                     }
                 }
-                Text { text: @tr("Platform profile"); color: #8a8a92; font-size: 13px; }
+                Text { text: root.t.platform-profile; color: #8a8a92; font-size: 13px; }
                 HorizontalLayout {
                     spacing: 8px;
                     for c[i] in root.choices : ProfileButton {
@@ -183,15 +228,15 @@ export component AppWindow inherits Window {
             if root.page == 1 : VerticalLayout {
                 padding: 24px;
                 spacing: 14px;
-                Text { text: @tr("Performance"); color: #f2f2f4; font-size: 22px; font-weight: 700; }
-                Text { text: @tr("Limits apply in the custom profile (AC power required); changes are applied with the button."); color: #8a8a92; font-size: 12px; }
+                Text { text: root.t.performance; color: #f2f2f4; font-size: 22px; font-weight: 700; }
+                Text { text: root.t.perf-hint; color: #8a8a92; font-size: 12px; wrap: word-wrap; }
                 HorizontalLayout {
                     spacing: 8px;
                     alignment: start;
                     combo := ComboBox { width: 260px; model: root.presets; }
                     ActionButton {
-                        width: 170px;
-                        label: @tr("Apply preset");
+                        width: 190px;
+                        label: root.t.apply-preset;
                         enabled: root.presets.length > 0;
                         clicked => { root.apply-preset(combo.current-value); }
                     }
@@ -202,17 +247,19 @@ export component AppWindow inherits Window {
                         for a[i] in root.attrs : Rectangle {
                             background: #1f1f24;
                             border-radius: 10px;
-                            height: 68px;
+                            min-height: 74px;
                             HorizontalLayout {
                                 padding: 14px;
                                 spacing: 14px;
                                 VerticalLayout {
-                                    width: 320px;
-                                    spacing: 2px;
-                                    Text { text: a.title; color: #f2f2f4; font-size: 13px; }
+                                    width: 340px;
+                                    spacing: 3px;
+                                    alignment: center;
+                                    Text { text: a.title; color: #f2f2f4; font-size: 13px; wrap: word-wrap; }
                                     Text { text: a.desc; color: #77777e; font-size: 11px; wrap: word-wrap; }
                                 }
                                 Slider {
+                                    vertical-stretch: 0;
                                     minimum: a.min;
                                     maximum: a.max;
                                     value: a.value;
@@ -231,32 +278,33 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
-                ActionButton { width: 200px; label: @tr("Apply changes"); clicked => { root.apply-tunables(); } }
+                ActionButton { width: 200px; label: root.t.apply-changes; clicked => { root.apply-tunables(); } }
             }
 
             // Battery
             if root.page == 2 : VerticalLayout {
                 padding: 24px;
                 spacing: 16px;
-                Text { text: @tr("Battery"); color: #f2f2f4; font-size: 22px; font-weight: 700; }
+                Text { text: root.t.battery; color: #f2f2f4; font-size: 22px; font-weight: 700; }
                 GridLayout {
                     spacing: 12px;
                     Row {
-                        StatCard { label: @tr("Charge"); value: root.battery; unit: "%"; }
-                        StatCard { label: @tr("Power source"); value: root.ac-state; unit: ""; }
+                        StatCard { label: root.t.charge; value: root.battery; unit: "%"; }
+                        StatCard { label: root.t.power-source; value: root.ac-state; unit: ""; }
                     }
                 }
                 Rectangle {
                     background: #1f1f24;
                     border-radius: 12px;
-                    height: 72px;
+                    min-height: 72px;
                     HorizontalLayout {
                         padding: 18px;
                         spacing: 12px;
                         VerticalLayout {
                             spacing: 2px;
-                            Text { text: @tr("Conservation mode"); color: #f2f2f4; font-size: 14px; }
-                            Text { text: @tr("Caps the charge (~80%) for mostly-plugged-in use to preserve battery health."); color: #77777e; font-size: 11px; }
+                            alignment: center;
+                            Text { text: root.t.conservation; color: #f2f2f4; font-size: 14px; }
+                            Text { text: root.t.conservation-desc; color: #77777e; font-size: 11px; wrap: word-wrap; }
                         }
                         Switch { checked: root.conservation; toggled => { root.set-conservation(self.checked); } }
                     }
@@ -268,19 +316,20 @@ export component AppWindow inherits Window {
             if root.page == 3 : VerticalLayout {
                 padding: 24px;
                 spacing: 14px;
-                Text { text: @tr("System"); color: #f2f2f4; font-size: 22px; font-weight: 700; }
+                Text { text: root.t.system; color: #f2f2f4; font-size: 22px; font-weight: 700; }
                 ScrollView {
                     VerticalLayout {
                         spacing: 8px;
                         for r[i] in root.sysinfo : Rectangle {
                             background: #1f1f24;
                             border-radius: 8px;
-                            height: 48px;
+                            min-height: 48px;
                             HorizontalLayout {
                                 padding-left: 16px;
                                 padding-right: 16px;
-                                Text { width: 220px; text: r.key; color: #8a8a92; font-size: 13px; vertical-alignment: center; }
-                                Text { text: r.value; color: #f2f2f4; font-size: 13px; vertical-alignment: center; }
+                                spacing: 12px;
+                                Text { width: 200px; text: r.key; color: #8a8a92; font-size: 13px; vertical-alignment: center; }
+                                Text { text: r.value; color: #f2f2f4; font-size: 13px; vertical-alignment: center; wrap: word-wrap; }
                             }
                         }
                     }
@@ -291,48 +340,47 @@ export component AppWindow inherits Window {
             if root.page == 4 : VerticalLayout {
                 padding: 24px;
                 spacing: 12px;
-                Text { text: @tr("Settings"); color: #f2f2f4; font-size: 22px; font-weight: 700; }
+                Text { text: root.t.settings; color: #f2f2f4; font-size: 22px; font-weight: 700; }
 
-                // Language
                 Rectangle {
                     background: #1f1f24;
                     border-radius: 12px;
-                    height: 72px;
+                    min-height: 72px;
                     HorizontalLayout {
                         padding: 18px;
                         spacing: 12px;
                         VerticalLayout {
                             spacing: 2px;
-                            Text { text: @tr("Language"); color: #f2f2f4; font-size: 14px; }
-                            Text { text: @tr("Interface language (full effect after restart)."); color: #77777e; font-size: 11px; }
+                            alignment: center;
+                            Text { text: root.t.language; color: #f2f2f4; font-size: 14px; }
+                            Text { text: root.t.language-desc; color: #77777e; font-size: 11px; wrap: word-wrap; }
                         }
                         ComboBox {
                             width: 200px;
-                            model: [@tr("Automatic"), "English", "Українська"];
+                            model: [root.t.automatic, "English", "Українська"];
                             current-index: root.language-index;
                             selected(v) => { root.set-language(self.current-index); }
                         }
                     }
                 }
 
-                // Autostart
                 Rectangle {
                     background: #1f1f24;
                     border-radius: 12px;
-                    height: 72px;
+                    min-height: 72px;
                     HorizontalLayout {
                         padding: 18px;
                         spacing: 12px;
                         VerticalLayout {
                             spacing: 2px;
-                            Text { text: @tr("Start on login"); color: #f2f2f4; font-size: 14px; }
-                            Text { text: @tr("Launch legionix automatically when you log in."); color: #77777e; font-size: 11px; }
+                            alignment: center;
+                            Text { text: root.t.start-on-login; color: #f2f2f4; font-size: 14px; }
+                            Text { text: root.t.start-desc; color: #77777e; font-size: 11px; wrap: word-wrap; }
                         }
                         Switch { checked: root.autostart; toggled => { root.set-autostart(self.checked); } }
                     }
                 }
 
-                // About
                 Rectangle {
                     background: #1f1f24;
                     border-radius: 12px;
@@ -340,9 +388,9 @@ export component AppWindow inherits Window {
                         padding: 18px;
                         spacing: 6px;
                         Text { text: "legionix 0.1.0"; color: #f2f2f4; font-size: 14px; }
-                        Text { text: @tr("Control Lenovo Legion laptops through the in-tree lenovo-wmi drivers."); color: #8a8a92; font-size: 12px; }
-                        Text { text: @tr("Daemon: dev.legionix (system D-Bus, polkit)."); color: #8a8a92; font-size: 12px; }
-                        Text { text: @tr("Fan curve is intentionally unsupported — see README."); color: #8a8a92; font-size: 12px; }
+                        Text { text: root.t.about-desc; color: #8a8a92; font-size: 12px; wrap: word-wrap; }
+                        Text { text: root.t.daemon-desc; color: #8a8a92; font-size: 12px; wrap: word-wrap; }
+                        Text { text: root.t.fan-note; color: #8a8a92; font-size: 12px; wrap: word-wrap; }
                     }
                 }
                 Rectangle { }

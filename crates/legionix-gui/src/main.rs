@@ -5,6 +5,7 @@ mod autostart;
 mod gui_config;
 mod segdigits;
 mod single_instance;
+mod strings;
 mod tray;
 
 use std::collections::BTreeMap;
@@ -31,14 +32,8 @@ fn effective_lang() -> i18n::Lang {
     }
 }
 
-/// Select the bundled translation for static UI strings. "auto" leaves Slint on
-/// the system locale.
-fn apply_language(lang: &str) {
-    match lang {
-        "en" => slint::select_bundled_translation("en").ok(),
-        "uk" => slint::select_bundled_translation("uk").ok(),
-        _ => None,
-    };
+fn refresh_text(app: &AppWindow) {
+    app.set_t(strings::ui_text(effective_lang()));
 }
 
 fn refresh_sensors(app: &AppWindow) {
@@ -143,10 +138,9 @@ fn main() -> Result<(), slint::PlatformError> {
         return Ok(());
     }
 
-    apply_language(&GuiConfig::load().language);
-
     let app = AppWindow::new()?;
 
+    refresh_text(&app);
     refresh_sensors(&app);
     load_attrs(&app);
     load_presets(&app);
@@ -309,18 +303,11 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             .to_string();
             cfg.save();
-            apply_language(&cfg.language);
             if let Some(app) = weak.upgrade() {
-                // dynamic labels re-render immediately; static @tr strings pick
-                // up the new bundle on next launch
+                // everything is Rust-driven, so the switch is live
+                refresh_text(&app);
                 load_attrs(&app);
                 load_sysinfo(&app);
-                let msg = if cfg.language == "uk" {
-                    "Мову змінено — перезапустіть для повного ефекту"
-                } else {
-                    "Language changed — restart for full effect"
-                };
-                status_line(&app, msg);
             }
         });
     }
