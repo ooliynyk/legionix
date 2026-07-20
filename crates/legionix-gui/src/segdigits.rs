@@ -65,7 +65,14 @@ fn draw_digit(pixmap: &mut PixmapMut, digit: u8, x: f32, y: f32, w: f32, h: f32,
 }
 
 /// Draw an unsigned number centered around (`cx`, `cy`).
-pub fn draw_number(pixmap: &mut PixmapMut, value: u32, cx: f32, cy: f32, digit_h: f32, color: Color) {
+pub fn draw_number(
+    pixmap: &mut PixmapMut,
+    value: u32,
+    cx: f32,
+    cy: f32,
+    digit_h: f32,
+    color: Color,
+) {
     let text = value.min(999).to_string();
     let digit_w = digit_h * 0.58;
     let gap = digit_w * 0.28;

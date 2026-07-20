@@ -79,13 +79,17 @@ fn storage() -> Vec<String> {
                 continue;
             }
             let base = entry.path();
-            let model = read(&base.join("device/model").to_string_lossy())
-                .unwrap_or_else(|| name.clone());
+            let model =
+                read(&base.join("device/model").to_string_lossy()).unwrap_or_else(|| name.clone());
             let size = read(&base.join("size").to_string_lossy())
                 .and_then(|s| s.parse::<u64>().ok())
                 .map(|sectors| format!("{:.0} GB", sectors as f64 * 512.0 / 1e9))
                 .unwrap_or_default();
-            out.push(format!("{model} — {size}").trim_end_matches(" — ").to_string());
+            out.push(
+                format!("{model} — {size}")
+                    .trim_end_matches(" — ")
+                    .to_string(),
+            );
         }
     }
     out
@@ -93,9 +97,11 @@ fn storage() -> Vec<String> {
 
 fn distro() -> Option<String> {
     let os = std::fs::read_to_string("/etc/os-release").ok()?;
-    os.lines()
-        .find(|l| l.starts_with("PRETTY_NAME="))
-        .map(|l| l.trim_start_matches("PRETTY_NAME=").trim_matches('"').to_string())
+    os.lines().find(|l| l.starts_with("PRETTY_NAME=")).map(|l| {
+        l.trim_start_matches("PRETTY_NAME=")
+            .trim_matches('"')
+            .to_string()
+    })
 }
 
 fn driver_status() -> String {
@@ -143,9 +149,17 @@ pub fn collect() -> Vec<InfoItem> {
         items.extend(item("Storage", "Накопичувач", Some(disk)));
     }
     items.extend(item("BIOS", "BIOS", dmi("bios_version")));
-    items.extend(item("EC firmware", "Прошивка EC", dmi("ec_firmware_release")));
+    items.extend(item(
+        "EC firmware",
+        "Прошивка EC",
+        dmi("ec_firmware_release"),
+    ));
     items.extend(item("OS", "ОС", distro()));
     items.extend(item("Kernel", "Ядро", read("/proc/sys/kernel/osrelease")));
-    items.extend(item("Legion driver", "Драйвер Legion", Some(driver_status())));
+    items.extend(item(
+        "Legion driver",
+        "Драйвер Legion",
+        Some(driver_status()),
+    ));
     items
 }

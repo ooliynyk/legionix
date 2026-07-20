@@ -151,19 +151,6 @@ component AttrCard inherits Rectangle {
     }
 }
 
-component SettingCard inherits Rectangle {
-    in property <string> title;
-    in property <string> desc;
-    background: #1f1f24;
-    border-radius: 12px;
-    VerticalLayout {
-        padding: 18px;
-        spacing: 2px;
-        Text { text: root.title; color: #f2f2f4; font-size: 14px; }
-        Text { text: root.desc; color: #77777e; font-size: 11px; wrap: word-wrap; }
-    }
-}
-
 export component AppWindow inherits Window {
     title: "legionix";
     preferred-width: 980px;

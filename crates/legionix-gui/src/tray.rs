@@ -109,7 +109,10 @@ fn render_icon(temp: i64, rpm: i64, profile: &str) -> ksni::Icon {
         .chunks_exact(4)
         .flat_map(|px| {
             let (r, g, b, a) = (px[0] as u32, px[1] as u32, px[2] as u32, px[3] as u32);
-            let un = |v: u32| if a == 0 { 0 } else { (v * 255 / a).min(255) as u8 };
+            let un = |v: u32| match (v * 255).checked_div(a) {
+                Some(x) => x.min(255) as u8,
+                None => 0,
+            };
             [a as u8, un(r), un(g), un(b)]
         })
         .collect();
@@ -141,10 +144,7 @@ impl ksni::Tray for LegionixTray {
 
     fn tool_tip(&self) -> ksni::ToolTip {
         ksni::ToolTip {
-            title: format!(
-                "{} · CPU {}°C · {} RPM",
-                self.profile, self.temp, self.rpm
-            ),
+            title: format!("{} · CPU {}°C · {} RPM", self.profile, self.temp, self.rpm),
             description: String::new(),
             icon_name: String::new(),
             icon_pixmap: vec![],
@@ -220,14 +220,13 @@ pub fn spawn(show_window: Box<dyn Fn() + Send>, quit: Box<dyn Fn() + Send>) {
 
         loop {
             let snap = sensors::snapshot().unwrap_or_default();
-            let (profile, choices) =
-                match legionix_core::profile::ProfileInterface::discover() {
-                    Ok(iface) => (
-                        iface.current().unwrap_or_else(|_| "?".into()),
-                        iface.choices.clone(),
-                    ),
-                    Err(_) => ("?".into(), vec![]),
-                };
+            let (profile, choices) = match legionix_core::profile::ProfileInterface::discover() {
+                Ok(iface) => (
+                    iface.current().unwrap_or_else(|_| "?".into()),
+                    iface.choices.clone(),
+                ),
+                Err(_) => ("?".into(), vec![]),
+            };
             let lang = crate::effective_lang();
             handle.update(|tray| {
                 tray.temp = snap.cpu_temp_c.unwrap_or(0);

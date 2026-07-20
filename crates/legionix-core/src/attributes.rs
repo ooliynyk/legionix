@@ -45,7 +45,9 @@ pub fn list() -> Result<Vec<Attribute>> {
             min: read_i64(&path.join("min_value"))?,
             max: read_i64(&path.join("max_value"))?,
             default: read_i64(&path.join("default_value"))?,
-            increment: read_i64(&path.join("scalar_increment")).ok().filter(|&i| i > 0),
+            increment: read_i64(&path.join("scalar_increment"))
+                .ok()
+                .filter(|&i| i > 0),
         });
     }
     attrs.sort_by(|a, b| a.name.cmp(&b.name));

@@ -20,7 +20,9 @@ use gui_config::GuiConfig;
 slint::include_modules!();
 
 fn fmt(v: Option<i64>) -> SharedString {
-    v.map(|x| x.to_string()).unwrap_or_else(|| "—".into()).into()
+    v.map(|x| x.to_string())
+        .unwrap_or_else(|| "—".into())
+        .into()
 }
 
 /// Language honoring the user's override, falling back to the system locale.
@@ -55,8 +57,7 @@ fn refresh_sensors(app: &AppWindow) {
         if let Ok(current) = iface.current() {
             app.set_profile(current.into());
         }
-        let choices: Vec<SharedString> =
-            iface.choices.iter().map(|c| c.as_str().into()).collect();
+        let choices: Vec<SharedString> = iface.choices.iter().map(|c| c.as_str().into()).collect();
         app.set_choices(ModelRc::new(VecModel::from(choices)));
     }
 }
@@ -68,7 +69,11 @@ fn load_attrs(app: &AppWindow) {
         .into_iter()
         .map(|a| {
             let (title, desc, unit) = match labels::label(&a.name) {
-                Some(l) => (l.title(lang).to_string(), l.desc(lang).to_string(), l.unit.to_string()),
+                Some(l) => (
+                    l.title(lang).to_string(),
+                    l.desc(lang).to_string(),
+                    l.unit.to_string(),
+                ),
                 None => (a.display_name.clone(), String::new(), String::new()),
             };
             // slider follows the firmware-declared range; if the live value sits
@@ -320,7 +325,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     {
-        app.on_set_autostart(move |enabled| autostart::set(enabled));
+        app.on_set_autostart(autostart::set);
     }
 
     // tray ------------------------------------------------------------------
@@ -342,7 +347,8 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     // closing the window hides it to the tray; only tray "Quit" exits
-    app.window().on_close_requested(|| slint::CloseRequestResponse::HideWindow);
+    app.window()
+        .on_close_requested(|| slint::CloseRequestResponse::HideWindow);
 
     app.show()?;
     slint::run_event_loop_until_quit()

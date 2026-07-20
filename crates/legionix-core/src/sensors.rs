@@ -4,7 +4,7 @@
 //! units of 100 RPM (and only refreshes it in the performance/custom modes on
 //! some firmware). We expose real RPM = value * 100.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
@@ -35,7 +35,7 @@ fn hwmon_by_name(wanted: &str) -> Option<PathBuf> {
     None
 }
 
-fn temp_c(dir: &PathBuf, input: &str) -> Option<i64> {
+fn temp_c(dir: &Path, input: &str) -> Option<i64> {
     read_i64(&dir.join(input)).ok().map(|v| v / 1000)
 }
 
@@ -63,8 +63,7 @@ pub fn snapshot() -> Result<Snapshot> {
     snap.ac_online = read_i64(&PathBuf::from("/sys/class/power_supply/ADP0/online"))
         .ok()
         .map(|v| v == 1);
-    snap.battery_percent =
-        read_i64(&PathBuf::from("/sys/class/power_supply/BAT0/capacity")).ok();
+    snap.battery_percent = read_i64(&PathBuf::from("/sys/class/power_supply/BAT0/capacity")).ok();
     snap.battery_conservation = crate::battery::conservation().ok();
 
     Ok(snap)

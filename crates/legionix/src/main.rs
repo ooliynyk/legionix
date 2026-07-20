@@ -1,12 +1,14 @@
-
-
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 use legionix_core::{attributes, llt, preset, profile::ProfileInterface, sensors};
 
 #[derive(Parser)]
-#[command(name = "legionix", version, about = "Control Lenovo Legion laptops via the in-tree lenovo-wmi drivers")]
+#[command(
+    name = "legionix",
+    version,
+    about = "Control Lenovo Legion laptops via the in-tree lenovo-wmi drivers"
+)]
 struct Cli {
     /// Print machine-readable JSON where applicable
     #[arg(long, global = true)]
@@ -85,7 +87,11 @@ fn battery_cmd(state: Option<String>) -> Result<(), Box<dyn std::error::Error>> 
     match state.as_deref() {
         None => println!(
             "conservation: {}",
-            if battery::conservation()? { "on" } else { "off" }
+            if battery::conservation()? {
+                "on"
+            } else {
+                "off"
+            }
         ),
         Some(s @ ("on" | "off")) => {
             let enabled = s == "on";
@@ -107,10 +113,16 @@ fn preset_cmd(action: PresetAction, json: bool) -> Result<(), Box<dyn std::error
             if json {
                 println!("{}", serde_json::to_string_pretty(&store)?);
             } else if store.presets.is_empty() {
-                println!("no presets (use `legionix preset save <name>` or `legionix import <dir>`)");
+                println!(
+                    "no presets (use `legionix preset save <name>` or `legionix import <dir>`)"
+                );
             } else {
                 for p in &store.presets {
-                    let marker = if store.active.as_deref() == Some(&p.name) { "*" } else { " " };
+                    let marker = if store.active.as_deref() == Some(&p.name) {
+                        "*"
+                    } else {
+                        " "
+                    };
                     println!("{marker} {}  ({} tunables)", p.name, p.attrs.len());
                 }
             }
@@ -129,7 +141,10 @@ fn preset_cmd(action: PresetAction, json: bool) -> Result<(), Box<dyn std::error
             }
         }
         PresetAction::Apply { name } => {
-            let p = store.find(&name).ok_or(format!("no preset '{name}'"))?.clone();
+            let p = store
+                .find(&name)
+                .ok_or(format!("no preset '{name}'"))?
+                .clone();
             let failed = match legionix_core::client::connect() {
                 Some(proxy) => apply_via_daemon(&proxy, &p)?,
                 None => apply_direct(&p)?,
@@ -166,7 +181,9 @@ fn apply_via_daemon(
         let detail = o["detail"].as_str().unwrap_or("");
         match o["status"].as_str().unwrap_or("?") {
             "applied" => println!("  {attr:16} -> {value}"),
-            "clamped" => println!("  {attr:16} -> {detail}  (clamped from {value}, firmware limit)"),
+            "clamped" => {
+                println!("  {attr:16} -> {detail}  (clamped from {value}, firmware limit)")
+            }
             "unchanged" => println!("  {attr:16} =  {detail}  (already set)"),
             "skipped" => println!("  {attr:16} -> {value}  skipped: {detail}"),
             _ => {
@@ -195,7 +212,10 @@ fn apply_direct(p: &preset::Preset) -> Result<bool, Box<dyn std::error::Error>> 
         match &o.status {
             preset::ApplyStatus::Applied => println!("  {:16} -> {}", o.attr, o.value),
             preset::ApplyStatus::Clamped(v) => {
-                println!("  {:16} -> {}  (clamped from {}, firmware limit)", o.attr, v, o.value)
+                println!(
+                    "  {:16} -> {}  (clamped from {}, firmware limit)",
+                    o.attr, v, o.value
+                )
             }
             preset::ApplyStatus::Unchanged(v) => {
                 println!("  {:16} =  {}  (already set)", o.attr, v)
@@ -220,12 +240,18 @@ fn import_cmd(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> 
             "imported '{}': {} tunables{}",
             p.name,
             p.attrs.len(),
-            if p.fan_table.is_some() { " + fan table (reference only)" } else { "" }
+            if p.fan_table.is_some() {
+                " + fan table (reference only)"
+            } else {
+                ""
+            }
         );
         store.upsert(p.clone());
     }
     if let Some(active) = &imported.active {
-        println!("LLT active preset: '{active}' (apply with `sudo legionix preset apply '{active}'`)");
+        println!(
+            "LLT active preset: '{active}' (apply with `sudo legionix preset apply '{active}'`)"
+        );
     }
     store.save()?;
     Ok(())
@@ -247,9 +273,14 @@ fn status(json: bool) -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    println!("profile:   {}  (choices: {})", iface.current()?, iface.choices.join(" "));
+    println!(
+        "profile:   {}  (choices: {})",
+        iface.current()?,
+        iface.choices.join(" ")
+    );
     let fmt = |v: Option<i64>, unit: &str| {
-        v.map(|x| format!("{x}{unit}")).unwrap_or_else(|| "n/a".into())
+        v.map(|x| format!("{x}{unit}"))
+            .unwrap_or_else(|| "n/a".into())
     };
     println!(
         "sensors:   CPU {}  GPU {}  NVMe {}  fans {}/{}  AC {}  bat {}",
@@ -258,7 +289,9 @@ fn status(json: bool) -> Result<(), Box<dyn std::error::Error>> {
         fmt(snap.nvme_temp_c, "°C"),
         fmt(snap.fan1_rpm, ""),
         fmt(snap.fan2_rpm, " RPM"),
-        snap.ac_online.map(|b| if b { "on" } else { "off" }).unwrap_or("n/a"),
+        snap.ac_online
+            .map(|b| if b { "on" } else { "off" })
+            .unwrap_or("n/a"),
         fmt(snap.battery_percent, "%"),
     );
     if !attrs.is_empty() {
