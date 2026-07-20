@@ -1,0 +1,305 @@
+mod daemon;
+
+use std::path::PathBuf;
+
+use clap::{Parser, Subcommand};
+use legionix_core::{attributes, llt, preset, profile::ProfileInterface, sensors};
+
+#[derive(Parser)]
+#[command(name = "legionix", version, about = "Control Lenovo Legion laptops via the in-tree lenovo-wmi drivers")]
+struct Cli {
+    /// Print machine-readable JSON where applicable
+    #[arg(long, global = true)]
+    json: bool,
+
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Show profile, sensors and firmware tunables
+    Status,
+    /// Get or set the platform profile
+    Profile {
+        /// Profile to set (omit to print the current one)
+        name: Option<String>,
+    },
+    /// Get or set a firmware tunable (temperature/power limits etc.)
+    Attr {
+        /// Attribute name (omit to list all)
+        name: Option<String>,
+        /// Value to set (requires root; applies in the `custom` profile)
+        value: Option<i64>,
+    },
+    /// Manage tunable presets
+    Preset {
+        #[command(subcommand)]
+        action: PresetAction,
+    },
+    /// Import presets from a Lenovo Legion Toolkit (Windows) backup
+    Import {
+        /// Backup directory (or direct path to godmode.json)
+        path: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum PresetAction {
+    /// List stored presets
+    List,
+    /// Show a preset
+    Show { name: String },
+    /// Apply a preset's tunables (requires root; effective in `custom` profile)
+    Apply { name: String },
+    /// Snapshot current tunables into a preset
+    Save { name: String },
+}
+
+fn main() {
+    let cli = Cli::parse();
+    if let Err(err) = run(cli) {
+        eprintln!("error: {err}");
+        std::process::exit(1);
+    }
+}
+
+fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
+    match cli.command {
+        Command::Status => status(cli.json),
+        Command::Profile { name } => profile_cmd(name, cli.json),
+        Command::Attr { name, value } => attr_cmd(name, value, cli.json),
+        Command::Preset { action } => preset_cmd(action, cli.json),
+        Command::Import { path } => import_cmd(&path),
+    }
+}
+
+fn preset_cmd(action: PresetAction, json: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let mut store = preset::Store::load()?;
+    match action {
+        PresetAction::List => {
+            if json {
+                println!("{}", serde_json::to_string_pretty(&store)?);
+            } else if store.presets.is_empty() {
+                println!("no presets (use `legionix preset save <name>` or `legionix import <dir>`)");
+            } else {
+                for p in &store.presets {
+                    let marker = if store.active.as_deref() == Some(&p.name) { "*" } else { " " };
+                    println!("{marker} {}  ({} tunables)", p.name, p.attrs.len());
+                }
+            }
+        }
+        PresetAction::Show { name } => {
+            let p = store.find(&name).ok_or(format!("no preset '{name}'"))?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(p)?);
+            } else {
+                for (attr, value) in &p.attrs {
+                    println!("{attr:16} {value}");
+                }
+                if let Some(ft) = &p.fan_table {
+                    println!("fan_table        {ft:?}  (reference only — not applied)");
+                }
+            }
+        }
+        PresetAction::Apply { name } => {
+            let p = store.find(&name).ok_or(format!("no preset '{name}'"))?.clone();
+            let failed = match daemon::connect() {
+                Some(proxy) => apply_via_daemon(&proxy, &p)?,
+                None => apply_direct(&p)?,
+            };
+            store.active = Some(name.clone());
+            store.save()?;
+            if failed {
+                return Err("some tunables failed to apply (see above)".into());
+            }
+            println!("preset '{name}' applied — effective in the `custom` platform profile");
+        }
+        PresetAction::Save { name } => {
+            let p = preset::from_current(&name)?;
+            store.upsert(p);
+            store.save()?;
+            println!("saved current tunables as '{name}'");
+        }
+    }
+    Ok(())
+}
+
+/// Apply through legionixd (polkit authorizes — no sudo). Returns `true` if
+/// any tunable failed.
+fn apply_via_daemon(
+    proxy: &daemon::ManagerProxyBlocking<'_>,
+    p: &preset::Preset,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    let outcomes_json = proxy.apply_tunables(&serde_json::to_string(&p.attrs)?)?;
+    let outcomes: Vec<serde_json::Value> = serde_json::from_str(&outcomes_json)?;
+    let mut failed = false;
+    for o in &outcomes {
+        let attr = o["attr"].as_str().unwrap_or("?");
+        let value = &o["value"];
+        match o["status"].as_str().unwrap_or("?") {
+            "applied" => println!("  {attr:16} -> {value}"),
+            "unchanged" => println!("  {attr:16} =  {value}  (already set)"),
+            "skipped" => println!("  {attr:16} -> {value}  skipped: {}", o["detail"]),
+            _ => {
+                failed = true;
+                println!("  {attr:16} -> {value}  FAILED: {}", o["detail"]);
+            }
+        }
+    }
+    Ok(failed)
+}
+
+/// Direct sysfs fallback (requires root). Returns `true` if any tunable failed.
+fn apply_direct(p: &preset::Preset) -> Result<bool, Box<dyn std::error::Error>> {
+    // tunables are only writable while the `custom` profile is active
+    let iface = ProfileInterface::discover()?;
+    if iface.current()? != "custom" {
+        let snap = sensors::snapshot()?;
+        if snap.ac_online == Some(false) {
+            return Err("custom profile requires AC power — plug in the charger".into());
+        }
+        iface.set("custom")?;
+        println!("platform profile -> custom");
+    }
+    let mut failed = false;
+    for o in preset::apply(p) {
+        match &o.status {
+            preset::ApplyStatus::Applied => println!("  {:16} -> {}", o.attr, o.value),
+            preset::ApplyStatus::Unchanged => {
+                println!("  {:16} =  {}  (already set)", o.attr, o.value)
+            }
+            preset::ApplyStatus::Skipped(why) => {
+                println!("  {:16} -> {}  skipped: {why}", o.attr, o.value)
+            }
+            preset::ApplyStatus::Failed(e) => {
+                failed = true;
+                println!("  {:16} -> {}  FAILED: {e}", o.attr, o.value);
+            }
+        }
+    }
+    Ok(failed)
+}
+
+fn import_cmd(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    let imported = llt::import(path)?;
+    let mut store = preset::Store::load()?;
+    for p in &imported.presets {
+        println!(
+            "imported '{}': {} tunables{}",
+            p.name,
+            p.attrs.len(),
+            if p.fan_table.is_some() { " + fan table (reference only)" } else { "" }
+        );
+        store.upsert(p.clone());
+    }
+    if let Some(active) = &imported.active {
+        println!("LLT active preset: '{active}' (apply with `sudo legionix preset apply '{active}'`)");
+    }
+    store.save()?;
+    Ok(())
+}
+
+fn status(json: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let iface = ProfileInterface::discover()?;
+    let snap = sensors::snapshot()?;
+    let attrs = attributes::list().unwrap_or_default();
+
+    if json {
+        let value = serde_json::json!({
+            "profile": iface.current()?,
+            "choices": iface.choices,
+            "sensors": snap,
+            "attributes": attrs,
+        });
+        println!("{}", serde_json::to_string_pretty(&value)?);
+        return Ok(());
+    }
+
+    println!("profile:   {}  (choices: {})", iface.current()?, iface.choices.join(" "));
+    let fmt = |v: Option<i64>, unit: &str| {
+        v.map(|x| format!("{x}{unit}")).unwrap_or_else(|| "n/a".into())
+    };
+    println!(
+        "sensors:   CPU {}  GPU {}  NVMe {}  fans {}/{}  AC {}  bat {}",
+        fmt(snap.cpu_temp_c, "°C"),
+        fmt(snap.gpu_temp_c, "°C"),
+        fmt(snap.nvme_temp_c, "°C"),
+        fmt(snap.fan1_rpm, ""),
+        fmt(snap.fan2_rpm, " RPM"),
+        snap.ac_online.map(|b| if b { "on" } else { "off" }).unwrap_or("n/a"),
+        fmt(snap.battery_percent, "%"),
+    );
+    if !attrs.is_empty() {
+        println!("tunables (apply in `custom` profile):");
+        for a in attrs {
+            println!(
+                "  {:16} {:>5}   [{}..{}] default {}",
+                a.name, a.current, a.min, a.max, a.default
+            );
+        }
+    }
+    Ok(())
+}
+
+fn profile_cmd(name: Option<String>, json: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let iface = ProfileInterface::discover()?;
+    match name {
+        None => {
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({ "profile": iface.current()?, "choices": iface.choices })
+                );
+            } else {
+                println!("{}", iface.current()?);
+            }
+        }
+        Some(profile) => {
+            match daemon::connect() {
+                Some(proxy) => proxy.set_profile(&profile)?,
+                None => iface.set(&profile)?,
+            }
+            println!("profile set: {profile}");
+        }
+    }
+    Ok(())
+}
+
+fn attr_cmd(
+    name: Option<String>,
+    value: Option<i64>,
+    json: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    match (name, value) {
+        (None, _) => {
+            let attrs = attributes::list()?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&attrs)?);
+            } else {
+                for a in &attrs {
+                    println!(
+                        "{:16} {:>5}   [{}..{}] default {}   {}",
+                        a.name, a.current, a.min, a.max, a.default, a.display_name
+                    );
+                }
+            }
+        }
+        (Some(name), None) => {
+            let attr = attributes::get(&name)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&attr)?);
+            } else {
+                println!("{}", attr.current);
+            }
+        }
+        (Some(name), Some(value)) => {
+            match daemon::connect() {
+                Some(proxy) => proxy.set_attribute(&name, value)?,
+                None => attributes::set(&name, value)?,
+            }
+            println!("{name} set: {value}");
+        }
+    }
+    Ok(())
+}
