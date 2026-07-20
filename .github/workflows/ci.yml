@@ -51,3 +51,39 @@ jobs:
             target/release/legionix-gui
             dist/**
           if-no-files-found: error
+
+  # Publishes the binaries built above (no recompile) as a rolling release,
+  # refreshed on every push to main.
+  rolling-release:
+    name: Rolling release
+    needs: [check, build]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: rolling-release
+    steps:
+      - name: Download build
+        uses: actions/download-artifact@v4
+        with:
+          name: legionix-linux-x86_64
+      - name: Package
+        run: |
+          pkg="legionix-rolling-x86_64"
+          mkdir -p "$pkg/bin" "$pkg/dist"
+          cp target/release/legionix target/release/legionixd target/release/legionix-gui "$pkg/bin/"
+          cp dist/* "$pkg/dist/"
+          chmod +x "$pkg"/bin/*   # artifacts don't preserve the executable bit
+          tar czf "$pkg.tar.gz" "$pkg"
+      - name: Publish rolling release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete "$TAG" --yes --cleanup-tag --repo "$GITHUB_REPOSITORY" || true
+          gh release create "$TAG" legionix-rolling-x86_64.tar.gz \
+            --title "Rolling release" \
+            --notes "Latest build from main (commit ${GITHUB_SHA})." \
+            --prerelease \
+            --target "$GITHUB_SHA" \
+            --repo "$GITHUB_REPOSITORY"
