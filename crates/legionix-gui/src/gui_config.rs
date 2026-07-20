@@ -7,10 +7,6 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GuiConfig {
-    #[serde(default)]
-    pub offset_min: i64,
-    #[serde(default)]
-    pub offset_max: i64,
     /// "auto" | "en" | "uk"
     #[serde(default = "default_language")]
     pub language: String,
@@ -23,8 +19,6 @@ fn default_language() -> String {
 impl Default for GuiConfig {
     fn default() -> Self {
         Self {
-            offset_min: 0,
-            offset_max: 0,
             language: default_language(),
         }
     }

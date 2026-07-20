@@ -68,10 +68,6 @@ fn refresh_sensors(app: &AppWindow) {
 
 fn load_attrs(app: &AppWindow) {
     let lang = effective_lang();
-    let cfg = GuiConfig::load();
-    app.set_offset_min(cfg.offset_min as i32);
-    app.set_offset_max(cfg.offset_max as i32);
-
     let rows: Vec<AttrRow> = legionix_core::attributes::list()
         .unwrap_or_default()
         .into_iter()
@@ -80,9 +76,11 @@ fn load_attrs(app: &AppWindow) {
                 Some(l) => (l.title(lang).to_string(), l.desc(lang).to_string(), l.unit.to_string()),
                 None => (a.display_name.clone(), String::new(), String::new()),
             };
-            // widen bounds by the configured offsets, keeping min < max
-            let min = (a.min + cfg.offset_min).min(a.max - 1);
-            let max = a.max + cfg.offset_max;
+            // slider follows the firmware-declared range; if the live value sits
+            // outside it (set from another OS beyond the declared min), widen to
+            // include it so it renders honestly
+            let min = a.min.min(a.current);
+            let max = a.max.max(a.current);
             AttrRow {
                 name: a.name.as_str().into(),
                 title: title.into(),
@@ -296,19 +294,6 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(app) = weak.upgrade() {
                 load_attrs(&app);
                 load_presets(&app);
-            }
-        });
-    }
-
-    {
-        let weak = app.as_weak();
-        app.on_offsets_changed(move |min, max| {
-            let mut cfg = GuiConfig::load();
-            cfg.offset_min = min as i64;
-            cfg.offset_max = max as i64;
-            cfg.save();
-            if let Some(app) = weak.upgrade() {
-                load_attrs(&app);
             }
         });
     }

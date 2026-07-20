@@ -1,4 +1,4 @@
-import { Slider, ComboBox, Switch, ScrollView, SpinBox } from "std-widgets.slint";
+import { Slider, ComboBox, Switch, ScrollView } from "std-widgets.slint";
 
 export struct AttrRow {
     name: string,
@@ -104,8 +104,6 @@ export component AppWindow inherits Window {
     in property <[AttrRow]> attrs: [];
     in property <[string]> presets: [];
     in property <[InfoRow]> sysinfo: [];
-    in property <int> offset-min: 0;
-    in property <int> offset-max: 0;
     in property <int> language-index: 0;
     in property <bool> autostart: false;
     in property <string> status-text: "";
@@ -116,7 +114,6 @@ export component AppWindow inherits Window {
     callback apply-tunables();
     callback apply-preset(string);
     callback set-conservation(bool);
-    callback offsets-changed(int, int);
     callback set-language(int);
     callback set-autostart(bool);
     callback refresh-attrs();
@@ -229,40 +226,6 @@ export component AppWindow inherits Window {
                                     font-weight: 600;
                                     vertical-alignment: center;
                                     horizontal-alignment: right;
-                                }
-                            }
-                        }
-                        // Advanced: range offsets
-                        Rectangle {
-                            background: #1b1b1f;
-                            border-radius: 10px;
-                            VerticalLayout {
-                                padding: 14px;
-                                spacing: 8px;
-                                Text { text: @tr("Advanced — range offsets"); color: #f2f2f4; font-size: 13px; }
-                                Text { text: @tr("Widen slider bounds beyond the firmware-reported range. The kernel driver may reject out-of-range values."); color: #77777e; font-size: 11px; wrap: word-wrap; }
-                                HorizontalLayout {
-                                    spacing: 20px;
-                                    HorizontalLayout {
-                                        spacing: 8px;
-                                        Text { text: @tr("Min offset"); color: #a8a8b0; font-size: 12px; vertical-alignment: center; }
-                                        SpinBox {
-                                            width: 100px;
-                                            minimum: -20; maximum: 0;
-                                            value: root.offset-min;
-                                            edited(v) => { root.offsets-changed(v, root.offset-max); }
-                                        }
-                                    }
-                                    HorizontalLayout {
-                                        spacing: 8px;
-                                        Text { text: @tr("Max offset"); color: #a8a8b0; font-size: 12px; vertical-alignment: center; }
-                                        SpinBox {
-                                            width: 100px;
-                                            minimum: 0; maximum: 30;
-                                            value: root.offset-max;
-                                            edited(v) => { root.offsets-changed(root.offset-min, v); }
-                                        }
-                                    }
                                 }
                             }
                         }
