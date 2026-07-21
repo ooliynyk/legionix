@@ -75,6 +75,15 @@ else
     systemctl restart legionixd
 fi
 
+# GNOME (and some other DEs) cache the hicolor icon set and the .desktop
+# database; skip these on systems that don't provide the tools.
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q -t /usr/share/icons/hicolor 2>/dev/null || true
+fi
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q /usr/share/applications 2>/dev/null || true
+fi
+
 # If the GUI is currently running under the invoking user, replace it with
 # the freshly-installed binary. Snapshot the running process's env so we can
 # relaunch in the same Wayland/X11/DBus session — pkexec strips these vars.

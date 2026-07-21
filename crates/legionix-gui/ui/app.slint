@@ -23,6 +23,12 @@ export component AppWindow inherits Window {
     icon: @image-url("../assets/legionix-mark.svg");
     preferred-width: 980px;
     preferred-height: 800px;
+    // GNOME/mutter Wayland can allocate a surface below the preferred size
+    // when hints are missing, which collapses the header layout. Explicit
+    // minimums keep the initial allocation large enough for the wordmark +
+    // profile badge to fit without wrapping.
+    min-width: 780px;
+    min-height: 600px;
     background: Theme.bg-app;
     init => {
         Theme.text-scale = root.text-scale;
