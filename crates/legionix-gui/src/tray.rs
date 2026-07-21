@@ -9,7 +9,11 @@ use legionix_core::t;
 
 use crate::segdigits;
 
-const SIZE: u32 = 64;
+// Common tray-icon sizes across DEs: KDE panel 22px, GNOME AppIndicator 22px,
+// XFCE 24/48, Cinnamon 22, LXQt 22. Rendering the pixmap natively at each
+// of these sizes lets the host pick without downscaling — the downscale is
+// what turned the arc/digits into a smudge on GNOME.
+const SIZES: &[u32] = &[16, 22, 24, 32, 48, 64];
 const MAX_RPM: f32 = 7000.0;
 
 pub struct LegionixTray {
@@ -62,37 +66,41 @@ fn digit_accent(profile: &str, light_scheme: bool) -> Color {
     }
 }
 
-fn render_icon(temp: i64, rpm: i64, profile: &str, _active_preset: bool) -> ksni::Icon {
-    let mut pixmap = Pixmap::new(SIZE, SIZE).expect("pixmap");
-    let center = SIZE as f32 / 2.0;
-    let radius = center - 4.0;
+/// Render the tray icon at a given side length. All sizes share the same
+/// geometry so the visual identity is preserved from 16px up.
+fn render_icon(size: u32, temp: i64, rpm: i64, profile: &str) -> ksni::Icon {
+    let mut pixmap = Pixmap::new(size, size).expect("pixmap");
+    let s = size as f32;
+    let center = s / 2.0;
+    // Everything below scales off `s` so a 16px pixmap gets thinner strokes +
+    // smaller digits instead of a downscaled 64px blob.
+    let padding = (s * 0.08).max(1.0);
+    let radius = center - padding;
+    let stroke_w = (s * 0.11).max(1.5);
+    let digit_size = s * 0.55;
     let light_scheme = crate::theme::current_scheme() == 1;
 
-    // Background ring (dim) — darker + more opaque on light theme so it
-    // still reads on a bright tray after downscaling.
     let mut ring = Paint::default();
-    if light_scheme {
-        ring.set_color(Color::from_rgba8(0, 0, 0, 130));
+    ring.set_color(if light_scheme {
+        Color::from_rgba8(0, 0, 0, 130)
     } else {
-        ring.set_color(Color::from_rgba8(128, 128, 128, 70));
-    }
+        Color::from_rgba8(128, 128, 128, 70)
+    });
     ring.anti_alias = true;
     let circle = {
         let mut pb = PathBuilder::new();
         pb.push_circle(center, center, radius);
         pb.finish().expect("circle")
     };
-    // Slightly beefier stroke on light theme so the arc doesn't wash out
-    // after the tray host downscales the 64px pixmap to ~22px.
     let stroke = Stroke {
-        width: if light_scheme { 8.0 } else { 6.0 },
+        width: stroke_w,
         ..Stroke::default()
     };
     pixmap
         .as_mut()
         .stroke_path(&circle, &ring, &stroke, Transform::identity(), None);
 
-    // gauge arc: fraction of MAX_RPM, drawn as short chords for simplicity
+    // Gauge arc: fraction of MAX_RPM, drawn as short chords.
     let fraction = (rpm as f32 / MAX_RPM).clamp(0.0, 1.0);
     if fraction > 0.0 {
         let mut arc_paint = Paint::default();
@@ -118,17 +126,21 @@ fn render_icon(temp: i64, rpm: i64, profile: &str, _active_preset: bool) -> ksni
         }
     }
 
-    // temperature digits
-    segdigits::draw_number(
-        &mut pixmap.as_mut(),
-        temp.clamp(0, 999) as u32,
-        center,
-        center,
-        22.0,
-        digit_accent(profile, light_scheme),
-    );
+    // Skip the temperature digits below ~20px — they'd be one indecipherable
+    // blob. The ring + arc still convey load state at that size.
+    if size >= 22 {
+        segdigits::draw_number(
+            &mut pixmap.as_mut(),
+            temp.clamp(0, 999) as u32,
+            center,
+            center,
+            digit_size,
+            digit_accent(profile, light_scheme),
+        );
+    }
 
-    // RGBA premultiplied -> ARGB32 straight (network byte order)
+    // tiny-skia stores premultiplied RGBA; SNI wants ARGB32 network byte
+    // order — alpha first, then unpremultiplied R/G/B big-endian.
     let data = pixmap
         .data()
         .chunks_exact(4)
@@ -143,8 +155,8 @@ fn render_icon(temp: i64, rpm: i64, profile: &str, _active_preset: bool) -> ksni
         .collect();
 
     ksni::Icon {
-        width: SIZE as i32,
-        height: SIZE as i32,
+        width: size as i32,
+        height: size as i32,
         data,
     }
 }
@@ -164,12 +176,10 @@ impl ksni::Tray for LegionixTray {
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        vec![render_icon(
-            self.temp,
-            self.rpm,
-            &self.profile,
-            !self.active_preset.is_empty(),
-        )]
+        SIZES
+            .iter()
+            .map(|&s| render_icon(s, self.temp, self.rpm, &self.profile))
+            .collect()
     }
 
     fn tool_tip(&self) -> ksni::ToolTip {
