@@ -133,6 +133,12 @@ time:
   min: min
   hour: h
 
+notification:
+  profile_changed: "Profile: %{name}"
+  ac_connected: AC power connected
+  ac_disconnected: Running on battery
+  battery_low: "Battery low: %{pct}%"
+
 status:
   no_changes: no changes
   daemon_not_running: legionixd is not running

@@ -20,6 +20,8 @@ log.workspace = true
 flexi_logger.workspace = true
 procfs.workspace = true
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+notify-rust.workspace = true
+ashpd.workspace = true
 
 [build-dependencies]
 slint-build = "1"

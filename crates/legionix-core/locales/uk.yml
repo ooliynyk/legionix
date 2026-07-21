@@ -133,6 +133,12 @@ time:
   min: хв
   hour: год
 
+notification:
+  profile_changed: "Профіль: %{name}"
+  ac_connected: Мережа підключена
+  ac_disconnected: Живлення від батареї
+  battery_low: "Низький заряд: %{pct}%"
+
 status:
   no_changes: немає змін
   daemon_not_running: legionixd не запущений
