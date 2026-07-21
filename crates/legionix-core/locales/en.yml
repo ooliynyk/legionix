@@ -99,6 +99,8 @@ settings:
   update_success: "Update complete — restarting daemon."
   update_restart_prompt: "Update installed. Restart legionix now to load the new build?"
   apply_update: Update now
+  restart_now: Restart now
+  restart_later: Later
 
 system:
   about_desc: Control Lenovo Legion laptops through the in-tree lenovo-wmi drivers.

@@ -1,0 +1,64 @@
+import { Button } from "std-widgets.slint";
+import { UiText } from "../types.slint";
+import { Theme } from "../theme.slint";
+
+// Proactive prompt shown once per session when the automatic update check
+// (startup or timer) finds a newer build. "Later" dismisses for the rest of
+// this session; the Settings page banner keeps showing the pending update
+// so the user can still install manually.
+export component InstallUpdateDialog inherits Rectangle {
+    in property <UiText> t;
+    in property <bool> shown: false;
+    in property <string> info-text;
+    callback install-now;
+    callback install-later;
+
+    visible: root.shown;
+    background: #00000090;
+
+    Rectangle {
+        width: 480px;
+        height: 220px;
+        border-radius: 12px;
+        background: Theme.bg-card;
+        border-width: 1px;
+        border-color: Theme.border;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        drop-shadow-blur: 20px;
+        drop-shadow-color: #000000a0;
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+
+            Text {
+                text: root.t.updates;
+                color: Theme.text-primary;
+                font-size: Theme.font-heading;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.info-text;
+                color: Theme.text-secondary;
+                font-size: Theme.font-body;
+                wrap: word-wrap;
+            }
+            Rectangle { }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Button {
+                    text: root.t.restart-later;
+                    clicked => { root.install-later(); }
+                }
+                Button {
+                    text: root.t.apply-update;
+                    primary: true;
+                    clicked => { root.install-now(); }
+                }
+            }
+        }
+    }
+}

@@ -10,6 +10,8 @@ import { ActionButton } from "components/action-button.slint";
 import { AttrCard } from "components/attr-card.slint";
 import { ConflictDialog } from "components/conflict-dialog.slint";
 import { ClampDialog } from "components/clamp-dialog.slint";
+import { RestartDialog } from "components/restart-dialog.slint";
+import { InstallUpdateDialog } from "components/install-update-dialog.slint";
 import { DashboardPage } from "pages/dashboard.slint";
 import { PerformancePage } from "pages/performance.slint";
 import { BatteryPage } from "pages/battery.slint";
@@ -143,6 +145,12 @@ export component AppWindow inherits Window {
     in-out property <string> selected-preset-name;
     // Clamp confirmation shown when Apply is clicked with out-of-range values.
     in-out property <bool> clamp-shown: false;
+    in-out property <bool> restart-shown: false;
+    callback restart-now();
+    callback restart-later();
+    in-out property <bool> install-update-shown: false;
+    callback install-update-now();
+    callback install-update-later();
     callback clamp-apply();
     callback clamp-apply-save(string);
     callback clamp-cancel();
@@ -181,6 +189,19 @@ export component AppWindow inherits Window {
         apply-only => { root.clamp-apply(); }
         apply-save => { root.clamp-apply-save(root.selected-preset-name); }
         cancel => { root.clamp-cancel(); }
+    }
+    RestartDialog {
+        t: root.t;
+        shown: root.restart-shown;
+        restart-now => { root.restart-now(); }
+        restart-later => { root.restart-later(); }
+    }
+    InstallUpdateDialog {
+        t: root.t;
+        shown: root.install-update-shown;
+        info-text: root.update-info-text;
+        install-now => { root.install-update-now(); }
+        install-later => { root.install-update-later(); }
     }
 
     // Mirror the global Tooltip.pending-text into a local property so the

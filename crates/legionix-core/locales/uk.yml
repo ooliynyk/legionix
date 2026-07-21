@@ -99,6 +99,8 @@ settings:
   update_none: У вас найновіша версія.
   update_success: "Оновлення завершено — перезапуск демона."
   apply_update: Оновити зараз
+  restart_now: Перезапустити зараз
+  restart_later: Пізніше
 
 system:
   about_desc: Керування ноутбуками Lenovo Legion через штатні драйвери lenovo-wmi.

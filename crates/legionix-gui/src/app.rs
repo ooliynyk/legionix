@@ -7,6 +7,10 @@ use std::sync::{Arc, Mutex};
 use slint::{ComponentHandle, Model, Weak};
 
 static CHECK_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+/// True after the proactive install-update dialog has been shown once
+/// this session. Prevents re-prompting on every subsequent auto-check
+/// while the same update is still pending.
+static INSTALL_PROMPT_SHOWN: AtomicBool = AtomicBool::new(false);
 
 use legionix_core::client;
 use legionix_core::preset::Preset;
@@ -903,25 +907,7 @@ impl AppState {
                                     &app,
                                     t!("settings.update_success").into_owned(),
                                 );
-                                // Ask before relaunching — running process
-                                // still has the old binary. rfd runs on the
-                                // GUI thread, but we're only using it for a
-                                // short modal here.
-                                let restart = rfd::MessageDialog::new()
-                                    .set_title(&*t!("settings.updates").into_owned())
-                                    .set_description(
-                                        &*t!("settings.update_restart_prompt").into_owned(),
-                                    )
-                                    .set_buttons(rfd::MessageButtons::YesNo)
-                                    .show();
-                                if restart == rfd::MessageDialogResult::Yes {
-                                    let _ =
-                                        std::process::Command::new("/usr/local/bin/legionix-gui")
-                                            .spawn();
-                                    let _ = slint::quit_event_loop();
-                                } else {
-                                    run_update_check(app.as_weak(), false);
-                                }
+                                app.set_restart_shown(true);
                             }
                             Ok(o) => {
                                 let stdout = String::from_utf8_lossy(&o.stdout);
@@ -954,6 +940,49 @@ impl AppState {
                 let url = "https://extensions.gnome.org/extension/615/appindicator-support/";
                 if let Err(e) = std::process::Command::new("xdg-open").arg(url).status() {
                     log::warn!("xdg-open {url}: {e}");
+                }
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_restart_now(move || {
+                if let Some(app) = weak.upgrade() {
+                    app.set_restart_shown(false);
+                }
+                // `exec()` replaces the current process image so the
+                // single-instance socket is released (fd closes on exec)
+                // and the new build owns the PID/tray icon cleanly. Never
+                // returns on success; if it fails, fall back to spawn+quit.
+                use std::os::unix::process::CommandExt;
+                let err = std::process::Command::new("/usr/local/bin/legionix-gui").exec();
+                log::warn!("restart: exec failed, falling back to spawn+quit: {err}");
+                let _ = std::process::Command::new("/usr/local/bin/legionix-gui").spawn();
+                let _ = slint::quit_event_loop();
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_restart_later(move || {
+                if let Some(app) = weak.upgrade() {
+                    app.set_restart_shown(false);
+                }
+                run_update_check(weak.clone(), false);
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_install_update_now(move || {
+                if let Some(app) = weak.upgrade() {
+                    app.set_install_update_shown(false);
+                    app.invoke_apply_update();
+                }
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_install_update_later(move || {
+                if let Some(app) = weak.upgrade() {
+                    app.set_install_update_shown(false);
                 }
             });
         }
@@ -1095,6 +1124,13 @@ pub(crate) fn run_update_check(weak: slint::Weak<AppWindow>, manual: bool) {
                         let text = t!("settings.update_available", tag = info.tag, date = date)
                             .into_owned();
                         app.set_update_info_text(text.into());
+                        // Proactively surface the update once per session:
+                        // pop the install dialog on the first auto-check that
+                        // finds it. Manual "Check now" clicks skip the prompt
+                        // because the user is already looking at the banner.
+                        if !manual && !INSTALL_PROMPT_SHOWN.swap(true, Ordering::SeqCst) {
+                            app.set_install_update_shown(true);
+                        }
                     } else if manual {
                         app.set_update_info_text(t!("settings.update_none").into_owned().into());
                     } else {

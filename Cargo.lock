@@ -3079,7 +3079,7 @@ checksum = "7a79a3332a6609480d7d0c9eab957bca6b455b91bb84e66d19f5ff66294b85b8"
 
 [[package]]
 name = "legionix"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "clap",
  "legionix-core",
@@ -3088,7 +3088,7 @@ dependencies = [
 
 [[package]]
 name = "legionix-core"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "legionix-ec-facade",
  "legionix-firmware-facade",
@@ -3108,7 +3108,7 @@ dependencies = [
 
 [[package]]
 name = "legionix-ec-facade"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "legionix-sysfs",
  "log",
@@ -3116,7 +3116,7 @@ dependencies = [
 
 [[package]]
 name = "legionix-firmware-facade"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "legionix-sysfs",
  "serde",
@@ -3124,7 +3124,7 @@ dependencies = [
 
 [[package]]
 name = "legionix-gpu-facade"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "amdgpu-sysfs",
  "log",
@@ -3132,7 +3132,7 @@ dependencies = [
 
 [[package]]
 name = "legionix-gui"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "arboard",
  "async-io",
@@ -3154,21 +3154,21 @@ dependencies = [
 
 [[package]]
 name = "legionix-ideapad-facade"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "legionix-sysfs",
 ]
 
 [[package]]
 name = "legionix-sysfs"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "thiserror 2.0.19",
 ]
 
 [[package]]
 name = "legionixd"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "env_logger",
  "legionix-core",
