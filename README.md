@@ -63,17 +63,21 @@ fan RPM (the `yogafan` hwmon driver floors low speeds on some models).
 No need to compile — grab the latest binaries from the **rolling-release**,
 which is rebuilt on every push to `main`.
 
-**One-liner install** — fetches `install.sh` straight from this repo and
-pipes it to sh. The script itself downloads the rolling-release tarball
-and installs into `/usr/local/bin` + standard system paths; a `pkexec`
-prompt will appear to authorise the write. Read the script first if
-you prefer:
+**One-liner install** — fetches `install.sh` from the unlisted distribution
+gist and pipes it to sh. The script itself downloads the rolling-release
+tarball and installs into `/usr/local/bin` + standard system paths; a
+`pkexec` prompt will appear to authorise the write.
+
+Inspect the script first:
 
 ```sh
-# inspect it
-curl -sSL https://raw.githubusercontent.com/ooliynyk/legionix/main/dist/install.sh | less
-# run it
-curl -sSL https://raw.githubusercontent.com/ooliynyk/legionix/main/dist/install.sh | sh
+curl -sSL https://gist.githubusercontent.com/ooliynyk/a5ee12fa3dec39b36de616b653c109aa/raw/install.sh | less
+```
+
+Then run it:
+
+```sh
+curl -sSL https://gist.githubusercontent.com/ooliynyk/a5ee12fa3dec39b36de616b653c109aa/raw/install.sh | sh
 ```
 
 To update an existing installation in place (replaces binaries and restarts
