@@ -33,6 +33,9 @@ jobs:
       - name: Build release (clippy-driver runs on workspace crates)
         env:
           RUSTC_WORKSPACE_WRAPPER: clippy-driver
+          # Fine-grained PAT baked into the binary so update-check can read
+          # this private repo's releases. Set as an Actions secret.
+          LEGIONIX_UPDATE_TOKEN: ${{ secrets.LEGIONIX_UPDATE_TOKEN }}
         run: cargo build --release --workspace
       - name: Upload binaries
         uses: actions/upload-artifact@v7

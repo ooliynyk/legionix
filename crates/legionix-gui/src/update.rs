@@ -30,10 +30,15 @@ pub fn current_commit() -> &'static str {
 /// each failure path is logged so `RUST_LOG=debug` reveals the cause.
 pub fn check_latest() -> Option<UpdateInfo> {
     log::debug!("GET {RELEASE_API}");
-    let mut response = match ureq::get(RELEASE_API)
-        .header("User-Agent", "legionix-gui")
-        .call()
-    {
+    let mut req = ureq::get(RELEASE_API).header("User-Agent", "legionix-gui");
+    // Fine-grained PAT baked in by CI so the update endpoint on a private
+    // repo returns 200 instead of 404. Only granted `Contents: Read` on
+    // this repo; can be revoked/rotated without app-side changes.
+    let token = env!("LEGIONIX_UPDATE_TOKEN");
+    if !token.is_empty() {
+        req = req.header("Authorization", &format!("Bearer {token}"));
+    }
+    let mut response = match req.call() {
         Ok(r) => r,
         Err(e) => {
             log::warn!("update check: HTTP call failed: {e}");
