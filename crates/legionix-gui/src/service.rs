@@ -72,16 +72,13 @@ fn translate_profile(name: &str, lang: Lang) -> String {
 /// Snapshot preferring the daemon (root — reads true EC fan RPM), falling back
 /// to a local read (fan speed limited by the yogafan floor).
 pub fn snapshot() -> sensors::Snapshot {
-    if let Some(proxy) = client::connect() {
-        if let Ok(json) = proxy.status() {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&json) {
-                if let Some(s) = v.get("sensors") {
-                    if let Ok(snap) = serde_json::from_value(s.clone()) {
-                        return snap;
-                    }
-                }
-            }
-        }
+    if let Some(proxy) = client::connect()
+        && let Ok(json) = proxy.status()
+        && let Ok(v) = serde_json::from_str::<serde_json::Value>(&json)
+        && let Some(s) = v.get("sensors")
+        && let Ok(snap) = serde_json::from_value(s.clone())
+    {
+        return snap;
     }
     sensors::snapshot().unwrap_or_default()
 }
@@ -278,10 +275,10 @@ fn gpu_model_short() -> Option<String> {
             }
         }
         // Fall back to driver name (e.g. "amdgpu")
-        if let Ok(link) = std::fs::read_link(dev.join("driver")) {
-            if let Some(driver) = link.file_name() {
-                return Some(driver.to_string_lossy().into_owned());
-            }
+        if let Ok(link) = std::fs::read_link(dev.join("driver"))
+            && let Some(driver) = link.file_name()
+        {
+            return Some(driver.to_string_lossy().into_owned());
         }
     }
     None
@@ -353,22 +350,21 @@ pub fn refresh_live(app: &AppWindow, lang: Lang) {
             .collect();
     for model in [app.get_cpu_attrs(), app.get_gpu_attrs()] {
         for i in 0..model.row_count() {
-            if let Some(mut row) = model.row_data(i) {
-                if let Some(a) = fresh.get(row.name.as_str()) {
-                    let live = a.current as i32;
-                    let fw_min = a.min as i32;
-                    let fw_max = a.max as i32;
-                    row.live = live;
-                    row.fw_min = fw_min;
-                    row.fw_max = fw_max;
-                    row.min = fw_min.min(row.value).min(row.reference);
-                    row.max = fw_max.max(row.value).max(row.reference);
-                    let (oor, warn) =
-                        warning_for(row.value, fw_min, fw_max, row.unit.as_str(), lang);
-                    row.out_of_range = oor;
-                    row.warning = warn.into();
-                    model.set_row_data(i, row);
-                }
+            if let Some(mut row) = model.row_data(i)
+                && let Some(a) = fresh.get(row.name.as_str())
+            {
+                let live = a.current as i32;
+                let fw_min = a.min as i32;
+                let fw_max = a.max as i32;
+                row.live = live;
+                row.fw_min = fw_min;
+                row.fw_max = fw_max;
+                row.min = fw_min.min(row.value).min(row.reference);
+                row.max = fw_max.max(row.value).max(row.reference);
+                let (oor, warn) = warning_for(row.value, fw_min, fw_max, row.unit.as_str(), lang);
+                row.out_of_range = oor;
+                row.warning = warn.into();
+                model.set_row_data(i, row);
             }
         }
     }

@@ -228,25 +228,26 @@ impl AppState {
                 let lang = i18n::effective_lang();
                 for model in [app.get_cpu_attrs(), app.get_gpu_attrs()] {
                     for i in 0..model.row_count() {
-                        if let Some(mut row) = model.row_data(i) {
-                            if row.name == name && row.value != value {
-                                row.value = value;
-                                // Dirty tracks divergence from the row's
-                                // reference (last-loaded preset value or
-                                // load-time live) so scrolling back to the
-                                // original position cleanly clears dirty.
-                                row.dirty = value != row.reference;
-                                let (oor, warn) = service::warning_for(
-                                    value,
-                                    row.fw_min,
-                                    row.fw_max,
-                                    row.unit.as_str(),
-                                    lang,
-                                );
-                                row.out_of_range = oor;
-                                row.warning = warn.into();
-                                model.set_row_data(i, row);
-                            }
+                        if let Some(mut row) = model.row_data(i)
+                            && row.name == name
+                            && row.value != value
+                        {
+                            row.value = value;
+                            // Dirty tracks divergence from the row's
+                            // reference (last-loaded preset value or
+                            // load-time live) so scrolling back to the
+                            // original position cleanly clears dirty.
+                            row.dirty = value != row.reference;
+                            let (oor, warn) = service::warning_for(
+                                value,
+                                row.fw_min,
+                                row.fw_max,
+                                row.unit.as_str(),
+                                lang,
+                            );
+                            row.out_of_range = oor;
+                            row.warning = warn.into();
+                            model.set_row_data(i, row);
                         }
                     }
                 }
@@ -368,32 +369,32 @@ impl AppState {
                 let lang = i18n::effective_lang();
                 for model in [app.get_cpu_attrs(), app.get_gpu_attrs()] {
                     for i in 0..model.row_count() {
-                        if let Some(mut row) = model.row_data(i) {
-                            if let Some(&val) = target.attrs.get(row.name.as_str()) {
-                                let v = val as i32;
-                                // Widen the on-screen track so the handle stays
-                                // visible even if the preset value sits outside
-                                // the firmware [min..max]. Applying will clamp.
-                                if v < row.min {
-                                    row.min = v;
-                                }
-                                if v > row.max {
-                                    row.max = v;
-                                }
-                                row.value = v;
-                                row.reference = v;
-                                row.dirty = false;
-                                let (oor, warn) = service::warning_for(
-                                    v,
-                                    row.fw_min,
-                                    row.fw_max,
-                                    row.unit.as_str(),
-                                    lang,
-                                );
-                                row.out_of_range = oor;
-                                row.warning = warn.into();
-                                model.set_row_data(i, row);
+                        if let Some(mut row) = model.row_data(i)
+                            && let Some(&val) = target.attrs.get(row.name.as_str())
+                        {
+                            let v = val as i32;
+                            // Widen the on-screen track so the handle stays
+                            // visible even if the preset value sits outside
+                            // the firmware [min..max]. Applying will clamp.
+                            if v < row.min {
+                                row.min = v;
                             }
+                            if v > row.max {
+                                row.max = v;
+                            }
+                            row.value = v;
+                            row.reference = v;
+                            row.dirty = false;
+                            let (oor, warn) = service::warning_for(
+                                v,
+                                row.fw_min,
+                                row.fw_max,
+                                row.unit.as_str(),
+                                lang,
+                            );
+                            row.out_of_range = oor;
+                            row.warning = warn.into();
+                            model.set_row_data(i, row);
                         }
                     }
                 }
@@ -702,10 +703,10 @@ impl AppState {
                 let Some(app) = weak.upgrade() else { return };
                 {
                     let mut guard = session.lock().unwrap_or_else(|e| e.into_inner());
-                    if let Some(s) = guard.as_mut() {
-                        if let Some(p) = s.remaining.first() {
-                            s.resolutions.insert(p.name.clone(), Resolution::Overwrite);
-                        }
+                    if let Some(s) = guard.as_mut()
+                        && let Some(p) = s.remaining.first()
+                    {
+                        s.resolutions.insert(p.name.clone(), Resolution::Overwrite);
                     }
                 }
                 advance_import(&app, &session);
@@ -718,27 +719,27 @@ impl AppState {
                 let Some(app) = weak.upgrade() else { return };
                 {
                     let mut guard = session.lock().unwrap_or_else(|e| e.into_inner());
-                    if let Some(s) = guard.as_mut() {
-                        if let Some(p) = s.remaining.first() {
-                            let orig = p.name.clone();
-                            let store = legionix_core::preset::Store::load().ok();
-                            let candidate = if let Some(store) = store {
-                                let mut n = 2u32;
-                                let mut c = format!("{orig} ({n})");
-                                while store.presets.iter().any(|q| q.name == c)
-                                    || s.resolutions.values().any(
-                                        |r| matches!(r, Resolution::Rename(name) if name == &c),
-                                    )
-                                {
-                                    n += 1;
-                                    c = format!("{orig} ({n})");
-                                }
-                                c
-                            } else {
-                                format!("{orig} (2)")
-                            };
-                            s.resolutions.insert(orig, Resolution::Rename(candidate));
-                        }
+                    if let Some(s) = guard.as_mut()
+                        && let Some(p) = s.remaining.first()
+                    {
+                        let orig = p.name.clone();
+                        let store = legionix_core::preset::Store::load().ok();
+                        let candidate = if let Some(store) = store {
+                            let mut n = 2u32;
+                            let mut c = format!("{orig} ({n})");
+                            while store.presets.iter().any(|q| q.name == c)
+                                || s.resolutions
+                                    .values()
+                                    .any(|r| matches!(r, Resolution::Rename(name) if name == &c))
+                            {
+                                n += 1;
+                                c = format!("{orig} ({n})");
+                            }
+                            c
+                        } else {
+                            format!("{orig} (2)")
+                        };
+                        s.resolutions.insert(orig, Resolution::Rename(candidate));
                     }
                 }
                 advance_import(&app, &session);
@@ -751,10 +752,10 @@ impl AppState {
                 let Some(app) = weak.upgrade() else { return };
                 {
                     let mut guard = session.lock().unwrap_or_else(|e| e.into_inner());
-                    if let Some(s) = guard.as_mut() {
-                        if let Some(p) = s.remaining.first() {
-                            s.resolutions.insert(p.name.clone(), Resolution::Skip);
-                        }
+                    if let Some(s) = guard.as_mut()
+                        && let Some(p) = s.remaining.first()
+                    {
+                        s.resolutions.insert(p.name.clone(), Resolution::Skip);
                     }
                 }
                 advance_import(&app, &session);
@@ -806,10 +807,8 @@ impl AppState {
             let weak = self.weak.clone();
             app.on_set_autostart(move |enabled| {
                 let ok = autostart::set(enabled);
-                if !ok {
-                    if let Some(app) = weak.upgrade() {
-                        app.set_autostart(autostart::enabled());
-                    }
+                if !ok && let Some(app) = weak.upgrade() {
+                    app.set_autostart(autostart::enabled());
                 }
             });
         }

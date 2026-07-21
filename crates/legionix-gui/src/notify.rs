@@ -55,15 +55,15 @@ pub fn spawn_state_watcher(_weak: slint::Weak<crate::AppWindow>) {
                 }
                 last_profile = profile;
             }
-            if let Some(ac) = snap.ac_online {
-                if last_ac != Some(ac) {
-                    if ac {
-                        notify("legionix", "AC connected");
-                    } else {
-                        notify("legionix", "On battery");
-                    }
-                    last_ac = Some(ac);
+            if let Some(ac) = snap.ac_online
+                && last_ac != Some(ac)
+            {
+                if ac {
+                    notify("legionix", "AC connected");
+                } else {
+                    notify("legionix", "On battery");
                 }
+                last_ac = Some(ac);
             }
             if let (Some(batt), Some(false)) = (snap.battery_percent, snap.ac_online) {
                 let recent = last_low_batt_at

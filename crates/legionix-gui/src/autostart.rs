@@ -29,11 +29,11 @@ pub fn enabled() -> bool {
 pub fn set(enabled: bool) -> bool {
     let p = path();
     if enabled {
-        if let Some(dir) = p.parent() {
-            if let Err(e) = std::fs::create_dir_all(dir) {
-                eprintln!("autostart: create_dir_all({}) failed: {e}", dir.display());
-                return false;
-            }
+        if let Some(dir) = p.parent()
+            && let Err(e) = std::fs::create_dir_all(dir)
+        {
+            eprintln!("autostart: create_dir_all({}) failed: {e}", dir.display());
+            return false;
         }
         if let Err(e) = std::fs::write(&p, ENTRY) {
             eprintln!("autostart: write({}) failed: {e}", p.display());

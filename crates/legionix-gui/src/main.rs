@@ -97,10 +97,10 @@ fn main() -> Result<(), slint::PlatformError> {
             slint::TimerMode::Repeated,
             Duration::from_secs(24 * 3600),
             move || {
-                if let Some(app) = weak.upgrade() {
-                    if crate::gui_config::GuiConfig::load().auto_update_check {
-                        crate::app::run_update_check(app.as_weak(), false);
-                    }
+                if let Some(app) = weak.upgrade()
+                    && crate::gui_config::GuiConfig::load().auto_update_check
+                {
+                    crate::app::run_update_check(app.as_weak(), false);
                 }
             },
         );

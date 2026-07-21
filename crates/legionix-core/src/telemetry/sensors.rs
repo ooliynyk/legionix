@@ -195,10 +195,10 @@ fn read_rapl_energy_uj() -> Option<u64> {
         "/sys/class/powercap/intel-rapl:0/energy_uj",
         "/sys/class/powercap/amd_energy:0/energy_uj",
     ] {
-        if let Ok(raw) = std::fs::read_to_string(path) {
-            if let Ok(v) = raw.trim().parse::<u64>() {
-                return Some(v);
-            }
+        if let Ok(raw) = std::fs::read_to_string(path)
+            && let Ok(v) = raw.trim().parse::<u64>()
+        {
+            return Some(v);
         }
     }
     None

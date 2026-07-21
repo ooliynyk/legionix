@@ -52,15 +52,15 @@ pub struct ApplyOutcome {
 /// Home of the invoking user: under `sudo` HOME points to /root, so prefer
 /// SUDO_USER's real home from /etc/passwd — presets are per-user data.
 fn user_home() -> PathBuf {
-    if let Ok(sudo_user) = std::env::var("SUDO_USER") {
-        if let Ok(passwd) = std::fs::read_to_string("/etc/passwd") {
-            for line in passwd.lines() {
-                let fields: Vec<&str> = line.split(':').collect();
-                if fields.first() == Some(&sudo_user.as_str()) {
-                    if let Some(home) = fields.get(5) {
-                        return PathBuf::from(home);
-                    }
-                }
+    if let Ok(sudo_user) = std::env::var("SUDO_USER")
+        && let Ok(passwd) = std::fs::read_to_string("/etc/passwd")
+    {
+        for line in passwd.lines() {
+            let fields: Vec<&str> = line.split(':').collect();
+            if fields.first() == Some(&sudo_user.as_str())
+                && let Some(home) = fields.get(5)
+            {
+                return PathBuf::from(home);
             }
         }
     }
