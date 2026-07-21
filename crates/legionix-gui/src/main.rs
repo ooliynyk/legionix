@@ -49,9 +49,7 @@ fn is_gnome() -> bool {
 /// also mirror to stderr so `journalctl --user _COMM=legionix-gui` and
 /// `RUST_LOG=debug legionix-gui` still work.
 fn init_logging() {
-    use flexi_logger::{
-        Cleanup, Criterion, Duplicate, FileSpec, Logger, Naming, WriteMode,
-    };
+    use flexi_logger::{Cleanup, Criterion, Duplicate, FileSpec, Logger, Naming, WriteMode};
 
     let dir = std::env::var_os("XDG_STATE_HOME")
         .map(std::path::PathBuf::from)
