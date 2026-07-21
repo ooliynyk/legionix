@@ -5,6 +5,30 @@ Control Lenovo Legion laptops on Linux: platform profiles, firmware tunables
 `lenovo-wmi-*` kernel drivers. Optionally uses `acpi_call` to read accurate
 fan RPM (the `yogafan` hwmon driver floors low speeds on some models).
 
+## What it does
+
+- **Platform profiles** — switch between Quiet, Balanced, Performance and
+  Custom (plus Battery Saver / Max Performance on models that expose them),
+  from the CLI, the GUI or the tray.
+- **Firmware tunables** (active in Custom on AC) — CPU sustained / burst /
+  peak / cross-load power limits, CPU and GPU temperature caps, GPU cTGP
+  and dynamic boost. Reads range from the firmware and clamps writes.
+- **Presets** — save and apply named sets of tunables, import backups from
+  Lenovo Legion Toolkit, export/share as JSON. GUI auto-loads presets on
+  selection and can update a preset in-place when firmware clamps values.
+- **Battery** — charge %, live rate (W, signed for charge / discharge),
+  current + design capacity, cycle count, health, voltage. Conservation
+  mode (80 % cap) and Rapid Charge toggles where supported.
+- **System toggles** — Fn Lock and hardware camera privacy.
+- **Live telemetry** — CPU / GPU temperature, clock, power (via RAPL /
+  amdgpu), utilisation, NVMe temperature, RAM usage, accurate fan RPM
+  through the EC (with `acpi_call`).
+- **Tray icon** — CPU temperature inside a fan-speed gauge that recolours
+  per power mode, right-click menu with the profile list, two-line hover
+  tooltip.
+- **Quality of life** — GitHub rolling-release auto-updates, autostart at
+  login, dark / light / auto theme, five font sizes, English / Ukrainian UI.
+
 ## Components
 
 - **`legionix-core`** — sysfs access layer: platform profiles
