@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::Instant;
 
+use legionix_gpu_facade::GpuKind;
 use serde::{Deserialize, Serialize};
 use starship_battery::State as BatteryState;
 use starship_battery::units::{
@@ -33,6 +34,28 @@ static CPU_ENERGY_LAST: LazyLock<Mutex<Option<(Instant, u64, f32)>>> =
 /// Persistent sysinfo::System so its delta-based CPU usage has a prior sample
 /// to compare against between snapshots.
 static SYS_INFO: LazyLock<Mutex<System>> = LazyLock::new(|| Mutex::new(System::new()));
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GpuSnapshot {
+    pub id: String,
+    pub vendor: String,
+    /// "Integrated" | "Discrete" | "Unknown".
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub freq_mhz: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power_w: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub util_pct: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temp_c: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vram_used_mb: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vram_total_mb: Option<u64>,
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -94,6 +117,12 @@ pub struct Snapshot {
     pub gpu_power_w: Option<f32>,
     #[serde(default)]
     pub gpu_util_pct: Option<f32>,
+    /// Every GPU present in the machine. On single-iGPU chassis this holds
+    /// one entry that matches the legacy `gpu_*` fields above; on future
+    /// dGPU-equipped configurations it exposes both cards so the UI can
+    /// render per-GPU rows without falling back to the "first" pick.
+    #[serde(default)]
+    pub gpus: Vec<GpuSnapshot>,
     #[serde(default)]
     pub mem_used_gib: Option<f32>,
     #[serde(default)]
@@ -184,50 +213,30 @@ fn sample_cpu_power_w() -> Option<f32> {
     }
 }
 
-fn find_amdgpu_card() -> Option<PathBuf> {
-    for entry in std::fs::read_dir("/sys/class/drm").ok()?.flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
-        if !(name.starts_with("card") && !name.contains('-')) {
-            continue;
-        }
-        let dev = entry.path().join("device");
-        let driver = std::fs::read_link(dev.join("driver"))
-            .ok()?
-            .file_name()?
-            .to_string_lossy()
-            .to_string();
-        if driver == "amdgpu" {
-            return Some(dev);
-        }
-    }
-    None
-}
-
-fn find_amdgpu_hwmon(dev: &Path) -> Option<PathBuf> {
-    std::fs::read_dir(dev.join("hwmon"))
-        .ok()?
-        .flatten()
-        .next()
-        .map(|e| e.path())
-}
-
-fn sample_gpu() -> (Option<i64>, Option<f32>, Option<f32>) {
-    let Some(dev) = find_amdgpu_card() else {
-        return (None, None, None);
-    };
-    let hwmon = find_amdgpu_hwmon(&dev);
-    let freq_mhz = hwmon
-        .as_ref()
-        .and_then(|h| read_i64(&h.join("freq1_input")).ok())
-        .map(|hz| hz / 1_000_000);
-    let power_w = hwmon
-        .as_ref()
-        .and_then(|h| read_i64(&h.join("power1_average")).ok())
-        .map(|uw| uw as f32 / 1_000_000.0);
-    let util_pct = read_i64(&dev.join("gpu_busy_percent"))
-        .ok()
-        .map(|v| v as f32);
-    (freq_mhz, power_w, util_pct)
+/// Snapshot every GPU via the vendor-neutral facade. Legacy `gpu_*` fields
+/// on the top-level Snapshot mirror the first (usually iGPU) entry so the
+/// current UI keeps working; new consumers can iterate `snap.gpus`.
+fn sample_gpus() -> Vec<GpuSnapshot> {
+    legionix_gpu_facade::discover()
+        .into_iter()
+        .map(|g| GpuSnapshot {
+            id: g.id(),
+            vendor: g.vendor().to_string(),
+            kind: match g.kind() {
+                GpuKind::Integrated => "Integrated",
+                GpuKind::Discrete => "Discrete",
+                GpuKind::Unknown => "Unknown",
+            }
+            .to_string(),
+            model: g.model(),
+            freq_mhz: g.freq_mhz(),
+            power_w: g.power_w(),
+            util_pct: g.util_pct(),
+            temp_c: g.temp_c(),
+            vram_used_mb: g.vram_used_mb(),
+            vram_total_mb: g.vram_total_mb(),
+        })
+        .collect()
 }
 
 /// Populate hwmon-derived temps by scanning /sys/class/hwmon for the specific
@@ -362,10 +371,19 @@ pub fn snapshot() -> Result<Snapshot> {
     snap.cpu_util_pct = sample_cpu_util_pct();
     snap.cpu_power_w = sample_cpu_power_w();
 
-    let (g_freq, g_power, g_util) = sample_gpu();
-    snap.gpu_freq_mhz = g_freq;
-    snap.gpu_power_w = g_power;
-    snap.gpu_util_pct = g_util;
+    snap.gpus = sample_gpus();
+    if let Some(primary) = snap.gpus.first() {
+        snap.gpu_freq_mhz = primary.freq_mhz;
+        snap.gpu_power_w = primary.power_w;
+        snap.gpu_util_pct = primary.util_pct;
+        // Keep the top-level gpu_temp_c backfilled from the primary GPU too —
+        // sample_temps() reads hwmon "amdgpu" which already covers iGPU, but
+        // if the facade produces a temp we prefer that (more portable, and
+        // will start returning a value for NVIDIA once we implement it).
+        if snap.gpu_temp_c.is_none() {
+            snap.gpu_temp_c = primary.temp_c;
+        }
+    }
 
     let (mem_used, mem_total) = sample_mem();
     snap.mem_used_gib = mem_used;

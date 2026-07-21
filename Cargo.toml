@@ -1,6 +1,12 @@
 [workspace]
 resolver = "2"
-members = ["crates/legionix-core", "crates/legionix", "crates/legionixd", "crates/legionix-gui"]
+members = [
+    "crates/legionix-core",
+    "crates/legionix",
+    "crates/legionixd",
+    "crates/legionix-gui",
+    "crates/legionix-gpu-facade",
+]
 
 [workspace.package]
 version = "0.2.19"
@@ -36,3 +42,4 @@ rfd = { version = "0.16", default-features = false, features = ["xdg-portal", "a
 starship-battery = "0.10"
 sysinfo = { version = "0.36", default-features = false, features = ["component", "system"] }
 procfs = { version = "0.17", default-features = false }
+amdgpu-sysfs = "0.21"

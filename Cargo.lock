@@ -179,6 +179,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923"
 
 [[package]]
+name = "amdgpu-sysfs"
+version = "0.21.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4c67148270d0240773b7c69d6a98949a0f1e20fe91a756add562b5e6d3de3cf2"
+dependencies = [
+ "enum_dispatch",
+]
+
+[[package]]
 name = "android-activity"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1430,6 +1439,18 @@ name = "endi"
 version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
+
+[[package]]
+name = "enum_dispatch"
+version = "0.3.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa18ce2bc66555b3218614519ac839ddb759a7d6720732f979ef8d13be147ecd"
+dependencies = [
+ "once_cell",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "enumflags2"
@@ -3069,6 +3090,7 @@ dependencies = [
 name = "legionix-core"
 version = "0.2.19"
 dependencies = [
+ "legionix-gpu-facade",
  "log",
  "procfs",
  "rust-i18n",
@@ -3078,6 +3100,14 @@ dependencies = [
  "sysinfo",
  "thiserror 2.0.19",
  "zbus",
+]
+
+[[package]]
+name = "legionix-gpu-facade"
+version = "0.2.19"
+dependencies = [
+ "amdgpu-sysfs",
+ "log",
 ]
 
 [[package]]
