@@ -16,6 +16,9 @@ pub trait Manager {
     fn set_attribute(&self, name: &str, value: i64) -> zbus::Result<()>;
     fn apply_tunables(&self, tunables_json: &str) -> zbus::Result<String>;
     fn set_battery_conservation(&self, enabled: bool) -> zbus::Result<()>;
+    fn set_rapid_charge(&self, enabled: bool) -> zbus::Result<()>;
+    fn set_fn_lock(&self, enabled: bool) -> zbus::Result<()>;
+    fn set_camera_power(&self, enabled: bool) -> zbus::Result<()>;
 }
 
 /// Connect to legionixd if it is up; `None` means "fall back to sysfs".

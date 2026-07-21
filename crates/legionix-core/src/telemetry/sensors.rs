@@ -6,6 +6,8 @@
 //! read the real levels; otherwise we fall back to yogafan.
 
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
@@ -15,16 +17,62 @@ const HWMON_DIR: &str = "/sys/class/hwmon";
 const FAN_LEVEL_TO_RPM: i64 = 100;
 const ACPI_CALL: &str = "/proc/acpi/call";
 
+#[derive(Clone, Copy, Default)]
+struct CpuStat {
+    user: u64,
+    nice: u64,
+    system: u64,
+    idle: u64,
+    iowait: u64,
+    irq: u64,
+    softirq: u64,
+    steal: u64,
+}
+
+static CPU_LAST: LazyLock<Mutex<Option<CpuStat>>> = LazyLock::new(|| Mutex::new(None));
+static CPU_ENERGY_LAST: LazyLock<Mutex<Option<(Instant, u64)>>> =
+    LazyLock::new(|| Mutex::new(None));
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Snapshot {
+    #[serde(default)]
     pub cpu_temp_c: Option<i64>,
+    #[serde(default)]
     pub gpu_temp_c: Option<i64>,
+    #[serde(default)]
     pub nvme_temp_c: Option<i64>,
+    #[serde(default)]
     pub fan1_rpm: Option<i64>,
+    #[serde(default)]
     pub fan2_rpm: Option<i64>,
+    #[serde(default)]
     pub ac_online: Option<bool>,
+    #[serde(default)]
     pub battery_percent: Option<i64>,
+    #[serde(default)]
     pub battery_conservation: Option<bool>,
+    #[serde(default)]
+    pub cpu_freq_mhz: Option<i64>,
+    #[serde(default)]
+    pub cpu_util_pct: Option<f32>,
+    #[serde(default)]
+    pub cpu_power_w: Option<f32>,
+    #[serde(default)]
+    pub gpu_freq_mhz: Option<i64>,
+    #[serde(default)]
+    pub gpu_power_w: Option<f32>,
+    #[serde(default)]
+    pub gpu_util_pct: Option<f32>,
+    #[serde(default)]
+    pub mem_used_gib: Option<f32>,
+    #[serde(default)]
+    pub mem_total_gib: Option<f32>,
+    #[serde(default)]
+    pub rapid_charge: Option<bool>,
+    #[serde(default)]
+    pub fn_lock: Option<bool>,
+    #[serde(default)]
+    pub camera_power: Option<bool>,
 }
 
 fn hwmon_by_name(wanted: &str) -> Option<PathBuf> {
@@ -59,6 +107,150 @@ fn ec_fan_rpm() -> Option<(i64, i64)> {
     Some((f1 * FAN_LEVEL_TO_RPM, f2 * FAN_LEVEL_TO_RPM))
 }
 
+fn read_cpu_freq_mhz() -> Option<i64> {
+    let path = Path::new("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq");
+    let raw = read_i64(path).ok()?;
+    Some(raw / 1000)
+}
+
+fn read_cpu_stat() -> Option<CpuStat> {
+    let s = std::fs::read_to_string("/proc/stat").ok()?;
+    let line = s.lines().next()?;
+    let mut parts = line.split_whitespace();
+    parts.next()?; // "cpu"
+    let user: u64 = parts.next()?.parse().ok()?;
+    let nice: u64 = parts.next()?.parse().ok()?;
+    let system: u64 = parts.next()?.parse().ok()?;
+    let idle: u64 = parts.next()?.parse().ok()?;
+    let iowait: u64 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let irq: u64 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let softirq: u64 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let steal: u64 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    Some(CpuStat {
+        user,
+        nice,
+        system,
+        idle,
+        iowait,
+        irq,
+        softirq,
+        steal,
+    })
+}
+
+fn sample_cpu_util_pct() -> Option<f32> {
+    let cur = read_cpu_stat()?;
+    let mut last = CPU_LAST.lock().ok()?;
+    let prev = last.replace(cur)?;
+    let idle_now = cur.idle + cur.iowait;
+    let idle_prev = prev.idle + prev.iowait;
+    let total_now = idle_now + cur.user + cur.nice + cur.system + cur.irq + cur.softirq + cur.steal;
+    let total_prev =
+        idle_prev + prev.user + prev.nice + prev.system + prev.irq + prev.softirq + prev.steal;
+    let total_delta = total_now.saturating_sub(total_prev) as f32;
+    let idle_delta = idle_now.saturating_sub(idle_prev) as f32;
+    if total_delta == 0.0 {
+        return None;
+    }
+    Some(((total_delta - idle_delta) / total_delta * 100.0).clamp(0.0, 100.0))
+}
+
+fn read_rapl_energy_uj() -> Option<u64> {
+    // Try Intel RAPL first, then AMD.
+    for path in [
+        "/sys/class/powercap/intel-rapl:0/energy_uj",
+        "/sys/class/powercap/amd_energy:0/energy_uj",
+    ] {
+        if let Ok(raw) = std::fs::read_to_string(path) {
+            if let Ok(v) = raw.trim().parse::<u64>() {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
+fn sample_cpu_power_w() -> Option<f32> {
+    let now = Instant::now();
+    let energy = read_rapl_energy_uj()?;
+    let mut last = CPU_ENERGY_LAST.lock().ok()?;
+    let (prev_at, prev_energy) = last.replace((now, energy))?;
+    let dt = now.duration_since(prev_at).as_secs_f32();
+    if dt < 0.1 {
+        return None;
+    }
+    let de = energy.saturating_sub(prev_energy) as f32 / 1_000_000.0; // J
+    Some(de / dt) // W
+}
+
+fn find_amdgpu_card() -> Option<PathBuf> {
+    for entry in std::fs::read_dir("/sys/class/drm").ok()?.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !(name.starts_with("card") && !name.contains('-')) {
+            continue;
+        }
+        let dev = entry.path().join("device");
+        let driver = std::fs::read_link(dev.join("driver"))
+            .ok()?
+            .file_name()?
+            .to_string_lossy()
+            .to_string();
+        if driver == "amdgpu" {
+            return Some(dev);
+        }
+    }
+    None
+}
+
+fn find_amdgpu_hwmon(dev: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(dev.join("hwmon"))
+        .ok()?
+        .flatten()
+        .next()
+        .map(|e| e.path())
+}
+
+fn sample_gpu() -> (Option<i64>, Option<f32>, Option<f32>) {
+    let Some(dev) = find_amdgpu_card() else {
+        return (None, None, None);
+    };
+    let hwmon = find_amdgpu_hwmon(&dev);
+    let freq_mhz = hwmon
+        .as_ref()
+        .and_then(|h| read_i64(&h.join("freq1_input")).ok())
+        .map(|hz| hz / 1_000_000);
+    let power_w = hwmon
+        .as_ref()
+        .and_then(|h| read_i64(&h.join("power1_average")).ok())
+        .map(|uw| uw as f32 / 1_000_000.0);
+    let util_pct = read_i64(&dev.join("gpu_busy_percent"))
+        .ok()
+        .map(|v| v as f32);
+    (freq_mhz, power_w, util_pct)
+}
+
+fn sample_mem() -> (Option<f32>, Option<f32>) {
+    let info = match std::fs::read_to_string("/proc/meminfo") {
+        Ok(s) => s,
+        Err(_) => return (None, None),
+    };
+    let mut total_kb: Option<u64> = None;
+    let mut avail_kb: Option<u64> = None;
+    for line in info.lines() {
+        if let Some(rest) = line.strip_prefix("MemTotal:") {
+            total_kb = rest.split_whitespace().next().and_then(|v| v.parse().ok());
+        } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
+            avail_kb = rest.split_whitespace().next().and_then(|v| v.parse().ok());
+        }
+    }
+    let total_gib = total_kb.map(|kb| kb as f32 / 1024.0 / 1024.0);
+    let used_gib = match (total_kb, avail_kb) {
+        (Some(t), Some(a)) => Some(t.saturating_sub(a) as f32 / 1024.0 / 1024.0),
+        _ => None,
+    };
+    (used_gib, total_gib)
+}
+
 pub fn snapshot() -> Result<Snapshot> {
     let mut snap = Snapshot::default();
 
@@ -89,6 +281,23 @@ pub fn snapshot() -> Result<Snapshot> {
         .map(|v| v == 1);
     snap.battery_percent = read_i64(&PathBuf::from("/sys/class/power_supply/BAT0/capacity")).ok();
     snap.battery_conservation = crate::battery::conservation().ok();
+
+    snap.cpu_freq_mhz = read_cpu_freq_mhz();
+    snap.cpu_util_pct = sample_cpu_util_pct();
+    snap.cpu_power_w = sample_cpu_power_w();
+
+    let (g_freq, g_power, g_util) = sample_gpu();
+    snap.gpu_freq_mhz = g_freq;
+    snap.gpu_power_w = g_power;
+    snap.gpu_util_pct = g_util;
+
+    let (mem_used, mem_total) = sample_mem();
+    snap.mem_used_gib = mem_used;
+    snap.mem_total_gib = mem_total;
+
+    snap.rapid_charge = crate::firmware::ideapad::rapid_charge();
+    snap.fn_lock = crate::firmware::ideapad::fn_lock();
+    snap.camera_power = crate::firmware::ideapad::camera_power();
 
     Ok(snap)
 }

@@ -90,6 +90,33 @@ impl Service {
         legionix_core::battery::set_conservation(enabled).map_err(to_fdo)
     }
 
+    async fn set_rapid_charge(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        enabled: bool,
+    ) -> fdo::Result<()> {
+        self.authorize(&header).await?;
+        legionix_core::ideapad::set_rapid_charge(enabled).map_err(to_fdo)
+    }
+
+    async fn set_fn_lock(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        enabled: bool,
+    ) -> fdo::Result<()> {
+        self.authorize(&header).await?;
+        legionix_core::ideapad::set_fn_lock(enabled).map_err(to_fdo)
+    }
+
+    async fn set_camera_power(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        enabled: bool,
+    ) -> fdo::Result<()> {
+        self.authorize(&header).await?;
+        legionix_core::ideapad::set_camera_power(enabled).map_err(to_fdo)
+    }
+
     /// Apply a map of tunables (JSON object: attribute -> value). The platform
     /// profile is switched to `custom` first, as tunables only apply there.
     /// Returns per-attribute outcomes as JSON.

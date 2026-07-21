@@ -9,6 +9,9 @@ export component BatteryPage inherits VerticalLayout {
     in property <string> ac-state;
     in property <bool> conservation;
     callback set-conservation(bool);
+    in property <bool> has-rapid-charge: false;
+    in property <bool> rapid-charge: false;
+    callback set-rapid-charge(bool);
 
     padding: 24px;
     spacing: 16px;
@@ -35,6 +38,22 @@ export component BatteryPage inherits VerticalLayout {
                 Text { text: root.t.conservation-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
             }
             Switch { checked: root.conservation; toggled => { root.set-conservation(self.checked); } }
+        }
+    }
+    if root.has-rapid-charge : Rectangle {
+        background: Theme.bg-card;
+        border-radius: 12px;
+        min-height: 72px;
+        HorizontalLayout {
+            padding: 18px;
+            spacing: 12px;
+            VerticalLayout {
+                spacing: 2px;
+                alignment: center;
+                Text { text: root.t.rapid-charge; color: Theme.text-primary; font-size: Theme.font-nav; }
+                Text { text: root.t.rapid-charge-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
+            }
+            Switch { checked: root.rapid-charge; toggled => { root.set-rapid-charge(self.checked); } }
         }
     }
     Rectangle { }

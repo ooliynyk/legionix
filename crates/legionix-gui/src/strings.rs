@@ -42,6 +42,8 @@ pub fn ui_text(lang: Lang) -> UiText {
         power_source: s("card.power_source", lang),
         conservation: s("battery.conservation", lang),
         conservation_desc: s("battery.conservation_desc", lang),
+        rapid_charge: s("battery.rapid_charge", lang),
+        rapid_charge_desc: s("battery.rapid_charge_desc", lang),
         language: s("settings.language", lang),
         language_desc: s("settings.language_desc", lang),
         automatic: s("settings.automatic", lang),
@@ -61,5 +63,14 @@ pub fn ui_text(lang: Lang) -> UiText {
         theme_auto: s("settings.theme_auto", lang),
         theme_dark: s("settings.theme_dark", lang),
         theme_light: s("settings.theme_light", lang),
+        fn_lock: s("settings.fn_lock", lang),
+        fn_lock_desc: s("settings.fn_lock_desc", lang),
+        camera_privacy: s("settings.camera_privacy", lang),
+        camera_privacy_desc: s("settings.camera_privacy_desc", lang),
+        frequency: s("card.frequency", lang),
+        utilization: s("card.utilization", lang), // TODO(C): wire utilization label on util cards
+        power_w: s("card.power_w", lang),
+        used: s("card.used", lang),
+        total: s("card.total", lang),
     }
 }

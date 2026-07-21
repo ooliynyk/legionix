@@ -23,6 +23,7 @@ export component AppWindow inherits Window {
 
     in property <UiText> t;
     in property <string> profile: "?";
+    in property <int> profile-index: 0;
     in property <[AttrRow]> cpu-attrs: [];
     in property <[AttrRow]> gpu-attrs: [];
     in property <[string]> choices: [];
@@ -34,7 +35,21 @@ export component AppWindow inherits Window {
     in property <string> fan2: "—";
     in property <string> ac-state: "—";
     in property <string> battery: "—";
+    in property <string> cpu-freq: "—";
+    in property <string> cpu-util: "—";
+    in property <string> cpu-power: "—";
+    in property <string> gpu-freq: "—";
+    in property <string> gpu-util: "—";
+    in property <string> gpu-power: "—";
+    in property <string> mem-used: "—";
+    in property <string> mem-total: "—";
     in property <bool> conservation: false;
+    in property <bool> has-rapid-charge: false;
+    in property <bool> rapid-charge: false;
+    in property <bool> has-fn-lock: false;
+    in property <bool> fn-lock: false;
+    in property <bool> has-camera-privacy: false;
+    in property <bool> camera-privacy: false;
     in property <[string]> presets: [];
     in property <[InfoRow]> sysinfo: [];
     in property <int> language-index: 0;
@@ -49,13 +64,18 @@ export component AppWindow inherits Window {
     in property <int> active-preset-index: -1;
     in property <string> active-preset-name: "";
     in-out property <int> page: 0;
+    changed page => { root.set-page-hint(self.page); }
 
+    callback set-page-hint(int);
     callback set-profile(string);
     callback set-theme(int);
     callback attr-edited(string, int);
     callback apply-tunables();
     callback apply-preset(string);
     callback set-conservation(bool);
+    callback set-rapid-charge(bool);
+    callback set-fn-lock(bool);
+    callback set-camera-privacy(bool);
     callback set-language(int);
     callback set-autostart(bool);
     callback set-font-scale(int);
@@ -111,12 +131,20 @@ export component AppWindow inherits Window {
                 t: root.t;
                 cpu-temp: root.cpu-temp;
                 gpu-temp: root.gpu-temp;
-                nvme-temp: root.nvme-temp;
                 fan1: root.fan1;
                 fan2: root.fan2;
                 battery: root.battery;
                 ac-state: root.ac-state;
+                cpu-freq: root.cpu-freq;
+                cpu-util: root.cpu-util;
+                cpu-power: root.cpu-power;
+                gpu-freq: root.gpu-freq;
+                gpu-util: root.gpu-util;
+                gpu-power: root.gpu-power;
+                mem-used: root.mem-used;
+                mem-total: root.mem-total;
                 profile: root.profile;
+                profile-index: root.profile-index;
                 choices: root.choices;
                 choices-display: root.choices-display;
                 active-preset-name: root.active-preset-name;
@@ -142,6 +170,9 @@ export component AppWindow inherits Window {
                 ac-state: root.ac-state;
                 conservation: root.conservation;
                 set-conservation(v) => { root.set-conservation(v); }
+                has-rapid-charge: root.has-rapid-charge;
+                rapid-charge: root.rapid-charge;
+                set-rapid-charge(v) => { root.set-rapid-charge(v); }
             }
 
             // System
@@ -161,6 +192,12 @@ export component AppWindow inherits Window {
                 set-autostart(v) => { root.set-autostart(v); }
                 set-font-scale(i) => { root.set-font-scale(i); }
                 set-theme(i) => { root.set-theme(i); }
+                has-fn-lock: root.has-fn-lock;
+                fn-lock: root.fn-lock;
+                set-fn-lock(v) => { root.set-fn-lock(v); }
+                has-camera-privacy: root.has-camera-privacy;
+                camera-privacy: root.camera-privacy;
+                set-camera-privacy(v) => { root.set-camera-privacy(v); }
             }
                 }
             }

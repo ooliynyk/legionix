@@ -17,6 +17,11 @@ card:
   charge: Заряд
   power_source: Джерело живлення
   platform_profile: Профіль платформи
+  frequency: Частота
+  utilization: Утилізація
+  power_w: Живлення
+  used: Використано
+  total: Всього
 
 perf:
   hint: "Ліміти діють у профілі custom (потрібна мережа); зміни застосовуються кнопкою."
@@ -34,6 +39,8 @@ profile:
 battery:
   conservation: Режим збереження
   conservation_desc: "Обмежує заряд (~80%) для роботи переважно від мережі, щоб зберегти батарею."
+  rapid_charge: Швидка зарядка
+  rapid_charge_desc: "Заряджає батарею швидше з незначним збільшенням тепловиділення."
 
 settings:
   language: Мова
@@ -52,6 +59,10 @@ settings:
   theme_auto: Автоматично
   theme_dark: Темна
   theme_light: Світла
+  fn_lock: Fn Lock
+  fn_lock_desc: "Коли ввімкнено, клавіші Fn діють як функціональні (F1–F12) без натискання Fn."
+  camera_privacy: Конфіденційність камери
+  camera_privacy_desc: "Вимкнути вбудовану камеру на апаратному рівні."
 
 system:
   about_desc: Керування ноутбуками Lenovo Legion через штатні драйвери lenovo-wmi.

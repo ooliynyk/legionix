@@ -24,6 +24,7 @@ pub use error::{Error, Result};
 
 pub use firmware::attributes;
 pub use firmware::battery;
+pub use firmware::ideapad;
 pub use firmware::profile;
 pub use presets::llt;
 pub use presets::preset;

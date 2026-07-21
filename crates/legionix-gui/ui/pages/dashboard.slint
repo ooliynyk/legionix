@@ -1,63 +1,134 @@
+import { ComboBox } from "std-widgets.slint";
 import { UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
-import { StatCard } from "../components/stat-card.slint";
-import { ProfileButton } from "../components/profile-button.slint";
+import { MetricCard } from "../components/metric-card.slint";
+import { Icon } from "../components/icon.slint";
 
 export component DashboardPage inherits VerticalLayout {
     in property <UiText> t;
     in property <string> cpu-temp;
     in property <string> gpu-temp;
-    in property <string> nvme-temp;
+    in property <string> cpu-freq;
+    in property <string> cpu-util;
+    in property <string> cpu-power;
+    in property <string> gpu-freq;
+    in property <string> gpu-util;
+    in property <string> gpu-power;
+    in property <string> mem-used;
+    in property <string> mem-total;
     in property <string> fan1;
     in property <string> fan2;
     in property <string> battery;
     in property <string> ac-state;
     in property <string> profile;
+    in property <string> active-preset-name;
     in property <[string]> choices;
     in property <[string]> choices-display;
-    in property <string> active-preset-name;
+    in property <int> profile-index;
     callback set-profile(string);
 
     padding: 24px;
     spacing: 16px;
 
     Text { text: root.t.dashboard; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 700; }
+
+    // Power Mode dropdown + active preset badge
+    HorizontalLayout {
+        spacing: 12px;
+        alignment: start;
+        VerticalLayout {
+            spacing: 4px;
+            HorizontalLayout {
+                spacing: 6px;
+                Icon { source: @image-url("../../assets/icons/gauge.svg"); tint: Theme.text-secondary; size: 14px; }
+                Text { text: root.t.platform-profile; color: Theme.text-secondary; font-size: Theme.font-caption; }
+            }
+            ComboBox {
+                width: 220px;
+                model: root.choices-display.length > 0 ? root.choices-display : root.choices;
+                current-index: root.profile-index;
+                selected(v) => {
+                    root.set-profile(root.choices[self.current-index]);
+                }
+            }
+        }
+        if root.active-preset-name != "" : VerticalLayout {
+            spacing: 4px;
+            Text { text: root.t.apply-preset; color: Theme.text-secondary; font-size: Theme.font-caption; }
+            HorizontalLayout {
+                spacing: 6px;
+                Text { text: "●"; color: Theme.accent; font-size: Theme.font-caption; vertical-alignment: center; }
+                Text { text: root.active-preset-name; color: Theme.text-primary; font-size: Theme.font-nav; vertical-alignment: center; }
+            }
+        }
+    }
+
+    // Cards grid
     GridLayout {
         spacing: 12px;
         Row {
-            StatCard { label: root.t.cpu;  value: root.cpu-temp;  unit: "°C"; }
-            StatCard { label: root.t.gpu;  value: root.gpu-temp;  unit: "°C"; }
-            StatCard { label: root.t.nvme; value: root.nvme-temp; unit: "°C"; }
+            MetricCard {
+                icon-source: @image-url("../../assets/icons/cpu.svg");
+                label: root.t.cpu;
+                value: root.cpu-util;
+                unit: "%";
+                sub-label: root.t.frequency + ": ";
+                sub-value: root.cpu-freq + " MHz";
+            }
+            MetricCard {
+                icon-source: @image-url("../../assets/icons/gpu.svg");
+                label: root.t.gpu;
+                value: root.gpu-util;
+                unit: "%";
+                sub-label: root.t.frequency + ": ";
+                sub-value: root.gpu-freq + " MHz";
+            }
+            MetricCard {
+                icon-source: @image-url("../../assets/icons/memory-stick.svg");
+                label: "RAM";
+                value: root.mem-used;
+                unit: "GiB";
+                sub-label: root.t.total + ": ";
+                sub-value: root.mem-total + " GiB";
+            }
         }
         Row {
-            StatCard { label: root.t.fan1; value: root.fan1; unit: "RPM"; }
-            StatCard { label: root.t.fan2; value: root.fan2; unit: "RPM"; }
-            StatCard { label: root.t.power; value: root.battery; unit: root.ac-state; }
+            MetricCard {
+                icon-source: @image-url("../../assets/icons/zap.svg");
+                label: root.t.cpu + " · " + root.t.power-w;
+                value: root.cpu-power;
+                unit: "W";
+                sub-label: root.t.cpu + ": ";
+                sub-value: root.cpu-temp + " °C";
+            }
+            MetricCard {
+                icon-source: @image-url("../../assets/icons/zap.svg");
+                label: root.t.gpu + " · " + root.t.power-w;
+                value: root.gpu-power;
+                unit: "W";
+                sub-label: root.t.gpu + ": ";
+                sub-value: root.gpu-temp + " °C";
+            }
+            MetricCard {
+                icon-source: @image-url("../../assets/icons/fan.svg");
+                label: root.t.fan1 + " / " + root.t.fan2;
+                value: root.fan1;
+                unit: "RPM";
+                sub-label: root.t.fan2 + ": ";
+                sub-value: root.fan2 + " RPM";
+            }
         }
-    }
-    Text { text: root.t.platform-profile; color: Theme.text-secondary; font-size: Theme.font-body; }
-    if root.active-preset-name != "" : HorizontalLayout {
-        spacing: 6px;
-        Text {
-            text: "●";
-            color: Theme.accent;
-            font-size: Theme.font-caption;
-            vertical-alignment: center;
-        }
-        Text {
-            text: root.active-preset-name;
-            color: Theme.text-primary;
-            font-size: Theme.font-caption;
-            vertical-alignment: center;
-        }
-    }
-    HorizontalLayout {
-        spacing: 8px;
-        for c[i] in root.choices : ProfileButton {
-            width: (parent.width - 8px * 4) / 5;
-            label: i < root.choices-display.length ? root.choices-display[i] : c;
-            active: c == root.profile;
-            clicked => { root.set-profile(c); }
+        Row {
+            MetricCard {
+                icon-source: @image-url("../../assets/icons/battery.svg");
+                label: root.t.charge;
+                value: root.battery;
+                unit: "%";
+                sub-label: root.t.power-source + ": ";
+                sub-value: root.ac-state;
+            }
+            Rectangle { }
+            Rectangle { }
         }
     }
     Rectangle { }

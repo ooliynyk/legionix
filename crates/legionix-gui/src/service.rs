@@ -13,7 +13,13 @@ use crate::{AppWindow, AttrRow, InfoRow};
 
 fn fmt(v: Option<i64>) -> SharedString {
     v.map(|x| x.to_string())
-        .unwrap_or_else(|| "—".into())
+        .unwrap_or_else(|| "\u{2014}".into())
+        .into()
+}
+
+fn fmt_f(v: Option<f32>) -> SharedString {
+    v.map(|x| format!("{x:.1}"))
+        .unwrap_or_else(|| "\u{2014}".into())
         .into()
 }
 
@@ -59,9 +65,30 @@ pub fn refresh_sensors(app: &AppWindow) {
         None => "—".into(),
     });
     app.set_conservation(snap.battery_conservation.unwrap_or(false));
+    app.set_has_rapid_charge(snap.rapid_charge.is_some());
+    app.set_rapid_charge(snap.rapid_charge.unwrap_or(false));
+    app.set_has_fn_lock(snap.fn_lock.is_some());
+    app.set_fn_lock(snap.fn_lock.unwrap_or(false));
+    app.set_has_camera_privacy(snap.camera_power.is_some());
+    // UI: "Camera Privacy" = camera OFF, so we invert the raw camera_power state.
+    app.set_camera_privacy(snap.camera_power.map(|v| !v).unwrap_or(false));
+    app.set_cpu_freq(fmt(snap.cpu_freq_mhz));
+    app.set_cpu_util(fmt_f(snap.cpu_util_pct));
+    app.set_cpu_power(fmt_f(snap.cpu_power_w));
+    app.set_gpu_freq(fmt(snap.gpu_freq_mhz));
+    app.set_gpu_util(fmt_f(snap.gpu_util_pct));
+    app.set_gpu_power(fmt_f(snap.gpu_power_w));
+    app.set_mem_used(fmt_f(snap.mem_used_gib));
+    app.set_mem_total(fmt_f(snap.mem_total_gib));
     if let Ok(iface) = ProfileInterface::discover() {
         if let Ok(current) = iface.current() {
+            let idx = iface
+                .choices
+                .iter()
+                .position(|c| c == &current)
+                .unwrap_or(0) as i32;
             app.set_profile(current.into());
+            app.set_profile_index(idx);
         }
         let lang = crate::i18n::effective_lang();
         let choices: Vec<SharedString> = iface.choices.iter().map(|c| c.as_str().into()).collect();

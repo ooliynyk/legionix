@@ -12,6 +12,12 @@ export component SettingsPage inherits VerticalLayout {
     callback set-autostart(bool);
     callback set-font-scale(int);
     callback set-theme(int);
+    in property <bool> has-fn-lock: false;
+    in property <bool> fn-lock: false;
+    callback set-fn-lock(bool);
+    in property <bool> has-camera-privacy: false;
+    in property <bool> camera-privacy: false;
+    callback set-camera-privacy(bool);
 
     padding: 24px;
     spacing: 12px;
@@ -98,6 +104,40 @@ export component SettingsPage inherits VerticalLayout {
                 Text { text: root.t.start-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
             }
             Switch { checked: root.autostart; toggled => { root.set-autostart(self.checked); } }
+        }
+    }
+
+    if root.has-fn-lock : Rectangle {
+        background: Theme.bg-card;
+        border-radius: 12px;
+        min-height: 72px;
+        HorizontalLayout {
+            padding: 18px;
+            spacing: 12px;
+            VerticalLayout {
+                spacing: 2px;
+                alignment: center;
+                Text { text: root.t.fn-lock; color: Theme.text-primary; font-size: Theme.font-nav; }
+                Text { text: root.t.fn-lock-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
+            }
+            Switch { checked: root.fn-lock; toggled => { root.set-fn-lock(self.checked); } }
+        }
+    }
+
+    if root.has-camera-privacy : Rectangle {
+        background: Theme.bg-card;
+        border-radius: 12px;
+        min-height: 72px;
+        HorizontalLayout {
+            padding: 18px;
+            spacing: 12px;
+            VerticalLayout {
+                spacing: 2px;
+                alignment: center;
+                Text { text: root.t.camera-privacy; color: Theme.text-primary; font-size: Theme.font-nav; }
+                Text { text: root.t.camera-privacy-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
+            }
+            Switch { checked: root.camera-privacy; toggled => { root.set-camera-privacy(self.checked); } }
         }
     }
 

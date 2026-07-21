@@ -12,6 +12,7 @@ mod strings;
 mod theme;
 mod tray;
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use slint::Timer;
@@ -50,18 +51,29 @@ fn main() -> Result<(), slint::PlatformError> {
     state.refresh_all(&app);
     theme::init(&app);
 
-    let timer = Timer::default();
-    {
+    let timer = Rc::new(Timer::default());
+    let restart_timer = {
+        let timer = timer.clone();
         let weak = app.as_weak();
-        timer.start(
-            slint::TimerMode::Repeated,
-            Duration::from_secs(2),
-            move || {
-                if let Some(app) = weak.upgrade() {
-                    service::refresh_sensors(&app);
-                }
-            },
-        );
+        Rc::new(move |interval_ms: u64| {
+            let weak = weak.clone();
+            timer.start(
+                slint::TimerMode::Repeated,
+                Duration::from_millis(interval_ms),
+                move || {
+                    if let Some(app) = weak.upgrade() {
+                        service::refresh_sensors(&app);
+                    }
+                },
+            );
+        })
+    };
+    restart_timer(2000);
+    {
+        let restart = restart_timer.clone();
+        app.on_set_page_hint(move |page| {
+            restart(if page == 0 { 1000 } else { 2000 });
+        });
     }
 
     tray::spawn(state.show_window_fn(), Box::new(quit));

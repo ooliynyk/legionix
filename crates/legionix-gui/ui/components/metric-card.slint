@@ -1,0 +1,65 @@
+import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
+
+export component MetricCard inherits Rectangle {
+    in property <image> icon-source;
+    in property <string> label;
+    in property <string> value;
+    in property <string> unit;
+    in property <string> sub-label;
+    in property <string> sub-value;
+
+    background: Theme.bg-card;
+    border-radius: 12px;
+    min-height: 104px;
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 6px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            Icon {
+                source: root.icon-source;
+                tint: Theme.text-secondary;
+                size: 16px;
+            }
+            Text {
+                text: root.label;
+                color: Theme.text-secondary;
+                font-size: Theme.font-caption;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            Text {
+                text: root.value;
+                color: Theme.text-primary;
+                font-size: Theme.font-big;
+                font-weight: 600;
+            }
+            Text {
+                text: root.unit;
+                color: Theme.text-secondary;
+                font-size: Theme.font-body;
+                vertical-alignment: bottom;
+            }
+        }
+
+        if root.sub-value != "" : HorizontalLayout {
+            spacing: 4px;
+            Text {
+                text: root.sub-label;
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+            }
+            Text {
+                text: root.sub-value;
+                color: Theme.text-secondary;
+                font-size: Theme.font-small;
+            }
+        }
+    }
+}

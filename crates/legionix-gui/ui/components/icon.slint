@@ -1,0 +1,15 @@
+export component Icon inherits Rectangle {
+    in property <image> source;
+    in property <color> tint;
+    in property <length> size: 20px;
+
+    width: root.size;
+    height: root.size;
+
+    Image {
+        source: root.source;
+        colorize: root.tint;
+        width: root.size;
+        height: root.size;
+    }
+}

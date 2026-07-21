@@ -25,10 +25,10 @@ pub struct LegionixTray {
 
 fn accent(profile: &str) -> Color {
     match profile {
-        "low-power" => Color::from_rgba8(109, 157, 197, 255),
-        "balanced" => Color::from_rgba8(127, 166, 111, 255),
-        "performance" => Color::from_rgba8(197, 142, 80, 255),
-        "custom" | "max-power" => Color::from_rgba8(226, 35, 26, 255),
+        "low-power" | "quiet" => Color::from_rgba8(0x3A, 0x82, 0xF6, 255),
+        "balanced" => Color::from_rgba8(0xF5, 0xF5, 0xF5, 255),
+        "performance" => Color::from_rgba8(0xEF, 0x44, 0x44, 255),
+        "custom" | "max-power" => Color::from_rgba8(0xA8, 0x55, 0xF7, 255),
         _ => Color::from_rgba8(140, 140, 140, 255),
     }
 }
@@ -88,7 +88,7 @@ fn render_icon(temp: i64, rpm: i64, profile: &str) -> ksni::Icon {
         center,
         center,
         26.0,
-        Color::from_rgba8(240, 240, 244, 255),
+        accent(profile),
     );
 
     // RGBA premultiplied -> ARGB32 straight (network byte order)
