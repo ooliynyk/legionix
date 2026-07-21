@@ -100,3 +100,19 @@ sudo systemctl daemon-reload && sudo systemctl enable --now legionixd
   and clamps values to the firmware-reported range.
 - Fan curve tables are imported and stored for reference but never written: on
   some firmware generations the WMI fan-table path is unsafe.
+
+## Limitations
+
+- **GPU-mode switching** (iGPU-only / hybrid / discrete) is **not supported**
+  in legionix.  The Legion Slim 5 14APH8 does not expose a kernel-level runtime
+  MUX interface, and the BIOS firmware-attributes driver does not surface a
+  `gpu_mode` attribute on current firmware (MACN38WW).  To switch GPU modes use
+  one of the following manual alternatives:
+  - [envycontrol](https://github.com/bayasdev/envycontrol) — CLI tool that
+    manages modprobe blacklists and udev rules; requires a reboot after each
+    mode change.
+  - BIOS Setup (press **F2** at POST) → Configuration → GPU Mode (Hybrid /
+    Discrete / iGPU Only); also requires a reboot.
+
+  See [`docs/research/gpu-switch-linux.md`](docs/research/gpu-switch-linux.md)
+  for the full investigation.

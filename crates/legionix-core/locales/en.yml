@@ -82,6 +82,7 @@ tray:
   quit: Quit
   no_host_gnome: 'No system tray detected. Install the GNOME "AppIndicator and KStatusNotifierItem Support" extension to get the tray icon.'
   no_host_generic: No system tray detected — the tray icon is unavailable in this environment.
+  install_extension: Install extension
 
 sysinfo:
   model: Model

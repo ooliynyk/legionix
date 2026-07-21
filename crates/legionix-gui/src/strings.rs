@@ -87,5 +87,6 @@ pub fn ui_text(lang: Lang) -> UiText {
         check_now: s("settings.check_now", lang),
         update_none: s("settings.update_none", lang),
         apply_update: s("settings.apply_update", lang),
+        tray_install_extension: s("tray.install_extension", lang),
     }
 }

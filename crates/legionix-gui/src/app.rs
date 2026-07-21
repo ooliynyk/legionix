@@ -582,6 +582,12 @@ impl AppState {
                 });
             });
         }
+        {
+            app.on_open_tray_extension_page(|| {
+                let url = "https://extensions.gnome.org/extension/615/appindicator-support/";
+                let _ = std::process::Command::new("xdg-open").arg(url).status();
+            });
+        }
     }
 
     pub fn show_window_fn(&self) -> Box<dyn Fn() + Send> {

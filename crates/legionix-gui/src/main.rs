@@ -5,6 +5,7 @@ mod app;
 mod autostart;
 mod gui_config;
 mod i18n;
+mod notify;
 mod segdigits;
 mod service;
 mod single_instance;
@@ -49,6 +50,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let app = AppWindow::new()?;
     let state = app::AppState::new(app.as_weak());
     state.wire_callbacks(&app);
+    notify::spawn_state_watcher(app.as_weak());
     state.refresh_all(&app);
     theme::init(&app);
 
@@ -103,6 +105,7 @@ fn main() -> Result<(), slint::PlatformError> {
     app.set_tray_available(tray_host);
     if !tray_host {
         app.set_tray_warning(strings::tray_warning(i18n::effective_lang(), is_gnome()).into());
+        app.set_tray_missing_gnome(is_gnome());
     }
     app.window().on_close_requested(move || {
         if tray_host {

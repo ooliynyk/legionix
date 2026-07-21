@@ -59,6 +59,7 @@ export component AppWindow inherits Window {
     in property <float> text-scale: 1.0;
     in property <bool> tray-available: true;
     in property <string> tray-warning: "";
+    in property <bool> tray-missing-gnome: false;
     in property <string> status-text: "";
     in property <int> theme-scheme: 0;
     in property <int> theme-index: 0;
@@ -97,6 +98,7 @@ export component AppWindow inherits Window {
     callback set-auto-update(bool);
     callback check-updates();
     callback apply-update();
+    callback open-tray-extension-page();
 
     ConflictDialog {
         t: root.t;
@@ -146,7 +148,28 @@ export component AppWindow inherits Window {
                         padding-right: 16px;
                         spacing: 10px;
                         Text { text: "⚠"; color: Theme.text-dirty; font-size: Theme.font-nav-glyph; vertical-alignment: center; }
-                        Text { text: root.tray-warning; color: Theme.text-warn; font-size: Theme.font-caption; vertical-alignment: center; wrap: word-wrap; }
+                        Text {
+                            text: root.tray-warning;
+                            color: Theme.text-warn;
+                            font-size: Theme.font-caption;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                            horizontal-stretch: 1;
+                        }
+                        if root.tray-missing-gnome : Rectangle {
+                            width: 180px;
+                            height: 30px;
+                            border-radius: 6px;
+                            background: btn-ta.has-hover ? Theme.accent-hover : Theme.accent;
+                            Text {
+                                text: root.t.tray-install-extension;
+                                color: Theme.text-on-accent;
+                                font-size: Theme.font-caption;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            btn-ta := TouchArea { clicked => { root.open-tray-extension-page(); } }
+                        }
                     }
                 }
                 Rectangle {

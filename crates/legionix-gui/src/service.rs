@@ -278,7 +278,9 @@ pub fn apply_map(attrs: &BTreeMap<String, i64>) -> String {
                 .map(|o| format!("{}: {}", o["attr"].as_str().unwrap_or("?"), o["detail"]))
                 .collect();
             if !failed.is_empty() {
-                t!("status.errors", detail = failed.join("; ")).into_owned()
+                let msg = t!("status.errors", detail = failed.join("; ")).into_owned();
+                crate::notify::notify("legionix", &msg);
+                msg
             } else {
                 t!("status.applied", total = total).into_owned()
             }

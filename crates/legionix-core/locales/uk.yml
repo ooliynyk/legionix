@@ -82,6 +82,7 @@ tray:
   quit: Вийти
   no_host_gnome: 'Системний трей не виявлено. Встановіть розширення GNOME «AppIndicator and KStatusNotifierItem Support», щоб бачити іконку в треї.'
   no_host_generic: Системний трей не виявлено — іконка трею недоступна у цьому середовищі.
+  install_extension: Встановити розширення
 
 sysinfo:
   model: Модель
