@@ -8,6 +8,18 @@ set -eu
 MODE=${1:-install}
 GIST_ID="a5ee12fa3dec39b36de616b653c109aa"
 BASE="https://gist.githubusercontent.com/ooliynyk/${GIST_ID}/raw"
+
+# When invoked as `curl … | sh`, `$0` is not a real file — `pkexec "$0"` then
+# resolves to `/usr/sbin/install` off PATH and dies with "cannot execute
+# binary file". Re-download self into a temp file first, then hand THAT to
+# pkexec so the root run has a real script path to work with.
+if [ "$(id -u)" -ne 0 ]; then
+    self=$(mktemp --suffix=.sh)
+    curl -fsSL "$BASE/install.sh" -o "$self"
+    chmod +x "$self"
+    exec pkexec "$self" "$MODE"
+fi
+
 # Gist API refuses binary uploads, so the tarball is stored base64-encoded.
 ASSET_B64="legionix-latest-x86_64.tar.gz.b64"
 ASSET="legionix-latest-x86_64.tar.gz"
@@ -28,14 +40,6 @@ echo "-> extracting"
 tar -xf "$TMP/$ASSET" -C "$TMP"
 PKG="$TMP/legionix-latest-x86_64"
 [ -d "$PKG" ] || { echo >&2 "unexpected archive layout"; exit 1; }
-
-require_root_or_pkexec() {
-    if [ "$(id -u)" -ne 0 ]; then
-        rm -rf "$TMP"; trap - EXIT
-        exec pkexec "$0" "$MODE"
-    fi
-}
-require_root_or_pkexec
 
 echo "-> installing binaries into /usr/local/bin"
 install -m755 "$PKG/bin/legionix"      /usr/local/bin/
