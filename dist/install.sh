@@ -20,12 +20,27 @@ require() {
 }
 require curl tar install sha256sum
 
+# Token baked in by CI so this script can pull from a private repo's releases.
+# Empty for locally-generated copies — the API call will just 404 there.
+TOKEN="__LEGIONIX_UPDATE_TOKEN__"
+AUTH_HDR=""
+[ "$TOKEN" != "__LEGIONIX_UPDATE_TOKEN__" ] && [ -n "$TOKEN" ] && AUTH_HDR="Authorization: Bearer $TOKEN"
+
 echo "-> fetching release metadata"
-url=$(curl -sSL "$API_URL" | sed -n 's/.*"browser_download_url": *"\(.*'"$ASSET"'\)".*/\1/p' | head -n1)
+if [ -n "$AUTH_HDR" ]; then
+    meta=$(curl -sSL -H "$AUTH_HDR" "$API_URL")
+else
+    meta=$(curl -sSL "$API_URL")
+fi
+url=$(echo "$meta" | sed -n 's/.*"browser_download_url": *"\(.*'"$ASSET"'\)".*/\1/p' | head -n1)
 [ -n "$url" ] || { echo >&2 "no asset URL for $ASSET"; exit 1; }
 
 echo "-> downloading $ASSET"
-curl -sSL "$url" -o "$TMP/$ASSET"
+if [ -n "$AUTH_HDR" ]; then
+    curl -sSL -H "$AUTH_HDR" "$url" -o "$TMP/$ASSET"
+else
+    curl -sSL "$url" -o "$TMP/$ASSET"
+fi
 
 echo "-> extracting"
 tar -xf "$TMP/$ASSET" -C "$TMP"

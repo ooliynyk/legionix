@@ -925,6 +925,18 @@ impl AppState {
                 let _ = std::process::Command::new("xdg-open").arg(url).status();
             });
         }
+        {
+            app.on_open_logs(|| {
+                let dir = std::env::var_os("XDG_STATE_HOME")
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|| {
+                        std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+                            .join(".local/state")
+                    })
+                    .join("legionix");
+                let _ = std::process::Command::new("xdg-open").arg(&dir).status();
+            });
+        }
     }
 
     pub fn show_window_fn(&self) -> Box<dyn Fn() + Send> {

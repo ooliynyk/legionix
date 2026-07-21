@@ -77,11 +77,17 @@ jobs:
         with:
           name: legionix-linux-x86_64
       - name: Package
+        env:
+          LEGIONIX_UPDATE_TOKEN: ${{ secrets.LEGIONIX_UPDATE_TOKEN }}
         run: |
           pkg="legionix-latest-x86_64"
           mkdir -p "$pkg/bin" "$pkg/dist"
           cp target/release/legionix target/release/legionixd target/release/legionix-gui "$pkg/bin/"
           cp dist/* "$pkg/dist/"
+          # Substitute the private-repo API token so the bundled installer can
+          # fetch release metadata on subsequent --update runs. Use `|` as sed
+          # delimiter — GitHub PAT values may contain `/`.
+          sed -i "s|__LEGIONIX_UPDATE_TOKEN__|${LEGIONIX_UPDATE_TOKEN}|g" "$pkg/dist/install.sh"
           chmod +x "$pkg"/bin/* "$pkg/dist/install.sh"   # artifacts don't preserve the executable bit
           tar czf "$pkg.tar.gz" "$pkg"
       - name: Publish rolling release

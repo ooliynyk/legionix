@@ -118,6 +118,7 @@ export component AppWindow inherits Window {
     changed page => { root.set-page-hint(self.page); }
 
     callback set-page-hint(int);
+    callback open-logs();
     callback set-profile(string);
     callback set-theme(int);
     callback attr-edited(string, int);
@@ -259,6 +260,19 @@ export component AppWindow inherits Window {
                     spacing: 8px;
                     alignment: end;
                     horizontal-stretch: 0;
+                    VerticalLayout { alignment: center; horizontal-stretch: 0;
+                        TouchArea {
+                            width: 24px;
+                            height: 24px;
+                            mouse-cursor: pointer;
+                            clicked => { root.open-logs(); }
+                            Icon {
+                                source: @image-url("../assets/icons/scroll-text.svg");
+                                tint: Theme.text-secondary;
+                                size: 18px;
+                            }
+                        }
+                    }
                     VerticalLayout { alignment: center; horizontal-stretch: 0;
                         Icon {
                             source: @image-url("../assets/icons/gauge.svg");
