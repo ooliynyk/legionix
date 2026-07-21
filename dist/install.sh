@@ -72,4 +72,23 @@ else
     systemctl restart legionixd
 fi
 
+# If the GUI is currently running under the invoking user, replace it with
+# the freshly-installed binary. Snapshot the running process's env so we can
+# relaunch in the same Wayland/X11/DBus session — pkexec strips these vars.
+restart_gui() {
+    uid="${PKEXEC_UID:-${SUDO_UID:-}}"
+    [ -n "$uid" ] || return 0
+    pid=$(pgrep -u "$uid" -x legionix-gui | head -n1 || true)
+    [ -n "$pid" ] || return 0
+    uname=$(getent passwd "$uid" | cut -d: -f1)
+    env_str=$(tr '\0' '\n' < "/proc/$pid/environ" \
+        | grep -E '^(DISPLAY|WAYLAND_DISPLAY|DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR)=' \
+        | tr '\n' ' ' || true)
+    echo "-> restarting legionix-gui (pid $pid) as $uname"
+    kill "$pid" 2>/dev/null || true
+    sleep 1
+    su - "$uname" -c "$env_str setsid /usr/local/bin/legionix-gui </dev/null >/dev/null 2>&1 &" || true
+}
+restart_gui
+
 echo "-> done"
