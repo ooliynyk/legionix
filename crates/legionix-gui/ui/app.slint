@@ -6,6 +6,7 @@ import { StatCard } from "components/stat-card.slint";
 import { ProfileButton } from "components/profile-button.slint";
 import { ActionButton } from "components/action-button.slint";
 import { AttrCard } from "components/attr-card.slint";
+import { ConflictDialog } from "components/conflict-dialog.slint";
 import { DashboardPage } from "pages/dashboard.slint";
 import { PerformancePage } from "pages/performance.slint";
 import { BatteryPage } from "pages/battery.slint";
@@ -72,6 +73,16 @@ export component AppWindow inherits Window {
     callback attr-edited(string, int);
     callback apply-tunables();
     callback apply-preset(string);
+    callback export-preset(string);
+    callback export-all-presets();
+    callback delete-preset(string);
+    callback import-file();
+    callback import-llt();
+    in-out property <bool> conflict-shown: false;
+    in-out property <string> conflict-message;
+    callback conflict-overwrite();
+    callback conflict-rename();
+    callback conflict-skip();
     callback set-conservation(bool);
     callback set-rapid-charge(bool);
     callback set-fn-lock(bool);
@@ -80,6 +91,15 @@ export component AppWindow inherits Window {
     callback set-autostart(bool);
     callback set-font-scale(int);
     callback refresh-attrs();
+
+    ConflictDialog {
+        t: root.t;
+        message: root.conflict-message;
+        shown: root.conflict-shown;
+        overwrite => { root.conflict-overwrite(); }
+        rename => { root.conflict-rename(); }
+        skip => { root.conflict-skip(); }
+    }
 
     HorizontalLayout {
         // ── nav rail ──────────────────────────────────────────────
@@ -161,6 +181,11 @@ export component AppWindow inherits Window {
                 attr-edited(n, v) => { root.attr-edited(n, v); }
                 apply-preset(name) => { root.apply-preset(name); }
                 apply-tunables => { root.apply-tunables(); }
+                export-preset(n) => { root.export-preset(n); }
+                export-all-presets => { root.export-all-presets(); }
+                delete-preset(n) => { root.delete-preset(n); }
+                import-file => { root.import-file(); }
+                import-llt => { root.import-llt(); }
             }
 
             // Battery

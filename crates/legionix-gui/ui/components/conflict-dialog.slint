@@ -1,0 +1,60 @@
+import { Button } from "std-widgets.slint";
+import { UiText } from "../types.slint";
+import { Theme } from "../theme.slint";
+
+export component ConflictDialog inherits Rectangle {
+    in property <UiText> t;
+    in property <string> message;
+    in property <bool> shown: false;
+    callback overwrite;
+    callback rename;
+    callback skip;
+
+    visible: root.shown;
+    background: #00000080;
+
+    Rectangle {
+        width: 420px;
+        height: 200px;
+        border-radius: 12px;
+        background: Theme.bg-card;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+
+            Text {
+                text: root.t.preset-conflict-title;
+                color: Theme.text-primary;
+                font-size: Theme.font-heading;
+                font-weight: 600;
+            }
+            Text {
+                text: root.message;
+                color: Theme.text-secondary;
+                font-size: Theme.font-body;
+                wrap: word-wrap;
+            }
+            Rectangle { }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Button {
+                    text: root.t.preset-skip;
+                    clicked => { root.skip(); }
+                }
+                Button {
+                    text: root.t.preset-rename;
+                    clicked => { root.rename(); }
+                }
+                Button {
+                    text: root.t.preset-overwrite;
+                    primary: true;
+                    clicked => { root.overwrite(); }
+                }
+            }
+        }
+    }
+}

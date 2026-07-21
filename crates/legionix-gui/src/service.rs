@@ -2,6 +2,7 @@
 //! No callbacks live here — callback wiring is in `app.rs`.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use slint::{ModelRc, SharedString, VecModel};
 
@@ -173,6 +174,88 @@ pub fn load_presets(app: &AppWindow) {
 
 pub fn status_line(app: &AppWindow, text: impl Into<SharedString>) {
     app.set_status_text(text.into());
+}
+
+// ── Import helpers ────────────────────────────────────────────────────────────
+
+/// How to handle a name collision during import.
+pub enum Resolution {
+    Skip,
+    Overwrite,
+    Rename(String),
+}
+
+/// Parse a legionix preset JSON file (array or single object) without touching
+/// the store.
+pub fn parse_file(path: &Path) -> Result<Vec<preset::Preset>, String> {
+    let json = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    preset::Store::parse_presets(&json).map_err(|e| e.to_string())
+}
+
+/// Merge `imported` into the on-disk store using the provided `resolutions` map
+/// (keyed by the preset name as it appeared in the imported file).  Presets
+/// without a resolution entry are inserted as-is.  Returns the number of
+/// presets actually written.
+pub fn apply_import(
+    imported: Vec<preset::Preset>,
+    resolutions: &BTreeMap<String, Resolution>,
+) -> Result<usize, String> {
+    let mut store = preset::Store::load().map_err(|e| e.to_string())?;
+    let mut added = 0usize;
+    for mut p in imported {
+        let orig_name = p.name.clone();
+        if let Some(res) = resolutions.get(&orig_name) {
+            match res {
+                Resolution::Skip => continue,
+                Resolution::Overwrite => {
+                    store.presets.retain(|q| q.name != orig_name);
+                }
+                Resolution::Rename(new) => {
+                    p.name = new.clone();
+                }
+            }
+        }
+        // Safety net: if a collision still exists append " (2)" iteratively.
+        let base_name = p.name.clone();
+        let mut n = 2u32;
+        while store.presets.iter().any(|q| q.name == p.name) {
+            p.name = format!("{} ({n})", base_name);
+            n += 1;
+        }
+        store.presets.push(p);
+        added += 1;
+    }
+    store.save().map_err(|e| e.to_string())?;
+    Ok(added)
+}
+
+pub fn export_preset(name: &str, path: &Path) -> Result<(), String> {
+    let store = preset::Store::load().map_err(|e| e.to_string())?;
+    let Some(json) = store.export_one(name) else {
+        return Err(format!("preset '{name}' not found"));
+    };
+    let json = json.map_err(|e| e.to_string())?;
+    std::fs::write(path, json).map_err(|e| e.to_string())
+}
+
+pub fn export_all(path: &Path) -> Result<(), String> {
+    let store = preset::Store::load().map_err(|e| e.to_string())?;
+    let json = store.export_all().map_err(|e| e.to_string())?;
+    std::fs::write(path, json).map_err(|e| e.to_string())
+}
+
+pub fn delete_preset(name: &str) -> Result<(), String> {
+    let mut store = preset::Store::load().map_err(|e| e.to_string())?;
+    let before = store.presets.len();
+    store.presets.retain(|p| p.name != name);
+    if store.presets.len() == before {
+        return Err(format!("preset '{name}' not found"));
+    }
+    if store.active.as_deref() == Some(name) {
+        store.active = None;
+    }
+    store.save().map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// Apply a tunables map through the daemon and summarize the outcome.

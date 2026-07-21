@@ -97,6 +97,20 @@ status:
   applied: applied (%{total})
   no_preset: "no preset '%{name}'"
 
+preset:
+  conflict_title: Preset name already exists
+  conflict_message: "A preset named \"%{name}\" already exists. What to do?"
+  overwrite: Overwrite
+  rename: Rename
+  skip: Skip
+  imported: "Imported %{count} preset(s)"
+  export_success: "Exported to %{path}"
+  export_all: Export all…
+  export_one: Export…
+  import_file: Import from file…
+  import_llt: Import from LLT backup…
+  delete: Delete
+
 attr:
   cpu_temp:
     title: CPU temperature limit

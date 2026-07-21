@@ -16,3 +16,4 @@ clap = { version = "4", features = ["derive"] }
 zbus = "5"
 zbus_polkit = "5"
 rust-i18n = "4"
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "async-std"] }

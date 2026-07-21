@@ -3,6 +3,7 @@ import { AttrRow, UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { AttrCard } from "../components/attr-card.slint";
 import { ActionButton } from "../components/action-button.slint";
+import { Icon } from "../components/icon.slint";
 
 export component PerformancePage inherits VerticalLayout {
     in property <UiText> t;
@@ -13,6 +14,11 @@ export component PerformancePage inherits VerticalLayout {
     callback attr-edited(string, int);
     callback apply-preset(string);
     callback apply-tunables();
+    callback export-preset(string);
+    callback export-all-presets();
+    callback delete-preset(string);
+    callback import-file();
+    callback import-llt();
 
     padding: 24px;
     spacing: 14px;
@@ -22,12 +28,135 @@ export component PerformancePage inherits VerticalLayout {
     HorizontalLayout {
         spacing: 8px;
         alignment: start;
-        combo := ComboBox { width: 260px; model: root.presets; current-index: root.active-preset-index >= 0 ? root.active-preset-index : 0; }
+
+        combo := ComboBox {
+            width: 220px;
+            model: root.presets;
+            current-index: root.active-preset-index >= 0 ? root.active-preset-index : 0;
+        }
         ActionButton {
-            width: 190px;
+            width: 170px;
             label: root.t.apply-preset;
             enabled: root.presets.length > 0;
             clicked => { root.apply-preset(combo.current-value); }
+        }
+
+        // per-preset menu (…)
+        preset-menu-btn := Rectangle {
+            width: 32px;
+            height: 36px;
+            border-radius: 8px;
+            background: preset-menu-ta.has-hover ? Theme.bg-hover : transparent;
+            Icon { source: @image-url("../../assets/icons/menu.svg"); tint: Theme.text-secondary; size: 18px; }
+            preset-menu-ta := TouchArea {
+                enabled: root.presets.length > 0;
+                clicked => { preset-menu.show(); }
+            }
+            preset-menu := PopupWindow {
+                width: 220px;
+                close-policy: close-on-click-outside;
+                Rectangle {
+                    background: Theme.bg-card;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    VerticalLayout {
+                        padding: 4px;
+                        spacing: 0px;
+                        Rectangle {
+                            height: 32px;
+                            background: ta1.has-hover ? Theme.bg-hover : transparent;
+                            border-radius: 6px;
+                            Text {
+                                x: 12px;
+                                text: root.t.preset-export-one;
+                                color: Theme.text-primary;
+                                font-size: Theme.font-body;
+                                vertical-alignment: center;
+                            }
+                            ta1 := TouchArea { clicked => { root.export-preset(combo.current-value); } }
+                        }
+                        Rectangle {
+                            height: 32px;
+                            background: ta2.has-hover ? Theme.bg-hover : transparent;
+                            border-radius: 6px;
+                            Text {
+                                x: 12px;
+                                text: root.t.preset-delete;
+                                color: Theme.text-primary;
+                                font-size: Theme.font-body;
+                                vertical-alignment: center;
+                            }
+                            ta2 := TouchArea { clicked => { root.delete-preset(combo.current-value); } }
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle { horizontal-stretch: 1; }
+
+        // header import/export menu
+        import-menu-btn := Rectangle {
+            width: 36px;
+            height: 36px;
+            border-radius: 8px;
+            background: import-ta.has-hover ? Theme.bg-hover : transparent;
+            Icon { source: @image-url("../../assets/icons/download.svg"); tint: Theme.text-secondary; size: 18px; }
+            import-ta := TouchArea { clicked => { import-menu.show(); } }
+            import-menu := PopupWindow {
+                width: 240px;
+                close-policy: close-on-click-outside;
+                Rectangle {
+                    background: Theme.bg-card;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    VerticalLayout {
+                        padding: 4px;
+                        spacing: 0px;
+                        Rectangle {
+                            height: 32px;
+                            background: ta3.has-hover ? Theme.bg-hover : transparent;
+                            border-radius: 6px;
+                            Text {
+                                x: 12px;
+                                text: root.t.preset-import-file;
+                                color: Theme.text-primary;
+                                font-size: Theme.font-body;
+                                vertical-alignment: center;
+                            }
+                            ta3 := TouchArea { clicked => { root.import-file(); } }
+                        }
+                        Rectangle {
+                            height: 32px;
+                            background: ta4.has-hover ? Theme.bg-hover : transparent;
+                            border-radius: 6px;
+                            Text {
+                                x: 12px;
+                                text: root.t.preset-import-llt;
+                                color: Theme.text-primary;
+                                font-size: Theme.font-body;
+                                vertical-alignment: center;
+                            }
+                            ta4 := TouchArea { clicked => { root.import-llt(); } }
+                        }
+                        Rectangle {
+                            height: 32px;
+                            background: ta5.has-hover ? Theme.bg-hover : transparent;
+                            border-radius: 6px;
+                            Text {
+                                x: 12px;
+                                text: root.t.preset-export-all;
+                                color: Theme.text-primary;
+                                font-size: Theme.font-body;
+                                vertical-alignment: center;
+                            }
+                            ta5 := TouchArea { clicked => { root.export-all-presets(); } }
+                        }
+                    }
+                }
+            }
         }
     }
     ScrollView {

@@ -167,6 +167,27 @@ impl Store {
         }
         best.map(|(_, p)| p)
     }
+
+    pub fn export_all(&self) -> serde_json::Result<String> {
+        serde_json::to_string_pretty(&self.presets)
+    }
+
+    pub fn export_one(&self, name: &str) -> Option<serde_json::Result<String>> {
+        self.presets
+            .iter()
+            .find(|p| p.name == name)
+            .map(|p| serde_json::to_string_pretty(&vec![p.clone()]))
+    }
+
+    /// Accepts either a `[Preset, …]` array or a single `Preset` object.
+    /// The user-facing spec calls for arrays, but be robust to single-object files.
+    pub fn parse_presets(json: &str) -> serde_json::Result<Vec<Preset>> {
+        // Try array first, then single object.
+        match serde_json::from_str::<Vec<Preset>>(json) {
+            Ok(v) => Ok(v),
+            Err(_) => serde_json::from_str::<Preset>(json).map(|p| vec![p]),
+        }
+    }
 }
 
 /// Apply every attribute of the preset, continuing on individual failures.

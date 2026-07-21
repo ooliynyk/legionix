@@ -72,5 +72,14 @@ pub fn ui_text(lang: Lang) -> UiText {
         power_w: s("card.power_w", lang),
         used: s("card.used", lang),
         total: s("card.total", lang),
+        preset_conflict_title: s("preset.conflict_title", lang),
+        preset_overwrite: s("preset.overwrite", lang),
+        preset_rename: s("preset.rename", lang),
+        preset_skip: s("preset.skip", lang),
+        preset_export_all: s("preset.export_all", lang),
+        preset_export_one: s("preset.export_one", lang),
+        preset_import_file: s("preset.import_file", lang),
+        preset_import_llt: s("preset.import_llt", lang),
+        preset_delete: s("preset.delete", lang),
     }
 }

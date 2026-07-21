@@ -1,12 +1,23 @@
 //! AppState — holds the weak handle to AppWindow and wires all callbacks.
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 use slint::{ComponentHandle, Model, Weak};
 
 use legionix_core::client;
+use legionix_core::preset::Preset;
 
 use crate::{autostart, i18n, service, AppWindow};
+use service::Resolution;
+
+// ── Import session ────────────────────────────────────────────────────────────
+
+struct ImportSession {
+    remaining: Vec<Preset>,
+    accepted: Vec<Preset>,
+    resolutions: BTreeMap<String, Resolution>,
+}
 
 fn font_scale_from_index(i: i32) -> f32 {
     match i {
@@ -31,11 +42,15 @@ fn font_scale_to_index(s: f32) -> i32 {
 
 pub struct AppState {
     weak: Weak<AppWindow>,
+    pending_import: Arc<Mutex<Option<ImportSession>>>,
 }
 
 impl AppState {
     pub fn new(weak: Weak<AppWindow>) -> Self {
-        Self { weak }
+        Self {
+            weak,
+            pending_import: Arc::new(Mutex::new(None)),
+        }
     }
 
     pub fn refresh_all(&self, app: &AppWindow) {
@@ -238,6 +253,209 @@ impl AppState {
         }
         {
             let weak = self.weak.clone();
+            app.on_export_preset(move |name| {
+                let weak = weak.clone();
+                let name = name.to_string();
+                std::thread::spawn(move || {
+                    let default_file = format!("{}.json", name.replace(char::is_whitespace, "_"));
+                    let path = rfd::FileDialog::new()
+                        .add_filter("legionix preset", &["json"])
+                        .set_file_name(&default_file)
+                        .save_file();
+                    if let Some(p) = path {
+                        let result = service::export_preset(&name, &p);
+                        let _ = weak.upgrade_in_event_loop(move |app| {
+                            use legionix_core::t;
+                            let msg = match result {
+                                Ok(()) => {
+                                    t!("preset.export_success", path = p.display().to_string())
+                                        .into_owned()
+                                }
+                                Err(e) => t!("status.error", detail = e).into_owned(),
+                            };
+                            service::status_line(&app, msg);
+                        });
+                    }
+                });
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_export_all_presets(move || {
+                let weak = weak.clone();
+                std::thread::spawn(move || {
+                    let path = rfd::FileDialog::new()
+                        .add_filter("legionix presets", &["json"])
+                        .set_file_name("legionix-presets.json")
+                        .save_file();
+                    if let Some(p) = path {
+                        let result = service::export_all(&p);
+                        let _ = weak.upgrade_in_event_loop(move |app| {
+                            use legionix_core::t;
+                            let msg = match result {
+                                Ok(()) => {
+                                    t!("preset.export_success", path = p.display().to_string())
+                                        .into_owned()
+                                }
+                                Err(e) => t!("status.error", detail = e).into_owned(),
+                            };
+                            service::status_line(&app, msg);
+                        });
+                    }
+                });
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_delete_preset(move |name| {
+                let weak = weak.clone();
+                let name = name.to_string();
+                std::thread::spawn(move || {
+                    let result = service::delete_preset(&name);
+                    let _ = weak.upgrade_in_event_loop(move |app| {
+                        use legionix_core::t;
+                        if let Err(e) = result {
+                            service::status_line(&app, t!("status.error", detail = e).into_owned());
+                        } else {
+                            service::load_presets(&app);
+                        }
+                    });
+                });
+            });
+        }
+        // ── Import from file ──────────────────────────────────────────────────
+        {
+            let weak = self.weak.clone();
+            let session = self.pending_import.clone();
+            app.on_import_file(move || {
+                let weak = weak.clone();
+                let session = session.clone();
+                std::thread::spawn(move || {
+                    let picked = rfd::FileDialog::new()
+                        .add_filter("legionix preset", &["json"])
+                        .pick_file();
+                    let Some(path) = picked else { return };
+                    let parsed = service::parse_file(&path);
+                    let _ = weak.upgrade_in_event_loop(move |app| match parsed {
+                        Ok(vec) => {
+                            *session.lock().unwrap_or_else(|e| e.into_inner()) =
+                                Some(ImportSession {
+                                    remaining: vec,
+                                    accepted: vec![],
+                                    resolutions: BTreeMap::new(),
+                                });
+                            advance_import(&app, &session);
+                        }
+                        Err(e) => {
+                            use legionix_core::t;
+                            service::status_line(&app, t!("status.error", detail = e).into_owned());
+                        }
+                    });
+                });
+            });
+        }
+        // ── Import from LLT backup ────────────────────────────────────────────
+        {
+            let weak = self.weak.clone();
+            let session = self.pending_import.clone();
+            app.on_import_llt(move || {
+                let weak = weak.clone();
+                let session = session.clone();
+                std::thread::spawn(move || {
+                    let picked = rfd::FileDialog::new()
+                        .set_title("Select LLT backup directory")
+                        .pick_folder();
+                    let Some(dir) = picked else { return };
+                    let imported = legionix_core::llt::import(&dir).map(|v| v.presets);
+                    let _ = weak.upgrade_in_event_loop(move |app| match imported {
+                        Ok(vec) => {
+                            *session.lock().unwrap_or_else(|e| e.into_inner()) =
+                                Some(ImportSession {
+                                    remaining: vec,
+                                    accepted: vec![],
+                                    resolutions: BTreeMap::new(),
+                                });
+                            advance_import(&app, &session);
+                        }
+                        Err(e) => {
+                            use legionix_core::t;
+                            service::status_line(
+                                &app,
+                                t!("status.error", detail = e.to_string()).into_owned(),
+                            );
+                        }
+                    });
+                });
+            });
+        }
+        // ── Conflict resolution callbacks ─────────────────────────────────────
+        {
+            let weak = self.weak.clone();
+            let session = self.pending_import.clone();
+            app.on_conflict_overwrite(move || {
+                let Some(app) = weak.upgrade() else { return };
+                {
+                    let mut guard = session.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(s) = guard.as_mut() {
+                        if let Some(p) = s.remaining.first() {
+                            s.resolutions.insert(p.name.clone(), Resolution::Overwrite);
+                        }
+                    }
+                }
+                advance_import(&app, &session);
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            let session = self.pending_import.clone();
+            app.on_conflict_rename(move || {
+                let Some(app) = weak.upgrade() else { return };
+                {
+                    let mut guard = session.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(s) = guard.as_mut() {
+                        if let Some(p) = s.remaining.first() {
+                            let orig = p.name.clone();
+                            let store = legionix_core::preset::Store::load().ok();
+                            let candidate = if let Some(store) = store {
+                                let mut n = 2u32;
+                                let mut c = format!("{orig} ({n})");
+                                while store.presets.iter().any(|q| q.name == c)
+                                    || s.resolutions.values().any(
+                                        |r| matches!(r, Resolution::Rename(name) if name == &c),
+                                    )
+                                {
+                                    n += 1;
+                                    c = format!("{orig} ({n})");
+                                }
+                                c
+                            } else {
+                                format!("{orig} (2)")
+                            };
+                            s.resolutions.insert(orig, Resolution::Rename(candidate));
+                        }
+                    }
+                }
+                advance_import(&app, &session);
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            let session = self.pending_import.clone();
+            app.on_conflict_skip(move || {
+                let Some(app) = weak.upgrade() else { return };
+                {
+                    let mut guard = session.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(s) = guard.as_mut() {
+                        if let Some(p) = s.remaining.first() {
+                            s.resolutions.insert(p.name.clone(), Resolution::Skip);
+                        }
+                    }
+                }
+                advance_import(&app, &session);
+            });
+        }
+        {
+            let weak = self.weak.clone();
             app.on_refresh_attrs(move || {
                 if let Some(app) = weak.upgrade() {
                     let lang = i18n::effective_lang();
@@ -309,6 +527,82 @@ impl AppState {
         let weak = self.weak.clone();
         Box::new(move || show_window(&weak))
     }
+}
+
+/// Walk the remaining import queue: if the front preset conflicts, show the
+/// ConflictDialog; otherwise accept it immediately.  When all presets have
+/// been handled, apply the import and reload the preset list.
+fn advance_import(app: &AppWindow, session: &Arc<Mutex<Option<ImportSession>>>) {
+    let store = legionix_core::preset::Store::load().unwrap_or_default();
+
+    loop {
+        let front_name = {
+            let guard = session.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .as_ref()
+                .and_then(|s| s.remaining.first().map(|p| p.name.clone()))
+        };
+
+        let Some(name) = front_name else {
+            // Nothing left — apply.
+            break;
+        };
+
+        let already_resolved = session
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|s| s.resolutions.contains_key(&name))
+            .unwrap_or(false);
+        if already_resolved {
+            // Pop the resolved head into accepted.
+            let mut guard = session.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(s) = guard.as_mut() {
+                let done = s.remaining.remove(0);
+                s.accepted.push(done);
+            }
+            continue;
+        }
+
+        let conflict = store.presets.iter().any(|q| q.name == name);
+        if conflict {
+            // Show the dialog and return — user must act.
+            use legionix_core::t;
+            app.set_conflict_message(
+                t!("preset.conflict_message", name = name)
+                    .into_owned()
+                    .into(),
+            );
+            app.set_conflict_shown(true);
+            return;
+        } else {
+            // No conflict — accept immediately.
+            let mut guard = session.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(s) = guard.as_mut() {
+                let done = s.remaining.remove(0);
+                s.accepted.push(done);
+            }
+        }
+    }
+
+    // All presets walked — hide dialog and apply.
+    app.set_conflict_shown(false);
+
+    let (accepted, resolutions) = {
+        let mut guard = session.lock().unwrap_or_else(|e| e.into_inner());
+        match guard.take() {
+            Some(s) => (s.accepted, s.resolutions),
+            None => return,
+        }
+    };
+
+    use legionix_core::t;
+    let msg = match service::apply_import(accepted, &resolutions) {
+        Ok(n) => t!("preset.imported", count = n).into_owned(),
+        Err(e) => t!("status.error", detail = e).into_owned(),
+    };
+    service::status_line(app, msg);
+    service::load_presets(app);
 }
 
 /// Show and raise the main window from any thread, via the event loop.

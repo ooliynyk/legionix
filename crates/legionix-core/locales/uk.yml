@@ -97,6 +97,20 @@ status:
   applied: застосовано (%{total})
   no_preset: "немає пресету '%{name}'"
 
+preset:
+  conflict_title: Ім'я пресету вже існує
+  conflict_message: "Пресет із іменем «%{name}» вже існує. Що робити?"
+  overwrite: Перезаписати
+  rename: Перейменувати
+  skip: Пропустити
+  imported: "Імпортовано пресетів: %{count}"
+  export_success: "Експортовано у %{path}"
+  export_all: Експортувати всі…
+  export_one: Експортувати…
+  import_file: Імпортувати з файлу…
+  import_llt: Імпортувати з бекапу LLT…
+  delete: Видалити
+
 attr:
   cpu_temp:
     title: Обмеження температури ЦП
