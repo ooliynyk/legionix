@@ -165,6 +165,8 @@ export component AppWindow inherits Window {
     callback set-auto-apply-preset-on-custom(bool);
     in property <bool> update-available: false;
     in property <string> update-info-text: "";
+    in property <string> update-version: "";
+    in property <string> update-published: "";
     callback set-auto-update(bool);
     callback set-update-check-interval(int);
     callback check-updates();
@@ -196,7 +198,8 @@ export component AppWindow inherits Window {
     InstallUpdateDialog {
         t: root.t;
         shown: root.install-update-shown;
-        info-text: root.update-info-text;
+        version: root.update-version;
+        published: root.update-published;
         install-now => { root.install-update-now(); }
         install-later => { root.install-update-later(); }
     }
@@ -535,6 +538,8 @@ export component AppWindow inherits Window {
                 set-auto-apply-preset-on-custom(v) => { root.set-auto-apply-preset-on-custom(v); }
                 update-available: root.update-available;
                 update-info-text: root.update-info-text;
+                update-version: root.update-version;
+                update-published: root.update-published;
                 set-auto-update(v) => { root.set-auto-update(v); }
                 set-update-check-interval(m) => { root.set-update-check-interval(m); }
                 check-updates => { root.check-updates(); }

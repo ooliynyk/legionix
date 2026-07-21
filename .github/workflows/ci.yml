@@ -83,9 +83,10 @@ jobs:
           base64 -w 0 "$pkg.tar.gz" > "$pkg.tar.gz.b64"
       - name: Write metadata.json
         run: |
+          version=$(sed -n '/^\[workspace\.package\]/,/^\[/{s/^version = "\(.*\)"$/\1/p}' Cargo.toml | head -n1)
           cat > metadata.json <<EOF
           {
-            "tag": "rolling",
+            "version": "$version",
             "commit": "$GITHUB_SHA",
             "published_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
             "body": ""

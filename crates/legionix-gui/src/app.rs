@@ -1099,6 +1099,20 @@ fn advance_import(app: &AppWindow, session: &Arc<Mutex<Option<ImportSession>>>) 
     service::load_presets(app);
 }
 
+/// Format ISO 8601 UTC ("2026-07-22T20:50:45Z") as a locale-friendly local
+/// timestamp ("2026-07-22 22:50"). Falls back to the raw string on parse
+/// failure so we never lose the info.
+fn format_published(iso: &str) -> String {
+    use chrono::{DateTime, Local};
+    match iso.parse::<DateTime<chrono::Utc>>() {
+        Ok(utc) => utc
+            .with_timezone(&Local)
+            .format("%Y-%m-%d %H:%M")
+            .to_string(),
+        Err(_) => iso.to_string(),
+    }
+}
+
 /// Check for a newer rolling-release build in a background thread.
 /// `manual` — if true, also show a "up to date" message when no update is found.
 /// Guards against concurrent checks with `CHECK_IN_FLIGHT`.
@@ -1116,15 +1130,10 @@ pub(crate) fn run_update_check(weak: slint::Weak<AppWindow>, manual: bool) {
                     let has_update = crate::update::compare(&info);
                     app.set_update_available(has_update);
                     if has_update {
-                        let date = info
-                            .published_at
-                            .split('T')
-                            .next()
-                            .unwrap_or("")
-                            .to_string();
-                        let text = t!("settings.update_available", tag = info.tag, date = date)
-                            .into_owned();
-                        app.set_update_info_text(text.into());
+                        let published = format_published(&info.published_at);
+                        app.set_update_version(format!("v{}", info.version).into());
+                        app.set_update_published(published.into());
+                        app.set_update_info_text("".into());
                         // Proactively surface the update once per session:
                         // pop the install dialog on the first auto-check that
                         // finds it. Manual "Check now" clicks skip the prompt

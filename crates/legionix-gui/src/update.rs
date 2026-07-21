@@ -6,7 +6,7 @@ const METADATA_URL: &str = "https://gist.githubusercontent.com/ooliynyk/a5ee12fa
 
 #[derive(Debug, Clone)]
 pub struct UpdateInfo {
-    pub tag: String,
+    pub version: String,
     pub commit: String,
     pub published_at: String,
     #[allow(dead_code)]
@@ -15,6 +15,10 @@ pub struct UpdateInfo {
 
 #[derive(Deserialize)]
 struct MetadataJson {
+    /// Since 0.2.23. Older gist entries only had `tag: "rolling"`.
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
     tag: String,
     commit: String,
     published_at: String,
@@ -54,14 +58,21 @@ pub fn check_latest() -> Option<UpdateInfo> {
             return None;
         }
     };
+    // Prefer explicit "version" (metadata schema ≥ 0.2.23); fall back to the
+    // "tag" string ("rolling") for older gist snapshots.
+    let version = if json.version.is_empty() {
+        json.tag
+    } else {
+        json.version
+    };
     log::info!(
-        "update check: release tag={} commit={} published={}",
-        json.tag,
+        "update check: version={} commit={} published={}",
+        version,
         json.commit,
         json.published_at
     );
     Some(UpdateInfo {
-        tag: json.tag,
+        version,
         commit: json.commit,
         published_at: json.published_at,
         body: json.body,

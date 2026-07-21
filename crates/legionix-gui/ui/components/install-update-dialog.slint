@@ -9,7 +9,8 @@ import { Theme } from "../theme.slint";
 export component InstallUpdateDialog inherits Rectangle {
     in property <UiText> t;
     in property <bool> shown: false;
-    in property <string> info-text;
+    in property <string> version;
+    in property <string> published;
     callback install-now;
     callback install-later;
 
@@ -18,7 +19,7 @@ export component InstallUpdateDialog inherits Rectangle {
 
     Rectangle {
         width: 480px;
-        height: 220px;
+        height: 240px;
         border-radius: 12px;
         background: Theme.bg-card;
         border-width: 1px;
@@ -39,11 +40,27 @@ export component InstallUpdateDialog inherits Rectangle {
                 font-weight: 600;
                 wrap: word-wrap;
             }
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.t.update-available-label;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-body;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.version;
+                    color: Theme.accent;
+                    font-size: Theme.font-body;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
             Text {
-                text: root.info-text;
-                color: Theme.text-secondary;
-                font-size: Theme.font-body;
-                wrap: word-wrap;
+                text: root.published;
+                color: Theme.text-muted;
+                font-size: Theme.font-caption;
             }
             Rectangle { }
             HorizontalLayout {

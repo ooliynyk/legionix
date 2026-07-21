@@ -127,6 +127,7 @@ pub fn ui_text(lang: Lang) -> UiText {
         update_restart_prompt: s("settings.update_restart_prompt", lang),
         restart_now: s("settings.restart_now", lang),
         restart_later: s("settings.restart_later", lang),
+        update_available_label: s("settings.update_available_label", lang),
         tray_install_extension: s("tray.install_extension", lang),
         fans_unavailable: s("card.fans_unavailable", lang),
         acpi_call_hint: s("card.acpi_call_hint", lang),

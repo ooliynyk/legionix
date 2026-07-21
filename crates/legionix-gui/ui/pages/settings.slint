@@ -19,6 +19,8 @@ export component SettingsPage inherits VerticalLayout {
     callback set-auto-apply-preset-on-custom(bool);
     in property <bool> update-available: false;
     in property <string> update-info-text: "";
+    in property <string> update-version: "";
+    in property <string> update-published: "";
     callback set-auto-update(bool);
     callback set-update-check-interval(int);
     callback check-updates();
@@ -190,12 +192,31 @@ export component SettingsPage inherits VerticalLayout {
             }
             if root.update-available : HorizontalLayout {
                 spacing: 8px;
-                Text {
-                    text: root.update-info-text;
-                    color: Theme.text-primary;
-                    font-size: Theme.font-body;
-                    vertical-alignment: center;
+                VerticalLayout {
+                    alignment: center;
                     horizontal-stretch: 1;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: root.t.update-available-label;
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-body;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.update-version;
+                            color: Theme.accent;
+                            font-size: Theme.font-body;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Text {
+                        text: root.update-published;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-caption;
+                        vertical-alignment: center;
+                    }
                 }
                 ActionButton {
                     width: 180px;
