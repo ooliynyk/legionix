@@ -85,7 +85,7 @@ restart_gui() {
     pid=$(pgrep -u "$uid" -x legionix-gui | head -n1 || true)
     [ -n "$pid" ] || return 0
     if [ -c /dev/tty ]; then
-        printf "-> legionix-gui is running (pid %s). Restart it? [Y/n] " "$pid" > /dev/tty
+        printf "%s" "-> legionix-gui is running (pid $pid). Restart it? [Y/n] " > /dev/tty
         read -r answer < /dev/tty || answer=y
         case "$answer" in
             n|N|no|No) echo "-> leaving legionix-gui running (old binary until you relaunch it)"; return 0 ;;

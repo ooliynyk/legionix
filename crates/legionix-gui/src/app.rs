@@ -924,13 +924,21 @@ impl AppState {
                                 }
                             }
                             Ok(o) => {
-                                let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+                                let stdout = String::from_utf8_lossy(&o.stdout);
+                                let stderr = String::from_utf8_lossy(&o.stderr);
+                                log::warn!(
+                                    "apply-update: installer exited {} — stdout={:?} stderr={:?}",
+                                    o.status,
+                                    stdout,
+                                    stderr
+                                );
                                 service::status_line(
                                     &app,
-                                    t!("status.error", detail = stderr).into_owned(),
+                                    t!("status.error", detail = stderr.into_owned()).into_owned(),
                                 );
                             }
                             Err(e) => {
+                                log::warn!("apply-update: spawn failed: {e}");
                                 service::status_line(
                                     &app,
                                     t!("status.error", detail = e.to_string()).into_owned(),
