@@ -95,7 +95,7 @@ settings:
   auto_apply_preset_desc: "When switching to the Custom profile, re-apply the active preset automatically. Firmware sometimes drops tunables when leaving Custom; this toggle restores them without a manual Apply. Every switch into Custom triggers a polkit prompt."
   check_now: Check now
   update_available: "Update available: %{tag} (%{date})"
-  update_available_label: Update available:
+  update_available_label: "Update available:"
   update_none: You are up to date.
   update_success: "Update complete — restarting daemon."
   update_restart_prompt: "Update installed. Restart legionix now to load the new build?"
