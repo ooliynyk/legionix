@@ -18,3 +18,4 @@ target
 
 # Superpowers brainstorming/plan artifacts — local scratchpad, not shipped
 docs/superpowers/
+.claude/
