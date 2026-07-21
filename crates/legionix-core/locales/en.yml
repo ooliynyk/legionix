@@ -84,6 +84,7 @@ settings:
   fn_lock_desc: "When enabled, Fn keys act as function keys (F1–F12) without pressing Fn."
   camera_privacy: Camera Privacy
   camera_privacy_desc: "Disable the built-in camera at the hardware level."
+  camera_privacy_unsupported: "The firmware doesn't accept software camera-power control on this laptop. Likely reasons: a hardware shutter/switch, a BIOS setting, or Legion generation limits. Try the physical control if the laptop has one."
   updates: Updates
   updates_desc: Check for new versions on GitHub.
   auto_update: Check automatically

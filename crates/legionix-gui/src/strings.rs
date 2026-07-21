@@ -84,6 +84,7 @@ pub fn ui_text(lang: Lang) -> UiText {
         fn_lock_desc: s("settings.fn_lock_desc", lang),
         camera_privacy: s("settings.camera_privacy", lang),
         camera_privacy_desc: s("settings.camera_privacy_desc", lang),
+        camera_privacy_unsupported: s("settings.camera_privacy_unsupported", lang),
         frequency: s("card.frequency", lang),
         utilization: s("card.utilization", lang),
         power_w: s("card.power_w", lang),

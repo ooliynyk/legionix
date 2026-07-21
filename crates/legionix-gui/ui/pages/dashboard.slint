@@ -483,8 +483,10 @@ export component DashboardPage inherits VerticalLayout {
                 horizontal-stretch: 1;
                 Text { text: root.t.camera-privacy; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; }
                 Text {
-                    text: root.t.camera-privacy-desc;
-                    color: Theme.text-muted;
+                    text: root.camera-privacy-enabled
+                        ? root.t.camera-privacy-desc
+                        : root.t.camera-privacy-unsupported;
+                    color: root.camera-privacy-enabled ? Theme.text-muted : Theme.text-warn;
                     font-size: Theme.font-small;
                     wrap: word-wrap;
                 }
