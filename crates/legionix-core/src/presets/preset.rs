@@ -95,11 +95,12 @@ impl Store {
     pub fn load() -> Result<Self> {
         let path = store_path();
         if !path.exists() {
-            // First run: seed one "Default" preset from the current firmware
-            // attribute values so the UI never shows an empty preset list.
+            // First run: seed a "Performance" preset from each attribute's
+            // firmware-declared default_value so the UI never shows an empty
+            // list. `default_value` on Legion tracks the Performance profile.
             // Best-effort: silently skip if firmware attrs aren't exposed.
             let mut seeded = Self::default();
-            if let Ok(seed) = from_current("Default") {
+            if let Ok(seed) = from_defaults("Performance") {
                 seeded.presets.push(seed);
                 let _ = seeded.save();
             }
@@ -247,6 +248,21 @@ pub fn from_current(name: &str) -> Result<Preset> {
     let attrs = attributes::list()?
         .into_iter()
         .map(|a| (a.name, a.current))
+        .collect();
+    Ok(Preset {
+        name: name.to_string(),
+        attrs,
+        fan_table: None,
+        fan_full_speed: None,
+    })
+}
+
+/// Preset seeded from each attribute's firmware-declared `default_value` —
+/// on Legion this typically matches the Performance profile's target.
+pub fn from_defaults(name: &str) -> Result<Preset> {
+    let attrs = attributes::list()?
+        .into_iter()
+        .map(|a| (a.name, a.default))
         .collect();
     Ok(Preset {
         name: name.to_string(),
