@@ -250,8 +250,10 @@ impl ksni::Tray for LegionixTray {
                     activate: Box::new(move |_tray: &mut Self| {
                         let c = c.clone();
                         std::thread::spawn(move || {
-                            if let Some(proxy) = client::connect() {
-                                let _ = proxy.set_profile(&c);
+                            if let Some(proxy) = client::connect()
+                                && let Err(e) = proxy.set_profile(&c)
+                            {
+                                log::warn!("tray: set_profile {c:?} failed: {e}");
                             }
                         });
                     }),

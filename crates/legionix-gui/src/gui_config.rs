@@ -89,19 +89,35 @@ fn path() -> PathBuf {
 // the file I/O impl separate so the type stays easy to scan.
 impl GuiConfig {
     pub fn load() -> Self {
-        std::fs::read_to_string(path())
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+        let p = path();
+        let raw = match std::fs::read_to_string(&p) {
+            Ok(s) => s,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Self::default(),
+            Err(e) => {
+                log::warn!("gui_config: read {p:?} failed: {e}");
+                return Self::default();
+            }
+        };
+        serde_json::from_str(&raw).unwrap_or_else(|e| {
+            log::warn!("gui_config: parse {p:?} failed: {e}");
+            Self::default()
+        })
     }
 
     pub fn save(&self) {
         let p = path();
-        if let Some(dir) = p.parent() {
-            let _ = std::fs::create_dir_all(dir);
+        if let Some(dir) = p.parent()
+            && let Err(e) = std::fs::create_dir_all(dir)
+        {
+            log::warn!("gui_config: mkdir {dir:?} failed: {e}");
         }
-        if let Ok(raw) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(p, raw);
+        match serde_json::to_string_pretty(self) {
+            Ok(raw) => {
+                if let Err(e) = std::fs::write(&p, raw) {
+                    log::warn!("gui_config: write {p:?} failed: {e}");
+                }
+            }
+            Err(e) => log::warn!("gui_config: serialize failed: {e}"),
         }
     }
 }

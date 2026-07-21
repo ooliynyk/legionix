@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 use zbus::blocking::{Connection, Proxy};
 
 pub fn notify(summary: &str, body: &str) {
-    let _ = try_notify(summary, body);
+    if let Err(e) = try_notify(summary, body) {
+        log::warn!("notify {summary:?}: {e}");
+    }
 }
 
 fn try_notify(summary: &str, body: &str) -> zbus::Result<()> {
@@ -46,9 +48,19 @@ pub fn spawn_state_watcher(_weak: slint::Weak<crate::AppWindow>) {
             std::thread::sleep(Duration::from_secs(5));
             let snap = crate::service::snapshot();
 
-            let profile = legionix_core::profile::ProfileInterface::discover()
-                .ok()
-                .and_then(|iface| iface.current().ok());
+            let profile = match legionix_core::profile::ProfileInterface::discover() {
+                Ok(iface) => match iface.current() {
+                    Ok(p) => Some(p),
+                    Err(e) => {
+                        log::debug!("state watcher: read profile failed: {e}");
+                        None
+                    }
+                },
+                Err(e) => {
+                    log::debug!("state watcher: discover profile iface failed: {e}");
+                    None
+                }
+            };
             if profile.is_some() && profile != last_profile {
                 if let Some(p) = &profile {
                     notify("legionix", &format!("Profile: {p}"));

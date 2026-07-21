@@ -19,18 +19,26 @@ fn socket_path() -> PathBuf {
 pub fn acquire() -> Option<UnixListener> {
     let path = socket_path();
 
-    if UnixStream::connect(&path)
-        .map(|mut s| {
-            let _ = s.write_all(b"show");
-        })
-        .is_ok()
-    {
+    if let Ok(mut s) = UnixStream::connect(&path) {
+        if let Err(e) = s.write_all(b"show") {
+            log::warn!("single-instance: notify existing primary failed: {e}");
+        }
         return None; // primary is alive and was notified
     }
 
     // Either no primary, or a stale socket left by a crash — reclaim it.
-    let _ = std::fs::remove_file(&path);
-    UnixListener::bind(&path).ok()
+    if let Err(e) = std::fs::remove_file(&path)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        log::warn!("single-instance: remove stale socket {path:?} failed: {e}");
+    }
+    match UnixListener::bind(&path) {
+        Ok(l) => Some(l),
+        Err(e) => {
+            log::warn!("single-instance: bind {path:?} failed: {e}");
+            None
+        }
+    }
 }
 
 /// Serve activation requests: every incoming "show" invokes `on_show`.

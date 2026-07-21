@@ -952,7 +952,9 @@ impl AppState {
         {
             app.on_open_tray_extension_page(|| {
                 let url = "https://extensions.gnome.org/extension/615/appindicator-support/";
-                let _ = std::process::Command::new("xdg-open").arg(url).status();
+                if let Err(e) = std::process::Command::new("xdg-open").arg(url).status() {
+                    log::warn!("xdg-open {url}: {e}");
+                }
             });
         }
         {
@@ -964,7 +966,9 @@ impl AppState {
                             .join(".local/state")
                     })
                     .join("legionix");
-                let _ = std::process::Command::new("xdg-open").arg(&dir).status();
+                if let Err(e) = std::process::Command::new("xdg-open").arg(&dir).status() {
+                    log::warn!("xdg-open {dir:?}: {e}");
+                }
             });
         }
     }
