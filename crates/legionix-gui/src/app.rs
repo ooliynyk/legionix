@@ -1,9 +1,12 @@
 //! AppState — holds the weak handle to AppWindow and wires all callbacks.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use slint::{ComponentHandle, Model, Weak};
+
+static CHECK_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
 use legionix_core::client;
 use legionix_core::preset::Preset;
@@ -70,6 +73,11 @@ impl AppState {
         app.set_autostart(autostart::enabled());
         app.set_font_scale_index(font_scale_to_index(cfg.font_scale));
         app.set_text_scale(cfg.font_scale);
+        app.set_auto_update(cfg.auto_update_check);
+
+        if cfg.auto_update_check {
+            run_update_check(self.weak.clone(), false);
+        }
     }
 
     pub fn wire_callbacks(&self, app: &AppWindow) {
@@ -521,6 +529,59 @@ impl AppState {
                 }
             });
         }
+        {
+            let weak = self.weak.clone();
+            app.on_set_auto_update(move |enabled| {
+                let mut cfg = crate::gui_config::GuiConfig::load();
+                cfg.auto_update_check = enabled;
+                cfg.save();
+                if let Some(app) = weak.upgrade() {
+                    app.set_auto_update(enabled);
+                }
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_check_updates(move || {
+                run_update_check(weak.clone(), true);
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_apply_update(move || {
+                let weak = weak.clone();
+                std::thread::spawn(move || {
+                    let out = std::process::Command::new("pkexec")
+                        .args(["/usr/local/bin/legionix-installer", "--update"])
+                        .output();
+                    let _ = weak.upgrade_in_event_loop(move |app| {
+                        use legionix_core::t;
+                        match out {
+                            Ok(o) if o.status.success() => {
+                                service::status_line(
+                                    &app,
+                                    t!("settings.update_success").into_owned(),
+                                );
+                                run_update_check(app.as_weak(), false);
+                            }
+                            Ok(o) => {
+                                let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+                                service::status_line(
+                                    &app,
+                                    t!("status.error", detail = stderr).into_owned(),
+                                );
+                            }
+                            Err(e) => {
+                                service::status_line(
+                                    &app,
+                                    t!("status.error", detail = e.to_string()).into_owned(),
+                                );
+                            }
+                        }
+                    });
+                });
+            });
+        }
     }
 
     pub fn show_window_fn(&self) -> Box<dyn Fn() + Send> {
@@ -603,6 +664,51 @@ fn advance_import(app: &AppWindow, session: &Arc<Mutex<Option<ImportSession>>>) 
     };
     service::status_line(app, msg);
     service::load_presets(app);
+}
+
+/// Check for a newer rolling-release build in a background thread.
+/// `manual` — if true, also show a "up to date" message when no update is found.
+/// Guards against concurrent checks with `CHECK_IN_FLIGHT`.
+pub(crate) fn run_update_check(weak: slint::Weak<AppWindow>, manual: bool) {
+    if CHECK_IN_FLIGHT.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || {
+        let result = crate::update::check_latest();
+        CHECK_IN_FLIGHT.store(false, Ordering::SeqCst);
+        let _ = weak.upgrade_in_event_loop(move |app| {
+            use legionix_core::t;
+            match result {
+                Some(info) => {
+                    let has_update = crate::update::compare(&info);
+                    app.set_update_available(has_update);
+                    if has_update {
+                        let date = info
+                            .published_at
+                            .split('T')
+                            .next()
+                            .unwrap_or("")
+                            .to_string();
+                        let text = t!("settings.update_available", tag = info.tag, date = date)
+                            .into_owned();
+                        app.set_update_info_text(text.into());
+                    } else if manual {
+                        app.set_update_info_text(t!("settings.update_none").into_owned().into());
+                    } else {
+                        app.set_update_info_text("".into());
+                    }
+                }
+                None if manual => {
+                    app.set_update_info_text(
+                        t!("status.error", detail = "no network")
+                            .into_owned()
+                            .into(),
+                    );
+                }
+                _ => {}
+            }
+        });
+    });
 }
 
 /// Show and raise the main window from any thread, via the event loop.

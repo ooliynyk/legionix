@@ -16,6 +16,9 @@ pub struct GuiConfig {
     /// 0.9 | 1.0 | 1.15 | 1.3
     #[serde(default = "default_font_scale")]
     pub font_scale: f32,
+    /// Whether to check for updates automatically on startup and daily.
+    #[serde(default = "default_auto_update")]
+    pub auto_update_check: bool,
 }
 
 fn default_language() -> String {
@@ -30,12 +33,17 @@ fn default_font_scale() -> f32 {
     1.0
 }
 
+fn default_auto_update() -> bool {
+    true
+}
+
 impl Default for GuiConfig {
     fn default() -> Self {
         Self {
             language: default_language(),
             theme_preference: default_theme(),
             font_scale: default_font_scale(),
+            auto_update_check: default_auto_update(),
         }
     }
 }

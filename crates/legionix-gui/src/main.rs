@@ -11,6 +11,7 @@ mod single_instance;
 mod strings;
 mod theme;
 mod tray;
+mod update;
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -74,6 +75,22 @@ fn main() -> Result<(), slint::PlatformError> {
         app.on_set_page_hint(move |page| {
             restart(if page == 0 { 1000 } else { 2000 });
         });
+    }
+
+    let daily_check_timer = std::rc::Rc::new(Timer::default());
+    {
+        let weak = app.as_weak();
+        daily_check_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_secs(24 * 3600),
+            move || {
+                if let Some(app) = weak.upgrade() {
+                    if crate::gui_config::GuiConfig::load().auto_update_check {
+                        crate::app::run_update_check(app.as_weak(), false);
+                    }
+                }
+            },
+        );
     }
 
     tray::spawn(state.show_window_fn(), Box::new(quit));

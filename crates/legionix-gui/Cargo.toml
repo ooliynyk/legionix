@@ -15,6 +15,7 @@ async-io = "2"
 tiny-skia = "0.11"
 zbus = { workspace = true, features = ["blocking-api"] }
 rfd.workspace = true
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
 
 [build-dependencies]
 slint-build = "1"

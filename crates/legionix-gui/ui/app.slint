@@ -91,6 +91,12 @@ export component AppWindow inherits Window {
     callback set-autostart(bool);
     callback set-font-scale(int);
     callback refresh-attrs();
+    in property <bool> auto-update: true;
+    in property <bool> update-available: false;
+    in property <string> update-info-text: "";
+    callback set-auto-update(bool);
+    callback check-updates();
+    callback apply-update();
 
     ConflictDialog {
         t: root.t;
@@ -223,6 +229,12 @@ export component AppWindow inherits Window {
                 has-camera-privacy: root.has-camera-privacy;
                 camera-privacy: root.camera-privacy;
                 set-camera-privacy(v) => { root.set-camera-privacy(v); }
+                auto-update: root.auto-update;
+                update-available: root.update-available;
+                update-info-text: root.update-info-text;
+                set-auto-update(v) => { root.set-auto-update(v); }
+                check-updates => { root.check-updates(); }
+                apply-update => { root.apply-update(); }
             }
                 }
             }

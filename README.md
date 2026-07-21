@@ -34,7 +34,26 @@ fan RPM (the `yogafan` hwmon driver floors low speeds on some models).
 ## Install from a GitHub build
 
 No need to compile — grab the latest binaries from the **rolling-release**,
-which is rebuilt on every push to `main`:
+which is rebuilt on every push to `main`.
+
+**One-liner install** (downloads the tarball, pipes `install.sh` to sh; a
+`pkexec` prompt will appear to authorise the system-wide installation):
+
+```sh
+curl -sSL https://github.com/ooliynyk/legionix/releases/download/rolling-release/legionix-latest-x86_64.tar.gz \
+  | tar -xz --strip-components=1 --wildcards '*/dist/install.sh' -O \
+  | sh
+```
+
+To update an existing installation in place (replaces binaries and restarts
+the daemon without re-registering config files):
+
+```sh
+legionix-installer --update
+```
+
+<details>
+<summary>Manual (step-by-step) install</summary>
 
 1. Download `legionix-latest-x86_64.tar.gz` from the
    [Releases page](../../releases/tag/rolling-release) (asset of the
@@ -50,8 +69,10 @@ which is rebuilt on every push to `main`:
    sudo systemctl daemon-reload && sudo systemctl enable --now legionixd
    ```
 
-3. (Optional, for accurate low fan RPM) install the `acpi_call` module — e.g.
-   `acpi_call-dkms` on Arch, `acpi-call-dkms` on Debian/Ubuntu.
+</details>
+
+(Optional, for accurate low fan RPM) install the `acpi_call` module — e.g.
+`acpi_call-dkms` on Arch, `acpi-call-dkms` on Debian/Ubuntu.
 
 Launch the GUI from your app menu (*legionix*) or run `legionix-gui`; use the
 CLI with `legionix status`.

@@ -52,6 +52,18 @@ jobs:
             dist/**
           if-no-files-found: error
 
+  audit:
+    name: Security audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+      - name: Run audit
+        run: cargo audit --deny warnings
+
   # Publishes the binaries built above (no recompile) as a rolling release,
   # refreshed on every push to main.
   rolling-release:
@@ -74,7 +86,7 @@ jobs:
           mkdir -p "$pkg/bin" "$pkg/dist"
           cp target/release/legionix target/release/legionixd target/release/legionix-gui "$pkg/bin/"
           cp dist/* "$pkg/dist/"
-          chmod +x "$pkg"/bin/*   # artifacts don't preserve the executable bit
+          chmod +x "$pkg"/bin/* "$pkg/dist/install.sh"   # artifacts don't preserve the executable bit
           tar czf "$pkg.tar.gz" "$pkg"
       - name: Publish rolling release
         env:

@@ -63,6 +63,14 @@ settings:
   fn_lock_desc: "When enabled, Fn keys act as function keys (F1–F12) without pressing Fn."
   camera_privacy: Camera Privacy
   camera_privacy_desc: "Disable the built-in camera at the hardware level."
+  updates: Updates
+  updates_desc: Check for new versions on GitHub.
+  auto_update: Check automatically
+  check_now: Check now
+  update_available: "Update available: %{tag} (%{date})"
+  update_none: You are up to date.
+  update_success: "Update complete — restarting daemon."
+  apply_update: Update now
 
 system:
   about_desc: Control Lenovo Legion laptops through the in-tree lenovo-wmi drivers.

@@ -63,6 +63,14 @@ settings:
   fn_lock_desc: "Коли ввімкнено, клавіші Fn діють як функціональні (F1–F12) без натискання Fn."
   camera_privacy: Конфіденційність камери
   camera_privacy_desc: "Вимкнути вбудовану камеру на апаратному рівні."
+  updates: Оновлення
+  updates_desc: Перевірка нових версій на GitHub.
+  auto_update: Перевіряти автоматично
+  check_now: Перевірити зараз
+  update_available: "Доступне оновлення: %{tag} (%{date})"
+  update_none: У вас найновіша версія.
+  update_success: "Оновлення завершено — перезапуск демона."
+  apply_update: Оновити зараз
 
 system:
   about_desc: Керування ноутбуками Lenovo Legion через штатні драйвери lenovo-wmi.
