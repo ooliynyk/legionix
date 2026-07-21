@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
-use crate::firmware::attributes;
+use crate::firmware::attributes::{self, Attribute};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Preset {
@@ -140,22 +140,29 @@ impl Store {
     /// Find the preset whose attrs best match the live snapshot. Returns None
     /// if no preset is within tolerance across the attrs it declares.
     ///
-    /// Tolerance per attr: `|preset - live| <= max(1, preset / 20)` (5%).
-    /// Presets whose attrs are all within tolerance qualify; the one with the
-    /// most matched attrs wins, with the store's declaration order as a
-    /// tiebreaker.
-    pub fn find_active(&self, live: &BTreeMap<String, i64>) -> Option<&Preset> {
+    /// Each preset value is clamped to the attribute's firmware [min..max]
+    /// before comparing to the live value — the same clamping we do on apply,
+    /// so a preset declaring an out-of-range target still matches once its
+    /// clamped value is what's live.
+    ///
+    /// Tolerance per attr: `|clamped_want - live| <= max(1, clamped_want / 20)`
+    /// (5%). Presets whose attrs are all within tolerance qualify; the one
+    /// with the most matched attrs wins, with declaration order as tiebreaker.
+    pub fn find_active(&self, live: &[Attribute]) -> Option<&Preset> {
         let mut best: Option<(usize, &Preset)> = None;
         for p in &self.presets {
             let mut matched = 0usize;
             let mut all_ok = true;
             for (attr, &want) in &p.attrs {
-                let Some(&got) = live.get(attr) else {
-                    all_ok = false;
-                    break;
+                // Skip attrs the driver isn't currently exposing — e.g. the
+                // dGPU is asleep or this model doesn't have that knob. Can't
+                // verify but shouldn't disqualify.
+                let Some(a) = live.iter().find(|a| a.name == *attr) else {
+                    continue;
                 };
-                let tolerance = std::cmp::max(1, (want.abs() / 20).max(1));
-                if (want - got).abs() > tolerance {
+                let clamped_want = want.clamp(a.min, a.max);
+                let tolerance = std::cmp::max(1, (clamped_want.abs() / 20).max(1));
+                if (clamped_want - a.current).abs() > tolerance {
                     all_ok = false;
                     break;
                 }
@@ -253,8 +260,19 @@ mod tests {
             fan_full_speed: None,
         }
     }
-    fn live(attrs: &[(&str, i64)]) -> BTreeMap<String, i64> {
-        attrs.iter().map(|(k, v)| (k.to_string(), *v)).collect()
+    fn live(attrs: &[(&str, i64, i64, i64)]) -> Vec<Attribute> {
+        attrs
+            .iter()
+            .map(|(name, current, min, max)| Attribute {
+                name: name.to_string(),
+                display_name: name.to_string(),
+                current: *current,
+                min: *min,
+                max: *max,
+                default: *current,
+                increment: None,
+            })
+            .collect()
     }
 
     #[test]
@@ -266,7 +284,7 @@ mod tests {
                 preset("Perf", &[("ppt_pl1_spl", 65)]),
             ],
         };
-        let active = store.find_active(&live(&[("ppt_pl1_spl", 65)]));
+        let active = store.find_active(&live(&[("ppt_pl1_spl", 65, 0, 100)]));
         assert_eq!(active.map(|p| p.name.as_str()), Some("Perf"));
     }
 
@@ -277,17 +295,39 @@ mod tests {
             presets: vec![preset("Perf", &[("ppt_pl1_spl", 65)])],
         };
         // 65 * 5% = 3.25, floored to 3.
-        assert!(store.find_active(&live(&[("ppt_pl1_spl", 62)])).is_some());
-        assert!(store.find_active(&live(&[("ppt_pl1_spl", 68)])).is_some());
-        assert!(store.find_active(&live(&[("ppt_pl1_spl", 61)])).is_none());
+        assert!(store
+            .find_active(&live(&[("ppt_pl1_spl", 62, 0, 100)]))
+            .is_some());
+        assert!(store
+            .find_active(&live(&[("ppt_pl1_spl", 68, 0, 100)]))
+            .is_some());
+        assert!(store
+            .find_active(&live(&[("ppt_pl1_spl", 61, 0, 100)]))
+            .is_none());
     }
 
     #[test]
-    fn missing_attr_disqualifies() {
+    fn missing_attr_is_skipped_not_disqualifying() {
+        // Preset declares two attrs but only one is exposed right now (dGPU
+        // asleep, model without the knob, etc). The visible one matches, so
+        // the preset is still considered active.
         let store = Store {
             active: None,
             presets: vec![preset("Perf", &[("ppt_pl1_spl", 65), ("ppt_pl2_sppt", 80)])],
         };
-        assert!(store.find_active(&live(&[("ppt_pl1_spl", 65)])).is_none());
+        let active = store.find_active(&live(&[("ppt_pl1_spl", 65, 0, 100)]));
+        assert_eq!(active.map(|p| p.name.as_str()), Some("Perf"));
+    }
+
+    #[test]
+    fn preset_value_above_max_matches_clamped_live() {
+        // Preset asks for 100 W but firmware caps at 60 W. On apply the
+        // effective value is 60. The active check should still match.
+        let store = Store {
+            active: None,
+            presets: vec![preset("Beast", &[("ppt_pl1_spl", 100)])],
+        };
+        let active = store.find_active(&live(&[("ppt_pl1_spl", 60, 20, 60)]));
+        assert_eq!(active.map(|p| p.name.as_str()), Some("Beast"));
     }
 }

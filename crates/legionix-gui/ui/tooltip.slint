@@ -1,0 +1,17 @@
+// Global hover-tooltip state. Rendered at the AppWindow root (last child)
+// so the tooltip escapes clipping by ScrollView / cards, without needing a
+// PopupWindow (which grabs focus and causes adjacent widgets to flicker).
+//
+// Elements set `pending-text` on hover-enter and clear it on hover-exit.
+// A debounce Timer at AppWindow smooths transient toggles into `text`,
+// which is the actually-rendered value.
+export global Tooltip {
+    in-out property <string> pending-text;
+    in-out property <string> text;
+    in-out property <color> accent;
+    in-out property <bool> danger;         // true = warning icon + red border
+    in-out property <length> anchor-x;
+    in-out property <length> anchor-y;
+    in-out property <length> anchor-w;
+    in-out property <length> anchor-h;
+}

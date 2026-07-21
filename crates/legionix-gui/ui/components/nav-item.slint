@@ -1,28 +1,65 @@
 import { Theme } from "../theme.slint";
+import { Tooltip } from "../tooltip.slint";
+import { Icon } from "./icon.slint";
 
 export component NavItem inherits Rectangle {
-    in property <string> glyph;
+    in property <image> icon-source;
     in property <string> label;
     in property <bool> active;
     callback clicked;
 
-    height: 42px;
+    height: 64px;
     border-radius: 8px;
     background: active ? Theme.bg-hover : (ta.has-hover ? Theme.bg-hover-alt : transparent);
 
-    ta := TouchArea { clicked => { root.clicked(); } }
-    Rectangle {
-        visible: root.active;
-        x: 0; y: (parent.height - 20px) / 2;
-        width: 3px; height: 20px;
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+        // Full label shown as a hover tooltip in case the sidebar clipped it.
+        changed has-hover => {
+            if (self.has-hover) {
+                Tooltip.pending-text = root.label;
+                Tooltip.danger = false;
+                Tooltip.anchor-x = root.absolute-position.x;
+                Tooltip.anchor-y = root.absolute-position.y;
+                Tooltip.anchor-w = root.width;
+                Tooltip.anchor-h = root.height;
+            } else {
+                Tooltip.pending-text = "";
+            }
+        }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 6px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        // Icon row — centered horizontally.
+        HorizontalLayout {
+            alignment: center;
+            Icon {
+                source: root.icon-source;
+                tint: root.active ? Theme.accent : Theme.text-primary;
+                size: 22px;
+            }
+        }
+        Text {
+            text: root.label;
+            color: root.active ? Theme.accent : Theme.text-secondary;
+            font-size: Theme.font-small;
+            font-weight: root.active ? 600 : 400;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    // Small underline showing which page is active — mirrors LLT's accent bar.
+    if root.active : Rectangle {
+        y: parent.height - 3px;
+        x: (parent.width - 24px) / 2;
+        width: 24px;
+        height: 3px;
         border-radius: 2px;
         background: Theme.accent;
-    }
-    HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 10px;
-        spacing: 12px;
-        Text { text: root.glyph; color: root.active ? Theme.text-primary : Theme.text-secondary; font-size: Theme.font-nav-glyph; vertical-alignment: center; }
-        Text { text: root.label; color: root.active ? Theme.text-primary : Theme.text-inactive; font-size: Theme.font-nav; vertical-alignment: center; overflow: elide; }
     }
 }

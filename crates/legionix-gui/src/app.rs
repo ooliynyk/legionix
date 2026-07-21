@@ -22,24 +22,132 @@ struct ImportSession {
     resolutions: BTreeMap<String, Resolution>,
 }
 
+/// Snapshot the current dirty slider values and push them to the daemon.
+/// If `save_after` carries a preset name, save the resulting clamped live
+/// values back into that preset after apply completes.
+fn do_apply_dirty(weak: Weak<AppWindow>, _reserved_save: bool) {
+    let Some(app) = weak.upgrade() else { return };
+    // Send every row whose slider setpoint differs from live — regardless
+    // of whether the user "touched" it (dirty). Loading a preset counts:
+    // reference==value==preset but value may still differ from live.
+    let changes: BTreeMap<String, i64> = app
+        .get_cpu_attrs()
+        .iter()
+        .chain(app.get_gpu_attrs().iter())
+        .filter(|r| r.value != r.live)
+        .map(|r| (r.name.to_string(), r.value as i64))
+        .collect();
+    if changes.is_empty() {
+        use legionix_core::t;
+        service::status_line(&app, t!("status.no_changes").into_owned());
+        return;
+    }
+    let weak_after = weak.clone();
+    std::thread::spawn(move || {
+        let result = service::apply_map(&changes);
+        let _ = weak_after.upgrade_in_event_loop(move |app| {
+            service::status_line(&app, result);
+            let lang = i18n::effective_lang();
+            // Only refresh the firmware-derived fields — keep the user's
+            // slider setpoint and preset reference intact so the "dirty
+            // vs preset" semantics survive the apply.
+            service::refresh_live(&app, lang);
+            service::refresh_sensors(&app);
+            service::load_presets(&app);
+            recompute_state(&app);
+        });
+    });
+}
+
+/// Write the current slider setpoints into an existing preset by name.
+/// Used both by the direct Save icon and by the clamp-dialog's
+/// "Apply and update" path.
+fn save_preset_from_ui(app: &AppWindow, name: &str) {
+    use legionix_core::{preset, t};
+    if name.is_empty() {
+        return;
+    }
+    let mut store = match preset::Store::load() {
+        Ok(s) => s,
+        Err(e) => {
+            service::status_line(app, t!("status.error", detail = e.to_string()).into_owned());
+            return;
+        }
+    };
+    let Some(target) = store.presets.iter_mut().find(|p| p.name == name) else {
+        service::status_line(app, t!("status.no_preset", name = name).into_owned());
+        return;
+    };
+    let mut new_attrs: BTreeMap<String, i64> = BTreeMap::new();
+    for model in [app.get_cpu_attrs(), app.get_gpu_attrs()] {
+        for i in 0..model.row_count() {
+            if let Some(row) = model.row_data(i) {
+                new_attrs.insert(row.name.to_string(), row.value as i64);
+            }
+        }
+    }
+    for (k, v) in &new_attrs {
+        target.attrs.insert(k.clone(), *v);
+    }
+    if let Err(e) = store.save() {
+        service::status_line(app, t!("status.error", detail = e.to_string()).into_owned());
+        return;
+    }
+    // Any subsequent slider drag should compare against the just-saved
+    // values, so promote each row's current value to its reference.
+    for model in [app.get_cpu_attrs(), app.get_gpu_attrs()] {
+        for i in 0..model.row_count() {
+            if let Some(mut row) = model.row_data(i) {
+                row.reference = row.value;
+                row.dirty = false;
+                model.set_row_data(i, row);
+            }
+        }
+    }
+    recompute_state(app);
+    service::load_presets(app);
+    service::status_line(app, t!("preset.saved", name = name).into_owned());
+}
+
+/// Recompute the two aggregate state flags:
+///   • `has-dirty`  — any row has been changed by the user (`value != reference`).
+///     Drives the Reset button and the yellow "dirty" tinting.
+///   • `has-writes` — any row's setpoint differs from live (`value != live`).
+///     Drives the Apply-changes button — writes are only meaningful when
+///     the firmware doesn't already hold the setpoint.
+fn recompute_state(app: &AppWindow) {
+    let rows = app
+        .get_cpu_attrs()
+        .iter()
+        .chain(app.get_gpu_attrs().iter())
+        .collect::<Vec<_>>();
+    let has_dirty = rows.iter().any(|r| r.dirty);
+    let has_writes = rows.iter().any(|r| r.value != r.live);
+    app.set_has_dirty(has_dirty);
+    app.set_has_writes(has_writes);
+}
+
 fn font_scale_from_index(i: i32) -> f32 {
     match i {
-        0 => 0.9,
-        2 => 1.15,
-        3 => 1.3,
+        0 => 0.7,
+        1 => 0.85,
+        3 => 1.2,
+        4 => 1.4,
         _ => 1.0,
     }
 }
 
 fn font_scale_to_index(s: f32) -> i32 {
-    if s < 0.95 {
+    if s < 0.775 {
         0
-    } else if s < 1.075 {
+    } else if s < 0.925 {
         1
-    } else if s < 1.22 {
+    } else if s < 1.1 {
         2
-    } else {
+    } else if s < 1.3 {
         3
+    } else {
+        4
     }
 }
 
@@ -59,6 +167,7 @@ impl AppState {
     pub fn refresh_all(&self, app: &AppWindow) {
         let lang = i18n::effective_lang();
         i18n::refresh_text(app);
+        service::refresh_models(app);
         service::refresh_sensors(app);
         service::load_attrs(app, lang);
         service::load_presets(app);
@@ -114,70 +223,184 @@ impl AppState {
         {
             let weak = self.weak.clone();
             app.on_attr_edited(move |name, value| {
-                if let Some(app) = weak.upgrade() {
-                    for model in [app.get_cpu_attrs(), app.get_gpu_attrs()] {
-                        for i in 0..model.row_count() {
-                            if let Some(mut row) = model.row_data(i) {
-                                if row.name == name && row.value != value {
-                                    row.value = value;
-                                    row.dirty = true;
-                                    model.set_row_data(i, row);
-                                }
+                let Some(app) = weak.upgrade() else { return };
+                let lang = i18n::effective_lang();
+                for model in [app.get_cpu_attrs(), app.get_gpu_attrs()] {
+                    for i in 0..model.row_count() {
+                        if let Some(mut row) = model.row_data(i) {
+                            if row.name == name && row.value != value {
+                                row.value = value;
+                                // Dirty tracks divergence from the row's
+                                // reference (last-loaded preset value or
+                                // load-time live) so scrolling back to the
+                                // original position cleanly clears dirty.
+                                row.dirty = value != row.reference;
+                                let (oor, warn) = service::warning_for(
+                                    value,
+                                    row.fw_min,
+                                    row.fw_max,
+                                    row.unit.as_str(),
+                                    lang,
+                                );
+                                row.out_of_range = oor;
+                                row.warning = warn.into();
+                                model.set_row_data(i, row);
                             }
                         }
                     }
                 }
+                recompute_state(&app);
             });
         }
         {
+            // Discard unsaved slider changes — reset each row's value to
+            // the live firmware value and clear the dirty/warning flags.
+            let weak = self.weak.clone();
+            app.on_reset_changes(move || {
+                let Some(app) = weak.upgrade() else { return };
+                let lang = i18n::effective_lang();
+                for model in [app.get_cpu_attrs(), app.get_gpu_attrs()] {
+                    for i in 0..model.row_count() {
+                        if let Some(mut row) = model.row_data(i) {
+                            row.value = row.reference;
+                            row.dirty = false;
+                            let (oor, warn) = service::warning_for(
+                                row.value,
+                                row.fw_min,
+                                row.fw_max,
+                                row.unit.as_str(),
+                                lang,
+                            );
+                            row.out_of_range = oor;
+                            row.warning = warn.into();
+                            model.set_row_data(i, row);
+                        }
+                    }
+                }
+                recompute_state(&app);
+                service::load_presets(&app);
+            });
+        }
+        {
+            // Apply intercept: if any slider setpoint sits outside the
+            // firmware [fw_min..fw_max], surface the clamp dialog instead of
+            // silently clamping. When every value is in range, apply
+            // directly.
             let weak = self.weak.clone();
             app.on_apply_tunables(move || {
                 let Some(app) = weak.upgrade() else { return };
-                let changes: BTreeMap<String, i64> = app
+                let any_oor = app
                     .get_cpu_attrs()
                     .iter()
                     .chain(app.get_gpu_attrs().iter())
-                    .filter(|r| r.dirty)
-                    .map(|r| (r.name.to_string(), r.value as i64))
-                    .collect();
-                if changes.is_empty() {
-                    use legionix_core::t;
-                    service::status_line(&app, t!("status.no_changes").into_owned());
-                    return;
+                    .any(|r| r.value != r.live && r.out_of_range);
+                if any_oor {
+                    app.set_clamp_shown(true);
+                } else {
+                    do_apply_dirty(weak.clone(), false);
                 }
-                let weak = weak.clone();
+            });
+        }
+        {
+            // Clamp dialog: user chose "Apply only" — write with clamping.
+            let weak = self.weak.clone();
+            app.on_clamp_apply(move || {
+                let Some(app) = weak.upgrade() else { return };
+                app.set_clamp_shown(false);
+                do_apply_dirty(weak.clone(), false);
+            });
+        }
+        {
+            // Clamp dialog: user chose "Apply and update preset" — write
+            // with clamping, then persist the clamped live values back into
+            // the named preset.
+            let weak = self.weak.clone();
+            app.on_clamp_apply_save(move |name| {
+                let Some(app) = weak.upgrade() else { return };
+                app.set_clamp_shown(false);
+                let preset_name = name.to_string();
+                do_apply_dirty(weak.clone(), true);
+                // Save runs after apply completes via a follow-up hop so we
+                // record the actual clamped live values.
+                let weak_save = weak.clone();
                 std::thread::spawn(move || {
-                    let result = service::apply_map(&changes);
-                    let _ = weak.upgrade_in_event_loop(move |app| {
-                        service::status_line(&app, result);
-                        let lang = i18n::effective_lang();
-                        service::load_attrs(&app, lang);
-                        service::refresh_sensors(&app);
+                    // Give the apply thread a moment to complete and reload
+                    // attrs; then run save on the event loop.
+                    std::thread::sleep(std::time::Duration::from_millis(400));
+                    let _ = weak_save.upgrade_in_event_loop(move |app| {
+                        save_preset_from_ui(&app, &preset_name);
                     });
                 });
             });
         }
         {
             let weak = self.weak.clone();
+            app.on_clamp_cancel(move || {
+                let Some(app) = weak.upgrade() else { return };
+                app.set_clamp_shown(false);
+            });
+        }
+        {
+            // "Apply preset" is a PREVIEW: load the preset's tunable values
+            // into the on-screen sliders as dirty rows. Nothing hits sysfs
+            // until the user clicks "Apply changes" (which fires
+            // `on_apply_tunables` above with the dirty set).
+            let weak = self.weak.clone();
             app.on_apply_preset(move |name| {
                 use legionix_core::{preset, t};
-                let weak = weak.clone();
+                let Some(app) = weak.upgrade() else { return };
                 let name = name.to_string();
-                std::thread::spawn(move || {
-                    let result = match preset::Store::load() {
-                        Ok(store) => match store.find(&name) {
-                            Some(p) => service::apply_map(&p.attrs),
-                            None => t!("status.no_preset", name = name).into_owned(),
-                        },
-                        Err(e) => e.to_string(),
-                    };
-                    let _ = weak.upgrade_in_event_loop(move |app| {
-                        service::status_line(&app, result);
-                        let lang = i18n::effective_lang();
-                        service::load_attrs(&app, lang);
-                        service::refresh_sensors(&app);
-                    });
-                });
+                let store = match preset::Store::load() {
+                    Ok(s) => s,
+                    Err(e) => {
+                        service::status_line(
+                            &app,
+                            t!("status.error", detail = e.to_string()).into_owned(),
+                        );
+                        return;
+                    }
+                };
+                let Some(target) = store.presets.iter().find(|p| p.name == name).cloned() else {
+                    service::status_line(&app, t!("status.no_preset", name = name).into_owned());
+                    return;
+                };
+                let lang = i18n::effective_lang();
+                for model in [app.get_cpu_attrs(), app.get_gpu_attrs()] {
+                    for i in 0..model.row_count() {
+                        if let Some(mut row) = model.row_data(i) {
+                            if let Some(&val) = target.attrs.get(row.name.as_str()) {
+                                let v = val as i32;
+                                // Widen the on-screen track so the handle stays
+                                // visible even if the preset value sits outside
+                                // the firmware [min..max]. Applying will clamp.
+                                if v < row.min {
+                                    row.min = v;
+                                }
+                                if v > row.max {
+                                    row.max = v;
+                                }
+                                row.value = v;
+                                row.reference = v;
+                                row.dirty = false;
+                                let (oor, warn) = service::warning_for(
+                                    v,
+                                    row.fw_min,
+                                    row.fw_max,
+                                    row.unit.as_str(),
+                                    lang,
+                                );
+                                row.out_of_range = oor;
+                                row.warning = warn.into();
+                                model.set_row_data(i, row);
+                            }
+                        }
+                    }
+                }
+                recompute_state(&app);
+                service::status_line(
+                    &app,
+                    t!("preset.preview_loaded", name = name.clone()).into_owned(),
+                );
             });
         }
         {
@@ -329,6 +552,80 @@ impl AppState {
                         }
                     });
                 });
+            });
+        }
+        {
+            // Save current slider values into the selected preset. Writes to
+            // the on-disk store; does NOT touch firmware. Users still need
+            // to Apply to push changes to hardware.
+            let weak = self.weak.clone();
+            app.on_save_preset(move |name| {
+                let Some(app) = weak.upgrade() else { return };
+                save_preset_from_ui(&app, name.as_str());
+            });
+        }
+        {
+            // Create a new preset from the current slider values under the
+            // given name. Refuses to overwrite an existing preset — save
+            // (on_save_preset) is the path for updating existing entries.
+            let weak = self.weak.clone();
+            app.on_create_preset(move |name| {
+                use legionix_core::{preset, t};
+                let Some(app) = weak.upgrade() else { return };
+                let name = name.trim().to_string();
+                if name.is_empty() {
+                    return;
+                }
+                let mut store = match preset::Store::load() {
+                    Ok(s) => s,
+                    Err(e) => {
+                        service::status_line(
+                            &app,
+                            t!("status.error", detail = e.to_string()).into_owned(),
+                        );
+                        return;
+                    }
+                };
+                if store.presets.iter().any(|p| p.name == name) {
+                    service::status_line(&app, t!("preset.exists", name = name).into_owned());
+                    return;
+                }
+                let mut attrs: std::collections::BTreeMap<String, i64> =
+                    std::collections::BTreeMap::new();
+                for model in [app.get_cpu_attrs(), app.get_gpu_attrs()] {
+                    for i in 0..model.row_count() {
+                        if let Some(row) = model.row_data(i) {
+                            attrs.insert(row.name.to_string(), row.value as i64);
+                        }
+                    }
+                }
+                store.presets.push(preset::Preset {
+                    name: name.clone(),
+                    attrs,
+                    fan_table: None,
+                    fan_full_speed: None,
+                });
+                if let Err(e) = store.save() {
+                    service::status_line(
+                        &app,
+                        t!("status.error", detail = e.to_string()).into_owned(),
+                    );
+                    return;
+                }
+                // Promote current values to each row's reference so subsequent
+                // slider changes are compared against the just-created preset.
+                for model in [app.get_cpu_attrs(), app.get_gpu_attrs()] {
+                    for i in 0..model.row_count() {
+                        if let Some(mut row) = model.row_data(i) {
+                            row.reference = row.value;
+                            row.dirty = false;
+                            model.set_row_data(i, row);
+                        }
+                    }
+                }
+                recompute_state(&app);
+                service::load_presets(&app);
+                service::status_line(&app, t!("preset.created", name = name).into_owned());
             });
         }
         // ── Import from file ──────────────────────────────────────────────────

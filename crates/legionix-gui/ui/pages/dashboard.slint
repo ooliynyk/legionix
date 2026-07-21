@@ -1,8 +1,111 @@
-import { ComboBox } from "std-widgets.slint";
-import { UiText } from "../types.slint";
+import { ComboBox, Switch, ScrollView } from "std-widgets.slint";
+import { UiText, FanEntry } from "../types.slint";
 import { Theme } from "../theme.slint";
-import { MetricCard } from "../components/metric-card.slint";
+import { Tooltip } from "../tooltip.slint";
 import { Icon } from "../components/icon.slint";
+
+// Compact metric row: [label + value] on top, optional progress bar directly
+// underneath. The bar spans the full row width so it scales with the card.
+component MetricRow inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <string> unit;
+    in property <float> fraction: -1;
+
+    spacing: 4px;
+
+    HorizontalLayout {
+        spacing: 6px;
+        Text {
+            text: root.label;
+            color: Theme.text-secondary;
+            font-size: Theme.font-caption;
+            vertical-alignment: center;
+            horizontal-alignment: left;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        Text {
+            text: root.unit == "" ? root.value : root.value + " " + root.unit;
+            color: Theme.text-primary;
+            font-size: Theme.font-body;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+        }
+    }
+
+    if root.fraction >= 0 : Rectangle {
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.bg-track;
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: parent.width * clamp(root.fraction, 0.0, 1.0);
+            height: parent.height;
+            border-radius: 2px;
+            background: Theme.accent;
+        }
+    }
+}
+
+// A metrics card for one hardware domain.
+component DomainCard inherits Rectangle {
+    background: Theme.bg-card;
+    border-radius: 12px;
+
+    @children
+}
+
+component DomainHeader inherits HorizontalLayout {
+    in property <image> icon-source;
+    in property <string> title;
+    in property <string> subtitle;
+
+    spacing: 8px;
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 0;
+        Icon { source: root.icon-source; tint: Theme.text-secondary; size: 16px; }
+    }
+    Text {
+        text: root.title;
+        color: Theme.text-primary;
+        font-size: Theme.font-nav;
+        font-weight: 700;
+        vertical-alignment: center;
+    }
+    Rectangle { horizontal-stretch: 1; }
+    Text {
+        text: root.subtitle;
+        color: Theme.text-muted;
+        font-size: Theme.font-small;
+        vertical-alignment: center;
+        horizontal-alignment: right;
+        overflow: elide;
+    }
+}
+
+// Full-width quick-action card container.
+component QuickActionCard inherits Rectangle {
+    background: Theme.bg-card;
+    border-radius: 10px;
+
+    @children
+}
+
+// Centred icon wrapper for use as a direct child of HorizontalLayout: centres
+// the fixed-size Icon vertically within a taller row.
+component CenteredIcon inherits VerticalLayout {
+    in property <image> source;
+    in property <color> tint;
+    in property <length> size: 18px;
+
+    alignment: center;
+    horizontal-stretch: 0;
+    Icon { source: root.source; tint: root.tint; size: root.size; }
+}
 
 export component DashboardPage inherits VerticalLayout {
     in property <UiText> t;
@@ -18,118 +121,382 @@ export component DashboardPage inherits VerticalLayout {
     in property <string> mem-total;
     in property <string> fan1;
     in property <string> fan2;
+    in property <[FanEntry]> fans;
     in property <string> battery;
     in property <string> ac-state;
     in property <string> profile;
     in property <string> active-preset-name;
+    in property <string> cpu-model;
+    in property <string> gpu-model;
     in property <[string]> choices;
     in property <[string]> choices-display;
     in property <int> profile-index;
+    in property <float> cpu-util-frac;
+    in property <float> gpu-util-frac;
+    in property <float> mem-frac;
+    in property <float> battery-frac;
+    in property <float> cpu-temp-frac;
+    in property <float> gpu-temp-frac;
+    in property <float> fan-frac;
+    in property <float> cpu-freq-frac;
+    in property <float> gpu-freq-frac;
+    callback open-perf-page;
+    in property <bool> conservation;
+    in property <bool> has-rapid-charge;
+    in property <bool> rapid-charge;
+    in property <bool> has-fn-lock;
+    in property <bool> fn-lock;
+    in property <bool> has-camera-privacy;
+    in property <bool> camera-privacy;
     callback set-profile(string);
+    callback set-conservation(bool);
+    callback set-rapid-charge(bool);
+    callback set-fn-lock(bool);
+    callback set-camera-privacy(bool);
 
-    padding: 24px;
-    spacing: 16px;
+    padding: 20px;
+    spacing: 14px;
 
+    // ── Heading + active preset badge ─────────────────────────────────
     Text { text: root.t.dashboard; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 700; }
 
-    // Power Mode dropdown + active preset badge
+    ScrollView {
+    vertical-stretch: 1;
+    VerticalLayout {
+    spacing: 14px;
+
+    // ── Row 1: CPU + GPU (two big cards) — Util, Freq, Temp, Power ────
     HorizontalLayout {
         spacing: 12px;
-        alignment: start;
-        VerticalLayout {
-            spacing: 4px;
-            HorizontalLayout {
-                spacing: 6px;
-                Icon { source: @image-url("../../assets/icons/gauge.svg"); tint: Theme.text-secondary; size: 14px; }
-                Text { text: root.t.platform-profile; color: Theme.text-secondary; font-size: Theme.font-caption; }
+        DomainCard {
+            horizontal-stretch: 1;
+            VerticalLayout {
+                padding: 14px;
+                spacing: 8px;
+                DomainHeader {
+                    icon-source: @image-url("../../assets/icons/cpu.svg");
+                    title: root.t.cpu;
+                    subtitle: root.cpu-model;
+                }
+                MetricRow { label: root.t.utilization; value: root.cpu-util; unit: "%"; fraction: root.cpu-util-frac; }
+                MetricRow { label: root.t.frequency; value: root.cpu-freq; unit: "MHz"; fraction: root.cpu-freq-frac; }
+                MetricRow { label: root.t.temperature; value: root.cpu-temp; unit: "°C"; fraction: root.cpu-temp-frac; }
+                MetricRow { label: root.t.power-w; value: root.cpu-power; unit: "W"; }
             }
-            ComboBox {
-                width: 220px;
-                model: root.choices-display.length > 0 ? root.choices-display : root.choices;
-                current-index: root.profile-index;
-                selected(v) => {
-                    root.set-profile(root.choices[self.current-index]);
+        }
+        DomainCard {
+            horizontal-stretch: 1;
+            VerticalLayout {
+                padding: 14px;
+                spacing: 8px;
+                DomainHeader {
+                    icon-source: @image-url("../../assets/icons/gpu.svg");
+                    title: root.t.gpu;
+                    subtitle: root.gpu-model;
+                }
+                MetricRow { label: root.t.utilization; value: root.gpu-util; unit: "%"; fraction: root.gpu-util-frac; }
+                MetricRow { label: root.t.frequency; value: root.gpu-freq; unit: "MHz"; fraction: root.gpu-freq-frac; }
+                MetricRow { label: root.t.temperature; value: root.gpu-temp; unit: "°C"; fraction: root.gpu-temp-frac; }
+                MetricRow { label: root.t.power-w; value: root.gpu-power; unit: "W"; }
+            }
+        }
+    }
+
+    // ── Row 2: RAM + Cooling (equal) + Battery (narrower, vertical bar)
+    HorizontalLayout {
+        spacing: 12px;
+        DomainCard {
+            horizontal-stretch: 3;
+            VerticalLayout {
+                padding: 14px;
+                spacing: 8px;
+                DomainHeader {
+                    icon-source: @image-url("../../assets/icons/memory-stick.svg");
+                    title: "RAM";
+                }
+                MetricRow {
+                    label: root.t.utilization;
+                    value: root.mem-used + " / " + root.mem-total;
+                    unit: "GiB";
+                    fraction: root.mem-frac;
                 }
             }
         }
-        if root.active-preset-name != "" : VerticalLayout {
-            spacing: 4px;
-            Text { text: root.t.apply-preset; color: Theme.text-secondary; font-size: Theme.font-caption; }
+        DomainCard {
+            horizontal-stretch: 3;
+            VerticalLayout {
+                padding: 14px;
+                spacing: 8px;
+                DomainHeader {
+                    icon-source: @image-url("../../assets/icons/fan.svg");
+                    title: root.t.cooling;
+                }
+                for f[i] in root.fans : MetricRow {
+                    label: f.label;
+                    value: f.rpm;
+                    unit: "RPM";
+                    fraction: f.fraction;
+                }
+            }
+        }
+        DomainCard {
+            horizontal-stretch: 2;
             HorizontalLayout {
-                spacing: 6px;
-                Text { text: "●"; color: Theme.accent; font-size: Theme.font-caption; vertical-alignment: center; }
-                Text { text: root.active-preset-name; color: Theme.text-primary; font-size: Theme.font-nav; vertical-alignment: center; }
+                padding: 14px;
+                spacing: 12px;
+                // Vertical battery visualization.
+                Rectangle {
+                    width: 24px;
+                    // Body outline.
+                    Rectangle {
+                        y: 6px;
+                        x: 0;
+                        width: parent.width;
+                        height: parent.height - 6px;
+                        border-width: 2px;
+                        border-color: Theme.text-secondary;
+                        border-radius: 4px;
+                    }
+                    // Cap tab at top.
+                    Rectangle {
+                        y: 0;
+                        x: (parent.width - 10px) / 2;
+                        width: 10px;
+                        height: 5px;
+                        background: Theme.text-secondary;
+                        border-radius: 1px;
+                    }
+                    // Fill from bottom based on charge fraction.
+                    Rectangle {
+                        property <length> body-h: parent.height - 6px - 4px;
+                        y: 6px + 2px + self.body-h * (1 - clamp(root.battery-frac, 0.0, 1.0));
+                        x: 2px;
+                        width: parent.width - 4px;
+                        height: self.body-h * clamp(root.battery-frac, 0.0, 1.0);
+                        background: Theme.accent;
+                        border-radius: 2px;
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: root.t.battery;
+                            color: Theme.text-primary;
+                            font-size: Theme.font-nav;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                    HorizontalLayout {
+                        Text {
+                            text: root.t.charge;
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-caption;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: root.battery + " %";
+                            color: Theme.text-primary;
+                            font-size: Theme.font-body;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            horizontal-alignment: right;
+                        }
+                    }
+                    HorizontalLayout {
+                        Text {
+                            text: root.t.power-source;
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-caption;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: root.ac-state;
+                            color: Theme.text-primary;
+                            font-size: Theme.font-body;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            horizontal-alignment: right;
+                        }
+                    }
+                }
             }
         }
     }
 
-    // Cards grid
-    GridLayout {
-        spacing: 12px;
-        Row {
-            MetricCard {
-                icon-source: @image-url("../../assets/icons/cpu.svg");
-                label: root.t.cpu;
-                value: root.cpu-util;
-                unit: "%";
-                sub-label: root.t.frequency + ": ";
-                sub-value: root.cpu-freq + " MHz";
+    // ── Power section — full-width stacked action rows ────────────────
+    Text { text: root.t.power; color: Theme.text-primary; font-size: Theme.font-nav; font-weight: 700; }
+
+    // Power Mode
+    QuickActionCard {
+        HorizontalLayout {
+            padding: 14px;
+            spacing: 14px;
+            CenteredIcon { source: @image-url("../../assets/icons/gauge.svg"); tint: Theme.text-secondary; size: 18px; }
+            VerticalLayout {
+                spacing: 3px;
+                alignment: center;
+                horizontal-stretch: 1;
+                Text { text: root.t.platform-profile; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; }
+                Text { text: root.t.platform-profile-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
             }
-            MetricCard {
-                icon-source: @image-url("../../assets/icons/gpu.svg");
-                label: root.t.gpu;
-                value: root.gpu-util;
-                unit: "%";
-                sub-label: root.t.frequency + ": ";
-                sub-value: root.gpu-freq + " MHz";
+            // Gear button: visible only when the current profile is "custom",
+            // opens the Performance page for tunable editing. Hover tooltip
+            // explains what the button does.
+            if root.profile == "custom" || root.profile == "max-power" : VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                gear-btn := Rectangle {
+                    width: 32px;
+                    height: 32px;
+                    border-radius: 6px;
+                    background: gear-ta.has-hover ? Theme.bg-hover : transparent;
+                    Icon {
+                        source: @image-url("../../assets/icons/settings.svg");
+                        tint: Theme.text-secondary;
+                        size: 18px;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                    }
+                    gear-ta := TouchArea {
+                        clicked => { root.open-perf-page(); }
+                        changed has-hover => {
+                            if (self.has-hover && root.t.gear-hint != "") {
+                                Tooltip.pending-text = root.t.gear-hint;
+                                Tooltip.danger = false;
+                                Tooltip.anchor-x = gear-btn.absolute-position.x;
+                                Tooltip.anchor-y = gear-btn.absolute-position.y;
+                                Tooltip.anchor-w = gear-btn.width;
+                                Tooltip.anchor-h = gear-btn.height;
+                            } else {
+                                Tooltip.pending-text = "";
+                            }
+                        }
+                    }
+                }
             }
-            MetricCard {
-                icon-source: @image-url("../../assets/icons/memory-stick.svg");
-                label: "RAM";
-                value: root.mem-used;
-                unit: "GiB";
-                sub-label: root.t.total + ": ";
-                sub-value: root.mem-total + " GiB";
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                ComboBox {
+                    width: 160px;
+                    model: root.choices-display.length > 0 ? root.choices-display : root.choices;
+                    current-index: root.profile-index;
+                    selected(v) => { root.set-profile(root.choices[self.current-index]); }
+                }
             }
-        }
-        Row {
-            MetricCard {
-                icon-source: @image-url("../../assets/icons/zap.svg");
-                label: root.t.cpu + " · " + root.t.power-w;
-                value: root.cpu-power;
-                unit: "W";
-                sub-label: root.t.cpu + ": ";
-                sub-value: root.cpu-temp + " °C";
-            }
-            MetricCard {
-                icon-source: @image-url("../../assets/icons/zap.svg");
-                label: root.t.gpu + " · " + root.t.power-w;
-                value: root.gpu-power;
-                unit: "W";
-                sub-label: root.t.gpu + ": ";
-                sub-value: root.gpu-temp + " °C";
-            }
-            MetricCard {
-                icon-source: @image-url("../../assets/icons/fan.svg");
-                label: root.t.fan1 + " / " + root.t.fan2;
-                value: root.fan1;
-                unit: "RPM";
-                sub-label: root.t.fan2 + ": ";
-                sub-value: root.fan2 + " RPM";
-            }
-        }
-        Row {
-            MetricCard {
-                icon-source: @image-url("../../assets/icons/battery.svg");
-                label: root.t.charge;
-                value: root.battery;
-                unit: "%";
-                sub-label: root.t.power-source + ": ";
-                sub-value: root.ac-state;
-            }
-            Rectangle { }
-            Rectangle { }
         }
     }
+
+    // Battery Conservation
+    QuickActionCard {
+        HorizontalLayout {
+            padding: 14px;
+            spacing: 14px;
+            CenteredIcon { source: @image-url("../../assets/icons/battery.svg"); tint: Theme.text-secondary; size: 18px; }
+            VerticalLayout {
+                spacing: 2px;
+                alignment: center;
+                horizontal-stretch: 1;
+                Text { text: root.t.conservation; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; }
+                Text {
+                    text: root.t.conservation-desc;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                Switch { checked: root.conservation; toggled => { root.set-conservation(self.checked); } }
+            }
+        }
+    }
+
+    if root.has-rapid-charge : QuickActionCard {
+        HorizontalLayout {
+            padding: 14px;
+            spacing: 14px;
+            CenteredIcon { source: @image-url("../../assets/icons/plug-zap.svg"); tint: Theme.text-secondary; size: 18px; }
+            VerticalLayout {
+                spacing: 2px;
+                alignment: center;
+                horizontal-stretch: 1;
+                Text { text: root.t.rapid-charge; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; }
+                Text {
+                    text: root.t.rapid-charge-desc;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                Switch { checked: root.rapid-charge; toggled => { root.set-rapid-charge(self.checked); } }
+            }
+        }
+    }
+
+    if root.has-fn-lock : QuickActionCard {
+        HorizontalLayout {
+            padding: 14px;
+            spacing: 14px;
+            CenteredIcon { source: @image-url("../../assets/icons/settings.svg"); tint: Theme.text-secondary; size: 18px; }
+            VerticalLayout {
+                spacing: 2px;
+                alignment: center;
+                horizontal-stretch: 1;
+                Text { text: root.t.fn-lock; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; }
+                Text {
+                    text: root.t.fn-lock-desc;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                Switch { checked: root.fn-lock; toggled => { root.set-fn-lock(self.checked); } }
+            }
+        }
+    }
+
+    if root.has-camera-privacy : QuickActionCard {
+        HorizontalLayout {
+            padding: 14px;
+            spacing: 14px;
+            CenteredIcon { source: @image-url("../../assets/icons/eye-off.svg"); tint: Theme.text-secondary; size: 18px; }
+            VerticalLayout {
+                spacing: 2px;
+                alignment: center;
+                horizontal-stretch: 1;
+                Text { text: root.t.camera-privacy; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; }
+                Text {
+                    text: root.t.camera-privacy-desc;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                Switch { checked: root.camera-privacy; toggled => { root.set-camera-privacy(self.checked); } }
+            }
+        }
+    }
+
     Rectangle { }
+    }
+    }
 }

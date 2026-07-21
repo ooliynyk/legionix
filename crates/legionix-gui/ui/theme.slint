@@ -12,6 +12,14 @@ export global Theme {
     out property <color> bg-button:         scheme == 0 ? #222228 : #eaeaee;
     out property <color> bg-button-hover:   scheme == 0 ? #2a2a30 : #dcdce0;
     out property <color> bg-warn:           scheme == 0 ? #33290f : #fff4d1;
+    // Track/channel color for progress bars — contrasts against bg-card so
+    // the filled portion stays legible against the empty portion.
+    out property <color> bg-track:          scheme == 0 ? #0d0d10 : #d4d4d8;
+    // Fill for portions of a slider track that lie outside the firmware-
+    // allowed range — conveys "unavailable" without shouting "danger" the
+    // way a red overlay does. Blended against `bg-hover` so both segments
+    // read as one continuous track.
+    out property <color> bg-disabled:       scheme == 0 ? #363640 : #b3b3b8;
     out property <color> border:            scheme == 0 ? #2a2a30 : #d5d5d9;
     out property <color> text-primary:      scheme == 0 ? #f2f2f4 : #1a1a1e;
     out property <color> text-secondary:    scheme == 0 ? #8a8a92 : #6a6a72;
@@ -19,6 +27,7 @@ export global Theme {
     out property <color> text-inactive:     scheme == 0 ? #a8a8b0 : #66666e;
     out property <color> text-warn:         scheme == 0 ? #e8c98a : #8a5a10;
     out property <color> text-dirty:        scheme == 0 ? #e2a11a : #b57f10;
+    out property <color> text-error:        scheme == 0 ? #ef4444 : #b91c1c;
     out property <color> text-on-accent:    #ffffff;
 
     // Accent (constant across themes — Legion brand red)

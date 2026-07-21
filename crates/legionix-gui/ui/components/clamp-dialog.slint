@@ -1,0 +1,70 @@
+import { Button } from "std-widgets.slint";
+import { UiText } from "../types.slint";
+import { Theme } from "../theme.slint";
+
+// Confirmation shown when the user clicks "Apply changes" while at least one
+// slider setpoint lies outside the firmware [min..max]. Explains that those
+// values will be clamped on write and offers to persist the clamped result
+// back into the currently-selected preset in one step.
+export component ClampDialog inherits Rectangle {
+    in property <UiText> t;
+    in property <bool> shown: false;
+    in property <string> preset-name;
+    callback apply-only;
+    callback apply-save;
+    callback cancel;
+
+    visible: root.shown;
+    background: #00000090;
+
+    Rectangle {
+        width: 480px;
+        height: 260px;
+        border-radius: 12px;
+        background: Theme.bg-card;
+        border-width: 1px;
+        border-color: Theme.border;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        drop-shadow-blur: 20px;
+        drop-shadow-color: #000000a0;
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+
+            Text {
+                text: root.t.clamp-title;
+                color: Theme.text-primary;
+                font-size: Theme.font-heading;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.t.clamp-message;
+                color: Theme.text-secondary;
+                font-size: Theme.font-body;
+                wrap: word-wrap;
+            }
+            Rectangle { }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Button {
+                    text: root.t.preset-cancel;
+                    clicked => { root.cancel(); }
+                }
+                Button {
+                    text: root.t.clamp-apply-only;
+                    clicked => { root.apply-only(); }
+                }
+                Button {
+                    text: root.t.clamp-apply-save;
+                    primary: true;
+                    enabled: root.preset-name != "";
+                    clicked => { root.apply-save(); }
+                }
+            }
+        }
+    }
+}

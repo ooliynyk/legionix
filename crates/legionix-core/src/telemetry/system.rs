@@ -121,6 +121,15 @@ fn item(key: &'static str, value: Option<String>) -> Option<InfoItem> {
     value.map(|value| InfoItem { key, value })
 }
 
+/// Compact device model — e.g. "Legion Slim 5 14APH8". Prefers DMI
+/// `product_family`; falls back to `product_name`. Empty string when
+/// nothing is available (running in a container / VM without DMI).
+pub fn model_short() -> String {
+    dmi("product_family")
+        .or_else(|| dmi("product_name"))
+        .unwrap_or_default()
+}
+
 pub fn collect(lang: crate::i18n::Lang) -> Vec<InfoItem> {
     let mut items = Vec::new();
     let vendor = dmi("sys_vendor");

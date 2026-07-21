@@ -5,7 +5,7 @@
 //! signals. When preference is "dark" or "light", we fix the scheme and skip
 //! the portal.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -18,6 +18,20 @@ use crate::AppWindow;
 /// Cancel flag for the currently active portal listener thread, if any.
 static LISTENER_CANCEL: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
 
+/// Current effective color scheme (0=dark, 1=light). Read from non-Slint
+/// threads (e.g. the tray render loop) that need to render into the system
+/// tray bg with correct contrast.
+static CURRENT_SCHEME: AtomicI32 = AtomicI32::new(0);
+
+pub fn current_scheme() -> i32 {
+    CURRENT_SCHEME.load(Ordering::Relaxed)
+}
+
+fn set_scheme(app: &AppWindow, scheme: i32) {
+    CURRENT_SCHEME.store(scheme, Ordering::Relaxed);
+    app.set_theme_scheme(scheme);
+}
+
 const NAMESPACE: &str = "org.freedesktop.appearance";
 const KEY: &str = "color-scheme";
 
@@ -28,7 +42,7 @@ pub fn init(app: &AppWindow) {
         "light" => 1,
         _ => portal_scheme_blocking().unwrap_or(0),
     };
-    app.set_theme_scheme(scheme);
+    set_scheme(app, scheme);
     app.set_theme_index(match cfg.theme_preference.as_str() {
         "dark" => 1,
         "light" => 2,
@@ -44,11 +58,11 @@ pub fn apply_preference(app: &AppWindow, pref: &str) {
     cfg.theme_preference = pref.to_string();
     cfg.save();
     match pref {
-        "dark" => app.set_theme_scheme(0),
-        "light" => app.set_theme_scheme(1),
+        "dark" => set_scheme(app, 0),
+        "light" => set_scheme(app, 1),
         _ => {
             if let Some(scheme) = portal_scheme_blocking() {
-                app.set_theme_scheme(scheme);
+                set_scheme(app, scheme);
             }
             arm_portal_listener(app.as_weak());
         }
@@ -148,7 +162,7 @@ fn spawn_portal_listener(weak: Weak<AppWindow>, cancel: Arc<AtomicBool>) {
                     // Only apply if preference is still "auto".
                     let pref = GuiConfig::load().theme_preference;
                     if pref == "auto" {
-                        app.set_theme_scheme(scheme);
+                        set_scheme(&app, scheme);
                     }
                 }
             });

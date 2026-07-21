@@ -1,12 +1,55 @@
-import { Switch } from "std-widgets.slint";
+import { Switch, ScrollView } from "std-widgets.slint";
 import { UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
-import { StatCard } from "../components/stat-card.slint";
+import { Icon } from "../components/icon.slint";
+
+// Reusable little stat cell — "label" over "value" on a rounded background.
+component StatCell inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+
+    background: Theme.bg-card;
+    border-radius: 10px;
+    min-height: 70px;
+    VerticalLayout {
+        padding: 14px;
+        spacing: 4px;
+        alignment: center;
+        Text {
+            text: root.label;
+            color: Theme.text-secondary;
+            font-size: Theme.font-caption;
+            wrap: no-wrap;
+            overflow: elide;
+        }
+        Text {
+            text: root.value;
+            color: Theme.text-primary;
+            font-size: Theme.font-body;
+            font-weight: 600;
+            wrap: no-wrap;
+            overflow: elide;
+        }
+    }
+}
 
 export component BatteryPage inherits VerticalLayout {
     in property <UiText> t;
     in property <string> battery;
+    in property <float> battery-frac;
     in property <string> ac-state;
+    in property <string> bat-status;
+    in property <string> bat-power;
+    in property <string> bat-voltage;
+    in property <string> bat-energy-now;
+    in property <string> bat-energy-full;
+    in property <string> bat-energy-design;
+    in property <string> bat-cycles;
+    in property <string> bat-temp;
+    in property <string> bat-model;
+    in property <string> bat-tech;
+    in property <string> bat-health-pct;
+    in property <float> bat-health-frac;
     in property <bool> conservation;
     callback set-conservation(bool);
     in property <bool> has-rapid-charge: false;
@@ -17,44 +60,155 @@ export component BatteryPage inherits VerticalLayout {
     spacing: 16px;
 
     Text { text: root.t.battery; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 700; }
-    GridLayout {
-        spacing: 12px;
-        Row {
-            StatCard { label: root.t.charge; value: root.battery; unit: "%"; }
-            StatCard { label: root.t.power-source; value: root.ac-state; unit: ""; }
-        }
-    }
-    Rectangle {
-        background: Theme.bg-card;
-        border-radius: 12px;
-        min-height: 72px;
-        HorizontalLayout {
-            padding: 18px;
-            spacing: 12px;
-            VerticalLayout {
-                spacing: 2px;
-                alignment: center;
-                Text { text: root.t.conservation; color: Theme.text-primary; font-size: Theme.font-nav; }
-                Text { text: root.t.conservation-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            spacing: 16px;
+
+            // Hero card — big battery icon + charge %, status, rate.
+            Rectangle {
+                background: Theme.bg-card;
+                border-radius: 12px;
+                min-height: 160px;
+                HorizontalLayout {
+                    padding: 24px;
+                    spacing: 24px;
+                    // Vertical battery visualization matching the LLT hero
+                    // (rounded body, tab, fill grows from bottom).
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 0;
+                        Rectangle {
+                            width: 68px;
+                            height: 112px;
+                            // Cap tab on top.
+                            Rectangle {
+                                y: 0;
+                                x: (parent.width - 24px) / 2;
+                                width: 24px;
+                                height: 8px;
+                                background: Theme.text-secondary;
+                                border-radius: 2px;
+                            }
+                            // Body outline.
+                            Rectangle {
+                                y: 8px;
+                                x: 0;
+                                width: parent.width;
+                                height: parent.height - 8px;
+                                border-width: 3px;
+                                border-color: Theme.text-secondary;
+                                border-radius: 8px;
+                            }
+                            // Fill — grows from bottom, accent-colored.
+                            property <length> body-h: parent.height - 8px - 6px;
+                            Rectangle {
+                                x: 5px;
+                                width: parent.width - 10px;
+                                y: 8px + 3px + parent.body-h * (1 - clamp(root.battery-frac, 0.0, 1.0));
+                                height: parent.body-h * clamp(root.battery-frac, 0.0, 1.0);
+                                background: Theme.accent;
+                                border-radius: 4px;
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        spacing: 6px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Text {
+                                text: root.battery + "%";
+                                color: Theme.text-primary;
+                                font-size: Theme.font-big;
+                                font-weight: 700;
+                                vertical-alignment: bottom;
+                            }
+                            VerticalLayout {
+                                alignment: end;
+                                horizontal-stretch: 0;
+                                Text {
+                                    text: root.bat-status;
+                                    color: Theme.text-secondary;
+                                    font-size: Theme.font-nav;
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 16px;
+                            alignment: start;
+                            Text {
+                                text: root.t.bat-rate + ": " + root.bat-power;
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-caption;
+                            }
+                            Text {
+                                text: root.t.power-source + ": " + root.ac-state;
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-caption;
+                            }
+                        }
+                    }
+                }
             }
-            Switch { checked: root.conservation; toggled => { root.set-conservation(self.checked); } }
-        }
-    }
-    if root.has-rapid-charge : Rectangle {
-        background: Theme.bg-card;
-        border-radius: 12px;
-        min-height: 72px;
-        HorizontalLayout {
-            padding: 18px;
-            spacing: 12px;
-            VerticalLayout {
-                spacing: 2px;
-                alignment: center;
-                Text { text: root.t.rapid-charge; color: Theme.text-primary; font-size: Theme.font-nav; }
-                Text { text: root.t.rapid-charge-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
+
+            // Health + capacity summary — 4 stat cells in a row.
+            HorizontalLayout {
+                spacing: 12px;
+                StatCell { label: root.t.bat-health;          value: root.bat-health-pct; }
+                StatCell { label: root.t.bat-capacity-now;    value: root.bat-energy-now; }
+                StatCell { label: root.t.bat-capacity-design; value: root.bat-energy-design; }
+                StatCell { label: root.t.bat-cycles;          value: root.bat-cycles; }
             }
-            Switch { checked: root.rapid-charge; toggled => { root.set-rapid-charge(self.checked); } }
+            // Secondary stats — voltage / temp (if firmware exposes it) /
+            // model / technology.
+            HorizontalLayout {
+                spacing: 12px;
+                StatCell { label: root.t.bat-voltage;    value: root.bat-voltage; }
+                if root.bat-temp != "—" && root.bat-temp != "" : StatCell {
+                    label: root.t.bat-temp;
+                    value: root.bat-temp;
+                }
+                StatCell { label: root.t.bat-model;      value: root.bat-model; }
+                StatCell { label: root.t.bat-technology; value: root.bat-tech; }
+            }
+
+            // Existing charge policy toggles.
+            Rectangle {
+                background: Theme.bg-card;
+                border-radius: 12px;
+                min-height: 72px;
+                HorizontalLayout {
+                    padding: 18px;
+                    spacing: 12px;
+                    VerticalLayout {
+                        spacing: 2px;
+                        alignment: center;
+                        Text { text: root.t.conservation; color: Theme.text-primary; font-size: Theme.font-nav; }
+                        Text { text: root.t.conservation-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
+                    }
+                    Switch { checked: root.conservation; toggled => { root.set-conservation(self.checked); } }
+                }
+            }
+            if root.has-rapid-charge : Rectangle {
+                background: Theme.bg-card;
+                border-radius: 12px;
+                min-height: 72px;
+                HorizontalLayout {
+                    padding: 18px;
+                    spacing: 12px;
+                    VerticalLayout {
+                        spacing: 2px;
+                        alignment: center;
+                        Text { text: root.t.rapid-charge; color: Theme.text-primary; font-size: Theme.font-nav; }
+                        Text { text: root.t.rapid-charge-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
+                    }
+                    Switch { checked: root.rapid-charge; toggled => { root.set-rapid-charge(self.checked); } }
+                }
+            }
+            Rectangle { }
         }
     }
-    Rectangle { }
 }

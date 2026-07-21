@@ -4,13 +4,14 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use slint::{ModelRc, SharedString, VecModel};
+use slint::{Model, ModelRc, SharedString, VecModel};
 
+use legionix_core::firmware::attributes::Attribute;
 use legionix_core::i18n::Lang;
 use legionix_core::profile::ProfileInterface;
 use legionix_core::{attributes, client, labels, preset, sensors, system, t};
 
-use crate::{AppWindow, AttrRow, InfoRow};
+use crate::{AppWindow, AttrRow, FanEntry, InfoRow};
 
 fn fmt(v: Option<i64>) -> SharedString {
     v.map(|x| x.to_string())
@@ -22,6 +23,39 @@ fn fmt_f(v: Option<f32>) -> SharedString {
     v.map(|x| format!("{x:.1}"))
         .unwrap_or_else(|| "\u{2014}".into())
         .into()
+}
+
+/// Localized warning for a slider setpoint that sits outside the firmware
+/// clamp range. Returns `(out_of_range, message)`; message is empty when in
+/// range.
+pub fn warning_for(value: i32, fw_min: i32, fw_max: i32, unit: &str, lang: Lang) -> (bool, String) {
+    if value < fw_min {
+        (
+            true,
+            t!(
+                "attr.clamp_below",
+                locale = lang.code(),
+                value = value,
+                unit = unit,
+                fw_min = fw_min
+            )
+            .into_owned(),
+        )
+    } else if value > fw_max {
+        (
+            true,
+            t!(
+                "attr.clamp_above",
+                locale = lang.code(),
+                value = value,
+                unit = unit,
+                fw_max = fw_max
+            )
+            .into_owned(),
+        )
+    } else {
+        (false, String::new())
+    }
 }
 
 fn translate_profile(name: &str, lang: Lang) -> String {
@@ -81,6 +115,99 @@ pub fn refresh_sensors(app: &AppWindow) {
     app.set_gpu_power(fmt_f(snap.gpu_power_w));
     app.set_mem_used(fmt_f(snap.mem_used_gib));
     app.set_mem_total(fmt_f(snap.mem_total_gib));
+
+    // ── Battery details ─────────────────────────────────────────────
+    let lang = crate::i18n::effective_lang();
+    let status_key = match snap.battery_status.as_deref() {
+        Some("Charging") => "battery.status_charging",
+        Some("Discharging") => "battery.status_discharging",
+        Some("Full") => "battery.status_full",
+        Some("Not charging") | Some("Idle") => "battery.status_idle",
+        _ => "battery.status_unknown",
+    };
+    app.set_bat_status(t!(status_key, locale = lang.code()).as_ref().into());
+    app.set_bat_power(match snap.battery_power_w {
+        Some(w) if w.abs() < 0.05 => "0 W".into(),
+        Some(w) => format!("{:+.1} W", w).into(),
+        None => "—".into(),
+    });
+    app.set_bat_voltage(match snap.battery_voltage_v {
+        Some(v) => format!("{v:.2} V").into(),
+        None => "—".into(),
+    });
+    app.set_bat_energy_now(match snap.battery_energy_now_wh {
+        Some(v) => format!("{v:.1} Wh").into(),
+        None => "—".into(),
+    });
+    app.set_bat_energy_full(match snap.battery_energy_full_wh {
+        Some(v) => format!("{v:.1} Wh").into(),
+        None => "—".into(),
+    });
+    app.set_bat_energy_design(match snap.battery_energy_full_design_wh {
+        Some(v) => format!("{v:.1} Wh").into(),
+        None => "—".into(),
+    });
+    app.set_bat_cycles(match snap.battery_cycle_count {
+        Some(v) => v.to_string().into(),
+        None => "—".into(),
+    });
+    app.set_bat_temp(match snap.battery_temp_c {
+        Some(t) => format!("{t} °C").into(),
+        None => "—".into(),
+    });
+    app.set_bat_model(snap.battery_model.clone().unwrap_or_else(|| "—".into()).into());
+    app.set_bat_tech(snap.battery_technology.clone().unwrap_or_else(|| "—".into()).into());
+    match (snap.battery_energy_full_wh, snap.battery_energy_full_design_wh) {
+        (Some(full), Some(design)) if design > 0.0 => {
+            let frac = (full / design).clamp(0.0, 1.0);
+            app.set_bat_health_pct(format!("{:.0}%", frac * 100.0).into());
+            app.set_bat_health_frac(frac);
+        }
+        _ => {
+            app.set_bat_health_pct("—".into());
+            app.set_bat_health_frac(0.0);
+        }
+    }
+
+    // Fractions for Dashboard progress bars. Utility values already in [0..100];
+    // temps normalized to 0..100°C; fans normalized against MAX_FAN_RPM.
+    const MAX_FAN_RPM: f32 = 7000.0;
+    let frac_pct = |v: Option<f32>| v.map(|x| (x / 100.0).clamp(0.0, 1.0)).unwrap_or(0.0);
+    let frac_temp = |v: Option<i64>| v.map(|x| (x as f32 / 100.0).clamp(0.0, 1.0)).unwrap_or(0.0);
+    // Rough max clocks for progress-bar normalization — good enough for a
+    // visual indicator, not a spec-accurate reference.
+    const MAX_CPU_FREQ_MHZ: f32 = 5500.0;
+    const MAX_GPU_FREQ_MHZ: f32 = 2800.0;
+    let frac_freq = |v: Option<i64>, max: f32| {
+        v.map(|x| (x as f32 / max).clamp(0.0, 1.0)).unwrap_or(0.0)
+    };
+    app.set_cpu_util_frac(frac_pct(snap.cpu_util_pct));
+    app.set_gpu_util_frac(frac_pct(snap.gpu_util_pct));
+    app.set_cpu_temp_frac(frac_temp(snap.cpu_temp_c));
+    app.set_gpu_temp_frac(frac_temp(snap.gpu_temp_c));
+    app.set_cpu_freq_frac(frac_freq(snap.cpu_freq_mhz, MAX_CPU_FREQ_MHZ));
+    app.set_gpu_freq_frac(frac_freq(snap.gpu_freq_mhz, MAX_GPU_FREQ_MHZ));
+    app.set_battery_frac(frac_pct(snap.battery_percent.map(|v| v as f32)));
+    let mem_frac = match (snap.mem_used_gib, snap.mem_total_gib) {
+        (Some(u), Some(t)) if t > 0.0 => (u / t).clamp(0.0, 1.0),
+        _ => 0.0,
+    };
+    app.set_mem_frac(mem_frac);
+    let fan_max = snap.fan1_rpm.unwrap_or(0).max(snap.fan2_rpm.unwrap_or(0)) as f32;
+    app.set_fan_frac((fan_max / MAX_FAN_RPM).clamp(0.0, 1.0));
+
+    // Build a per-fan model so the UI can render arbitrarily many fans.
+    let fan_entries: Vec<FanEntry> = snap
+        .fans
+        .iter()
+        .enumerate()
+        .map(|(i, &rpm)| FanEntry {
+            label: t!("card.fan_n", n = i + 1).into_owned().into(),
+            rpm: rpm.to_string().into(),
+            fraction: (rpm as f32 / MAX_FAN_RPM).clamp(0.0, 1.0),
+        })
+        .collect();
+    app.set_fans(ModelRc::new(VecModel::from(fan_entries)));
     if let Ok(iface) = ProfileInterface::discover() {
         if let Ok(current) = iface.current() {
             let idx = iface
@@ -103,6 +230,64 @@ pub fn refresh_sensors(app: &AppWindow) {
     }
 }
 
+/// Read CPU model name from `/proc/cpuinfo` and return a compact form
+/// (trims marketing suffixes like "with Radeon Graphics").
+fn cpu_model_short() -> Option<String> {
+    let info = std::fs::read_to_string("/proc/cpuinfo").ok()?;
+    let raw = info
+        .lines()
+        .find(|l| l.starts_with("model name"))
+        .and_then(|l| l.split_once(':'))?
+        .1
+        .trim()
+        .to_string();
+    Some(
+        raw.split(" with ")
+            .next()
+            .unwrap_or(&raw)
+            .trim()
+            .to_string(),
+    )
+}
+
+/// Read the AMD iGPU driver's product name if present.
+fn gpu_model_short() -> Option<String> {
+    for entry in std::fs::read_dir("/sys/class/drm").ok()?.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !(name.starts_with("card") && !name.contains('-')) {
+            continue;
+        }
+        let dev = entry.path().join("device");
+        let product = dev.join("product_name");
+        if let Ok(s) = std::fs::read_to_string(&product) {
+            let s = s.trim();
+            if !s.is_empty() {
+                return Some(s.to_string());
+            }
+        }
+        // Fall back to driver name (e.g. "amdgpu")
+        if let Ok(link) = std::fs::read_link(dev.join("driver")) {
+            if let Some(driver) = link.file_name() {
+                return Some(driver.to_string_lossy().into_owned());
+            }
+        }
+    }
+    None
+}
+
+pub fn refresh_models(app: &AppWindow) {
+    if let Some(m) = cpu_model_short() {
+        app.set_cpu_model(m.into());
+    }
+    if let Some(m) = gpu_model_short() {
+        app.set_gpu_model(m.into());
+    }
+    let device = system::model_short();
+    if !device.is_empty() {
+        app.set_device_model(device.into());
+    }
+}
+
 pub fn load_attrs(app: &AppWindow, lang: Lang) {
     let rows: Vec<AttrRow> = attributes::list()
         .unwrap_or_default()
@@ -113,22 +298,27 @@ pub fn load_attrs(app: &AppWindow, lang: Lang) {
                 None => (a.display_name.clone(), String::new(), String::new()),
             };
             let live = a.current as i32;
-            let min_i = a.min as i32;
-            let max_i = a.max as i32;
-            let out_of_range = live < min_i || live > max_i;
-            let display_min = min_i.min(live);
-            let display_max = max_i.max(live);
+            let fw_min = a.min as i32;
+            let fw_max = a.max as i32;
+            let value = live;
+            let (out_of_range, warning) = warning_for(value, fw_min, fw_max, &unit, lang);
+            let display_min = fw_min.min(value);
+            let display_max = fw_max.max(value);
             AttrRow {
                 name: a.name.as_str().into(),
                 title: title.into(),
                 desc: desc.into(),
                 unit: unit.into(),
-                value: live,
+                value,
                 min: display_min,
                 max: display_max,
+                fw_min,
+                fw_max,
                 live,
+                reference: value,
                 out_of_range,
                 dirty: false,
+                warning: warning.into(),
             }
         })
         .collect();
@@ -136,6 +326,40 @@ pub fn load_attrs(app: &AppWindow, lang: Lang) {
         rows.into_iter().partition(|r| r.name.starts_with("gpu"));
     app.set_cpu_attrs(ModelRc::new(VecModel::from(cpu)));
     app.set_gpu_attrs(ModelRc::new(VecModel::from(gpu)));
+}
+
+/// Update only the firmware-derived fields (live, fw bounds, warning,
+/// out_of_range) on each existing row. Preserves the user's slider setpoint,
+/// dirty flag and reference — so Apply/preset flows can refresh the "live"
+/// column without wiping the in-progress UI state.
+pub fn refresh_live(app: &AppWindow, lang: Lang) {
+    let fresh: BTreeMap<String, legionix_core::firmware::attributes::Attribute> =
+        attributes::list()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|a| (a.name.clone(), a))
+            .collect();
+    for model in [app.get_cpu_attrs(), app.get_gpu_attrs()] {
+        for i in 0..model.row_count() {
+            if let Some(mut row) = model.row_data(i) {
+                if let Some(a) = fresh.get(row.name.as_str()) {
+                    let live = a.current as i32;
+                    let fw_min = a.min as i32;
+                    let fw_max = a.max as i32;
+                    row.live = live;
+                    row.fw_min = fw_min;
+                    row.fw_max = fw_max;
+                    row.min = fw_min.min(row.value).min(row.reference);
+                    row.max = fw_max.max(row.value).max(row.reference);
+                    let (oor, warn) =
+                        warning_for(row.value, fw_min, fw_max, row.unit.as_str(), lang);
+                    row.out_of_range = oor;
+                    row.warning = warn.into();
+                    model.set_row_data(i, row);
+                }
+            }
+        }
+    }
 }
 
 pub fn load_sysinfo(app: &AppWindow, lang: Lang) {
@@ -156,14 +380,24 @@ pub fn load_presets(app: &AppWindow) {
         .iter()
         .map(|p| p.name.as_str().into())
         .collect();
-    let live: BTreeMap<String, i64> = attributes::list()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|a| (a.name, a.current))
-        .collect();
-    let active_idx = store
-        .find_active(&live)
-        .and_then(|active| store.presets.iter().position(|p| p.name == active.name));
+    let live: Vec<Attribute> = attributes::list().unwrap_or_default();
+    let active = store.find_active(&live).cloned();
+    let active_idx =
+        active.as_ref().and_then(|a| store.presets.iter().position(|p| p.name == a.name));
+    // Preset is "live-dirty" when the active preset's stored attrs no longer
+    // exactly match the firmware-current values (typically because Apply
+    // clamped a preset value to the firmware range). Save then lets the
+    // user persist the clamped state back into the preset.
+    let preset_live_dirty = match active {
+        Some(a) => a.attrs.iter().any(|(name, want)| {
+            live.iter()
+                .find(|attr| &attr.name == name)
+                .map(|attr| attr.current != *want)
+                .unwrap_or(false)
+        }),
+        None => false,
+    };
+    app.set_preset_live_dirty(preset_live_dirty);
     let active_name: SharedString = active_idx
         .and_then(|i| store.presets.get(i).map(|p| p.name.as_str().into()))
         .unwrap_or_default();

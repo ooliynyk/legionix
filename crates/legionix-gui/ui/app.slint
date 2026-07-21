@@ -1,12 +1,15 @@
-import { Slider, ComboBox, Switch, ScrollView } from "std-widgets.slint";
-import { AttrRow, InfoRow, UiText } from "types.slint";
+import { Slider, ComboBox, Switch, ScrollView, Palette } from "std-widgets.slint";
+import { AttrRow, InfoRow, UiText, FanEntry } from "types.slint";
 import { Theme } from "theme.slint";
+import { Tooltip } from "tooltip.slint";
+import { Icon } from "components/icon.slint";
 import { NavItem } from "components/nav-item.slint";
 import { StatCard } from "components/stat-card.slint";
 import { ProfileButton } from "components/profile-button.slint";
 import { ActionButton } from "components/action-button.slint";
 import { AttrCard } from "components/attr-card.slint";
 import { ConflictDialog } from "components/conflict-dialog.slint";
+import { ClampDialog } from "components/clamp-dialog.slint";
 import { DashboardPage } from "pages/dashboard.slint";
 import { PerformancePage } from "pages/performance.slint";
 import { BatteryPage } from "pages/battery.slint";
@@ -16,11 +19,18 @@ import { SettingsPage } from "pages/settings.slint";
 export component AppWindow inherits Window {
     title: "legionix";
     preferred-width: 980px;
-    preferred-height: 680px;
+    preferred-height: 800px;
     background: Theme.bg-app;
-    init => { Theme.text-scale = root.text-scale; Theme.scheme = root.theme-scheme; }
+    init => {
+        Theme.text-scale = root.text-scale;
+        Theme.scheme = root.theme-scheme;
+        Palette.color-scheme = root.theme-scheme == 0 ? ColorScheme.dark : ColorScheme.light;
+    }
     changed text-scale => { Theme.text-scale = self.text-scale; }
-    changed theme-scheme => { Theme.scheme = self.theme-scheme; }
+    changed theme-scheme => {
+        Theme.scheme = self.theme-scheme;
+        Palette.color-scheme = self.theme-scheme == 0 ? ColorScheme.dark : ColorScheme.light;
+    }
 
     in property <UiText> t;
     in property <string> profile: "?";
@@ -34,8 +44,21 @@ export component AppWindow inherits Window {
     in property <string> nvme-temp: "—";
     in property <string> fan1: "—";
     in property <string> fan2: "—";
+    in property <[FanEntry]> fans: [];
     in property <string> ac-state: "—";
     in property <string> battery: "—";
+    in property <string> bat-status: "—";
+    in property <string> bat-power: "—";
+    in property <string> bat-voltage: "—";
+    in property <string> bat-energy-now: "—";
+    in property <string> bat-energy-full: "—";
+    in property <string> bat-energy-design: "—";
+    in property <string> bat-cycles: "—";
+    in property <string> bat-temp: "—";
+    in property <string> bat-model: "—";
+    in property <string> bat-tech: "—";
+    in property <string> bat-health-pct: "—";
+    in property <float> bat-health-frac: 0;
     in property <string> cpu-freq: "—";
     in property <string> cpu-util: "—";
     in property <string> cpu-power: "—";
@@ -44,6 +67,19 @@ export component AppWindow inherits Window {
     in property <string> gpu-power: "—";
     in property <string> mem-used: "—";
     in property <string> mem-total: "—";
+    in property <string> cpu-model: "";
+    in property <string> gpu-model: "";
+    in property <float> cpu-util-frac: 0;
+    in property <float> gpu-util-frac: 0;
+    in property <float> mem-frac: 0;
+    in property <float> battery-frac: 0;
+    in property <float> cpu-temp-frac: 0;
+    in property <float> gpu-temp-frac: 0;
+    in property <float> fan-frac: 0;
+    in property <float> cpu-freq-frac: 0;
+    in property <float> gpu-freq-frac: 0;
+    in-out property <bool> has-dirty: false;
+    in-out property <bool> has-writes: false;
     in property <bool> conservation: false;
     in property <bool> has-rapid-charge: false;
     in property <bool> rapid-charge: false;
@@ -65,6 +101,12 @@ export component AppWindow inherits Window {
     in property <int> theme-index: 0;
     in property <int> active-preset-index: -1;
     in property <string> active-preset-name: "";
+    in property <string> device-model: "";
+    // True when the active preset's stored attrs differ from live values —
+    // typically because Apply clamped some tunables. Save button appears
+    // even without unsaved slider changes so the user can persist the
+    // clamped values into the preset.
+    in property <bool> preset-live-dirty: false;
     in-out property <int> page: 0;
     changed page => { root.set-page-hint(self.page); }
 
@@ -73,10 +115,13 @@ export component AppWindow inherits Window {
     callback set-theme(int);
     callback attr-edited(string, int);
     callback apply-tunables();
+    callback reset-changes();
     callback apply-preset(string);
     callback export-preset(string);
     callback export-all-presets();
     callback delete-preset(string);
+    callback save-preset(string);
+    callback create-preset(string);
     callback import-file();
     callback import-llt();
     in-out property <bool> conflict-shown: false;
@@ -84,6 +129,14 @@ export component AppWindow inherits Window {
     callback conflict-overwrite();
     callback conflict-rename();
     callback conflict-skip();
+    // Set by PerformancePage's ComboBox so Rust callbacks know the current
+    // target preset without having to reach into the Slint tree.
+    in-out property <string> selected-preset-name;
+    // Clamp confirmation shown when Apply is clicked with out-of-range values.
+    in-out property <bool> clamp-shown: false;
+    callback clamp-apply();
+    callback clamp-apply-save(string);
+    callback clamp-cancel();
     callback set-conservation(bool);
     callback set-rapid-charge(bool);
     callback set-fn-lock(bool);
@@ -108,30 +161,153 @@ export component AppWindow inherits Window {
         rename => { root.conflict-rename(); }
         skip => { root.conflict-skip(); }
     }
+    ClampDialog {
+        t: root.t;
+        shown: root.clamp-shown;
+        preset-name: root.selected-preset-name;
+        apply-only => { root.clamp-apply(); }
+        apply-save => { root.clamp-apply-save(root.selected-preset-name); }
+        cancel => { root.clamp-cancel(); }
+    }
 
+    // Mirror the global Tooltip.pending-text into a local property so the
+    // `changed` handler fires whenever any element sets the pending hint.
+    // Slint's `changed` can only observe properties in the current scope.
+    property <string> tooltip-pending-mirror: Tooltip.pending-text;
+    changed tooltip-pending-mirror => {
+        if (self.tooltip-pending-mirror != "") {
+            Tooltip.text = self.tooltip-pending-mirror;
+            tooltip-clear-timer.running = false;
+        } else {
+            tooltip-clear-timer.running = true;
+        }
+    }
+    tooltip-clear-timer := Timer {
+        interval: 200ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            Tooltip.text = "";
+        }
+    }
+
+    VerticalLayout {
+        // ── Global header — brand, device model, power-mode badge.
+        // The model text is absolutely-positioned at the visual centre so it
+        // never shifts when the right-hand badge's width changes (preset name
+        // appearing/disappearing on Custom mode, profile changes, etc.).
+        Rectangle {
+            height: 44px;
+            background: Theme.bg-nav;
+            clip: true;
+
+            // Model — centred against the window, independent of siblings.
+            if root.device-model != "" : Text {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                text: root.device-model;
+                color: Theme.text-secondary;
+                font-size: Theme.font-body;
+                overflow: elide;
+            }
+
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 12px;
+                // Brand — left.
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    horizontal-stretch: 0;
+                    VerticalLayout { alignment: center; horizontal-stretch: 0;
+                        Text { text: "⬡"; color: Theme.accent; font-size: Theme.font-brand-glyph; } }
+                    VerticalLayout { alignment: center; horizontal-stretch: 0;
+                        Text { text: "legionix"; color: Theme.text-primary; font-size: Theme.font-brand; font-weight: 700; } }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                // Right — power-mode badge (always visible) + optional
+                // active-preset suffix on Custom / Max-Power.
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    horizontal-stretch: 0;
+                    VerticalLayout { alignment: center; horizontal-stretch: 0;
+                        Icon {
+                            source: @image-url("../assets/icons/gauge.svg");
+                            tint: Theme.accent;
+                            size: 18px;
+                        }
+                    }
+                    VerticalLayout { alignment: center; horizontal-stretch: 0;
+                        Text {
+                            text: root.profile-index >= 0 && root.choices-display.length > root.profile-index
+                                ? root.choices-display[root.profile-index]
+                                : root.profile;
+                            color: Theme.text-primary;
+                            font-size: Theme.font-body;
+                            font-weight: 600;
+                        }
+                    }
+                    if root.active-preset-name != "" && (root.profile == "custom" || root.profile == "max-power") : VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 0;
+                        Text {
+                            text: "[" + root.active-preset-name + "]";
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-caption;
+                        }
+                    }
+                }
+            }
+        }
     HorizontalLayout {
         // ── nav rail ──────────────────────────────────────────────
         Rectangle {
-            width: 210px;
+            width: 110px;
             background: Theme.bg-nav;
             VerticalLayout {
-                padding: 12px;
+                padding: 8px;
                 spacing: 4px;
-                HorizontalLayout {
-                    padding-left: 8px;
-                    padding-top: 8px;
-                    padding-bottom: 18px;
-                    spacing: 8px;
-                    Text { text: "⬡"; color: Theme.accent; font-size: Theme.font-brand-glyph; }
-                    Text { text: "legionix"; color: Theme.text-primary; font-size: Theme.font-brand; font-weight: 700; }
+                Rectangle { height: 8px; }
+                NavItem {
+                    icon-source: @image-url("../assets/icons/layout-dashboard.svg");
+                    label: root.t.dashboard;
+                    active: root.page == 0;
+                    clicked => { root.page = 0; }
                 }
-                NavItem { glyph: "▦"; label: root.t.dashboard;   active: root.page == 0; clicked => { root.page = 0; } }
-                NavItem { glyph: "⚡"; label: root.t.performance; active: root.page == 1; clicked => { root.page = 1; root.refresh-attrs(); } }
-                NavItem { glyph: "▯"; label: root.t.battery;     active: root.page == 2; clicked => { root.page = 2; } }
-                NavItem { glyph: "ⓘ"; label: root.t.system;      active: root.page == 3; clicked => { root.page = 3; } }
-                NavItem { glyph: "⚙"; label: root.t.settings;    active: root.page == 4; clicked => { root.page = 4; } }
+                NavItem {
+                    icon-source: @image-url("../assets/icons/sliders-horizontal.svg");
+                    label: root.t.performance;
+                    active: root.page == 1;
+                    clicked => { root.page = 1; root.refresh-attrs(); }
+                }
+                NavItem {
+                    icon-source: @image-url("../assets/icons/battery.svg");
+                    label: root.t.battery;
+                    active: root.page == 2;
+                    clicked => { root.page = 2; }
+                }
+                NavItem {
+                    icon-source: @image-url("../assets/icons/info.svg");
+                    label: root.t.system;
+                    active: root.page == 3;
+                    clicked => { root.page = 3; }
+                }
+                NavItem {
+                    icon-source: @image-url("../assets/icons/settings.svg");
+                    label: root.t.settings;
+                    active: root.page == 4;
+                    clicked => { root.page = 4; }
+                }
                 Rectangle { }
-                Text { text: root.status-text; color: Theme.text-secondary; font-size: Theme.font-small; wrap: word-wrap; }
+                Text {
+                    text: root.status-text;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                }
             }
         }
 
@@ -174,6 +350,7 @@ export component AppWindow inherits Window {
                 }
                 Rectangle {
                     vertical-stretch: 1;
+                    clip: false;
 
             // Dashboard
             if root.page == 0 : DashboardPage {
@@ -182,6 +359,7 @@ export component AppWindow inherits Window {
                 gpu-temp: root.gpu-temp;
                 fan1: root.fan1;
                 fan2: root.fan2;
+                fans: root.fans;
                 battery: root.battery;
                 ac-state: root.ac-state;
                 cpu-freq: root.cpu-freq;
@@ -192,27 +370,59 @@ export component AppWindow inherits Window {
                 gpu-power: root.gpu-power;
                 mem-used: root.mem-used;
                 mem-total: root.mem-total;
+                cpu-model: root.cpu-model;
+                gpu-model: root.gpu-model;
+                cpu-util-frac: root.cpu-util-frac;
+                gpu-util-frac: root.gpu-util-frac;
+                mem-frac: root.mem-frac;
+                battery-frac: root.battery-frac;
+                cpu-temp-frac: root.cpu-temp-frac;
+                gpu-temp-frac: root.gpu-temp-frac;
+                fan-frac: root.fan-frac;
+                cpu-freq-frac: root.cpu-freq-frac;
+                gpu-freq-frac: root.gpu-freq-frac;
+                open-perf-page => { root.page = 1; }
                 profile: root.profile;
                 profile-index: root.profile-index;
                 choices: root.choices;
                 choices-display: root.choices-display;
                 active-preset-name: root.active-preset-name;
+                conservation: root.conservation;
+                has-rapid-charge: root.has-rapid-charge;
+                rapid-charge: root.rapid-charge;
+                has-fn-lock: root.has-fn-lock;
+                fn-lock: root.fn-lock;
+                has-camera-privacy: root.has-camera-privacy;
+                camera-privacy: root.camera-privacy;
                 set-profile(p) => { root.set-profile(p); }
+                set-conservation(v) => { root.set-conservation(v); }
+                set-rapid-charge(v) => { root.set-rapid-charge(v); }
+                set-fn-lock(v) => { root.set-fn-lock(v); }
+                set-camera-privacy(v) => { root.set-camera-privacy(v); }
             }
 
             // Performance
             if root.page == 1 : PerformancePage {
                 t: root.t;
+                profile: root.profile;
                 cpu-attrs: root.cpu-attrs;
                 gpu-attrs: root.gpu-attrs;
                 presets: root.presets;
                 active-preset-index: root.active-preset-index;
+                active-preset-name: root.active-preset-name;
+                has-dirty: root.has-dirty;
+                has-writes: root.has-writes;
+                preset-live-dirty: root.preset-live-dirty;
                 attr-edited(n, v) => { root.attr-edited(n, v); }
                 apply-preset(name) => { root.apply-preset(name); }
                 apply-tunables => { root.apply-tunables(); }
+                reset-changes => { root.reset-changes(); }
                 export-preset(n) => { root.export-preset(n); }
                 export-all-presets => { root.export-all-presets(); }
                 delete-preset(n) => { root.delete-preset(n); }
+                save-preset(n) => { root.save-preset(n); }
+                create-preset(n) => { root.create-preset(n); }
+                combo-changed(n) => { root.selected-preset-name = n; }
                 import-file => { root.import-file(); }
                 import-llt => { root.import-llt(); }
             }
@@ -221,7 +431,20 @@ export component AppWindow inherits Window {
             if root.page == 2 : BatteryPage {
                 t: root.t;
                 battery: root.battery;
+                battery-frac: root.battery-frac;
                 ac-state: root.ac-state;
+                bat-status: root.bat-status;
+                bat-power: root.bat-power;
+                bat-voltage: root.bat-voltage;
+                bat-energy-now: root.bat-energy-now;
+                bat-energy-full: root.bat-energy-full;
+                bat-energy-design: root.bat-energy-design;
+                bat-cycles: root.bat-cycles;
+                bat-temp: root.bat-temp;
+                bat-model: root.bat-model;
+                bat-tech: root.bat-tech;
+                bat-health-pct: root.bat-health-pct;
+                bat-health-frac: root.bat-health-frac;
                 conservation: root.conservation;
                 set-conservation(v) => { root.set-conservation(v); }
                 has-rapid-charge: root.has-rapid-charge;
@@ -246,12 +469,6 @@ export component AppWindow inherits Window {
                 set-autostart(v) => { root.set-autostart(v); }
                 set-font-scale(i) => { root.set-font-scale(i); }
                 set-theme(i) => { root.set-theme(i); }
-                has-fn-lock: root.has-fn-lock;
-                fn-lock: root.fn-lock;
-                set-fn-lock(v) => { root.set-fn-lock(v); }
-                has-camera-privacy: root.has-camera-privacy;
-                camera-privacy: root.camera-privacy;
-                set-camera-privacy(v) => { root.set-camera-privacy(v); }
                 auto-update: root.auto-update;
                 update-available: root.update-available;
                 update-info-text: root.update-info-text;
@@ -260,6 +477,45 @@ export component AppWindow inherits Window {
                 apply-update => { root.apply-update(); }
             }
                 }
+            }
+        }
+    }
+    }
+
+    // ── Global hover-tooltip overlay ──────────────────────────────────
+    // Rendered as the LAST child of AppWindow so it draws on top of every
+    // page, nav rail, and scroll region. Position is derived from the
+    // hovered element's `absolute-position`.
+    if Tooltip.text != "" : Rectangle {
+        property <length> ideal-x: Tooltip.anchor-x + Tooltip.anchor-w / 2 - self.width / 2;
+        x: clamp(self.ideal-x, 8px, root.width - self.width - 8px);
+        y: min(Tooltip.anchor-y + Tooltip.anchor-h + 6px, root.height - self.height - 8px);
+        width: 340px;
+        height: 84px;
+        background: Theme.bg-card;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Tooltip.danger ? Theme.text-error : Theme.border;
+        drop-shadow-blur: 14px;
+        drop-shadow-color: #000000a0;
+        HorizontalLayout {
+            padding: 12px;
+            spacing: 10px;
+            if Tooltip.danger : VerticalLayout {
+                alignment: start;
+                horizontal-stretch: 0;
+                Icon {
+                    source: @image-url("../assets/icons/alert-triangle.svg");
+                    tint: Theme.text-error;
+                    size: 16px;
+                }
+            }
+            Text {
+                text: Tooltip.text;
+                wrap: word-wrap;
+                font-size: Theme.font-caption;
+                color: Theme.text-primary;
+                horizontal-stretch: 1;
             }
         }
     }

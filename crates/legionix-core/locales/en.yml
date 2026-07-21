@@ -16,17 +16,23 @@ card:
   power: Power
   charge: Charge
   power_source: Power source
-  platform_profile: Platform profile
+  platform_profile: Power Mode
+  platform_profile_desc: "Change performance mode. Also toggles with Fn+Q."
   frequency: Frequency
   utilization: Utilization
   power_w: Power
   used: Used
   total: Total
+  temperature: Temperature
+  cooling: Cooling
+  fan_n: "Fan %{n}"
+  applied: applied
 
 perf:
-  hint: "Limits apply in the custom profile (AC power required); changes are applied with the button."
-  apply_preset: Apply preset
+  hint: "Pick a preset from the dropdown — its values load into the sliders. Limits apply in the Custom profile; AC power is required to write them."
+  apply_preset: Load preset
   apply_changes: Apply changes
+  reset_changes: Discard changes
 
 profile:
   performance: Performance
@@ -41,6 +47,20 @@ battery:
   conservation_desc: "Caps the charge (~80%) for mostly-plugged-in use to preserve battery health."
   rapid_charge: Rapid Charge
   rapid_charge_desc: "Charges the battery faster at the cost of slightly more heat."
+  status_charging: Charging
+  status_discharging: Discharging
+  status_full: Full
+  status_idle: Idle
+  status_unknown: "—"
+  health: Health
+  capacity_now: Current capacity
+  capacity_design: Design capacity
+  rate: Power draw
+  voltage: Voltage
+  technology: Technology
+  temp: Temperature
+  cycles: Cycles
+  model: Model
 
 settings:
   language: Language
@@ -50,6 +70,7 @@ settings:
   start_desc: Launch legionix automatically when you log in.
   font_size: Font size
   font_size_desc: Interface font size.
+  font_xs: Extra Small
   font_small: Small
   font_normal: Normal
   font_large: Large
@@ -80,6 +101,8 @@ system:
 tray:
   open: Open legionix
   quit: Quit
+  fan: Fan
+  preset: Preset
   no_host_gnome: 'No system tray detected. Install the GNOME "AppIndicator and KStatusNotifierItem Support" extension to get the tray icon.'
   no_host_generic: No system tray detected — the tray icon is unavailable in this environment.
   install_extension: Install extension
@@ -113,6 +136,23 @@ preset:
   rename: Rename
   skip: Skip
   imported: "Imported %{count} preset(s)"
+  active: Active preset
+  none_active: No preset matches current values
+  save: Save changes
+  saved: "Changes saved to preset '%{name}'"
+  new: New preset
+  new_placeholder: Preset name
+  create: Create
+  cancel: Cancel
+  created: "Created preset '%{name}'"
+  exists: "Preset '%{name}' already exists"
+
+clamp:
+  title: Some values are outside firmware bounds
+  message: "Values below the firmware minimum or above its maximum will be clamped to the nearest allowed value. Choosing \"Apply and save\" will also overwrite the selected preset with the clamped values."
+  apply_only: Apply only
+  apply_save: Apply and update preset
+  preview_loaded: "Loaded '%{name}' — click Apply changes to save"
   export_success: "Exported to %{path}"
   export_all: Export all…
   export_one: Export…
@@ -121,6 +161,10 @@ preset:
   delete: Delete
 
 attr:
+  clamp_below: "Value %{value}%{unit} is below the firmware minimum (%{fw_min}%{unit}). Applying will clamp to %{fw_min}%{unit}."
+  clamp_above: "Value %{value}%{unit} is above the firmware maximum (%{fw_max}%{unit}). Applying will clamp to %{fw_max}%{unit}."
+  applied_tick: The value currently applied in firmware.
+  gear_hint: Open performance settings for the custom profile.
   cpu_temp:
     title: CPU temperature limit
     desc: The maximum temperature the CPU may reach before frequency and power are reduced.

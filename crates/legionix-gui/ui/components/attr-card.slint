@@ -1,116 +1,238 @@
 import { AttrRow } from "../types.slint";
 import { Theme } from "../theme.slint";
+import { Tooltip } from "../tooltip.slint";
+import { Icon } from "./icon.slint";
 
 component TrackSlider inherits Rectangle {
     in property <int> min;
     in property <int> max;
+    in property <int> fw-min;
+    in property <int> fw-max;
     in property <int> value;
     in property <int> live;
-    in property <bool> out-of-range;
     in property <string> unit;
+    in property <string> applied-tick-hint;
+    in property <bool> dirty;
     callback edited(int);
 
-    height: 44px;
+    height: 64px;
 
-    // Range guard: avoid division by zero when min == max.
     private property <int> range: root.max > root.min ? root.max - root.min : 1;
 
-    // Map an int value to an x-position within the track.
-    // Divides length by 1px to get a dimensionless float ratio, then scales back.
     pure function t(v: int) -> length {
         (self.width - 16px) * ((v - root.min) * 1.0 / root.range) + 8px
     }
 
     property <length> value-x: root.t(root.value);
     property <length> live-x: root.t(root.live);
+    property <length> fw-min-x: root.t(root.fw-min);
+    property <length> fw-max-x: root.t(root.fw-max);
+    // Vertical centre of the track (accounts for the label row above).
+    property <length> track-cy: 32px;
 
-    // Pre-computed overlay geometry to avoid calling max/min in complex nested expressions.
-    private property <length> oor-x: root.live > root.max ? root.t(root.max) : 8px;
-    private property <length> oor-w-hi: (root.width - 8px) - root.t(root.max);
-    private property <length> oor-w-lo: root.t(root.min) - 8px;
-
-    // Clamped badge x so it stays within track bounds.
-    private property <length> badge-raw: root.live-x - 34px;
-    private property <length> badge-max-x: root.width - 68px - 4px;
-    private property <length> badge-x: root.badge-raw < 4px ? 4px
-        : root.badge-raw > root.badge-max-x ? root.badge-max-x
-        : root.badge-raw;
-
-    // track background
-    Rectangle {
-        y: (parent.height - 6px) / 2;
+    // Track drawn as up to three segments — one continuous strip visually.
+    // Border radius only lives on the outermost ends so adjacent segments
+    // butt up flush against each other with no rounded gap between them.
+    //
+    // Left OOR segment (below firmware min).
+    if root.min < root.fw-min : Rectangle {
+        y: root.track-cy - 3px;
         height: 6px;
-        width: parent.width;
-        border-radius: 3px;
+        x: 8px;
+        width: root.fw-min-x - 8px;
+        background: Theme.bg-disabled;
+        border-top-left-radius: 3px;
+        border-bottom-left-radius: 3px;
+    }
+    // In-range segment.
+    property <length> in-x0: root.min < root.fw-min ? root.fw-min-x : 8px;
+    property <length> in-x1: root.max > root.fw-max ? root.fw-max-x : root.width - 8px;
+    Rectangle {
+        y: root.track-cy - 3px;
+        height: 6px;
+        x: root.in-x0;
+        width: root.in-x1 - root.in-x0;
         background: Theme.bg-hover;
+        // Only round the side that isn't butting up against an OOR segment.
+        border-top-left-radius: root.min < root.fw-min ? 0px : 3px;
+        border-bottom-left-radius: root.min < root.fw-min ? 0px : 3px;
+        border-top-right-radius: root.max > root.fw-max ? 0px : 3px;
+        border-bottom-right-radius: root.max > root.fw-max ? 0px : 3px;
     }
-
-    // out-of-range overlay: highlights the portion outside firmware [min..max]
-    Rectangle {
-        visible: root.out-of-range;
-        y: (parent.height - 6px) / 2;
+    // Right OOR segment (above firmware max).
+    if root.max > root.fw-max : Rectangle {
+        y: root.track-cy - 3px;
         height: 6px;
-        x: root.oor-x;
-        width: root.live > root.max ? root.oor-w-hi : root.oor-w-lo;
-        border-radius: 3px;
-        background: #e2231a80;
+        x: root.fw-max-x;
+        width: (root.width - 8px) - root.fw-max-x;
+        background: Theme.bg-disabled;
+        border-top-right-radius: 3px;
+        border-bottom-right-radius: 3px;
     }
 
-    // live-value tick
+    // Progress fills: red from track start to the setpoint (what will be
+    // applied), grey from track start to the applied value (what firmware
+    // currently holds). Both start at the left; the shorter one is drawn
+    // on top so both remain visible where they differ.
+    //
+    // Case A — setpoint ≥ applied: red is the longer bar, draw it first,
+    // then grey on top for the shared portion.
+    if root.value-x >= root.live-x : Rectangle {
+        y: root.track-cy - 3px;
+        height: 6px;
+        x: 8px;
+        width: root.value-x - 8px;
+        background: Theme.accent;
+        border-top-left-radius: 3px;
+        border-bottom-left-radius: 3px;
+    }
+    if root.value-x >= root.live-x : Rectangle {
+        y: root.track-cy - 3px;
+        height: 6px;
+        x: 8px;
+        width: root.live-x - 8px;
+        background: Theme.text-secondary;
+        border-top-left-radius: 3px;
+        border-bottom-left-radius: 3px;
+    }
+    // Case B — applied > setpoint: grey is the longer bar; red goes on top.
+    if root.value-x < root.live-x : Rectangle {
+        y: root.track-cy - 3px;
+        height: 6px;
+        x: 8px;
+        width: root.live-x - 8px;
+        background: Theme.text-secondary;
+        border-top-left-radius: 3px;
+        border-bottom-left-radius: 3px;
+    }
+    if root.value-x < root.live-x : Rectangle {
+        y: root.track-cy - 3px;
+        height: 6px;
+        x: 8px;
+        width: root.value-x - 8px;
+        background: Theme.accent;
+        border-top-left-radius: 3px;
+        border-bottom-left-radius: 3px;
+    }
+
+    // End-of-scale labels: firmware min on the left, max on the right.
+    Text {
+        x: 0px;
+        y: root.track-cy + 8px;
+        text: "\{root.fw-min}";
+        color: Theme.text-muted;
+        font-size: Theme.font-small;
+    }
+    Text {
+        x: root.width - self.width;
+        y: root.track-cy + 8px;
+        text: "\{root.fw-max}";
+        color: Theme.text-muted;
+        font-size: Theme.font-small;
+    }
+
+    // Setpoint value label above the accent handle.
+    Text {
+        x: clamp(root.value-x - self.width / 2, 0px, root.width - self.width);
+        y: 4px;
+        text: "\{root.value} \{root.unit}";
+        color: root.value != root.live ? Theme.text-dirty : Theme.text-primary;
+        font-size: Theme.font-small;
+        font-weight: 600;
+    }
+
+    // Applied-value label above the grey handle. Hidden when redundant:
+    //   • the setpoint == live (no dirty state to show);
+    //   • live sits at fw_min or fw_max (that value is already printed by
+    //     the end labels below);
+    //   • the label would overlap the setpoint label (handles are close).
+    property <length> label-gap: root.value-x > root.live-x
+        ? root.value-x - root.live-x
+        : root.live-x - root.value-x;
+    // Show the applied label whenever the setpoint differs from live,
+    // regardless of whether the row is "dirty vs reference" — the two
+    // concepts are separate: `dirty` = user changed something, `differs
+    // from live` = firmware hasn't caught up yet.
+    property <bool> differs-from-live: root.value != root.live;
+    if root.differs-from-live && root.live != root.fw-min && root.live != root.fw-max && root.label-gap > 60px : Text {
+        x: clamp(root.live-x - self.width / 2, 0px, root.width - self.width);
+        y: 4px;
+        text: "\{root.live} \{root.unit}";
+        color: Theme.text-secondary;
+        font-size: Theme.font-small;
+    }
+
+    // Applied-value handle (grey) — passive indicator of what the firmware
+    // currently holds. Rendered before the setpoint handle so the setpoint
+    // stays on top when they overlap.
     Rectangle {
-        x: root.live-x - 1.5px;
-        y: (parent.height - 12px) / 2;
-        width: 3px;
+        x: root.live-x - 6px;
+        y: root.track-cy - 6px;
+        width: 12px;
         height: 12px;
-        border-radius: 1.5px;
-        background: Theme.text-primary;
+        border-radius: 6px;
+        background: Theme.text-secondary;
     }
 
-    // live-value badge above the tick
-    Rectangle {
-        x: root.badge-x;
-        y: 0;
-        width: 68px;
-        height: 16px;
-        border-radius: 4px;
-        background: Theme.bg-hover;
-        Text {
-            width: parent.width;
-            text: "live: \{root.live} \{root.unit}";
-            color: Theme.text-primary;
-            font-size: Theme.font-small;
-            horizontal-alignment: center;
-        }
-    }
-
-    // draggable handle at value-x
+    // Setpoint handle (accent) — draggable, represents what will be applied.
     Rectangle {
         x: root.value-x - 8px;
-        y: (parent.height - 16px) / 2;
+        y: root.track-cy - 8px;
         width: 16px;
         height: 16px;
         border-radius: 8px;
         background: Theme.accent;
     }
 
-    TouchArea {
+    // Guard drags so the user can move OUT of an OOR region but not INTO
+    // one from the in-range zone, and can't push deeper into OOR either.
+    pure function guarded(raw: int) -> int {
+        root.value < root.fw-min
+            ? (raw < root.value
+                ? root.value
+                : (raw > root.fw-max ? root.fw-max : raw))
+            : (root.value > root.fw-max
+                ? (raw > root.value
+                    ? root.value
+                    : (raw < root.fw-min ? root.fw-min : raw))
+                : clamp(raw, root.fw-min, root.fw-max))
+    }
+
+    // Drag/click area. mouse-x is compared to live-x to detect hover of the
+    // applied-value handle; when hovered, publish a tooltip explaining it.
+    main-ta := TouchArea {
+        property <bool> over-live: self.has-hover && (self.mouse-x - root.live-x < 20px) && (self.mouse-x - root.live-x > -20px);
         moved => {
             if (self.pressed) {
                 let ratio = (self.mouse-x - 8px) / (parent.width - 16px);
-                let v = clamp(root.min + Math.round(ratio * root.range), root.min, root.max);
-                root.edited(v);
+                let raw = root.min + Math.round(ratio * root.range);
+                root.edited(root.guarded(raw));
             }
         }
         clicked => {
             let ratio = (self.mouse-x - 8px) / (parent.width - 16px);
-            let v = clamp(root.min + Math.round(ratio * root.range), root.min, root.max);
-            root.edited(v);
+            let raw = root.min + Math.round(ratio * root.range);
+            root.edited(root.guarded(raw));
+        }
+        changed over-live => {
+            if (self.over-live && root.applied-tick-hint != "") {
+                Tooltip.pending-text = root.applied-tick-hint;
+                Tooltip.danger = false;
+                Tooltip.anchor-x = self.absolute-position.x + root.live-x - 12px;
+                Tooltip.anchor-y = self.absolute-position.y;
+                Tooltip.anchor-w = 24px;
+                Tooltip.anchor-h = self.height;
+            } else {
+                Tooltip.pending-text = "";
+            }
         }
     }
 }
 
 export component AttrCard inherits Rectangle {
     in property <AttrRow> a;
+    in property <string> applied-label;
+    in property <string> applied-tick-hint;
     callback edited(string, int);
     background: Theme.bg-card;
     border-radius: 10px;
@@ -142,21 +264,62 @@ export component AttrCard inherits Rectangle {
             TrackSlider {
                 min: root.a.min;
                 max: root.a.max;
+                fw-min: root.a.fw-min;
+                fw-max: root.a.fw-max;
                 value: root.a.value;
                 live: root.a.live;
-                out-of-range: root.a.out-of-range;
                 unit: root.a.unit;
+                dirty: root.a.dirty;
+                applied-tick-hint: root.applied-tick-hint;
                 edited(v) => { root.edited(root.a.name, v); }
             }
         }
-        Text {
-            width: 80px;
-            text: "\{root.a.value} \{root.a.unit}";
-            color: root.a.dirty ? Theme.text-dirty : Theme.text-primary;
-            font-size: Theme.font-attr-value;
-            font-weight: 600;
-            vertical-alignment: center;
-            horizontal-alignment: right;
+
+        Rectangle {
+            width: 120px;
+            value-ta := TouchArea {
+                changed has-hover => {
+                    if (self.has-hover && root.a.warning != "") {
+                        Tooltip.pending-text = root.a.warning;
+                        Tooltip.danger = true;
+                        Tooltip.anchor-x = self.absolute-position.x;
+                        Tooltip.anchor-y = self.absolute-position.y;
+                        Tooltip.anchor-w = self.width;
+                        Tooltip.anchor-h = self.height;
+                    } else {
+                        Tooltip.pending-text = "";
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 4px;
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 4px;
+                    if root.a.out-of-range : Icon {
+                        source: @image-url("../../assets/icons/alert-triangle.svg");
+                        tint: Theme.text-error;
+                        size: 16px;
+                    }
+                    Text {
+                        text: "\{root.a.value} \{root.a.unit}";
+                        color: root.a.out-of-range
+                            ? Theme.text-error
+                            : (root.a.dirty ? Theme.text-dirty : Theme.text-primary);
+                        font-size: Theme.font-attr-value;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        horizontal-alignment: right;
+                    }
+                }
+                if root.a.value != root.a.live : Text {
+                    text: root.applied-label + ": \{root.a.live} \{root.a.unit}";
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-small;
+                    horizontal-alignment: right;
+                }
+            }
         }
     }
 }

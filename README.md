@@ -16,11 +16,25 @@ fan RPM (the `yogafan` hwmon driver floors low speeds on some models).
   polkit: an active local session manages settings without passwords. The CLI
   and GUI route writes through the daemon and fall back to direct sysfs (root)
   when it is not running.
-- **`legionix-gui`** — Slint desktop app: dashboard with live telemetry,
-  platform profile switching, CPU/GPU tunable sliders with presets, battery
-  conservation toggle, system info — plus a tray icon showing the CPU
-  temperature inside a fan-speed gauge ring, with a profile menu. English/
-  Ukrainian UI.
+- **`legionix-gui`** — Slint desktop app with a persistent header (device
+  model, current power mode, active preset), an icon-plus-label sidebar and:
+  - Dashboard — per-domain metric cards (CPU/GPU/RAM/Cooling/Battery) with
+    progress bars, and quick-action toggles for power mode, battery
+    conservation, rapid charge, Fn Lock and camera privacy.
+  - Performance — per-attribute sliders showing setpoint + applied value
+    with red/grey progress fills, firmware-clamp guard on drag, out-of-range
+    warning tooltips; combo box auto-loads presets on selection; icons for
+    Create / Save / Delete / Export / Import / Reset appear contextually.
+    A confirmation dialog offers "Apply and update preset" when a write
+    would be clamped.
+  - Battery — LLT-style hero card (big charge %, status, rate) plus stat
+    cells for health, capacity, cycles, voltage, model and technology.
+  - System / Settings — DMI info, theme (auto/dark/light), font scale
+    (5 steps), language, autostart, GitHub-release auto-updates.
+  Tray icon shows CPU temperature inside a fan-speed gauge ring (colours
+  adapt to light/dark tray backgrounds) with a localized two-line hover
+  tooltip: stats on line 1, current power-mode `[active-preset]` on line 2.
+  English / Ukrainian UI.
 
 ## Requirements
 

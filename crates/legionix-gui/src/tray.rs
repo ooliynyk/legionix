@@ -15,6 +15,8 @@ const MAX_RPM: f32 = 7000.0;
 pub struct LegionixTray {
     pub temp: i64,
     pub rpm: i64,
+    pub cpu_freq_mhz: Option<i64>,
+    pub cpu_power_w: Option<f32>,
     pub profile: String,
     pub choices: Vec<String>,
     pub lang: Lang,
@@ -23,9 +25,36 @@ pub struct LegionixTray {
     pub quit: Box<dyn Fn() + Send>,
 }
 
-fn accent(profile: &str) -> Color {
+/// Profile-tinted ring color. Adapts to the tray background so the arc
+/// stays legible on both dark and light themes — on light trays we use
+/// deep, saturated shades that still read after the tray downscale.
+fn ring_accent(profile: &str, light_scheme: bool) -> Color {
+    if light_scheme {
+        match profile {
+            "low-power" | "quiet" => Color::from_rgba8(0x1E, 0x3A, 0x8A, 255),
+            "balanced" => Color::from_rgba8(0x14, 0x53, 0x2D, 255),
+            "performance" => Color::from_rgba8(0x9A, 0x34, 0x12, 255),
+            "custom" | "max-power" => Color::from_rgba8(0x7F, 0x1D, 0x1D, 255),
+            _ => Color::from_rgba8(0x1F, 0x29, 0x37, 255),
+        }
+    } else {
+        match profile {
+            "low-power" | "quiet" => Color::from_rgba8(109, 157, 197, 255),
+            "balanced" => Color::from_rgba8(127, 166, 111, 255),
+            "performance" => Color::from_rgba8(197, 142, 80, 255),
+            "custom" | "max-power" => Color::from_rgba8(226, 35, 26, 255),
+            _ => Color::from_rgba8(140, 140, 140, 255),
+        }
+    }
+}
+
+/// Bright Legion Power Button palette for the temperature digits. Adapts to
+/// the system tray background: on a light tray, the "balanced=white" case is
+/// unreadable, so we swap it for a dark gray.
+fn digit_accent(profile: &str, light_scheme: bool) -> Color {
     match profile {
         "low-power" | "quiet" => Color::from_rgba8(0x3A, 0x82, 0xF6, 255),
+        "balanced" if light_scheme => Color::from_rgba8(0x33, 0x33, 0x33, 255),
         "balanced" => Color::from_rgba8(0xF5, 0xF5, 0xF5, 255),
         "performance" => Color::from_rgba8(0xEF, 0x44, 0x44, 255),
         "custom" | "max-power" => Color::from_rgba8(0xA8, 0x55, 0xF7, 255),
@@ -33,22 +62,30 @@ fn accent(profile: &str) -> Color {
     }
 }
 
-fn render_icon(temp: i64, rpm: i64, profile: &str) -> ksni::Icon {
+fn render_icon(temp: i64, rpm: i64, profile: &str, _active_preset: bool) -> ksni::Icon {
     let mut pixmap = Pixmap::new(SIZE, SIZE).expect("pixmap");
     let center = SIZE as f32 / 2.0;
     let radius = center - 4.0;
+    let light_scheme = crate::theme::current_scheme() == 1;
 
-    // background ring (dim)
+    // Background ring (dim) — darker + more opaque on light theme so it
+    // still reads on a bright tray after downscaling.
     let mut ring = Paint::default();
-    ring.set_color(Color::from_rgba8(128, 128, 128, 70));
+    if light_scheme {
+        ring.set_color(Color::from_rgba8(0, 0, 0, 130));
+    } else {
+        ring.set_color(Color::from_rgba8(128, 128, 128, 70));
+    }
     ring.anti_alias = true;
     let circle = {
         let mut pb = PathBuilder::new();
         pb.push_circle(center, center, radius);
         pb.finish().expect("circle")
     };
+    // Slightly beefier stroke on light theme so the arc doesn't wash out
+    // after the tray host downscales the 64px pixmap to ~22px.
     let stroke = Stroke {
-        width: 6.0,
+        width: if light_scheme { 8.0 } else { 6.0 },
         ..Stroke::default()
     };
     pixmap
@@ -59,7 +96,7 @@ fn render_icon(temp: i64, rpm: i64, profile: &str) -> ksni::Icon {
     let fraction = (rpm as f32 / MAX_RPM).clamp(0.0, 1.0);
     if fraction > 0.0 {
         let mut arc_paint = Paint::default();
-        arc_paint.set_color(accent(profile));
+        arc_paint.set_color(ring_accent(profile, light_scheme));
         arc_paint.anti_alias = true;
         let steps = (fraction * 60.0).ceil() as usize;
         let mut pb = PathBuilder::new();
@@ -87,8 +124,8 @@ fn render_icon(temp: i64, rpm: i64, profile: &str) -> ksni::Icon {
         temp.clamp(0, 999) as u32,
         center,
         center,
-        26.0,
-        accent(profile),
+        22.0,
+        digit_accent(profile, light_scheme),
     );
 
     // RGBA premultiplied -> ARGB32 straight (network byte order)
@@ -127,21 +164,46 @@ impl ksni::Tray for LegionixTray {
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        vec![render_icon(self.temp, self.rpm, &self.profile)]
+        vec![render_icon(
+            self.temp,
+            self.rpm,
+            &self.profile,
+            !self.active_preset.is_empty(),
+        )]
     }
 
     fn tool_tip(&self) -> ksni::ToolTip {
-        let preset = if self.active_preset.is_empty() {
-            String::new()
-        } else {
-            format!(" · {}", self.active_preset)
+        let code = self.lang.code();
+        // Localize the profile name; fall back to the raw driver value on miss.
+        let profile_display = {
+            let key = format!("profile.{}", self.profile);
+            let tr = t!(&key, locale = code);
+            if tr == key {
+                self.profile.clone()
+            } else {
+                tr.into_owned()
+            }
         };
+        // Inline the active preset next to the profile:
+        // "Power Mode: Custom [perf opt]".
+        let label = t!("card.platform_profile", locale = code);
+        let profile_line = if self.active_preset.is_empty() {
+            format!("{label}: {profile_display}")
+        } else {
+            format!("{label}: {profile_display} [{}]", self.active_preset)
+        };
+        // Stats line: CPU temp/freq/power then fan RPM.
+        let mut cpu_bits: Vec<String> = vec![format!("{}°C", self.temp)];
+        if let Some(freq) = self.cpu_freq_mhz {
+            cpu_bits.push(format!("{freq} MHz"));
+        }
+        if let Some(pw) = self.cpu_power_w {
+            cpu_bits.push(format!("{pw:.0} W"));
+        }
+        let stats_line = format!("CPU {} · {} RPM", cpu_bits.join(" · "), self.rpm);
         ksni::ToolTip {
-            title: format!(
-                "{} · CPU {}°C · {} RPM{preset}",
-                self.profile, self.temp, self.rpm
-            ),
-            description: String::new(),
+            title: stats_line,
+            description: profile_line,
             icon_name: String::new(),
             icon_pixmap: vec![],
         }
@@ -217,6 +279,8 @@ pub fn spawn(show_window: Box<dyn Fn() + Send>, quit: Box<dyn Fn() + Send>) {
             let tray = LegionixTray {
                 temp: 0,
                 rpm: 0,
+                cpu_freq_mhz: None,
+                cpu_power_w: None,
                 profile: String::from("?"),
                 choices: vec![],
                 lang: crate::i18n::effective_lang(),
@@ -246,12 +310,7 @@ pub fn spawn(show_window: Box<dyn Fn() + Send>, quit: Box<dyn Fn() + Send>) {
                 let active_preset = legionix_core::preset::Store::load()
                     .ok()
                     .and_then(|store| {
-                        let live: std::collections::BTreeMap<String, i64> =
-                            legionix_core::attributes::list()
-                                .unwrap_or_default()
-                                .into_iter()
-                                .map(|a| (a.name, a.current))
-                                .collect();
+                        let live = legionix_core::attributes::list().unwrap_or_default();
                         store.find_active(&live).map(|p| p.name.clone())
                     })
                     .unwrap_or_default();
@@ -259,6 +318,8 @@ pub fn spawn(show_window: Box<dyn Fn() + Send>, quit: Box<dyn Fn() + Send>) {
                     .update(move |tray| {
                         tray.temp = snap.cpu_temp_c.unwrap_or(0);
                         tray.rpm = snap.fan1_rpm.unwrap_or(0).max(snap.fan2_rpm.unwrap_or(0));
+                        tray.cpu_freq_mhz = snap.cpu_freq_mhz;
+                        tray.cpu_power_w = snap.cpu_power_w;
                         tray.profile = profile.clone();
                         tray.choices = choices.clone();
                         tray.lang = lang;

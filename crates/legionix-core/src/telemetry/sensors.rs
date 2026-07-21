@@ -30,7 +30,11 @@ struct CpuStat {
 }
 
 static CPU_LAST: LazyLock<Mutex<Option<CpuStat>>> = LazyLock::new(|| Mutex::new(None));
-static CPU_ENERGY_LAST: LazyLock<Mutex<Option<(Instant, u64)>>> =
+/// (last sample instant, last energy microjoules, last computed power W).
+/// The power field is a small cache so back-to-back callers within 100ms —
+/// e.g. the GUI Timer firing while a manual busctl query is in flight — see
+/// the last computed value instead of a spurious None.
+static CPU_ENERGY_LAST: LazyLock<Mutex<Option<(Instant, u64, f32)>>> =
     LazyLock::new(|| Mutex::new(None));
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -45,12 +49,42 @@ pub struct Snapshot {
     pub fan1_rpm: Option<i64>,
     #[serde(default)]
     pub fan2_rpm: Option<i64>,
+    /// All detected fan RPMs in enumeration order. Empty when no source is
+    /// reachable. The first two entries mirror fan1_rpm / fan2_rpm for legacy
+    /// consumers; extras (fan3+) are surfaced only here so the UI stays
+    /// flexible for chassis with more than two fans.
+    #[serde(default)]
+    pub fans: Vec<i64>,
     #[serde(default)]
     pub ac_online: Option<bool>,
     #[serde(default)]
     pub battery_percent: Option<i64>,
     #[serde(default)]
     pub battery_conservation: Option<bool>,
+    /// "Charging", "Discharging", "Full", "Not charging", "Unknown".
+    #[serde(default)]
+    pub battery_status: Option<String>,
+    /// Positive = charging, negative = discharging. Watts.
+    #[serde(default)]
+    pub battery_power_w: Option<f32>,
+    #[serde(default)]
+    pub battery_voltage_v: Option<f32>,
+    #[serde(default)]
+    pub battery_energy_now_wh: Option<f32>,
+    #[serde(default)]
+    pub battery_energy_full_wh: Option<f32>,
+    #[serde(default)]
+    pub battery_energy_full_design_wh: Option<f32>,
+    #[serde(default)]
+    pub battery_cycle_count: Option<i64>,
+    #[serde(default)]
+    pub battery_temp_c: Option<i64>,
+    #[serde(default)]
+    pub battery_manufacturer: Option<String>,
+    #[serde(default)]
+    pub battery_model: Option<String>,
+    #[serde(default)]
+    pub battery_technology: Option<String>,
     #[serde(default)]
     pub cpu_freq_mhz: Option<i64>,
     #[serde(default)]
@@ -174,13 +208,22 @@ fn sample_cpu_power_w() -> Option<f32> {
     let now = Instant::now();
     let energy = read_rapl_energy_uj()?;
     let mut last = CPU_ENERGY_LAST.lock().ok()?;
-    let (prev_at, prev_energy) = last.replace((now, energy))?;
-    let dt = now.duration_since(prev_at).as_secs_f32();
-    if dt < 0.1 {
-        return None;
+    match *last {
+        None => {
+            *last = Some((now, energy, 0.0));
+            None
+        }
+        Some((prev_at, prev_energy, cached)) => {
+            let dt = now.duration_since(prev_at).as_secs_f32();
+            if dt < 0.1 {
+                return Some(cached);
+            }
+            let de = energy.saturating_sub(prev_energy) as f32 / 1_000_000.0;
+            let w = de / dt;
+            *last = Some((now, energy, w));
+            Some(w)
+        }
     }
-    let de = energy.saturating_sub(prev_energy) as f32 / 1_000_000.0; // J
-    Some(de / dt) // W
 }
 
 fn find_amdgpu_card() -> Option<PathBuf> {
@@ -263,17 +306,28 @@ pub fn snapshot() -> Result<Snapshot> {
     if let Some(dir) = hwmon_by_name("nvme") {
         snap.nvme_temp_c = temp_c(&dir, "temp1_input");
     }
-    // prefer the EC (accurate across the whole range); fall back to yogafan
+    // prefer the EC (accurate across the whole range); fall back to yogafan.
+    // Populate the generic `fans` vector as well so the UI can iterate over
+    // whatever the chassis exposes without hardcoding two entries.
     if let Some((f1, f2)) = ec_fan_rpm() {
         snap.fan1_rpm = Some(f1);
         snap.fan2_rpm = Some(f2);
+        snap.fans = vec![f1, f2];
     } else if let Some(dir) = hwmon_by_name("yogafan") {
-        snap.fan1_rpm = read_i64(&dir.join("fan1_input"))
-            .ok()
-            .map(|v| v * FAN_LEVEL_TO_RPM);
-        snap.fan2_rpm = read_i64(&dir.join("fan2_input"))
-            .ok()
-            .map(|v| v * FAN_LEVEL_TO_RPM);
+        let mut i = 1;
+        loop {
+            let path = dir.join(format!("fan{i}_input"));
+            if !path.exists() {
+                break;
+            }
+            match read_i64(&path) {
+                Ok(v) => snap.fans.push(v * FAN_LEVEL_TO_RPM),
+                Err(_) => break,
+            }
+            i += 1;
+        }
+        snap.fan1_rpm = snap.fans.first().copied();
+        snap.fan2_rpm = snap.fans.get(1).copied();
     }
 
     snap.ac_online = read_i64(&PathBuf::from("/sys/class/power_supply/ADP0/online"))
@@ -281,6 +335,30 @@ pub fn snapshot() -> Result<Snapshot> {
         .map(|v| v == 1);
     snap.battery_percent = read_i64(&PathBuf::from("/sys/class/power_supply/BAT0/capacity")).ok();
     snap.battery_conservation = crate::battery::conservation().ok();
+    let bat = std::path::Path::new("/sys/class/power_supply/BAT0");
+    snap.battery_status = read_trimmed(&bat.join("status")).ok();
+    snap.battery_cycle_count = read_i64(&bat.join("cycle_count")).ok();
+    snap.battery_temp_c = read_i64(&bat.join("temp")).ok().map(|t| t / 10);
+    snap.battery_manufacturer = read_trimmed(&bat.join("manufacturer")).ok();
+    snap.battery_model = read_trimmed(&bat.join("model_name")).ok();
+    snap.battery_technology = read_trimmed(&bat.join("technology")).ok();
+    snap.battery_voltage_v =
+        read_i64(&bat.join("voltage_now")).ok().map(|uv| uv as f32 / 1_000_000.0);
+    // energy_* in µWh, power_now in µW.
+    let uwh = |p: &Path| read_i64(p).ok().map(|v| v as f32 / 1_000_000.0);
+    snap.battery_energy_now_wh = uwh(&bat.join("energy_now"));
+    snap.battery_energy_full_wh = uwh(&bat.join("energy_full"));
+    snap.battery_energy_full_design_wh = uwh(&bat.join("energy_full_design"));
+    // Signed power: positive charging, negative discharging. Sysfs only
+    // reports magnitude, so flip sign from status.
+    if let Ok(magnitude) = read_i64(&bat.join("power_now")) {
+        let watts = magnitude as f32 / 1_000_000.0;
+        let signed = match snap.battery_status.as_deref() {
+            Some("Discharging") => -watts,
+            _ => watts,
+        };
+        snap.battery_power_w = Some(signed);
+    }
 
     snap.cpu_freq_mhz = read_cpu_freq_mhz();
     snap.cpu_util_pct = sample_cpu_util_pct();

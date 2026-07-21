@@ -3,17 +3,27 @@ export struct AttrRow {
     title: string,
     desc: string,
     unit: string,
-    value: int,
-    min: int,
-    max: int,
-    live: int,
-    out-of-range: bool,
-    dirty: bool,
+    value: int,           // current slider setpoint
+    min: int,             // display-min (widened to fit value/live/preset)
+    max: int,             // display-max
+    fw-min: int,          // firmware clamp min
+    fw-max: int,          // firmware clamp max
+    live: int,            // currently-applied firmware value
+    reference: int,       // target the slider "should" match (preset or load state)
+    out-of-range: bool,   // value outside firmware [fw_min..fw_max]
+    dirty: bool,          // value differs from reference (user made a change)
+    warning: string,      // localized message shown on hover when out-of-range
 }
 
 export struct InfoRow {
     key: string,
     value: string,
+}
+
+export struct FanEntry {
+    label: string,
+    rpm: string,
+    fraction: float,
 }
 
 export struct UiText {
@@ -29,15 +39,31 @@ export struct UiText {
     fan2: string,
     power: string,
     platform-profile: string,
+    platform-profile-desc: string,
     perf-hint: string,
     apply-preset: string,
     apply-changes: string,
+    reset-changes: string,
     charge: string,
     power-source: string,
     conservation: string,
     conservation-desc: string,
     rapid-charge: string,
     rapid-charge-desc: string,
+    bat-status-charging: string,
+    bat-status-discharging: string,
+    bat-status-full: string,
+    bat-status-idle: string,
+    bat-status-unknown: string,
+    bat-health: string,
+    bat-capacity-now: string,
+    bat-capacity-design: string,
+    bat-rate: string,
+    bat-voltage: string,
+    bat-temp: string,
+    bat-cycles: string,
+    bat-model: string,
+    bat-technology: string,
     language: string,
     language-desc: string,
     automatic: string,
@@ -48,6 +74,7 @@ export struct UiText {
     fan-note: string,
     font-size: string,
     font-size-desc: string,
+    font-xs: string,
     font-small: string,
     font-normal: string,
     font-large: string,
@@ -66,6 +93,11 @@ export struct UiText {
     power-w: string,
     used: string,
     total: string,
+    temperature: string,
+    cooling: string,
+    applied: string,
+    applied_tick_hint: string,
+    gear_hint: string,
     preset-conflict-title: string,
     preset-overwrite: string,
     preset-rename: string,
@@ -75,6 +107,17 @@ export struct UiText {
     preset-import-file: string,
     preset-import-llt: string,
     preset-delete: string,
+    preset-active: string,
+    preset-none-active: string,
+    preset-save: string,
+    preset-new: string,
+    preset-new-placeholder: string,
+    preset-create: string,
+    preset-cancel: string,
+    clamp-title: string,
+    clamp-message: string,
+    clamp-apply-only: string,
+    clamp-apply-save: string,
     updates: string,
     updates-desc: string,
     auto-update: string,
