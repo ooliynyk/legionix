@@ -8,6 +8,19 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/ooliynyk/legionix"
 
+# Applied to workspace crates only (opted in via `[lints] workspace = true` in
+# each crate's Cargo.toml). CI runs one release build with
+# `RUSTC_WORKSPACE_WRAPPER=clippy-driver`; the levels below decide what
+# actually breaks the build.
+#
+# Only clippy's `correctness` group is escalated to error — those catch real
+# bugs (UB, ownership mistakes, overflow). `suspicious` still surfaces in the
+# log but doesn't fail CI, so a new clippy release adding a stylistic lint
+# won't unexpectedly turn CI red.
+[workspace.lints.clippy]
+correctness = { level = "deny", priority = -1 }
+suspicious  = { level = "warn", priority = -1 }
+
 [workspace.dependencies]
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }

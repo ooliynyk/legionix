@@ -13,3 +13,6 @@ zbus = { workspace = true, optional = true, features = ["blocking-api"] }
 
 [features]
 client = ["dep:zbus"]
+
+[lints]
+workspace = true

@@ -85,8 +85,17 @@ fn main() -> Result<(), slint::PlatformError> {
     restart_timer(2000);
     {
         let restart = restart_timer.clone();
+        let weak = app.as_weak();
         app.on_set_page_hint(move |page| {
             restart(if page == 0 { 1000 } else { 2000 });
+            // Clear the stale "up to date" / update-available banner when
+            // navigating away from Settings (page 4) so it doesn't linger
+            // across tab switches.
+            if page != 4
+                && let Some(app) = weak.upgrade()
+            {
+                app.set_update_info_text("".into());
+            }
         });
     }
 

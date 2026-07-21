@@ -9,3 +9,6 @@ legionix-core = { path = "../legionix-core", features = ["client"] }
 clap.workspace = true
 serde_json.workspace = true
 
+
+[lints]
+workspace = true

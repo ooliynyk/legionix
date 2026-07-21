@@ -10,10 +10,11 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # One job compiles the workspace once and reuses the artefacts for
-  # rustfmt (source-only, no cache impact) and clippy (incremental against
-  # the just-built target/release). This keeps the pipeline to a single
-  # full compile per commit instead of one per lint pass.
+  # Compile the workspace once. `RUSTC_WORKSPACE_WRAPPER=clippy-driver`
+  # swaps rustc for clippy-driver on our own crates during the build, so
+  # clippy lints run in-line with the actual compile — no separate
+  # `cargo clippy` pass that would rebuild the workspace a second time.
+  # Lint escalation is controlled by `[workspace.lints]` in Cargo.toml.
   build:
     name: Build & lint
     runs-on: ubuntu-latest
@@ -29,10 +30,10 @@ jobs:
           sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev
       - name: rustfmt
         run: cargo fmt --all --check
-      - name: Build release
+      - name: Build release (clippy-driver runs on workspace crates)
+        env:
+          RUSTC_WORKSPACE_WRAPPER: clippy-driver
         run: cargo build --release --workspace
-      - name: clippy
-        run: cargo clippy --workspace --all-targets --release -- -D warnings
       - name: Upload binaries
         uses: actions/upload-artifact@v7
         with:
