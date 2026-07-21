@@ -958,6 +958,20 @@ impl AppState {
             });
         }
         {
+            let weak = self.weak.clone();
+            app.on_copy_status(move || {
+                let Some(app) = weak.upgrade() else { return };
+                let text = app.get_status_text().to_string();
+                if text.is_empty() {
+                    return;
+                }
+                match arboard::Clipboard::new().and_then(|mut c| c.set_text(text.clone())) {
+                    Ok(()) => log::debug!("copied status to clipboard ({} chars)", text.len()),
+                    Err(e) => log::warn!("clipboard set failed: {e}"),
+                }
+            });
+        }
+        {
             app.on_open_logs(|| {
                 let dir = std::env::var_os("XDG_STATE_HOME")
                     .map(std::path::PathBuf::from)

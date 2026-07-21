@@ -84,7 +84,10 @@ restart_gui() {
     [ -n "$uid" ] || return 0
     pid=$(pgrep -u "$uid" -x legionix-gui | head -n1 || true)
     [ -n "$pid" ] || return 0
-    if [ -c /dev/tty ]; then
+    # `[ -c /dev/tty ]` isn't enough — the device file always exists, but under
+    # pkexec the process has no controlling terminal and open() fails. Probe by
+    # trying to write; only prompt when the terminal is actually attached.
+    if : > /dev/tty 2>/dev/null; then
         printf "%s" "-> legionix-gui is running (pid $pid). Restart it? [Y/n] " > /dev/tty
         read -r answer < /dev/tty || answer=y
         case "$answer" in

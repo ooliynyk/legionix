@@ -119,6 +119,7 @@ export component AppWindow inherits Window {
 
     callback set-page-hint(int);
     callback open-logs();
+    callback copy-status();
     callback set-profile(string);
     callback set-theme(int);
     callback attr-edited(string, int);
@@ -344,12 +345,17 @@ export component AppWindow inherits Window {
                     clicked => { root.page = 4; }
                 }
                 Rectangle { }
-                Text {
-                    text: root.status-text;
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-small;
-                    wrap: word-wrap;
-                    horizontal-alignment: center;
+                TouchArea {
+                    height: status-text.preferred-height;
+                    mouse-cursor: root.status-text != "" ? pointer : default;
+                    clicked => { if (root.status-text != "") { root.copy-status(); } }
+                    status-text := Text {
+                        text: root.status-text;
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-small;
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                    }
                 }
             }
         }
