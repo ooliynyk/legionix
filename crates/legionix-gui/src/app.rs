@@ -494,7 +494,19 @@ impl AppState {
                     };
                     let _ = weak.upgrade_in_event_loop(move |app| {
                         if let Err(e) = result {
-                            service::status_line(&app, t!("status.error", detail = e).into_owned());
+                            let msg = t!("status.error", detail = e.clone()).into_owned();
+                            service::status_line(&app, msg.clone());
+                            // If the firmware silently ignored the write,
+                            // hide the toggle for this session — retrying
+                            // is pointless and the message alone is easy to
+                            // miss in the sidebar.
+                            if e.contains("firmware ignores writes") {
+                                // Keep the toggle visible so the user knows
+                                // the app tried, but disable it — retrying
+                                // is a firmware-side no-op.
+                                app.set_camera_privacy_enabled(false);
+                                crate::notify::notify("legionix", &msg);
+                            }
                         }
                         service::refresh_sensors(&app);
                     });

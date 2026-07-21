@@ -148,6 +148,7 @@ export component DashboardPage inherits VerticalLayout {
     in property <bool> fn-lock;
     in property <bool> has-camera-privacy;
     in property <bool> camera-privacy;
+    in property <bool> camera-privacy-enabled: true;
     callback set-profile(string);
     callback set-conservation(bool);
     callback set-rapid-charge(bool);
@@ -491,7 +492,11 @@ export component DashboardPage inherits VerticalLayout {
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 0;
-                Switch { checked: root.camera-privacy; toggled => { root.set-camera-privacy(self.checked); } }
+                Switch {
+                    checked: root.camera-privacy;
+                    enabled: root.camera-privacy-enabled;
+                    toggled => { root.set-camera-privacy(self.checked); }
+                }
             }
         }
     }

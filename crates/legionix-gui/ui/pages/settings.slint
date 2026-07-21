@@ -168,19 +168,6 @@ export component SettingsPage inherits VerticalLayout {
     Rectangle {
         background: Theme.bg-card;
         border-radius: 12px;
-        VerticalLayout {
-            padding: 18px;
-            spacing: 6px;
-            Text { text: "legionix 0.1.0"; color: Theme.text-primary; font-size: Theme.font-nav; }
-            Text { text: root.t.about-desc; color: Theme.text-secondary; font-size: Theme.font-caption; wrap: word-wrap; }
-            Text { text: root.t.daemon-desc; color: Theme.text-secondary; font-size: Theme.font-caption; wrap: word-wrap; }
-            Text { text: root.t.fan-note; color: Theme.text-secondary; font-size: Theme.font-caption; wrap: word-wrap; }
-        }
-    }
-
-    Rectangle {
-        background: Theme.bg-card;
-        border-radius: 12px;
         min-height: 72px;
         HorizontalLayout {
             padding: 18px;

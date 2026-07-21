@@ -87,6 +87,10 @@ export component AppWindow inherits Window {
     in property <bool> has-fn-lock: false;
     in property <bool> fn-lock: false;
     in property <bool> has-camera-privacy: false;
+    // False once we've observed that the firmware silently ignores writes
+    // to `camera_power` — the toggle stays visible but becomes disabled so
+    // the user knows it's a hardware limitation rather than a missing knob.
+    in property <bool> camera-privacy-enabled: true;
     in property <bool> camera-privacy: false;
     in property <[string]> presets: [];
     in property <[InfoRow]> sysinfo: [];
@@ -416,6 +420,7 @@ export component AppWindow inherits Window {
                 fn-lock: root.fn-lock;
                 has-camera-privacy: root.has-camera-privacy;
                 camera-privacy: root.camera-privacy;
+                camera-privacy-enabled: root.camera-privacy-enabled;
                 set-profile(p) => { root.set-profile(p); }
                 set-conservation(v) => { root.set-conservation(v); }
                 set-rapid-charge(v) => { root.set-rapid-charge(v); }
