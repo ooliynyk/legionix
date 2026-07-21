@@ -26,7 +26,7 @@ slint::include_modules!();
 /// the AppIndicator extension). When absent, closing the window must quit —
 /// otherwise it would vanish with no tray icon to bring it back.
 fn has_tray_host() -> bool {
-    use zbus::blocking::{fdo::DBusProxy, Connection};
+    use zbus::blocking::{Connection, fdo::DBusProxy};
     (|| -> zbus::Result<bool> {
         let conn = Connection::session()?;
         let dbus = DBusProxy::new(&conn)?;

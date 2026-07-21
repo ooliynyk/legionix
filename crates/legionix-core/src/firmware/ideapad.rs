@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use crate::error::{read_i64, write_str, Result};
+use crate::error::{Result, read_i64, write_str};
 
 const VPC: &str = "/sys/bus/platform/devices/VPC2004:00";
 

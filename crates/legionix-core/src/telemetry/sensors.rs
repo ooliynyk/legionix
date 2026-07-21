@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::{read_i64, read_trimmed, Result};
+use crate::error::{Result, read_i64, read_trimmed};
 
 const HWMON_DIR: &str = "/sys/class/hwmon";
 const FAN_LEVEL_TO_RPM: i64 = 100;

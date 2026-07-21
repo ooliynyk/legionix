@@ -12,8 +12,8 @@ use std::time::Duration;
 use slint::{ComponentHandle, Weak};
 use zbus::blocking::{Connection, Proxy};
 
-use crate::gui_config::GuiConfig;
 use crate::AppWindow;
+use crate::gui_config::GuiConfig;
 
 /// Cancel flag for the currently active portal listener thread, if any.
 static LISTENER_CANCEL: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);

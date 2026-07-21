@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use crate::error::{read_i64, write_str, Error, Result};
+use crate::error::{Error, Result, read_i64, write_str};
 
 fn node() -> Result<PathBuf> {
     let path = PathBuf::from("/sys/bus/platform/devices/VPC2004:00/conservation_mode");

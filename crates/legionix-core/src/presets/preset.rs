@@ -295,15 +295,21 @@ mod tests {
             presets: vec![preset("Perf", &[("ppt_pl1_spl", 65)])],
         };
         // 65 * 5% = 3.25, floored to 3.
-        assert!(store
-            .find_active(&live(&[("ppt_pl1_spl", 62, 0, 100)]))
-            .is_some());
-        assert!(store
-            .find_active(&live(&[("ppt_pl1_spl", 68, 0, 100)]))
-            .is_some());
-        assert!(store
-            .find_active(&live(&[("ppt_pl1_spl", 61, 0, 100)]))
-            .is_none());
+        assert!(
+            store
+                .find_active(&live(&[("ppt_pl1_spl", 62, 0, 100)]))
+                .is_some()
+        );
+        assert!(
+            store
+                .find_active(&live(&[("ppt_pl1_spl", 68, 0, 100)]))
+                .is_some()
+        );
+        assert!(
+            store
+                .find_active(&live(&[("ppt_pl1_spl", 61, 0, 100)]))
+                .is_none()
+        );
     }
 
     #[test]

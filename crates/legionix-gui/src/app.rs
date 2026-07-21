@@ -11,7 +11,7 @@ static CHECK_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 use legionix_core::client;
 use legionix_core::preset::Preset;
 
-use crate::{autostart, i18n, service, AppWindow};
+use crate::{AppWindow, autostart, i18n, service};
 use service::Resolution;
 
 // ── Import session ────────────────────────────────────────────────────────────

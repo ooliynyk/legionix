@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::error::{read_trimmed, write_str, Error, Result};
+use crate::error::{Error, Result, read_trimmed, write_str};
 
 const CLASS_DIR: &str = "/sys/class/platform-profile";
 const LEGACY: &str = "/sys/firmware/acpi/platform_profile";
