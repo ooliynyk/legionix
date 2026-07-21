@@ -6,6 +6,9 @@
 set -eu
 
 MODE=${1:-install}
+# The GUI passes --skip-gui-restart so it can show its own confirmation
+# dialog and self-relaunch on the user's terms.
+[ "${2:-}" = "--skip-gui-restart" ] && SKIP_GUI_RESTART=1
 GIST_ID="a5ee12fa3dec39b36de616b653c109aa"
 BASE="https://gist.githubusercontent.com/ooliynyk/${GIST_ID}/raw"
 
@@ -76,10 +79,18 @@ fi
 # the freshly-installed binary. Snapshot the running process's env so we can
 # relaunch in the same Wayland/X11/DBus session — pkexec strips these vars.
 restart_gui() {
+    [ "${SKIP_GUI_RESTART:-}" != "1" ] || return 0
     uid="${PKEXEC_UID:-${SUDO_UID:-}}"
     [ -n "$uid" ] || return 0
     pid=$(pgrep -u "$uid" -x legionix-gui | head -n1 || true)
     [ -n "$pid" ] || return 0
+    if [ -c /dev/tty ]; then
+        printf "-> legionix-gui is running (pid %s). Restart it? [Y/n] " "$pid" > /dev/tty
+        read -r answer < /dev/tty || answer=y
+        case "$answer" in
+            n|N|no|No) echo "-> leaving legionix-gui running (old binary until you relaunch it)"; return 0 ;;
+        esac
+    fi
     uname=$(getent passwd "$uid" | cut -d: -f1)
     env_str=$(tr '\0' '\n' < "/proc/$pid/environ" \
         | grep -E '^(DISPLAY|WAYLAND_DISPLAY|DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR)=' \

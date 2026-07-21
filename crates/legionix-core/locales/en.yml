@@ -96,6 +96,7 @@ settings:
   update_available: "Update available: %{tag} (%{date})"
   update_none: You are up to date.
   update_success: "Update complete — restarting daemon."
+  update_restart_prompt: "Update installed. Restart legionix now to load the new build?"
   apply_update: Update now
 
 system:

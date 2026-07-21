@@ -889,7 +889,11 @@ impl AppState {
                 let weak = weak.clone();
                 std::thread::spawn(move || {
                     let out = std::process::Command::new("pkexec")
-                        .args(["/usr/local/bin/legionix-installer", "--update"])
+                        .args([
+                            "/usr/local/bin/legionix-installer",
+                            "--update",
+                            "--skip-gui-restart",
+                        ])
                         .output();
                     let _ = weak.upgrade_in_event_loop(move |app| {
                         use legionix_core::t;
@@ -899,7 +903,25 @@ impl AppState {
                                     &app,
                                     t!("settings.update_success").into_owned(),
                                 );
-                                run_update_check(app.as_weak(), false);
+                                // Ask before relaunching — running process
+                                // still has the old binary. rfd runs on the
+                                // GUI thread, but we're only using it for a
+                                // short modal here.
+                                let restart = rfd::MessageDialog::new()
+                                    .set_title(&*t!("settings.updates").into_owned())
+                                    .set_description(
+                                        &*t!("settings.update_restart_prompt").into_owned(),
+                                    )
+                                    .set_buttons(rfd::MessageButtons::YesNo)
+                                    .show();
+                                if restart == rfd::MessageDialogResult::Yes {
+                                    let _ =
+                                        std::process::Command::new("/usr/local/bin/legionix-gui")
+                                            .spawn();
+                                    let _ = slint::quit_event_loop();
+                                } else {
+                                    run_update_check(app.as_weak(), false);
+                                }
                             }
                             Ok(o) => {
                                 let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
