@@ -90,6 +90,7 @@ settings:
   updates: Updates
   updates_desc: Check for new versions on GitHub.
   auto_update: Check automatically
+  update_interval: Check interval
   auto_apply_preset: Auto-apply preset on Custom
   auto_apply_preset_desc: "When switching to the Custom profile, re-apply the active preset automatically. Firmware sometimes drops tunables when leaving Custom; this toggle restores them without a manual Apply. Every switch into Custom triggers a polkit prompt."
   check_now: Check now

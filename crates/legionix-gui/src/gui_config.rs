@@ -19,6 +19,10 @@ pub struct GuiConfig {
     /// Whether to check for updates automatically on startup and daily.
     #[serde(default = "default_auto_update")]
     pub auto_update_check: bool,
+    /// How often (minutes) to poll the update endpoint. Clamped to
+    /// `MIN_UPDATE_INTERVAL_MIN..=MAX_UPDATE_INTERVAL_MIN` at read time.
+    #[serde(default = "default_update_interval_min")]
+    pub update_check_interval_min: i32,
     /// When switching the platform profile to Custom, automatically re-apply
     /// the currently active preset. Firmware sometimes drops the tunables
     /// while a non-Custom profile is engaged; this restores them without
@@ -44,6 +48,23 @@ fn default_auto_update() -> bool {
     true
 }
 
+/// Bounds keep the update-check polite even if someone hand-edits gui.json:
+/// 5 min matches gist raw's CDN cache TTL (faster is just cache-hit spam),
+/// 24 h caps the interval so the toggle stays meaningful.
+pub const MIN_UPDATE_INTERVAL_MIN: i32 = 5;
+pub const MAX_UPDATE_INTERVAL_MIN: i32 = 24 * 60;
+
+fn default_update_interval_min() -> i32 {
+    30
+}
+
+impl GuiConfig {
+    pub fn effective_update_interval_min(&self) -> i32 {
+        self.update_check_interval_min
+            .clamp(MIN_UPDATE_INTERVAL_MIN, MAX_UPDATE_INTERVAL_MIN)
+    }
+}
+
 impl Default for GuiConfig {
     fn default() -> Self {
         Self {
@@ -51,6 +72,7 @@ impl Default for GuiConfig {
             theme_preference: default_theme(),
             font_scale: default_font_scale(),
             auto_update_check: default_auto_update(),
+            update_check_interval_min: default_update_interval_min(),
             auto_apply_preset_on_custom: false,
         }
     }
@@ -65,6 +87,8 @@ fn path() -> PathBuf {
     base.join("legionix").join("gui.json")
 }
 
+// The impl above already provided `effective_update_interval_min` — keep
+// the file I/O impl separate so the type stays easy to scan.
 impl GuiConfig {
     pub fn load() -> Self {
         std::fs::read_to_string(path())

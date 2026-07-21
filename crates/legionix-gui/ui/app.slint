@@ -154,11 +154,13 @@ export component AppWindow inherits Window {
     callback set-font-scale(int);
     callback refresh-attrs();
     in property <bool> auto-update: true;
+    in property <int> update-check-interval-min: 30;
     in property <bool> auto-apply-preset-on-custom: false;
     callback set-auto-apply-preset-on-custom(bool);
     in property <bool> update-available: false;
     in property <string> update-info-text: "";
     callback set-auto-update(bool);
+    callback set-update-check-interval(int);
     callback check-updates();
     callback apply-update();
     callback open-tray-extension-page();
@@ -513,11 +515,13 @@ export component AppWindow inherits Window {
                 set-font-scale(i) => { root.set-font-scale(i); }
                 set-theme(i) => { root.set-theme(i); }
                 auto-update: root.auto-update;
+                update-check-interval-min: root.update-check-interval-min;
                 auto-apply-preset-on-custom: root.auto-apply-preset-on-custom;
                 set-auto-apply-preset-on-custom(v) => { root.set-auto-apply-preset-on-custom(v); }
                 update-available: root.update-available;
                 update-info-text: root.update-info-text;
                 set-auto-update(v) => { root.set-auto-update(v); }
+                set-update-check-interval(m) => { root.set-update-check-interval(m); }
                 check-updates => { root.check-updates(); }
                 apply-update => { root.apply-update(); }
             }

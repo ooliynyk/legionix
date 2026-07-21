@@ -14,11 +14,13 @@ export component SettingsPage inherits VerticalLayout {
     callback set-font-scale(int);
     callback set-theme(int);
     in property <bool> auto-update: true;
+    in property <int> update-check-interval-min: 30;
     in property <bool> auto-apply-preset-on-custom: false;
     callback set-auto-apply-preset-on-custom(bool);
     in property <bool> update-available: false;
     in property <string> update-info-text: "";
     callback set-auto-update(bool);
+    callback set-update-check-interval(int);
     callback check-updates();
     callback apply-update();
 
@@ -132,6 +134,41 @@ export component SettingsPage inherits VerticalLayout {
                     Text { text: root.t.auto-update; color: Theme.text-primary; font-size: Theme.font-body; }
                 }
                 Switch { checked: root.auto-update; toggled => { root.set-auto-update(self.checked); } }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    spacing: 2px;
+                    alignment: center;
+                    Text { text: root.t.update-interval; color: Theme.text-primary; font-size: Theme.font-body; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                ComboBox {
+                    width: 180px;
+                    enabled: root.auto-update;
+                    model: [
+                        "5 min", "15 min", "30 min", "1 h", "3 h", "6 h", "12 h", "24 h",
+                    ];
+                    current-index: root.update-check-interval-min == 5   ? 0
+                                 : root.update-check-interval-min == 15  ? 1
+                                 : root.update-check-interval-min == 30  ? 2
+                                 : root.update-check-interval-min == 60  ? 3
+                                 : root.update-check-interval-min == 180 ? 4
+                                 : root.update-check-interval-min == 360 ? 5
+                                 : root.update-check-interval-min == 720 ? 6
+                                 : 7;
+                    selected(v) => {
+                        root.set-update-check-interval(
+                            self.current-index == 0 ? 5
+                          : self.current-index == 1 ? 15
+                          : self.current-index == 2 ? 30
+                          : self.current-index == 3 ? 60
+                          : self.current-index == 4 ? 180
+                          : self.current-index == 5 ? 360
+                          : self.current-index == 6 ? 720
+                          : 1440);
+                    }
+                }
             }
             HorizontalLayout {
                 spacing: 8px;

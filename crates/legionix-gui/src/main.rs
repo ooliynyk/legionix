@@ -152,20 +152,36 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    let daily_check_timer = std::rc::Rc::new(Timer::default());
-    {
+    let update_check_timer = Rc::new(Timer::default());
+    let restart_update_timer = {
+        let timer = update_check_timer.clone();
         let weak = app.as_weak();
-        daily_check_timer.start(
-            slint::TimerMode::Repeated,
-            Duration::from_secs(24 * 3600),
-            move || {
-                if let Some(app) = weak.upgrade()
-                    && crate::gui_config::GuiConfig::load().auto_update_check
-                {
-                    crate::app::run_update_check(app.as_weak(), false);
-                }
-            },
-        );
+        Rc::new(move |minutes: i32| {
+            let weak = weak.clone();
+            timer.start(
+                slint::TimerMode::Repeated,
+                Duration::from_secs((minutes as u64) * 60),
+                move || {
+                    if let Some(app) = weak.upgrade()
+                        && crate::gui_config::GuiConfig::load().auto_update_check
+                    {
+                        crate::app::run_update_check(app.as_weak(), false);
+                    }
+                },
+            );
+        })
+    };
+    let cfg = crate::gui_config::GuiConfig::load();
+    app.set_update_check_interval_min(cfg.effective_update_interval_min());
+    restart_update_timer(cfg.effective_update_interval_min());
+    {
+        let restart = restart_update_timer.clone();
+        app.on_set_update_check_interval(move |minutes| {
+            let mut cfg = crate::gui_config::GuiConfig::load();
+            cfg.update_check_interval_min = minutes;
+            cfg.save();
+            restart(cfg.effective_update_interval_min());
+        });
     }
 
     tray::spawn(state.show_window_fn(), Box::new(quit));
