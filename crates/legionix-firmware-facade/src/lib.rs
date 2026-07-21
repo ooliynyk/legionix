@@ -4,9 +4,8 @@
 
 use std::path::PathBuf;
 
+use legionix_sysfs::{Error, Result, read_i64, read_trimmed, write_str};
 use serde::Serialize;
-
-use crate::error::{Error, Result, read_i64, read_trimmed, write_str};
 
 const ATTR_DIR: &str = "/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes";
 

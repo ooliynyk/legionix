@@ -1,0 +1,11 @@
+[package]
+name = "legionix-ideapad-facade"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+legionix-sysfs = { path = "../legionix-sysfs" }
+
+[lints]
+workspace = true

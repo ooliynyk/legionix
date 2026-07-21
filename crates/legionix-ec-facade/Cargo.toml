@@ -1,0 +1,12 @@
+[package]
+name = "legionix-ec-facade"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+legionix-sysfs = { path = "../legionix-sysfs" }
+log.workspace = true
+
+[lints]
+workspace = true

@@ -5,7 +5,11 @@ members = [
     "crates/legionix",
     "crates/legionixd",
     "crates/legionix-gui",
+    "crates/legionix-sysfs",
     "crates/legionix-gpu-facade",
+    "crates/legionix-ec-facade",
+    "crates/legionix-firmware-facade",
+    "crates/legionix-ideapad-facade",
 ]
 
 [workspace.package]

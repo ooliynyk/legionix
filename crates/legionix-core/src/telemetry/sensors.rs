@@ -22,7 +22,6 @@ use crate::error::{Result, read_i64};
 
 const HWMON_DIR: &str = "/sys/class/hwmon";
 const FAN_LEVEL_TO_RPM: i64 = 100;
-const ACPI_CALL: &str = "/proc/acpi/call";
 
 /// (last sample instant, last energy microjoules, last computed power W).
 /// The power field is a small cache so back-to-back callers within 100ms —
@@ -144,24 +143,6 @@ fn hwmon_by_name(wanted: &str) -> Option<PathBuf> {
         }
     }
     None
-}
-
-/// Read one EC ACPI value via acpi_call, e.g. `\_SB.PCI0.LPC0.EC0.FANS`.
-/// Requires root and the `acpi_call` module; returns None otherwise.
-fn ec_read(method: &str) -> Option<i64> {
-    std::fs::write(ACPI_CALL, method).ok()?;
-    let out = std::fs::read_to_string(ACPI_CALL).ok()?;
-    let s = out.trim_end_matches('\0').trim();
-    let hex = s.strip_prefix("0x")?;
-    i64::from_str_radix(hex, 16).ok()
-}
-
-/// True fan RPM read straight from the EC (level × 100). None when the EC is
-/// unreachable (not root / acpi_call missing / error result).
-fn ec_fan_rpm() -> Option<(i64, i64)> {
-    let f1 = ec_read("\\_SB.PCI0.LPC0.EC0.FANS")?;
-    let f2 = ec_read("\\_SB.PCI0.LPC0.EC0.FA2S").unwrap_or(0);
-    Some((f1 * FAN_LEVEL_TO_RPM, f2 * FAN_LEVEL_TO_RPM))
 }
 
 fn read_cpu_freq_mhz() -> Option<i64> {
@@ -342,7 +323,7 @@ pub fn snapshot() -> Result<Snapshot> {
     let _ = Components::new_with_refreshed_list();
 
     // prefer the EC (accurate across the whole range); fall back to yogafan.
-    if let Some((f1, f2)) = ec_fan_rpm() {
+    if let Some((f1, f2)) = legionix_ec_facade::fan_rpm() {
         snap.fan1_rpm = Some(f1);
         snap.fan2_rpm = Some(f2);
         snap.fans = vec![f1, f2];
