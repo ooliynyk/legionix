@@ -187,10 +187,15 @@ impl ksni::Tray for LegionixTray {
         // Inline the active preset next to the profile:
         // "Power Mode: Custom [perf opt]".
         let label = t!("card.platform_profile", locale = code);
-        let profile_line = if self.active_preset.is_empty() {
-            format!("{label}: {profile_display}")
-        } else {
+        // Only surface the active preset in Custom / Max-Power — that's
+        // where firmware tunables actually take effect. In other profiles
+        // the badge would be misleading.
+        let show_preset = !self.active_preset.is_empty()
+            && matches!(self.profile.as_str(), "custom" | "max-power");
+        let profile_line = if show_preset {
             format!("{label}: {profile_display} [{}]", self.active_preset)
+        } else {
+            format!("{label}: {profile_display}")
         };
         // Stats line: CPU temp/freq/power then fan RPM.
         let mut cpu_bits: Vec<String> = vec![format!("{}°C", self.temp)];

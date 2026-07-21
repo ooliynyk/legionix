@@ -52,6 +52,8 @@ if [ "$MODE" = "install" ]; then
     install -m644 "$PKG/dist/dev.legionix.policy"    /usr/share/polkit-1/actions/
     install -m644 "$PKG/dist/legionixd.service"      /etc/systemd/system/
     install -m644 "$PKG/dist/legionix-gui.desktop"   /usr/share/applications/
+    install -d /usr/share/icons/hicolor/scalable/apps
+    install -m644 "$PKG/dist/legionix-mark.svg"      /usr/share/icons/hicolor/scalable/apps/legionix.svg
     install -m755 "$PKG/dist/install.sh"             /usr/local/bin/legionix-installer
 
     echo "-> daemon-reload + enable+start legionixd"
@@ -61,6 +63,10 @@ else
     # --update path: just replace bins + refresh polkit rule if changed + restart daemon.
     if ! cmp -s "$PKG/dist/dev.legionix.policy" /usr/share/polkit-1/actions/dev.legionix.policy 2>/dev/null; then
         install -m644 "$PKG/dist/dev.legionix.policy"    /usr/share/polkit-1/actions/
+    fi
+    if ! cmp -s "$PKG/dist/legionix-mark.svg" /usr/share/icons/hicolor/scalable/apps/legionix.svg 2>/dev/null; then
+        install -d /usr/share/icons/hicolor/scalable/apps
+        install -m644 "$PKG/dist/legionix-mark.svg"      /usr/share/icons/hicolor/scalable/apps/legionix.svg
     fi
     install -m755 "$PKG/dist/install.sh"             /usr/local/bin/legionix-installer
     echo "-> restarting legionixd"

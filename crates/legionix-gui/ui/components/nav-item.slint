@@ -1,5 +1,4 @@
 import { Theme } from "../theme.slint";
-import { Tooltip } from "../tooltip.slint";
 import { Icon } from "./icon.slint";
 
 export component NavItem inherits Rectangle {
@@ -14,19 +13,6 @@ export component NavItem inherits Rectangle {
 
     ta := TouchArea {
         clicked => { root.clicked(); }
-        // Full label shown as a hover tooltip in case the sidebar clipped it.
-        changed has-hover => {
-            if (self.has-hover) {
-                Tooltip.pending-text = root.label;
-                Tooltip.danger = false;
-                Tooltip.anchor-x = root.absolute-position.x;
-                Tooltip.anchor-y = root.absolute-position.y;
-                Tooltip.anchor-w = root.width;
-                Tooltip.anchor-h = root.height;
-            } else {
-                Tooltip.pending-text = "";
-            }
-        }
     }
 
     VerticalLayout {

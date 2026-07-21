@@ -18,6 +18,7 @@ import { SettingsPage } from "pages/settings.slint";
 
 export component AppWindow inherits Window {
     title: "legionix";
+    icon: @image-url("../assets/legionix-mark.svg");
     preferred-width: 980px;
     preferred-height: 800px;
     background: Theme.bg-app;
@@ -102,6 +103,7 @@ export component AppWindow inherits Window {
     in property <int> active-preset-index: -1;
     in property <string> active-preset-name: "";
     in property <string> device-model: "";
+    in property <string> app-version: "";
     // True when the active preset's stored attrs differ from live values —
     // typically because Apply clamped some tunables. Save button appears
     // even without unsaved slider changes so the user can persist the
@@ -215,15 +217,33 @@ export component AppWindow inherits Window {
                 padding-left: 14px;
                 padding-right: 14px;
                 spacing: 12px;
-                // Brand — left.
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: start;
+                // Brand — left. Canonical LEGIONIX wordmark image (with the
+                // slash-cut N and the red gauge over "i"). The version tag
+                // rides its baseline as a subtle suffix.
+                VerticalLayout {
+                    alignment: center;
                     horizontal-stretch: 0;
-                    VerticalLayout { alignment: center; horizontal-stretch: 0;
-                        Text { text: "⬡"; color: Theme.accent; font-size: Theme.font-brand-glyph; } }
-                    VerticalLayout { alignment: center; horizontal-stretch: 0;
-                        Text { text: "legionix"; color: Theme.text-primary; font-size: Theme.font-brand; font-weight: 700; } }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Image {
+                            source: Theme.scheme == 0
+                                ? @image-url("../assets/legionix-wordmark-dark.svg")
+                                : @image-url("../assets/legionix-wordmark.svg");
+                            image-fit: contain;
+                            width: 128px;
+                            height: 36px;
+                        }
+                        if root.app-version != "" : VerticalLayout {
+                            alignment: end;
+                            horizontal-stretch: 0;
+                            padding-bottom: 6px;
+                            Text {
+                                text: root.app-version;
+                                color: Theme.text-muted;
+                                font-size: Theme.font-caption;
+                            }
+                        }
+                    }
                 }
                 Rectangle { horizontal-stretch: 1; }
                 // Right — power-mode badge (always visible) + optional

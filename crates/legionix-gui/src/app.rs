@@ -166,6 +166,7 @@ impl AppState {
 
     pub fn refresh_all(&self, app: &AppWindow) {
         let lang = i18n::effective_lang();
+        app.set_app_version(concat!("v", env!("CARGO_PKG_VERSION")).into());
         i18n::refresh_text(app);
         service::refresh_models(app);
         service::refresh_sensors(app);

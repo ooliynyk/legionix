@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 215 64">
+  <!-- Lightning bolt gauge — arc and bolt both split by the same slash. -->
+  <defs>
+    <clipPath id="lb-l"><polygon points="0,0 170,0 128,64 0,64"/></clipPath>
+    <clipPath id="lb-r"><polygon points="170,0 215,0 215,64 128,64"/></clipPath>
+  </defs>
+  <g font-family="'Fira Sans', sans-serif" font-weight="900" font-size="46" letter-spacing="1">
+    <text x="8" y="48" fill="#E2231A" clip-path="url(#lb-l)">LEGIONIX</text>
+    <text x="8" y="48" fill="#141419" clip-path="url(#lb-r)">LEGIONIX</text>
+  </g>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="4">
+    <g clip-path="url(#lb-l)">
+      <g transform="translate(166 1) scale(0.6)">
+        <path d="M3.34 19 A10 10 0 1 1 20.66 19" stroke="#E2231A"/>
+        <g transform="translate(7.2 9.2) scale(0.4)" fill="#E2231A" stroke="none">
+          <path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>
+        </g>
+      </g>
+    </g>
+    <g clip-path="url(#lb-r)">
+      <g transform="translate(166 1) scale(0.6)">
+        <path d="M3.34 19 A10 10 0 1 1 20.66 19" stroke="#141419"/>
+        <g transform="translate(7.2 9.2) scale(0.4)" fill="#141419" stroke="none">
+          <path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>
+        </g>
+      </g>
+    </g>
+  </g>
+</svg>

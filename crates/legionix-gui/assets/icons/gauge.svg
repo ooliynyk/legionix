@@ -1,14 +1,14 @@
-<svg
-  xmlns="http://www.w3.org/2000/svg"
-  width="24"
-  height="24"
-  viewBox="0 0 24 24"
-  fill="none"
-  stroke="currentColor"
-  stroke-width="2"
-  stroke-linecap="round"
-  stroke-linejoin="round"
->
-  <path d="m12 14 4-4" />
-  <path d="M3.34 19a10 10 0 1 1 17.32 0" />
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="24" height="24" viewBox="0 0 24 24"
+     fill="none"
+     stroke="#E2231A" stroke-width="2"
+     stroke-linecap="round" stroke-linejoin="round">
+  <!-- Lucide `gauge` arc — kept as-is. -->
+  <path d="M3.34 19 A10 10 0 1 1 20.66 19"/>
+  <!-- Needle replaced with Lucide `zap` (scaled 0.4) — identical to what
+       sits over the "i" of the wordmark. `#E2231A` on both stroke
+       and fill so Slint's `tint:` re-colours both parts. -->
+  <g transform="translate(7.2 9.2) scale(0.4)" fill="#E2231A" stroke="none">
+    <path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>
+  </g>
 </svg>

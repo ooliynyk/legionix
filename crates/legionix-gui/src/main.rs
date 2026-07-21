@@ -47,6 +47,17 @@ fn main() -> Result<(), slint::PlatformError> {
         return Ok(());
     }
 
+    // Pick the default Slint backend first so `set_xdg_app_id` finds an
+    // initialised platform (it stores into thread-local platform state).
+    // Then set the Wayland xdg-toplevel app_id / X11 WM_CLASS so the
+    // compositor can match our windows to
+    // `/usr/share/applications/legionix-gui.desktop` and show our icon in
+    // taskbar, alt-tab and dock. Must run BEFORE the first Window is built.
+    slint::BackendSelector::new().select()?;
+    if let Err(e) = slint::set_xdg_app_id("legionix-gui") {
+        eprintln!("set_xdg_app_id failed: {e}");
+    }
+
     let app = AppWindow::new()?;
     let state = app::AppState::new(app.as_weak());
     state.wire_callbacks(&app);

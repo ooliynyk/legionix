@@ -81,17 +81,18 @@ fn storage() -> Vec<String> {
                 continue;
             }
             let base = entry.path();
+            // Skip empty removable slots (card reader with no card, phantom
+            // USB "MassStorageClass" nodes) — sectors=0 → nothing real behind.
+            let sectors: u64 = read(&base.join("size").to_string_lossy())
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0);
+            if sectors == 0 {
+                continue;
+            }
             let model =
                 read(&base.join("device/model").to_string_lossy()).unwrap_or_else(|| name.clone());
-            let size = read(&base.join("size").to_string_lossy())
-                .and_then(|s| s.parse::<u64>().ok())
-                .map(|sectors| format!("{:.0} GB", sectors as f64 * 512.0 / 1e9))
-                .unwrap_or_default();
-            out.push(
-                format!("{model} — {size}")
-                    .trim_end_matches(" — ")
-                    .to_string(),
-            );
+            let size = format!("{:.0} GB", sectors as f64 * 512.0 / 1e9);
+            out.push(format!("{model} — {size}"));
         }
     }
     out
