@@ -117,6 +117,8 @@ pub fn ui_text(lang: Lang) -> UiText {
         updates: s("settings.updates", lang),
         updates_desc: s("settings.updates_desc", lang),
         auto_update: s("settings.auto_update", lang),
+        auto_apply_preset: s("settings.auto_apply_preset", lang),
+        auto_apply_preset_desc: s("settings.auto_apply_preset_desc", lang),
         check_now: s("settings.check_now", lang),
         update_none: s("settings.update_none", lang),
         apply_update: s("settings.apply_update", lang),

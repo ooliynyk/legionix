@@ -39,5 +39,16 @@ pub fn camera_power() -> Option<bool> {
 
 pub fn set_camera_power(enabled: bool) -> Result<()> {
     let p = node("camera_power").ok_or(crate::Error::NotFound("camera_power"))?;
-    write_str(&p, if enabled { "1" } else { "0" })
+    let want = if enabled { 1 } else { 0 };
+    write_str(&p, if enabled { "1" } else { "0" })?;
+    // Some Legion generations (e.g. Slim 5 14APH8) expose the sysfs node as
+    // writable but the firmware silently ignores the write. Read back so
+    // callers surface an accurate error instead of a fake success.
+    match read_i64(&p) {
+        Ok(got) if got == want => Ok(()),
+        Ok(_) => Err(crate::Error::NotFound(
+            "camera_power (firmware ignores writes)",
+        )),
+        Err(_) => Ok(()),
+    }
 }

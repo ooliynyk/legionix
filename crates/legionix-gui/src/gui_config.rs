@@ -19,6 +19,13 @@ pub struct GuiConfig {
     /// Whether to check for updates automatically on startup and daily.
     #[serde(default = "default_auto_update")]
     pub auto_update_check: bool,
+    /// When switching the platform profile to Custom, automatically re-apply
+    /// the currently active preset. Firmware sometimes drops the tunables
+    /// while a non-Custom profile is engaged; this restores them without
+    /// requiring a manual Apply. Off by default because it triggers a
+    /// polkit-authorised write on every profile change.
+    #[serde(default)]
+    pub auto_apply_preset_on_custom: bool,
 }
 
 fn default_language() -> String {
@@ -44,6 +51,7 @@ impl Default for GuiConfig {
             theme_preference: default_theme(),
             font_scale: default_font_scale(),
             auto_update_check: default_auto_update(),
+            auto_apply_preset_on_custom: false,
         }
     }
 }

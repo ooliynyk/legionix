@@ -14,6 +14,8 @@ export component SettingsPage inherits VerticalLayout {
     callback set-font-scale(int);
     callback set-theme(int);
     in property <bool> auto-update: true;
+    in property <bool> auto-apply-preset-on-custom: false;
+    callback set-auto-apply-preset-on-custom(bool);
     in property <bool> update-available: false;
     in property <string> update-info-text: "";
     callback set-auto-update(bool);
@@ -175,6 +177,36 @@ export component SettingsPage inherits VerticalLayout {
             Text { text: root.t.fan-note; color: Theme.text-secondary; font-size: Theme.font-caption; wrap: word-wrap; }
         }
     }
+
+    Rectangle {
+        background: Theme.bg-card;
+        border-radius: 12px;
+        min-height: 72px;
+        HorizontalLayout {
+            padding: 18px;
+            spacing: 12px;
+            VerticalLayout {
+                spacing: 2px;
+                alignment: center;
+                Text {
+                    text: root.t.auto-apply-preset;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-nav;
+                }
+                Text {
+                    text: root.t.auto-apply-preset-desc;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+            }
+            Switch {
+                checked: root.auto-apply-preset-on-custom;
+                toggled => { root.set-auto-apply-preset-on-custom(self.checked); }
+            }
+        }
+    }
+
     Rectangle { }
     }
     }

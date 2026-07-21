@@ -184,6 +184,7 @@ impl AppState {
         app.set_font_scale_index(font_scale_to_index(cfg.font_scale));
         app.set_text_scale(cfg.font_scale);
         app.set_auto_update(cfg.auto_update_check);
+        app.set_auto_apply_preset_on_custom(cfg.auto_apply_preset_on_custom);
 
         if cfg.auto_update_check {
             run_update_check(self.weak.clone(), false);
@@ -208,8 +209,24 @@ impl AppState {
                                 app.set_profile(profile.as_str().into());
                                 service::status_line(
                                     &app,
-                                    t!("status.profile", name = profile).into_owned(),
+                                    t!("status.profile", name = profile.clone()).into_owned(),
                                 );
+                                // Auto re-apply the active preset when
+                                // switching into Custom/Max-Power if the
+                                // user opted in.
+                                let cfg = crate::gui_config::GuiConfig::load();
+                                let is_custom = matches!(profile.as_str(), "custom" | "max-power");
+                                let active = app.get_active_preset_name().to_string();
+                                if cfg.auto_apply_preset_on_custom
+                                    && is_custom
+                                    && !active.is_empty()
+                                {
+                                    // Load the preset into the sliders and
+                                    // immediately fire Apply so firmware
+                                    // actually receives the values.
+                                    app.invoke_apply_preset(active.into());
+                                    app.invoke_apply_tunables();
+                                }
                             }
                             Err(e) => service::status_line(
                                 &app,
@@ -834,6 +851,17 @@ impl AppState {
                 cfg.save();
                 if let Some(app) = weak.upgrade() {
                     app.set_auto_update(enabled);
+                }
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_set_auto_apply_preset_on_custom(move |enabled| {
+                let mut cfg = crate::gui_config::GuiConfig::load();
+                cfg.auto_apply_preset_on_custom = enabled;
+                cfg.save();
+                if let Some(app) = weak.upgrade() {
+                    app.set_auto_apply_preset_on_custom(enabled);
                 }
             });
         }
