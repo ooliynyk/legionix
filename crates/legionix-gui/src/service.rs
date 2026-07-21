@@ -240,17 +240,18 @@ pub fn refresh_sensors(app: &AppWindow) {
     }
 }
 
-/// Read CPU model name from `/proc/cpuinfo` and return a compact form
-/// (trims marketing suffixes like "with Radeon Graphics").
+/// Read CPU model name via procfs and return a compact form (trims marketing
+/// suffixes like "with Radeon Graphics").
 fn cpu_model_short() -> Option<String> {
-    let info = std::fs::read_to_string("/proc/cpuinfo").ok()?;
-    let raw = info
-        .lines()
-        .find(|l| l.starts_with("model name"))
-        .and_then(|l| l.split_once(':'))?
-        .1
-        .trim()
-        .to_string();
+    use procfs::Current;
+    let cpuinfo = match procfs::CpuInfo::current() {
+        Ok(c) => c,
+        Err(e) => {
+            log::debug!("procfs cpuinfo failed: {e}");
+            return None;
+        }
+    };
+    let raw = cpuinfo.model_name(0)?.to_string();
     Some(
         raw.split(" with ")
             .next()

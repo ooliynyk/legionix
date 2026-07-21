@@ -18,6 +18,7 @@ rfd.workspace = true
 ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
 log.workspace = true
 flexi_logger.workspace = true
+procfs.workspace = true
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 
 [build-dependencies]

@@ -10,47 +10,29 @@ use std::sync::{LazyLock, Mutex};
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
+use starship_battery::State as BatteryState;
+use starship_battery::units::{
+    electric_potential::volt, energy::watt_hour, power::watt,
+    thermodynamic_temperature::degree_celsius,
+};
+use sysinfo::{Components, MemoryRefreshKind, System};
 
-use crate::error::{Result, read_i64, read_trimmed};
+use crate::error::{Result, read_i64};
 
 const HWMON_DIR: &str = "/sys/class/hwmon";
-const POWER_SUPPLY_DIR: &str = "/sys/class/power_supply";
 const FAN_LEVEL_TO_RPM: i64 = 100;
 const ACPI_CALL: &str = "/proc/acpi/call";
 
-/// First `/sys/class/power_supply/*` entry whose `type` file matches.
-/// Kernel exposes canonical names: `Battery`, `Mains`, `USB`, `UPS`, etc.
-fn find_power_supply(kind: &str) -> Option<PathBuf> {
-    let mut entries: Vec<PathBuf> = std::fs::read_dir(POWER_SUPPLY_DIR)
-        .ok()?
-        .flatten()
-        .map(|e| e.path())
-        .collect();
-    entries.sort();
-    entries
-        .into_iter()
-        .find(|p| read_trimmed(&p.join("type")).ok().as_deref() == Some(kind))
-}
-
-#[derive(Clone, Copy, Default)]
-struct CpuStat {
-    user: u64,
-    nice: u64,
-    system: u64,
-    idle: u64,
-    iowait: u64,
-    irq: u64,
-    softirq: u64,
-    steal: u64,
-}
-
-static CPU_LAST: LazyLock<Mutex<Option<CpuStat>>> = LazyLock::new(|| Mutex::new(None));
 /// (last sample instant, last energy microjoules, last computed power W).
 /// The power field is a small cache so back-to-back callers within 100ms —
 /// e.g. the GUI Timer firing while a manual busctl query is in flight — see
 /// the last computed value instead of a spurious None.
 static CPU_ENERGY_LAST: LazyLock<Mutex<Option<(Instant, u64, f32)>>> =
     LazyLock::new(|| Mutex::new(None));
+
+/// Persistent sysinfo::System so its delta-based CPU usage has a prior sample
+/// to compare against between snapshots.
+static SYS_INFO: LazyLock<Mutex<System>> = LazyLock::new(|| Mutex::new(System::new()));
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -127,15 +109,12 @@ pub struct Snapshot {
 fn hwmon_by_name(wanted: &str) -> Option<PathBuf> {
     for entry in std::fs::read_dir(HWMON_DIR).ok()?.flatten() {
         let dir = entry.path();
-        if read_trimmed(&dir.join("name")).ok().as_deref() == Some(wanted) {
+        let name = std::fs::read_to_string(dir.join("name")).ok()?;
+        if name.trim() == wanted {
             return Some(dir);
         }
     }
     None
-}
-
-fn temp_c(dir: &Path, input: &str) -> Option<i64> {
-    read_i64(&dir.join(input)).ok().map(|v| v / 1000)
 }
 
 /// Read one EC ACPI value via acpi_call, e.g. `\_SB.PCI0.LPC0.EC0.FANS`.
@@ -162,50 +141,14 @@ fn read_cpu_freq_mhz() -> Option<i64> {
     Some(raw / 1000)
 }
 
-fn read_cpu_stat() -> Option<CpuStat> {
-    let s = std::fs::read_to_string("/proc/stat").ok()?;
-    let line = s.lines().next()?;
-    let mut parts = line.split_whitespace();
-    parts.next()?; // "cpu"
-    let user: u64 = parts.next()?.parse().ok()?;
-    let nice: u64 = parts.next()?.parse().ok()?;
-    let system: u64 = parts.next()?.parse().ok()?;
-    let idle: u64 = parts.next()?.parse().ok()?;
-    let iowait: u64 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
-    let irq: u64 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
-    let softirq: u64 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
-    let steal: u64 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
-    Some(CpuStat {
-        user,
-        nice,
-        system,
-        idle,
-        iowait,
-        irq,
-        softirq,
-        steal,
-    })
-}
-
 fn sample_cpu_util_pct() -> Option<f32> {
-    let cur = read_cpu_stat()?;
-    let mut last = CPU_LAST.lock().ok()?;
-    let prev = last.replace(cur)?;
-    let idle_now = cur.idle + cur.iowait;
-    let idle_prev = prev.idle + prev.iowait;
-    let total_now = idle_now + cur.user + cur.nice + cur.system + cur.irq + cur.softirq + cur.steal;
-    let total_prev =
-        idle_prev + prev.user + prev.nice + prev.system + prev.irq + prev.softirq + prev.steal;
-    let total_delta = total_now.saturating_sub(total_prev) as f32;
-    let idle_delta = idle_now.saturating_sub(idle_prev) as f32;
-    if total_delta == 0.0 {
-        return None;
-    }
-    Some(((total_delta - idle_delta) / total_delta * 100.0).clamp(0.0, 100.0))
+    let mut sys = SYS_INFO.lock().ok()?;
+    sys.refresh_cpu_usage();
+    let usage = sys.global_cpu_usage();
+    if usage.is_nan() { None } else { Some(usage) }
 }
 
 fn read_rapl_energy_uj() -> Option<u64> {
-    // Try Intel RAPL first, then AMD.
     for path in [
         "/sys/class/powercap/intel-rapl:0/energy_uj",
         "/sys/class/powercap/amd_energy:0/energy_uj",
@@ -287,43 +230,109 @@ fn sample_gpu() -> (Option<i64>, Option<f32>, Option<f32>) {
     (freq_mhz, power_w, util_pct)
 }
 
-fn sample_mem() -> (Option<f32>, Option<f32>) {
-    let info = match std::fs::read_to_string("/proc/meminfo") {
-        Ok(s) => s,
-        Err(_) => return (None, None),
-    };
-    let mut total_kb: Option<u64> = None;
-    let mut avail_kb: Option<u64> = None;
-    for line in info.lines() {
-        if let Some(rest) = line.strip_prefix("MemTotal:") {
-            total_kb = rest.split_whitespace().next().and_then(|v| v.parse().ok());
-        } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
-            avail_kb = rest.split_whitespace().next().and_then(|v| v.parse().ok());
-        }
+/// Populate hwmon-derived temps by scanning /sys/class/hwmon for the specific
+/// chip names we care about. `sysinfo::Components` groups sensors by "label"
+/// which mixes chip + sensor name and doesn't tell us which module they come
+/// from, so we still do a direct hwmon walk for these three.
+fn sample_temps(snap: &mut Snapshot) {
+    if let Some(dir) = hwmon_by_name("k10temp") {
+        snap.cpu_temp_c = read_i64(&dir.join("temp1_input")).ok().map(|v| v / 1000);
     }
-    let total_gib = total_kb.map(|kb| kb as f32 / 1024.0 / 1024.0);
-    let used_gib = match (total_kb, avail_kb) {
-        (Some(t), Some(a)) => Some(t.saturating_sub(a) as f32 / 1024.0 / 1024.0),
-        _ => None,
+    if let Some(dir) = hwmon_by_name("amdgpu") {
+        snap.gpu_temp_c = read_i64(&dir.join("temp1_input")).ok().map(|v| v / 1000);
+    }
+    if let Some(dir) = hwmon_by_name("nvme") {
+        snap.nvme_temp_c = read_i64(&dir.join("temp1_input")).ok().map(|v| v / 1000);
+    }
+}
+
+fn sample_mem() -> (Option<f32>, Option<f32>) {
+    let Ok(mut sys) = SYS_INFO.lock() else {
+        return (None, None);
     };
-    (used_gib, total_gib)
+    sys.refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
+    let bytes_to_gib = |b: u64| b as f32 / 1024.0 / 1024.0 / 1024.0;
+    let total = sys.total_memory();
+    if total == 0 {
+        return (None, None);
+    }
+    let used = total.saturating_sub(sys.available_memory());
+    (Some(bytes_to_gib(used)), Some(bytes_to_gib(total)))
+}
+
+/// Populate every `battery_*` field on the snapshot using the starship-battery
+/// crate. Discovers `BAT0`/`BAT1`/`ACAD`/`ADP0` automatically; picks the first
+/// present battery (laptop = single battery in 99% of chassis).
+fn sample_battery(snap: &mut Snapshot) {
+    let manager = match starship_battery::Manager::new() {
+        Ok(m) => m,
+        Err(e) => {
+            log::debug!("battery: Manager init failed: {e}");
+            return;
+        }
+    };
+    let mut iter = match manager.batteries() {
+        Ok(i) => i,
+        Err(e) => {
+            log::debug!("battery: enumerate failed: {e}");
+            return;
+        }
+    };
+    let bat = match iter.next() {
+        Some(Ok(b)) => b,
+        Some(Err(e)) => {
+            log::debug!("battery: read first entry failed: {e}");
+            return;
+        }
+        None => return,
+    };
+    snap.battery_percent = Some((bat.state_of_charge().value * 100.0).round() as i64);
+    let (status, sign) = match bat.state() {
+        BatteryState::Charging => ("Charging", 1.0f32),
+        BatteryState::Discharging => ("Discharging", -1.0),
+        BatteryState::Full => ("Full", 1.0),
+        BatteryState::Empty => ("Empty", -1.0),
+        _ => ("Unknown", 1.0),
+    };
+    snap.battery_status = Some(status.into());
+    snap.battery_energy_now_wh = Some(bat.energy().get::<watt_hour>());
+    snap.battery_energy_full_wh = Some(bat.energy_full().get::<watt_hour>());
+    snap.battery_energy_full_design_wh = Some(bat.energy_full_design().get::<watt_hour>());
+    snap.battery_power_w = Some(sign * bat.energy_rate().get::<watt>());
+    snap.battery_voltage_v = Some(bat.voltage().get::<volt>());
+    if let Some(t) = bat.temperature() {
+        snap.battery_temp_c = Some(t.get::<degree_celsius>().round() as i64);
+    }
+    snap.battery_cycle_count = bat.cycle_count().map(|c| c as i64);
+    snap.battery_manufacturer = bat.vendor().map(|s| s.to_string());
+    snap.battery_model = bat.model().map(|s| s.to_string());
+    snap.battery_technology = Some(bat.technology().to_string());
+}
+
+/// True when the AC adapter is plugged in. `starship-battery` doesn't expose
+/// the mains directly, but `battery.state()` on the first battery reflects it
+/// (Charging or Full → plugged, Discharging → unplugged, Empty/Unknown → n/a).
+fn sample_ac_online() -> Option<bool> {
+    let manager = starship_battery::Manager::new().ok()?;
+    let bat = manager.batteries().ok()?.next()?.ok()?;
+    match bat.state() {
+        BatteryState::Charging | BatteryState::Full => Some(true),
+        BatteryState::Discharging => Some(false),
+        _ => None,
+    }
 }
 
 pub fn snapshot() -> Result<Snapshot> {
     let mut snap = Snapshot::default();
 
-    if let Some(dir) = hwmon_by_name("k10temp") {
-        snap.cpu_temp_c = temp_c(&dir, "temp1_input");
-    }
-    if let Some(dir) = hwmon_by_name("amdgpu") {
-        snap.gpu_temp_c = temp_c(&dir, "temp1_input");
-    }
-    if let Some(dir) = hwmon_by_name("nvme") {
-        snap.nvme_temp_c = temp_c(&dir, "temp1_input");
-    }
+    sample_temps(&mut snap);
+    // Components::new_with_refreshed_list surface — kept for completeness /
+    // parity with sysinfo consumers, but ignored here since sample_temps
+    // covers exactly the sensors we want. Left as a no-op to avoid stalling
+    // the read pipeline should the caller subclass Snapshot later.
+    let _ = Components::new_with_refreshed_list();
+
     // prefer the EC (accurate across the whole range); fall back to yogafan.
-    // Populate the generic `fans` vector as well so the UI can iterate over
-    // whatever the chassis exposes without hardcoding two entries.
     if let Some((f1, f2)) = ec_fan_rpm() {
         snap.fan1_rpm = Some(f1);
         snap.fan2_rpm = Some(f2);
@@ -345,41 +354,9 @@ pub fn snapshot() -> Result<Snapshot> {
         snap.fan2_rpm = snap.fans.get(1).copied();
     }
 
-    // power_supply names vary by model: BAT0/AC0 on most Legions, BAT1/ACAD on
-    // some (e.g. Legion 82Y9). Discover by `type=Battery` / `type=Mains` rather
-    // than hardcoding names.
-    if let Some(dir) = find_power_supply("Mains") {
-        snap.ac_online = read_i64(&dir.join("online")).ok().map(|v| v == 1);
-    }
-    let bat_dir = find_power_supply("Battery");
-    let bat = bat_dir.as_deref();
-    snap.battery_percent = bat.and_then(|d| read_i64(&d.join("capacity")).ok());
+    snap.ac_online = sample_ac_online();
+    sample_battery(&mut snap);
     snap.battery_conservation = crate::battery::conservation().ok();
-    let bat = bat.unwrap_or(std::path::Path::new(""));
-    snap.battery_status = read_trimmed(&bat.join("status")).ok();
-    snap.battery_cycle_count = read_i64(&bat.join("cycle_count")).ok();
-    snap.battery_temp_c = read_i64(&bat.join("temp")).ok().map(|t| t / 10);
-    snap.battery_manufacturer = read_trimmed(&bat.join("manufacturer")).ok();
-    snap.battery_model = read_trimmed(&bat.join("model_name")).ok();
-    snap.battery_technology = read_trimmed(&bat.join("technology")).ok();
-    snap.battery_voltage_v = read_i64(&bat.join("voltage_now"))
-        .ok()
-        .map(|uv| uv as f32 / 1_000_000.0);
-    // energy_* in µWh, power_now in µW.
-    let uwh = |p: &Path| read_i64(p).ok().map(|v| v as f32 / 1_000_000.0);
-    snap.battery_energy_now_wh = uwh(&bat.join("energy_now"));
-    snap.battery_energy_full_wh = uwh(&bat.join("energy_full"));
-    snap.battery_energy_full_design_wh = uwh(&bat.join("energy_full_design"));
-    // Signed power: positive charging, negative discharging. Sysfs only
-    // reports magnitude, so flip sign from status.
-    if let Ok(magnitude) = read_i64(&bat.join("power_now")) {
-        let watts = magnitude as f32 / 1_000_000.0;
-        let signed = match snap.battery_status.as_deref() {
-            Some("Discharging") => -watts,
-            _ => watts,
-        };
-        snap.battery_power_w = Some(signed);
-    }
 
     snap.cpu_freq_mhz = read_cpu_freq_mhz();
     snap.cpu_util_pct = sample_cpu_util_pct();

@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/legionix-core", "crates/legionix", "crates/legionixd", "crates/legionix-gui"]
 
 [workspace.package]
-version = "0.2.18"
+version = "0.2.19"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/ooliynyk/legionix"
@@ -33,3 +33,6 @@ zbus = "5"
 zbus_polkit = "5"
 rust-i18n = "4"
 rfd = { version = "0.16", default-features = false, features = ["xdg-portal", "async-std"] }
+starship-battery = "0.10"
+sysinfo = { version = "0.36", default-features = false, features = ["component", "system"] }
+procfs = { version = "0.17", default-features = false }
