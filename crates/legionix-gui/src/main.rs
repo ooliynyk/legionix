@@ -3,6 +3,7 @@
 
 mod app;
 mod autostart;
+mod background;
 mod gui_config;
 mod i18n;
 mod notify;
@@ -196,8 +197,20 @@ fn main() -> Result<(), slint::PlatformError> {
         app.set_tray_warning(strings::tray_warning(i18n::effective_lang(), is_gnome()).into());
         app.set_tray_missing_gnome(is_gnome());
     }
+
+    // On GNOME the classic StatusNotifierItem tray is gone. Advertise via
+    // xdg-desktop-portal so we appear in Quick Settings → Background Apps —
+    // the native replacement that ships out-of-the-box.
+    if is_gnome() {
+        std::thread::spawn(|| background::advertise("legionix running"));
+    }
+    // Keep the process alive on close if EITHER the SNI tray owns an icon
+    // (KDE, LXQt, Cinnamon, GNOME+extension) OR we're on GNOME where the
+    // Background Apps portal makes us reachable from the panel. Otherwise
+    // there's no way to bring the window back, so quit.
+    let hide_on_close = tray_host || is_gnome();
     app.window().on_close_requested(move || {
-        if tray_host {
+        if hide_on_close {
             slint::CloseRequestResponse::HideWindow
         } else {
             let _ = slint::quit_event_loop();
