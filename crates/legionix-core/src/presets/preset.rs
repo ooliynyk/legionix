@@ -95,7 +95,15 @@ impl Store {
     pub fn load() -> Result<Self> {
         let path = store_path();
         if !path.exists() {
-            return Ok(Self::default());
+            // First run: seed one "Default" preset from the current firmware
+            // attribute values so the UI never shows an empty preset list.
+            // Best-effort: silently skip if firmware attrs aren't exposed.
+            let mut seeded = Self::default();
+            if let Ok(seed) = from_current("Default") {
+                seeded.presets.push(seed);
+                let _ = seeded.save();
+            }
+            return Ok(seeded);
         }
         let raw = std::fs::read_to_string(&path).map_err(|source| Error::Read {
             path: path.clone(),

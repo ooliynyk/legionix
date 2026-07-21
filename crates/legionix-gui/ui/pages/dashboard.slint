@@ -122,6 +122,7 @@ export component DashboardPage inherits VerticalLayout {
     in property <string> fan1;
     in property <string> fan2;
     in property <[FanEntry]> fans;
+    in property <bool> acpi-call-available;
     in property <string> battery;
     in property <string> ac-state;
     in property <string> profile;
@@ -237,6 +238,18 @@ export component DashboardPage inherits VerticalLayout {
                     value: f.rpm;
                     unit: "RPM";
                     fraction: f.fraction;
+                }
+                if root.fans.length == 0 : Text {
+                    text: root.t.fans-unavailable;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-caption;
+                    wrap: word-wrap;
+                }
+                if root.fans.length == 0 && !root.acpi-call-available : Text {
+                    text: root.t.acpi-call-hint;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-caption;
+                    wrap: word-wrap;
                 }
             }
         }

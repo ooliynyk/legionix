@@ -217,6 +217,7 @@ pub fn refresh_sensors(app: &AppWindow) {
         })
         .collect();
     app.set_fans(ModelRc::new(VecModel::from(fan_entries)));
+    app.set_acpi_call_available(Path::new("/proc/acpi/call").exists());
     if let Ok(iface) = ProfileInterface::discover() {
         if let Ok(current) = iface.current() {
             let idx = iface

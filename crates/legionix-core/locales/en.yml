@@ -27,6 +27,8 @@ card:
   cooling: Cooling
   fan_n: "Fan %{n}"
   applied: applied
+  fans_unavailable: Fan RPM not detectable on this model.
+  acpi_call_hint: "Install the acpi_call kernel module for accurate low-speed readings."
 
 perf:
   hint: "Pick a preset from the dropdown — its values load into the sliders. Limits apply in the Custom profile; AC power is required to write them."

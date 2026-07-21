@@ -124,5 +124,7 @@ pub fn ui_text(lang: Lang) -> UiText {
         update_none: s("settings.update_none", lang),
         apply_update: s("settings.apply_update", lang),
         tray_install_extension: s("tray.install_extension", lang),
+        fans_unavailable: s("card.fans_unavailable", lang),
+        acpi_call_hint: s("card.acpi_call_hint", lang),
     }
 }

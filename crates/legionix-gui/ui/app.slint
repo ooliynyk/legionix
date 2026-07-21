@@ -46,6 +46,7 @@ export component AppWindow inherits Window {
     in property <string> fan1: "—";
     in property <string> fan2: "—";
     in property <[FanEntry]> fans: [];
+    in property <bool> acpi-call-available: false;
     in property <string> ac-state: "—";
     in property <string> battery: "—";
     in property <string> bat-status: "—";
@@ -386,6 +387,7 @@ export component AppWindow inherits Window {
                 fan1: root.fan1;
                 fan2: root.fan2;
                 fans: root.fans;
+                acpi-call-available: root.acpi-call-available;
                 battery: root.battery;
                 ac-state: root.ac-state;
                 cpu-freq: root.cpu-freq;

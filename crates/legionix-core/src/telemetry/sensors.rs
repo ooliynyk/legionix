@@ -14,8 +14,23 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Result, read_i64, read_trimmed};
 
 const HWMON_DIR: &str = "/sys/class/hwmon";
+const POWER_SUPPLY_DIR: &str = "/sys/class/power_supply";
 const FAN_LEVEL_TO_RPM: i64 = 100;
 const ACPI_CALL: &str = "/proc/acpi/call";
+
+/// First `/sys/class/power_supply/*` entry whose `type` file matches.
+/// Kernel exposes canonical names: `Battery`, `Mains`, `USB`, `UPS`, etc.
+fn find_power_supply(kind: &str) -> Option<PathBuf> {
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(POWER_SUPPLY_DIR)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    entries.sort();
+    entries
+        .into_iter()
+        .find(|p| read_trimmed(&p.join("type")).ok().as_deref() == Some(kind))
+}
 
 #[derive(Clone, Copy, Default)]
 struct CpuStat {
@@ -330,12 +345,17 @@ pub fn snapshot() -> Result<Snapshot> {
         snap.fan2_rpm = snap.fans.get(1).copied();
     }
 
-    snap.ac_online = read_i64(&PathBuf::from("/sys/class/power_supply/ADP0/online"))
-        .ok()
-        .map(|v| v == 1);
-    snap.battery_percent = read_i64(&PathBuf::from("/sys/class/power_supply/BAT0/capacity")).ok();
+    // power_supply names vary by model: BAT0/AC0 on most Legions, BAT1/ACAD on
+    // some (e.g. Legion 82Y9). Discover by `type=Battery` / `type=Mains` rather
+    // than hardcoding names.
+    if let Some(dir) = find_power_supply("Mains") {
+        snap.ac_online = read_i64(&dir.join("online")).ok().map(|v| v == 1);
+    }
+    let bat_dir = find_power_supply("Battery");
+    let bat = bat_dir.as_deref();
+    snap.battery_percent = bat.and_then(|d| read_i64(&d.join("capacity")).ok());
     snap.battery_conservation = crate::battery::conservation().ok();
-    let bat = std::path::Path::new("/sys/class/power_supply/BAT0");
+    let bat = bat.unwrap_or(std::path::Path::new(""));
     snap.battery_status = read_trimmed(&bat.join("status")).ok();
     snap.battery_cycle_count = read_i64(&bat.join("cycle_count")).ok();
     snap.battery_temp_c = read_i64(&bat.join("temp")).ok().map(|t| t / 10);
