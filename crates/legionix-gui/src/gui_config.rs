@@ -48,10 +48,8 @@ fn default_auto_update() -> bool {
     true
 }
 
-/// Bounds keep the update-check polite even if someone hand-edits gui.json:
-/// 5 min matches gist raw's CDN cache TTL (faster is just cache-hit spam),
-/// 24 h caps the interval so the toggle stays meaningful.
-pub const MIN_UPDATE_INTERVAL_MIN: i32 = 5;
+/// Bounds keep the update-check polite even if someone hand-edits gui.json.
+pub const MIN_UPDATE_INTERVAL_MIN: i32 = 15;
 pub const MAX_UPDATE_INTERVAL_MIN: i32 = 24 * 60;
 
 fn default_update_interval_min() -> i32 {

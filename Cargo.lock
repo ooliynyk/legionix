@@ -3013,7 +3013,7 @@ checksum = "7a79a3332a6609480d7d0c9eab957bca6b455b91bb84e66d19f5ff66294b85b8"
 
 [[package]]
 name = "legionix"
-version = "0.2.15"
+version = "0.2.16"
 dependencies = [
  "clap",
  "legionix-core",
@@ -3022,7 +3022,7 @@ dependencies = [
 
 [[package]]
 name = "legionix-core"
-version = "0.2.15"
+version = "0.2.16"
 dependencies = [
  "rust-i18n",
  "serde",
@@ -3033,7 +3033,7 @@ dependencies = [
 
 [[package]]
 name = "legionix-gui"
-version = "0.2.15"
+version = "0.2.16"
 dependencies = [
  "async-io",
  "flexi_logger",
@@ -3053,7 +3053,7 @@ dependencies = [
 
 [[package]]
 name = "legionixd"
-version = "0.2.15"
+version = "0.2.16"
 dependencies = [
  "env_logger",
  "legionix-core",
