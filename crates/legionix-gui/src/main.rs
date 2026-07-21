@@ -198,17 +198,16 @@ fn main() -> Result<(), slint::PlatformError> {
         app.set_tray_missing_gnome(is_gnome());
     }
 
-    // On GNOME the classic StatusNotifierItem tray is gone. Advertise via
-    // xdg-desktop-portal so we appear in Quick Settings → Background Apps —
-    // the native replacement that ships out-of-the-box.
-    if is_gnome() {
-        std::thread::spawn(|| background::advertise("legionix running"));
-    }
-    // Keep the process alive on close if EITHER the SNI tray owns an icon
-    // (KDE, LXQt, Cinnamon, GNOME+extension) OR we're on GNOME where the
-    // Background Apps portal makes us reachable from the panel. Otherwise
-    // there's no way to bring the window back, so quit.
-    let hide_on_close = tray_host || is_gnome();
+    // xdg-desktop-portal is a cross-DE standard (GNOME's Background Apps,
+    // KDE's portal, etc.); calling SetStatus is a no-op wherever the portal
+    // isn't reachable, so it stays DE-agnostic.
+    std::thread::spawn(|| background::advertise("legionix running"));
+    let portal_background = background::available();
+    // Keep the process alive on close if we're reachable from the panel:
+    // either an SNI tray host (KDE, LXQt, Cinnamon, GNOME+extension) is
+    // present, or the xdg background portal is available (GNOME 44+, KDE
+    // Plasma 6+). Otherwise there's no way to bring us back, so quit.
+    let hide_on_close = tray_host || portal_background;
     app.window().on_close_requested(move || {
         if hide_on_close {
             slint::CloseRequestResponse::HideWindow
