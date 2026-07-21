@@ -127,6 +127,10 @@ sysinfo:
   legion_driver: Legion driver
   threads: threads
 
+time:
+  min: min
+  hour: h
+
 status:
   no_changes: no changes
   daemon_not_running: legionixd is not running

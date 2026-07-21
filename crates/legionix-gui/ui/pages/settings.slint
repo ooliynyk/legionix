@@ -147,7 +147,13 @@ export component SettingsPage inherits VerticalLayout {
                     width: 180px;
                     enabled: root.auto-update;
                     model: [
-                        "15 min", "30 min", "1 h", "3 h", "6 h", "12 h", "24 h",
+                        "15 " + root.t.time-min,
+                        "30 " + root.t.time-min,
+                        "1 " + root.t.time-hour,
+                        "3 " + root.t.time-hour,
+                        "6 " + root.t.time-hour,
+                        "12 " + root.t.time-hour,
+                        "24 " + root.t.time-hour,
                     ];
                     current-index: root.update-check-interval-min == 15  ? 0
                                  : root.update-check-interval-min == 30  ? 1

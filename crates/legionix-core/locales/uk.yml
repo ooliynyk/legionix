@@ -127,6 +127,10 @@ sysinfo:
   legion_driver: Драйвер Legion
   threads: потоків
 
+time:
+  min: хв
+  hour: год
+
 status:
   no_changes: немає змін
   daemon_not_running: legionixd не запущений

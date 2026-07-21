@@ -119,6 +119,8 @@ pub fn ui_text(lang: Lang) -> UiText {
         updates_desc: s("settings.updates_desc", lang),
         auto_update: s("settings.auto_update", lang),
         update_interval: s("settings.update_interval", lang),
+        time_min: s("time.min", lang),
+        time_hour: s("time.hour", lang),
         auto_apply_preset: s("settings.auto_apply_preset", lang),
         auto_apply_preset_desc: s("settings.auto_apply_preset_desc", lang),
         check_now: s("settings.check_now", lang),
