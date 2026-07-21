@@ -1,9 +1,8 @@
-//! Rolling-release update check via GitHub REST API.
+//! Rolling-release update check via the distribution gist's metadata.json.
 
 use serde::Deserialize;
 
-const RELEASE_API: &str =
-    "https://api.github.com/repos/ooliynyk/legionix/releases/tags/rolling-release";
+const METADATA_URL: &str = "https://gist.githubusercontent.com/ooliynyk/a5ee12fa3dec39b36de616b653c109aa/raw/metadata.json";
 
 #[derive(Debug, Clone)]
 pub struct UpdateInfo {
@@ -15,10 +14,11 @@ pub struct UpdateInfo {
 }
 
 #[derive(Deserialize)]
-struct ReleaseJson {
-    tag_name: String,
-    target_commitish: String,
+struct MetadataJson {
+    tag: String,
+    commit: String,
     published_at: String,
+    #[serde(default)]
     body: String,
 }
 
@@ -26,19 +26,15 @@ pub fn current_commit() -> &'static str {
     env!("GIT_SHA")
 }
 
-/// Fetch latest release info. Returns None on any network/parse error;
-/// each failure path is logged so `RUST_LOG=debug` reveals the cause.
+/// Fetch latest release info from the distribution gist. Returns None on any
+/// network/parse error; each failure path is logged so `RUST_LOG=debug`
+/// reveals the cause.
 pub fn check_latest() -> Option<UpdateInfo> {
-    log::debug!("GET {RELEASE_API}");
-    let mut req = ureq::get(RELEASE_API).header("User-Agent", "legionix-gui");
-    // Fine-grained PAT baked in by CI so the update endpoint on a private
-    // repo returns 200 instead of 404. Only granted `Contents: Read` on
-    // this repo; can be revoked/rotated without app-side changes.
-    let token = env!("LEGIONIX_UPDATE_TOKEN");
-    if !token.is_empty() {
-        req = req.header("Authorization", &format!("Bearer {token}"));
-    }
-    let mut response = match req.call() {
+    log::debug!("GET {METADATA_URL}");
+    let mut response = match ureq::get(METADATA_URL)
+        .header("User-Agent", "legionix-gui")
+        .call()
+    {
         Ok(r) => r,
         Err(e) => {
             log::warn!("update check: HTTP call failed: {e}");
@@ -51,7 +47,7 @@ pub fn check_latest() -> Option<UpdateInfo> {
         log::warn!("update check: non-success status {status}");
         return None;
     }
-    let json: ReleaseJson = match response.body_mut().read_json() {
+    let json: MetadataJson = match response.body_mut().read_json() {
         Ok(j) => j,
         Err(e) => {
             log::warn!("update check: JSON parse failed: {e}");
@@ -60,13 +56,13 @@ pub fn check_latest() -> Option<UpdateInfo> {
     };
     log::info!(
         "update check: release tag={} commit={} published={}",
-        json.tag_name,
-        json.target_commitish,
+        json.tag,
+        json.commit,
         json.published_at
     );
     Some(UpdateInfo {
-        tag: json.tag_name,
-        commit: json.target_commitish,
+        tag: json.tag,
+        commit: json.commit,
         published_at: json.published_at,
         body: json.body,
     })
@@ -75,7 +71,6 @@ pub fn check_latest() -> Option<UpdateInfo> {
 /// Returns true if the remote commit differs from our built-in SHA.
 pub fn compare(remote: &UpdateInfo) -> bool {
     let ours = current_commit();
-    // remote.commit is the full SHA; compare against our short prefix.
     let differs = !remote.commit.starts_with(ours) && ours != "unknown";
     log::info!(
         "update check: local={} remote={} → differs={}",

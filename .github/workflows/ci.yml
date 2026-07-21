@@ -33,9 +33,6 @@ jobs:
       - name: Build release (clippy-driver runs on workspace crates)
         env:
           RUSTC_WORKSPACE_WRAPPER: clippy-driver
-          # Fine-grained PAT baked into the binary so update-check can read
-          # this private repo's releases. Set as an Actions secret.
-          LEGIONIX_UPDATE_TOKEN: ${{ secrets.LEGIONIX_UPDATE_TOKEN }}
         run: cargo build --release --workspace
       - name: Upload binaries
         uses: actions/upload-artifact@v7
@@ -60,44 +57,43 @@ jobs:
       - name: Run audit
         run: cargo audit --deny warnings
 
-  # Publishes the binaries built above (no recompile) as a rolling release,
-  # refreshed on every push to main.
-  rolling-release:
-    name: Rolling release
+  # Publishes the binaries built above into the unlisted distribution gist.
+  # Two files land in the gist: `legionix-latest-x86_64.tar.gz` (the tarball)
+  # and `metadata.json` (SHA + published_at, consumed by the update-check).
+  publish-gist:
+    name: Publish to gist
     needs: [build]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     env:
-      TAG: rolling-release
+      GIST_ID: a5ee12fa3dec39b36de616b653c109aa
     steps:
       - name: Download build
         uses: actions/download-artifact@v8
         with:
           name: legionix-linux-x86_64
-      - name: Package
-        env:
-          LEGIONIX_UPDATE_TOKEN: ${{ secrets.LEGIONIX_UPDATE_TOKEN }}
+      - name: Package tarball (base64-encoded)
         run: |
           pkg="legionix-latest-x86_64"
           mkdir -p "$pkg/bin" "$pkg/dist"
           cp target/release/legionix target/release/legionixd target/release/legionix-gui "$pkg/bin/"
           cp dist/* "$pkg/dist/"
-          # Substitute the private-repo API token so the bundled installer can
-          # fetch release metadata on subsequent --update runs. Use `|` as sed
-          # delimiter — GitHub PAT values may contain `/`.
-          sed -i "s|__LEGIONIX_UPDATE_TOKEN__|${LEGIONIX_UPDATE_TOKEN}|g" "$pkg/dist/install.sh"
-          chmod +x "$pkg"/bin/* "$pkg/dist/install.sh"   # artifacts don't preserve the executable bit
+          chmod +x "$pkg"/bin/* "$pkg/dist/install.sh"
           tar czf "$pkg.tar.gz" "$pkg"
-      - name: Publish rolling release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          base64 -w 0 "$pkg.tar.gz" > "$pkg.tar.gz.b64"
+      - name: Write metadata.json
         run: |
-          gh release delete "$TAG" --yes --cleanup-tag --repo "$GITHUB_REPOSITORY" || true
-          gh release create "$TAG" legionix-latest-x86_64.tar.gz \
-            --title "Rolling release" \
-            --notes "Latest build from main (commit ${GITHUB_SHA})." \
-            --prerelease \
-            --target "$GITHUB_SHA" \
-            --repo "$GITHUB_REPOSITORY"
+          cat > metadata.json <<EOF
+          {
+            "tag": "rolling",
+            "commit": "$GITHUB_SHA",
+            "published_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+            "body": ""
+          }
+          EOF
+      - name: Push to gist
+        env:
+          GH_TOKEN: ${{ secrets.LEGIONIX_GIST_TOKEN }}
+        run: |
+          gh gist edit "$GIST_ID" --add legionix-latest-x86_64.tar.gz.b64
+          gh gist edit "$GIST_ID" --add metadata.json
