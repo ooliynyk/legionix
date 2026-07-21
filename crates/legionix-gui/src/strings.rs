@@ -31,8 +31,6 @@ pub fn ui_text(lang: Lang) -> UiText {
         cpu: s("card.cpu", lang),
         gpu: s("card.gpu", lang),
         nvme: s("card.nvme", lang),
-        fan1: s("card.fan1", lang),
-        fan2: s("card.fan2", lang),
         power: s("card.power", lang),
         platform_profile: s("card.platform_profile", lang),
         platform_profile_desc: s("card.platform_profile_desc", lang),

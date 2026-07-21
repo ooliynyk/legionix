@@ -296,13 +296,30 @@ fn status(json: bool) -> Result<(), Box<dyn std::error::Error>> {
         v.map(|x| format!("{x}{unit}"))
             .unwrap_or_else(|| "n/a".into())
     };
+    let gpu_summary = if snap.gpus.is_empty() {
+        "n/a".to_string()
+    } else {
+        snap.gpus
+            .iter()
+            .filter_map(|g| g.temp_c.map(|t| format!("{t}°C")))
+            .collect::<Vec<_>>()
+            .join("/")
+    };
     println!(
-        "sensors:   CPU {}  GPU {}  NVMe {}  fans {}/{}  AC {}  bat {}",
+        "sensors:   CPU {}  GPU {}  NVMe {}  fans {}  AC {}  bat {}",
         fmt(snap.cpu_temp_c, "°C"),
-        fmt(snap.gpu_temp_c, "°C"),
+        gpu_summary,
         fmt(snap.nvme_temp_c, "°C"),
-        fmt(snap.fan1_rpm, ""),
-        fmt(snap.fan2_rpm, " RPM"),
+        if snap.fans.is_empty() {
+            "—".to_string()
+        } else {
+            snap.fans
+                .iter()
+                .map(|r| format!("{r}"))
+                .collect::<Vec<_>>()
+                .join("/")
+                + " RPM"
+        },
         snap.ac_online
             .map(|b| if b { "on" } else { "off" })
             .unwrap_or("n/a"),

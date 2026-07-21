@@ -1,5 +1,5 @@
 import { ComboBox, Switch, ScrollView } from "std-widgets.slint";
-import { UiText, FanEntry } from "../types.slint";
+import { UiText, FanEntry, GpuEntry } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { Tooltip } from "../tooltip.slint";
 import { Icon } from "../components/icon.slint";
@@ -110,37 +110,28 @@ component CenteredIcon inherits VerticalLayout {
 export component DashboardPage inherits VerticalLayout {
     in property <UiText> t;
     in property <string> cpu-temp;
-    in property <string> gpu-temp;
     in property <string> cpu-freq;
     in property <string> cpu-util;
     in property <string> cpu-power;
-    in property <string> gpu-freq;
-    in property <string> gpu-util;
-    in property <string> gpu-power;
     in property <string> mem-used;
     in property <string> mem-total;
-    in property <string> fan1;
-    in property <string> fan2;
     in property <[FanEntry]> fans;
+    in property <[GpuEntry]> gpus;
     in property <bool> acpi-call-available;
     in property <string> battery;
     in property <string> ac-state;
     in property <string> profile;
     in property <string> active-preset-name;
     in property <string> cpu-model;
-    in property <string> gpu-model;
     in property <[string]> choices;
     in property <[string]> choices-display;
     in property <int> profile-index;
     in property <float> cpu-util-frac;
-    in property <float> gpu-util-frac;
     in property <float> mem-frac;
     in property <float> battery-frac;
     in property <float> cpu-temp-frac;
-    in property <float> gpu-temp-frac;
     in property <float> fan-frac;
     in property <float> cpu-freq-frac;
-    in property <float> gpu-freq-frac;
     callback open-perf-page;
     in property <bool> conservation;
     in property <bool> has-rapid-charge;
@@ -186,7 +177,7 @@ export component DashboardPage inherits VerticalLayout {
                 MetricRow { label: root.t.power-w; value: root.cpu-power; unit: "W"; }
             }
         }
-        DomainCard {
+        for g[i] in root.gpus : DomainCard {
             horizontal-stretch: 1;
             VerticalLayout {
                 padding: 14px;
@@ -194,12 +185,13 @@ export component DashboardPage inherits VerticalLayout {
                 DomainHeader {
                     icon-source: @image-url("../../assets/icons/gpu.svg");
                     title: root.t.gpu;
-                    subtitle: root.gpu-model;
+                    subtitle: g.subtitle;
                 }
-                MetricRow { label: root.t.utilization; value: root.gpu-util; unit: "%"; fraction: root.gpu-util-frac; }
-                MetricRow { label: root.t.frequency; value: root.gpu-freq; unit: "MHz"; fraction: root.gpu-freq-frac; }
-                MetricRow { label: root.t.temperature; value: root.gpu-temp; unit: "°C"; fraction: root.gpu-temp-frac; }
-                MetricRow { label: root.t.power-w; value: root.gpu-power; unit: "W"; }
+                MetricRow { label: root.t.utilization; value: g.util; unit: "%"; fraction: g.util-frac; }
+                MetricRow { label: root.t.frequency; value: g.freq; unit: "MHz"; fraction: g.freq-frac; }
+                MetricRow { label: root.t.temperature; value: g.temp; unit: "°C"; fraction: g.temp-frac; }
+                MetricRow { label: root.t.power-w; value: g.power; unit: "W"; }
+                if g.has-vram : MetricRow { label: "VRAM"; value: g.vram-used + " / " + g.vram-total; unit: "MiB"; }
             }
         }
     }

@@ -498,18 +498,19 @@ impl AppState {
                     };
                     let _ = weak.upgrade_in_event_loop(move |app| {
                         if let Err(e) = result {
-                            let msg = t!("status.error", detail = e.clone()).into_owned();
-                            service::status_line(&app, msg.clone());
-                            // If the firmware silently ignored the write,
-                            // hide the toggle for this session — retrying
-                            // is pointless and the message alone is easy to
-                            // miss in the sidebar.
                             if e.contains("firmware ignores writes") {
-                                // Keep the toggle visible so the user knows
-                                // the app tried, but disable it — retrying
-                                // is a firmware-side no-op.
+                                // Firmware-side no-op: grey out the toggle so
+                                // retrying is impossible, surface the neutral
+                                // hint from the Settings page, and stay out
+                                // of the status bar (raw D-Bus text there
+                                // was noisy for a case we already handle).
                                 app.set_camera_privacy_enabled(false);
-                                crate::notify::notify("legionix", &msg);
+                                log::info!(
+                                    "camera_privacy: firmware ignores writes — disabling toggle"
+                                );
+                            } else {
+                                let msg = t!("status.error", detail = e.clone()).into_owned();
+                                service::status_line(&app, msg);
                             }
                         }
                         service::refresh_sensors(&app);

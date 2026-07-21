@@ -13,7 +13,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.20"
+version = "0.2.21"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/ooliynyk/legionix"
@@ -47,3 +47,4 @@ starship-battery = "0.10"
 sysinfo = { version = "0.36", default-features = false, features = ["component", "system"] }
 procfs = { version = "0.17", default-features = false }
 amdgpu-sysfs = "0.21"
+libmedium = "0.12"

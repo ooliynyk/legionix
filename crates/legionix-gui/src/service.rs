@@ -11,7 +11,7 @@ use legionix_core::i18n::Lang;
 use legionix_core::profile::ProfileInterface;
 use legionix_core::{attributes, client, labels, preset, sensors, system, t};
 
-use crate::{AppWindow, AttrRow, FanEntry, InfoRow};
+use crate::{AppWindow, AttrRow, FanEntry, GpuEntry, InfoRow};
 
 fn fmt(v: Option<i64>) -> SharedString {
     v.map(|x| x.to_string())
@@ -86,10 +86,7 @@ pub fn snapshot() -> sensors::Snapshot {
 pub fn refresh_sensors(app: &AppWindow) {
     let snap = snapshot();
     app.set_cpu_temp(fmt(snap.cpu_temp_c));
-    app.set_gpu_temp(fmt(snap.gpu_temp_c));
     app.set_nvme_temp(fmt(snap.nvme_temp_c));
-    app.set_fan1(fmt(snap.fan1_rpm));
-    app.set_fan2(fmt(snap.fan2_rpm));
     app.set_battery(fmt(snap.battery_percent));
     app.set_ac_state(match snap.ac_online {
         Some(true) => "AC".into(),
@@ -107,9 +104,6 @@ pub fn refresh_sensors(app: &AppWindow) {
     app.set_cpu_freq(fmt(snap.cpu_freq_mhz));
     app.set_cpu_util(fmt_f(snap.cpu_util_pct));
     app.set_cpu_power(fmt_f(snap.cpu_power_w));
-    app.set_gpu_freq(fmt(snap.gpu_freq_mhz));
-    app.set_gpu_util(fmt_f(snap.gpu_util_pct));
-    app.set_gpu_power(fmt_f(snap.gpu_power_w));
     app.set_mem_used(fmt_f(snap.mem_used_gib));
     app.set_mem_total(fmt_f(snap.mem_total_gib));
 
@@ -191,18 +185,15 @@ pub fn refresh_sensors(app: &AppWindow) {
     let frac_freq =
         |v: Option<i64>, max: f32| v.map(|x| (x as f32 / max).clamp(0.0, 1.0)).unwrap_or(0.0);
     app.set_cpu_util_frac(frac_pct(snap.cpu_util_pct));
-    app.set_gpu_util_frac(frac_pct(snap.gpu_util_pct));
     app.set_cpu_temp_frac(frac_temp(snap.cpu_temp_c));
-    app.set_gpu_temp_frac(frac_temp(snap.gpu_temp_c));
     app.set_cpu_freq_frac(frac_freq(snap.cpu_freq_mhz, MAX_CPU_FREQ_MHZ));
-    app.set_gpu_freq_frac(frac_freq(snap.gpu_freq_mhz, MAX_GPU_FREQ_MHZ));
     app.set_battery_frac(frac_pct(snap.battery_percent.map(|v| v as f32)));
     let mem_frac = match (snap.mem_used_gib, snap.mem_total_gib) {
         (Some(u), Some(t)) if t > 0.0 => (u / t).clamp(0.0, 1.0),
         _ => 0.0,
     };
     app.set_mem_frac(mem_frac);
-    let fan_max = snap.fan1_rpm.unwrap_or(0).max(snap.fan2_rpm.unwrap_or(0)) as f32;
+    let fan_max = snap.fans.iter().copied().max().unwrap_or(0) as f32;
     app.set_fan_frac((fan_max / MAX_FAN_RPM).clamp(0.0, 1.0));
 
     // Build a per-fan model so the UI can render arbitrarily many fans.
@@ -217,6 +208,42 @@ pub fn refresh_sensors(app: &AppWindow) {
         })
         .collect();
     app.set_fans(ModelRc::new(VecModel::from(fan_entries)));
+
+    // One DomainCard per GPU. `subtitle` mirrors the vendor label the user
+    // sees; `has_vram` gates the VRAM row so iGPUs (no dedicated pool) hide
+    // it without an "n/a" placeholder.
+    let gpu_entries: Vec<GpuEntry> = snap
+        .gpus
+        .iter()
+        .map(|g| {
+            let subtitle = g
+                .model
+                .clone()
+                .unwrap_or_else(|| format!("{} {}", g.vendor, g.kind));
+            GpuEntry {
+                subtitle: subtitle.into(),
+                freq: fmt(g.freq_mhz),
+                util: fmt_f(g.util_pct),
+                power: fmt_f(g.power_w),
+                temp: fmt(g.temp_c),
+                vram_used: g
+                    .vram_used_mb
+                    .map(|v| v.to_string())
+                    .unwrap_or_else(|| "—".into())
+                    .into(),
+                vram_total: g
+                    .vram_total_mb
+                    .map(|v| v.to_string())
+                    .unwrap_or_else(|| "—".into())
+                    .into(),
+                freq_frac: frac_freq(g.freq_mhz, MAX_GPU_FREQ_MHZ),
+                util_frac: frac_pct(g.util_pct),
+                temp_frac: frac_temp(g.temp_c),
+                has_vram: g.vram_total_mb.is_some(),
+            }
+        })
+        .collect();
+    app.set_gpus(ModelRc::new(VecModel::from(gpu_entries)));
     app.set_acpi_call_available(Path::new("/proc/acpi/call").exists());
     if let Ok(iface) = ProfileInterface::discover() {
         if let Ok(current) = iface.current() {
@@ -261,37 +288,9 @@ fn cpu_model_short() -> Option<String> {
     )
 }
 
-/// Read the AMD iGPU driver's product name if present.
-fn gpu_model_short() -> Option<String> {
-    for entry in std::fs::read_dir("/sys/class/drm").ok()?.flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
-        if !(name.starts_with("card") && !name.contains('-')) {
-            continue;
-        }
-        let dev = entry.path().join("device");
-        let product = dev.join("product_name");
-        if let Ok(s) = std::fs::read_to_string(&product) {
-            let s = s.trim();
-            if !s.is_empty() {
-                return Some(s.to_string());
-            }
-        }
-        // Fall back to driver name (e.g. "amdgpu")
-        if let Ok(link) = std::fs::read_link(dev.join("driver"))
-            && let Some(driver) = link.file_name()
-        {
-            return Some(driver.to_string_lossy().into_owned());
-        }
-    }
-    None
-}
-
 pub fn refresh_models(app: &AppWindow) {
     if let Some(m) = cpu_model_short() {
         app.set_cpu_model(m.into());
-    }
-    if let Some(m) = gpu_model_short() {
-        app.set_gpu_model(m.into());
     }
     let device = system::model_short();
     if !device.is_empty() {

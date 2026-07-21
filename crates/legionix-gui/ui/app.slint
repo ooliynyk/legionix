@@ -1,5 +1,5 @@
 import { Slider, ComboBox, Switch, ScrollView, Palette } from "std-widgets.slint";
-import { AttrRow, InfoRow, UiText, FanEntry } from "types.slint";
+import { AttrRow, InfoRow, UiText, FanEntry, GpuEntry } from "types.slint";
 import { Theme } from "theme.slint";
 import { Tooltip } from "tooltip.slint";
 import { Icon } from "components/icon.slint";
@@ -43,11 +43,9 @@ export component AppWindow inherits Window {
     in property <[string]> choices: [];
     in property <[string]> choices-display: [];
     in property <string> cpu-temp: "—";
-    in property <string> gpu-temp: "—";
     in property <string> nvme-temp: "—";
-    in property <string> fan1: "—";
-    in property <string> fan2: "—";
     in property <[FanEntry]> fans: [];
+    in property <[GpuEntry]> gpus: [];
     in property <bool> acpi-call-available: false;
     in property <string> ac-state: "—";
     in property <string> battery: "—";
@@ -66,22 +64,15 @@ export component AppWindow inherits Window {
     in property <string> cpu-freq: "—";
     in property <string> cpu-util: "—";
     in property <string> cpu-power: "—";
-    in property <string> gpu-freq: "—";
-    in property <string> gpu-util: "—";
-    in property <string> gpu-power: "—";
     in property <string> mem-used: "—";
     in property <string> mem-total: "—";
     in property <string> cpu-model: "";
-    in property <string> gpu-model: "";
     in property <float> cpu-util-frac: 0;
-    in property <float> gpu-util-frac: 0;
     in property <float> mem-frac: 0;
     in property <float> battery-frac: 0;
     in property <float> cpu-temp-frac: 0;
-    in property <float> gpu-temp-frac: 0;
     in property <float> fan-frac: 0;
     in property <float> cpu-freq-frac: 0;
-    in property <float> gpu-freq-frac: 0;
     in-out property <bool> has-dirty: false;
     in-out property <bool> has-writes: false;
     in property <bool> conservation: false;
@@ -426,9 +417,6 @@ export component AppWindow inherits Window {
             if root.page == 0 : DashboardPage {
                 t: root.t;
                 cpu-temp: root.cpu-temp;
-                gpu-temp: root.gpu-temp;
-                fan1: root.fan1;
-                fan2: root.fan2;
                 fans: root.fans;
                 acpi-call-available: root.acpi-call-available;
                 battery: root.battery;
@@ -436,22 +424,16 @@ export component AppWindow inherits Window {
                 cpu-freq: root.cpu-freq;
                 cpu-util: root.cpu-util;
                 cpu-power: root.cpu-power;
-                gpu-freq: root.gpu-freq;
-                gpu-util: root.gpu-util;
-                gpu-power: root.gpu-power;
+                gpus: root.gpus;
                 mem-used: root.mem-used;
                 mem-total: root.mem-total;
                 cpu-model: root.cpu-model;
-                gpu-model: root.gpu-model;
                 cpu-util-frac: root.cpu-util-frac;
-                gpu-util-frac: root.gpu-util-frac;
                 mem-frac: root.mem-frac;
                 battery-frac: root.battery-frac;
                 cpu-temp-frac: root.cpu-temp-frac;
-                gpu-temp-frac: root.gpu-temp-frac;
                 fan-frac: root.fan-frac;
                 cpu-freq-frac: root.cpu-freq-frac;
-                gpu-freq-frac: root.gpu-freq-frac;
                 open-perf-page => { root.page = 1; }
                 profile: root.profile;
                 profile-index: root.profile-index;

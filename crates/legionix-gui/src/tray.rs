@@ -324,7 +324,7 @@ pub fn spawn(show_window: Box<dyn Fn() + Send>, quit: Box<dyn Fn() + Send>) {
                 let updated = handle
                     .update(move |tray| {
                         tray.temp = snap.cpu_temp_c.unwrap_or(0);
-                        tray.rpm = snap.fan1_rpm.unwrap_or(0).max(snap.fan2_rpm.unwrap_or(0));
+                        tray.rpm = snap.fans.iter().copied().max().unwrap_or(0);
                         tray.cpu_freq_mhz = snap.cpu_freq_mhz;
                         tray.cpu_power_w = snap.cpu_power_w;
                         tray.profile = profile.clone();

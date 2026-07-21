@@ -26,6 +26,20 @@ export struct FanEntry {
     fraction: float,
 }
 
+export struct GpuEntry {
+    subtitle: string,   // e.g. "AMD Radeon 780M" or vendor+id fallback
+    freq: string,
+    util: string,
+    power: string,
+    temp: string,
+    vram-used: string,
+    vram-total: string,
+    freq-frac: float,
+    util-frac: float,
+    temp-frac: float,
+    has-vram: bool,
+}
+
 export struct UiText {
     dashboard: string,
     performance: string,
@@ -35,8 +49,6 @@ export struct UiText {
     cpu: string,
     gpu: string,
     nvme: string,
-    fan1: string,
-    fan2: string,
     power: string,
     platform-profile: string,
     platform-profile-desc: string,

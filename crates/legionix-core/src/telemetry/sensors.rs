@@ -5,22 +5,25 @@
 //! speeds show as 0. When we can reach the EC directly (root + acpi_call) we
 //! read the real levels; otherwise we fall back to yogafan.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{LazyLock, Mutex};
 use std::time::Instant;
 
 use legionix_gpu_facade::GpuKind;
+use libmedium::hwmon::sync_hwmon::Hwmon;
+use libmedium::parse_hwmons;
+use libmedium::sensors::sync_sensors::fan::FanSensor;
+use libmedium::sensors::sync_sensors::temp::TempSensor;
 use serde::{Deserialize, Serialize};
 use starship_battery::State as BatteryState;
 use starship_battery::units::{
     electric_potential::volt, energy::watt_hour, power::watt,
     thermodynamic_temperature::degree_celsius,
 };
-use sysinfo::{Components, MemoryRefreshKind, System};
+use sysinfo::{MemoryRefreshKind, System};
 
 use crate::error::{Result, read_i64};
 
-const HWMON_DIR: &str = "/sys/class/hwmon";
 const FAN_LEVEL_TO_RPM: i64 = 100;
 
 /// (last sample instant, last energy microjoules, last computed power W).
@@ -61,17 +64,9 @@ pub struct Snapshot {
     #[serde(default)]
     pub cpu_temp_c: Option<i64>,
     #[serde(default)]
-    pub gpu_temp_c: Option<i64>,
-    #[serde(default)]
     pub nvme_temp_c: Option<i64>,
-    #[serde(default)]
-    pub fan1_rpm: Option<i64>,
-    #[serde(default)]
-    pub fan2_rpm: Option<i64>,
-    /// All detected fan RPMs in enumeration order. Empty when no source is
-    /// reachable. The first two entries mirror fan1_rpm / fan2_rpm for legacy
-    /// consumers; extras (fan3+) are surfaced only here so the UI stays
-    /// flexible for chassis with more than two fans.
+    /// Every fan RPM the machine exposes, in enumeration order. Empty when
+    /// no source is reachable.
     #[serde(default)]
     pub fans: Vec<i64>,
     #[serde(default)]
@@ -110,16 +105,7 @@ pub struct Snapshot {
     pub cpu_util_pct: Option<f32>,
     #[serde(default)]
     pub cpu_power_w: Option<f32>,
-    #[serde(default)]
-    pub gpu_freq_mhz: Option<i64>,
-    #[serde(default)]
-    pub gpu_power_w: Option<f32>,
-    #[serde(default)]
-    pub gpu_util_pct: Option<f32>,
-    /// Every GPU present in the machine. On single-iGPU chassis this holds
-    /// one entry that matches the legacy `gpu_*` fields above; on future
-    /// dGPU-equipped configurations it exposes both cards so the UI can
-    /// render per-GPU rows without falling back to the "first" pick.
+    /// Every GPU present in the machine (one entry per iGPU/dGPU).
     #[serde(default)]
     pub gpus: Vec<GpuSnapshot>,
     #[serde(default)]
@@ -134,15 +120,17 @@ pub struct Snapshot {
     pub camera_power: Option<bool>,
 }
 
-fn hwmon_by_name(wanted: &str) -> Option<PathBuf> {
-    for entry in std::fs::read_dir(HWMON_DIR).ok()?.flatten() {
-        let dir = entry.path();
-        let name = std::fs::read_to_string(dir.join("name")).ok()?;
-        if name.trim() == wanted {
-            return Some(dir);
-        }
-    }
-    None
+/// Return the first hwmon chip whose kernel name matches. `libmedium` handles
+/// enumeration + parsing; callers walk the sensors on the returned handle.
+fn hwmon_by_name<'a>(hwmons: &'a [&'a Hwmon], wanted: &str) -> Option<&'a Hwmon> {
+    hwmons.iter().copied().find(|h| h.name() == wanted)
+}
+
+/// First `temp1_input` value on the given hwmon, in whole degrees Celsius.
+fn temp1_c(hwmon: &Hwmon) -> Option<i64> {
+    let (_, sensor) = hwmon.temps().into_iter().next()?;
+    let temp = sensor.read_input().ok()?;
+    Some(temp.as_degrees_celsius().round() as i64)
 }
 
 fn read_cpu_freq_mhz() -> Option<i64> {
@@ -220,20 +208,48 @@ fn sample_gpus() -> Vec<GpuSnapshot> {
         .collect()
 }
 
-/// Populate hwmon-derived temps by scanning /sys/class/hwmon for the specific
-/// chip names we care about. `sysinfo::Components` groups sensors by "label"
-/// which mixes chip + sensor name and doesn't tell us which module they come
-/// from, so we still do a direct hwmon walk for these three.
-fn sample_temps(snap: &mut Snapshot) {
-    if let Some(dir) = hwmon_by_name("k10temp") {
-        snap.cpu_temp_c = read_i64(&dir.join("temp1_input")).ok().map(|v| v / 1000);
+/// Fill CPU/NVMe temp fields from the standard hwmon chip names. GPU temps
+/// live per-GPU in `snap.gpus` and are populated by the GPU facade.
+fn sample_temps(hwmons: &[&Hwmon], snap: &mut Snapshot) {
+    if let Some(h) = hwmon_by_name(hwmons, "k10temp") {
+        snap.cpu_temp_c = temp1_c(h);
     }
-    if let Some(dir) = hwmon_by_name("amdgpu") {
-        snap.gpu_temp_c = read_i64(&dir.join("temp1_input")).ok().map(|v| v / 1000);
+    if let Some(h) = hwmon_by_name(hwmons, "nvme") {
+        snap.nvme_temp_c = temp1_c(h);
     }
-    if let Some(dir) = hwmon_by_name("nvme") {
-        snap.nvme_temp_c = read_i64(&dir.join("temp1_input")).ok().map(|v| v / 1000);
+}
+
+/// Read every fan sensor exposed by any hwmon chip. Preferred order:
+///   1. EC (`acpi_call`) — accurate low RPM on Legion generations where the
+///      hwmon driver floors sub-1000 readings.
+///   2. `yogafan` — kernel driver on our Legion Slim 5; reports "levels" that
+///      we scale to RPM.
+///   3. Any other hwmon chip that exposes `fan*_input` — future drivers,
+///      third-party modules, etc.
+fn sample_fans(hwmons: &[&Hwmon]) -> Vec<i64> {
+    if let Some((f1, f2)) = legionix_ec_facade::fan_rpm() {
+        return vec![f1, f2];
     }
+    if let Some(h) = hwmon_by_name(hwmons, "yogafan") {
+        return h
+            .fans()
+            .into_iter()
+            .filter_map(|(_, s)| s.read_input().ok())
+            .map(|rpm| rpm.as_rpm() as i64 * FAN_LEVEL_TO_RPM)
+            .collect();
+    }
+    for h in hwmons {
+        let rpms: Vec<i64> = h
+            .fans()
+            .into_iter()
+            .filter_map(|(_, s)| s.read_input().ok())
+            .map(|rpm| rpm.as_rpm() as i64)
+            .collect();
+        if !rpms.is_empty() {
+            return rpms;
+        }
+    }
+    Vec::new()
 }
 
 fn sample_mem() -> (Option<f32>, Option<f32>) {
@@ -315,34 +331,19 @@ fn sample_ac_online() -> Option<bool> {
 pub fn snapshot() -> Result<Snapshot> {
     let mut snap = Snapshot::default();
 
-    sample_temps(&mut snap);
-    // Components::new_with_refreshed_list surface — kept for completeness /
-    // parity with sysinfo consumers, but ignored here since sample_temps
-    // covers exactly the sensors we want. Left as a no-op to avoid stalling
-    // the read pipeline should the caller subclass Snapshot later.
-    let _ = Components::new_with_refreshed_list();
+    // Single hwmon enumeration reused across temps + fans — avoids stat'ing
+    // /sys/class/hwmon twice per snapshot.
+    let hwmons_container = parse_hwmons()
+        .inspect_err(|e| log::warn!("libmedium: parse hwmons failed: {e}"))
+        .ok();
+    let hwmons: Vec<&Hwmon> = hwmons_container
+        .as_ref()
+        .map(|c| c.into_iter().collect())
+        .unwrap_or_default();
 
-    // prefer the EC (accurate across the whole range); fall back to yogafan.
-    if let Some((f1, f2)) = legionix_ec_facade::fan_rpm() {
-        snap.fan1_rpm = Some(f1);
-        snap.fan2_rpm = Some(f2);
-        snap.fans = vec![f1, f2];
-    } else if let Some(dir) = hwmon_by_name("yogafan") {
-        let mut i = 1;
-        loop {
-            let path = dir.join(format!("fan{i}_input"));
-            if !path.exists() {
-                break;
-            }
-            match read_i64(&path) {
-                Ok(v) => snap.fans.push(v * FAN_LEVEL_TO_RPM),
-                Err(_) => break,
-            }
-            i += 1;
-        }
-        snap.fan1_rpm = snap.fans.first().copied();
-        snap.fan2_rpm = snap.fans.get(1).copied();
-    }
+    sample_temps(&hwmons, &mut snap);
+
+    snap.fans = sample_fans(&hwmons);
 
     snap.ac_online = sample_ac_online();
     sample_battery(&mut snap);
@@ -353,18 +354,6 @@ pub fn snapshot() -> Result<Snapshot> {
     snap.cpu_power_w = sample_cpu_power_w();
 
     snap.gpus = sample_gpus();
-    if let Some(primary) = snap.gpus.first() {
-        snap.gpu_freq_mhz = primary.freq_mhz;
-        snap.gpu_power_w = primary.power_w;
-        snap.gpu_util_pct = primary.util_pct;
-        // Keep the top-level gpu_temp_c backfilled from the primary GPU too —
-        // sample_temps() reads hwmon "amdgpu" which already covers iGPU, but
-        // if the facade produces a temp we prefer that (more portable, and
-        // will start returning a value for NVIDIA once we implement it).
-        if snap.gpu_temp_c.is_none() {
-            snap.gpu_temp_c = primary.temp_c;
-        }
-    }
 
     let (mem_used, mem_total) = sample_mem();
     snap.mem_used_gib = mem_used;
