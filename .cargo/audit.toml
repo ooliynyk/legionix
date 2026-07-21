@@ -1,0 +1,20 @@
+# cargo-audit ignores.
+#
+# Every entry here is a transitive dependency pulled in by Slint's Wayland
+# and font stacks. We don't control those crates directly; upgrades ship
+# whenever Slint bumps its own graph.
+
+[advisories]
+ignore = [
+    # quick-xml 0.39 — DoS via crafted XML. Consumed at runtime by
+    # smithay-client-toolkit through wayland-scanner; the parsed XML is
+    # the wayland protocol description, not attacker-controlled data.
+    "RUSTSEC-2026-0195",
+    "RUSTSEC-2026-0194",
+    # Unmaintained crates surfaced under `--deny warnings`. All transitive
+    # via Slint (text stack + serde helpers) with no runtime concern.
+    "RUSTSEC-2025-0141", # bincode 2.0 unmaintained
+    "RUSTSEC-2024-0436", # paste unmaintained
+    "RUSTSEC-2026-0206", # rustybuzz unmaintained (Slint text)
+    "RUSTSEC-2026-0192", # ttf-parser unmaintained (Slint text)
+]

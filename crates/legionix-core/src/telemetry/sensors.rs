@@ -342,8 +342,9 @@ pub fn snapshot() -> Result<Snapshot> {
     snap.battery_manufacturer = read_trimmed(&bat.join("manufacturer")).ok();
     snap.battery_model = read_trimmed(&bat.join("model_name")).ok();
     snap.battery_technology = read_trimmed(&bat.join("technology")).ok();
-    snap.battery_voltage_v =
-        read_i64(&bat.join("voltage_now")).ok().map(|uv| uv as f32 / 1_000_000.0);
+    snap.battery_voltage_v = read_i64(&bat.join("voltage_now"))
+        .ok()
+        .map(|uv| uv as f32 / 1_000_000.0);
     // energy_* in µWh, power_now in µW.
     let uwh = |p: &Path| read_i64(p).ok().map(|v| v as f32 / 1_000_000.0);
     snap.battery_energy_now_wh = uwh(&bat.join("energy_now"));

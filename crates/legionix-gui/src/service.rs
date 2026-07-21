@@ -155,9 +155,22 @@ pub fn refresh_sensors(app: &AppWindow) {
         Some(t) => format!("{t} °C").into(),
         None => "—".into(),
     });
-    app.set_bat_model(snap.battery_model.clone().unwrap_or_else(|| "—".into()).into());
-    app.set_bat_tech(snap.battery_technology.clone().unwrap_or_else(|| "—".into()).into());
-    match (snap.battery_energy_full_wh, snap.battery_energy_full_design_wh) {
+    app.set_bat_model(
+        snap.battery_model
+            .clone()
+            .unwrap_or_else(|| "—".into())
+            .into(),
+    );
+    app.set_bat_tech(
+        snap.battery_technology
+            .clone()
+            .unwrap_or_else(|| "—".into())
+            .into(),
+    );
+    match (
+        snap.battery_energy_full_wh,
+        snap.battery_energy_full_design_wh,
+    ) {
         (Some(full), Some(design)) if design > 0.0 => {
             let frac = (full / design).clamp(0.0, 1.0);
             app.set_bat_health_pct(format!("{:.0}%", frac * 100.0).into());
@@ -178,9 +191,8 @@ pub fn refresh_sensors(app: &AppWindow) {
     // visual indicator, not a spec-accurate reference.
     const MAX_CPU_FREQ_MHZ: f32 = 5500.0;
     const MAX_GPU_FREQ_MHZ: f32 = 2800.0;
-    let frac_freq = |v: Option<i64>, max: f32| {
-        v.map(|x| (x as f32 / max).clamp(0.0, 1.0)).unwrap_or(0.0)
-    };
+    let frac_freq =
+        |v: Option<i64>, max: f32| v.map(|x| (x as f32 / max).clamp(0.0, 1.0)).unwrap_or(0.0);
     app.set_cpu_util_frac(frac_pct(snap.cpu_util_pct));
     app.set_gpu_util_frac(frac_pct(snap.gpu_util_pct));
     app.set_cpu_temp_frac(frac_temp(snap.cpu_temp_c));
@@ -382,8 +394,9 @@ pub fn load_presets(app: &AppWindow) {
         .collect();
     let live: Vec<Attribute> = attributes::list().unwrap_or_default();
     let active = store.find_active(&live).cloned();
-    let active_idx =
-        active.as_ref().and_then(|a| store.presets.iter().position(|p| p.name == a.name));
+    let active_idx = active
+        .as_ref()
+        .and_then(|a| store.presets.iter().position(|p| p.name == a.name));
     // Preset is "live-dirty" when the active preset's stored attrs no longer
     // exactly match the firmware-current values (typically because Apply
     // clamped a preset value to the firmware range). Save then lets the
