@@ -175,6 +175,16 @@ fn to_fdo(e: legionix_core::Error) -> fdo::Error {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Default level is `info`; zbus internals are verbose (they log every
+    // method dispatch), so pin them to `warn` unless the user opts in via
+    // RUST_LOG.
+    env_logger::Builder::from_env(
+        env_logger::Env::default().default_filter_or("info,zbus=warn,tracing=warn"),
+    )
+    .format_timestamp_secs()
+    .format_module_path(true)
+    .init();
+
     // acpi_call lets us read true fan RPM from the EC (yogafan floors low speeds
     // on this model). Best-effort: falls back to yogafan if unavailable.
     let _ = std::process::Command::new("modprobe")
@@ -191,7 +201,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .build()
             .await?;
 
-        eprintln!("legionixd: serving dev.legionix on the system bus");
+        log::info!("legionixd v{} serving dev.legionix on the system bus", env!("CARGO_PKG_VERSION"));
         std::future::pending::<()>().await;
         Ok(())
     })

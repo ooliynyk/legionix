@@ -9,6 +9,8 @@ legionix-core = { path = "../legionix-core" }
 serde_json.workspace = true
 zbus.workspace = true
 zbus_polkit.workspace = true
+log.workspace = true
+env_logger.workspace = true
 
 [lints]
 workspace = true

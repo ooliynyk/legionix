@@ -32,11 +32,11 @@ pub fn set(enabled: bool) -> bool {
         if let Some(dir) = p.parent()
             && let Err(e) = std::fs::create_dir_all(dir)
         {
-            eprintln!("autostart: create_dir_all({}) failed: {e}", dir.display());
+            log::warn!("autostart: create_dir_all({}) failed: {e}", dir.display());
             return false;
         }
         if let Err(e) = std::fs::write(&p, ENTRY) {
-            eprintln!("autostart: write({}) failed: {e}", p.display());
+            log::warn!("autostart: write({}) failed: {e}", p.display());
             return false;
         }
         p.exists()
@@ -45,7 +45,7 @@ pub fn set(enabled: bool) -> bool {
             Ok(()) => true,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
             Err(e) => {
-                eprintln!("autostart: remove({}) failed: {e}", p.display());
+                log::warn!("autostart: remove({}) failed: {e}", p.display());
                 false
             }
         }

@@ -41,11 +41,66 @@ fn is_gnome() -> bool {
         .unwrap_or(false)
 }
 
+/// Structured logging with rotation.
+///
+/// Sink: `$XDG_STATE_HOME/legionix/legionix-gui.log` (falls back to
+/// `~/.local/state/legionix/…`). Rotates when the file crosses 2 MiB, keeps
+/// the last 5 archives, gzip-free (plain `.log` on disk). Same messages
+/// also mirror to stderr so `journalctl --user _COMM=legionix-gui` and
+/// `RUST_LOG=debug legionix-gui` still work.
+fn init_logging() {
+    use flexi_logger::{
+        Cleanup, Criterion, Duplicate, FileSpec, Logger, Naming, WriteMode,
+    };
+
+    let dir = std::env::var_os("XDG_STATE_HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+                .join(".local/state")
+        })
+        .join("legionix");
+
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        eprintln!("legionix-gui: cannot create log dir {}: {e}", dir.display());
+    }
+
+    let spec = std::env::var("RUST_LOG").unwrap_or_else(|_| "info,zbus=warn,tracing=warn".into());
+    let logger = Logger::try_with_str(&spec).and_then(|l| {
+        l.log_to_file(
+            FileSpec::default()
+                .directory(&dir)
+                .basename("legionix-gui")
+                .suppress_timestamp(),
+        )
+        .rotate(
+            Criterion::Size(2 * 1024 * 1024),
+            Naming::NumbersDirect,
+            Cleanup::KeepLogFiles(5),
+        )
+        .duplicate_to_stderr(Duplicate::Warn)
+        .write_mode(WriteMode::Direct)
+        .format(flexi_logger::detailed_format)
+        .start()
+    });
+    match logger {
+        Ok(_) => log::info!("logging to {}", dir.display()),
+        Err(e) => eprintln!("legionix-gui: failed to init logger ({e}); falling back to stderr"),
+    }
+}
+
 fn main() -> Result<(), slint::PlatformError> {
+    // Structured logging via `log` + `env_logger`. Level default is `info`;
+    // override with `RUST_LOG=debug legionix-gui` etc. Format includes the
+    // module path so it's easy to find where a message came from.
+    init_logging();
+
     let listener = single_instance::acquire();
     if listener.is_none() {
+        log::info!("another instance is already running, exiting");
         return Ok(());
     }
+    log::info!("legionix-gui v{} starting", env!("CARGO_PKG_VERSION"));
 
     // Pick the default Slint backend first so `set_xdg_app_id` finds an
     // initialised platform (it stores into thread-local platform state).
@@ -55,7 +110,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // taskbar, alt-tab and dock. Must run BEFORE the first Window is built.
     slint::BackendSelector::new().select()?;
     if let Err(e) = slint::set_xdg_app_id("legionix-gui") {
-        eprintln!("set_xdg_app_id failed: {e}");
+        log::warn!("set_xdg_app_id failed: {e}");
     }
 
     let app = AppWindow::new()?;

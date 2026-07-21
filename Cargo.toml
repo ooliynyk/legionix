@@ -23,6 +23,9 @@ suspicious  = { level = "warn", priority = -1 }
 
 [workspace.dependencies]
 thiserror = "2"
+log = "0.4"
+env_logger = "0.11"
+flexi_logger = { version = "0.31", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 clap = { version = "4", features = ["derive"] }

@@ -16,6 +16,8 @@ tiny-skia = "0.12"
 zbus = { workspace = true, features = ["blocking-api"] }
 rfd.workspace = true
 ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
+log.workspace = true
+flexi_logger.workspace = true
 
 [build-dependencies]
 slint-build = "1"

@@ -26,13 +26,39 @@ pub fn current_commit() -> &'static str {
     env!("GIT_SHA")
 }
 
-/// Fetch latest release info. Returns None on any network/parse error.
+/// Fetch latest release info. Returns None on any network/parse error;
+/// each failure path is logged so `RUST_LOG=debug` reveals the cause.
 pub fn check_latest() -> Option<UpdateInfo> {
-    let mut response = ureq::get(RELEASE_API)
+    log::debug!("GET {RELEASE_API}");
+    let mut response = match ureq::get(RELEASE_API)
         .header("User-Agent", "legionix-gui")
         .call()
-        .ok()?;
-    let json: ReleaseJson = response.body_mut().read_json().ok()?;
+    {
+        Ok(r) => r,
+        Err(e) => {
+            log::warn!("update check: HTTP call failed: {e}");
+            return None;
+        }
+    };
+    let status = response.status();
+    log::debug!("HTTP {status}");
+    if !status.is_success() {
+        log::warn!("update check: non-success status {status}");
+        return None;
+    }
+    let json: ReleaseJson = match response.body_mut().read_json() {
+        Ok(j) => j,
+        Err(e) => {
+            log::warn!("update check: JSON parse failed: {e}");
+            return None;
+        }
+    };
+    log::info!(
+        "update check: release tag={} commit={} published={}",
+        json.tag_name,
+        json.target_commitish,
+        json.published_at
+    );
     Some(UpdateInfo {
         tag: json.tag_name,
         commit: json.target_commitish,
@@ -45,5 +71,12 @@ pub fn check_latest() -> Option<UpdateInfo> {
 pub fn compare(remote: &UpdateInfo) -> bool {
     let ours = current_commit();
     // remote.commit is the full SHA; compare against our short prefix.
-    !remote.commit.starts_with(ours) && ours != "unknown"
+    let differs = !remote.commit.starts_with(ours) && ours != "unknown";
+    log::info!(
+        "update check: local={} remote={} → differs={}",
+        ours,
+        remote.commit,
+        differs
+    );
+    differs
 }

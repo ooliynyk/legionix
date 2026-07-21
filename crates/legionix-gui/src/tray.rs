@@ -296,7 +296,7 @@ pub fn spawn(show_window: Box<dyn Fn() + Send>, quit: Box<dyn Fn() + Send>) {
             let handle = match tray.spawn().await {
                 Ok(h) => h,
                 Err(e) => {
-                    eprintln!("tray unavailable (no StatusNotifier host?): {e}");
+                    log::warn!("tray unavailable (no StatusNotifier host?): {e}");
                     return;
                 }
             };
