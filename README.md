@@ -16,25 +16,14 @@ fan RPM (the `yogafan` hwmon driver floors low speeds on some models).
   polkit: an active local session manages settings without passwords. The CLI
   and GUI route writes through the daemon and fall back to direct sysfs (root)
   when it is not running.
-- **`legionix-gui`** — Slint desktop app with a persistent header (device
-  model, current power mode, active preset), an icon-plus-label sidebar and:
-  - Dashboard — per-domain metric cards (CPU/GPU/RAM/Cooling/Battery) with
-    progress bars, and quick-action toggles for power mode, battery
-    conservation, rapid charge, Fn Lock and camera privacy.
-  - Performance — per-attribute sliders showing setpoint + applied value
-    with red/grey progress fills, firmware-clamp guard on drag, out-of-range
-    warning tooltips; combo box auto-loads presets on selection; icons for
-    Create / Save / Delete / Export / Import / Reset appear contextually.
-    A confirmation dialog offers "Apply and update preset" when a write
-    would be clamped.
-  - Battery — LLT-style hero card (big charge %, status, rate) plus stat
-    cells for health, capacity, cycles, voltage, model and technology.
-  - System / Settings — DMI info, theme (auto/dark/light), font scale
-    (5 steps), language, autostart, GitHub-release auto-updates.
-  Tray icon shows CPU temperature inside a fan-speed gauge ring (colours
-  adapt to light/dark tray backgrounds) with a localized two-line hover
-  tooltip: stats on line 1, current power-mode `[active-preset]` on line 2.
-  English / Ukrainian UI.
+- **`legionix-gui`** — the desktop app. At-a-glance dashboard of CPU/GPU
+  temps, load, clocks and fan RPM. One-click power-mode switching (Quiet /
+  Balanced / Performance / Custom). Full firmware tuning on Custom — power
+  limits, temperature caps, GPU TGP — with named presets you can import
+  from Lenovo Legion Toolkit backups and share as JSON. Battery view with
+  charge, health, capacity, cycles and live discharge rate. Tray icon with
+  CPU temp + fan gauge and a right-click profile menu. Auto-updates from
+  GitHub. Dark and light themes, English / Ukrainian.
 
 ## Requirements
 
@@ -50,13 +39,17 @@ fan RPM (the `yogafan` hwmon driver floors low speeds on some models).
 No need to compile — grab the latest binaries from the **rolling-release**,
 which is rebuilt on every push to `main`.
 
-**One-liner install** (downloads the tarball, pipes `install.sh` to sh; a
-`pkexec` prompt will appear to authorise the system-wide installation):
+**One-liner install** — fetches `install.sh` straight from this repo and
+pipes it to sh. The script itself downloads the rolling-release tarball
+and installs into `/usr/local/bin` + standard system paths; a `pkexec`
+prompt will appear to authorise the write. Read the script first if
+you prefer:
 
 ```sh
-curl -sSL https://github.com/ooliynyk/legionix/releases/download/rolling-release/legionix-latest-x86_64.tar.gz \
-  | tar -xz --strip-components=1 --wildcards '*/dist/install.sh' -O \
-  | sh
+# inspect it
+curl -sSL https://raw.githubusercontent.com/ooliynyk/legionix/main/dist/install.sh | less
+# run it
+curl -sSL https://raw.githubusercontent.com/ooliynyk/legionix/main/dist/install.sh | sh
 ```
 
 To update an existing installation in place (replaces binaries and restarts
