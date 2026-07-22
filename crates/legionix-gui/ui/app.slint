@@ -1,5 +1,5 @@
 import { Slider, ComboBox, Switch, ScrollView, Palette } from "std-widgets.slint";
-import { AttrRow, InfoRow, UiText, FanEntry, GpuEntry } from "types.slint";
+import { AttrRow, InfoRow, UiText, FanEntry, TempEntry, GpuEntry } from "types.slint";
 import { Theme } from "theme.slint";
 import { Tooltip } from "tooltip.slint";
 import { Icon } from "components/icon.slint";
@@ -51,6 +51,7 @@ export component AppWindow inherits Window {
     in property <string> cpu-temp: "—";
     in property <string> nvme-temp: "—";
     in property <[FanEntry]> fans: [];
+    in property <[TempEntry]> extra-temps: [];
     in property <[GpuEntry]> gpus: [];
     in property <string> ac-state: "—";
     in property <string> battery: "—";
@@ -435,6 +436,7 @@ export component AppWindow inherits Window {
                 t: root.t;
                 cpu-temp: root.cpu-temp;
                 fans: root.fans;
+                extra-temps: root.extra-temps;
                 battery: root.battery;
                 ac-state: root.ac-state;
                 cpu-freq: root.cpu-freq;

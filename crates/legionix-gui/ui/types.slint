@@ -26,6 +26,12 @@ export struct FanEntry {
     fraction: float,
 }
 
+export struct TempEntry {
+    label: string,
+    value: string,   // formatted integer °C
+    fraction: float, // 0..1 relative to 100°C for the bar
+}
+
 export struct GpuEntry {
     subtitle: string,   // e.g. "AMD Radeon 780M" or vendor+id fallback
     status: string,     // "Active" / "Suspended" / "" — hides row when empty

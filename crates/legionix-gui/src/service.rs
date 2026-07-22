@@ -11,7 +11,7 @@ use legionix_core::i18n::Lang;
 use legionix_core::profile::ProfileInterface;
 use legionix_core::{attributes, client, labels, preset, sensors, system, t};
 
-use crate::{AppWindow, AttrRow, FanEntry, GpuEntry, InfoRow};
+use crate::{AppWindow, AttrRow, FanEntry, GpuEntry, InfoRow, TempEntry};
 
 fn fmt(v: Option<i64>) -> SharedString {
     v.map(|x| x.to_string())
@@ -239,6 +239,19 @@ pub fn refresh_sensors(app: &AppWindow) {
         })
         .collect();
     app.set_fans(ModelRc::new(VecModel::from(fan_entries)));
+
+    // Extra temperatures — chassis / Wi-Fi / SSDs. Normalise the fraction
+    // against a 100°C scale so the bar visually matches CPU/GPU temp bars.
+    let extra_temp_entries: Vec<TempEntry> = snap
+        .extra_temps
+        .iter()
+        .map(|t| TempEntry {
+            label: t.label.clone().into(),
+            value: t.c.to_string().into(),
+            fraction: (t.c as f32 / 100.0).clamp(0.0, 1.0),
+        })
+        .collect();
+    app.set_extra_temps(ModelRc::new(VecModel::from(extra_temp_entries)));
 
     // One DomainCard per GPU. `subtitle` mirrors the vendor label the user
     // sees; `has_vram` gates the VRAM row so iGPUs (no dedicated pool) hide

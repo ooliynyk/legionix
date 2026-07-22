@@ -30,6 +30,18 @@ static CPU_ENERGY_LAST: LazyLock<Mutex<Option<(Instant, u64, f32)>>> =
 /// to compare against between snapshots.
 static SYS_INFO: LazyLock<Mutex<System>> = LazyLock::new(|| Mutex::new(System::new()));
 
+/// A single "extra" temperature reading that doesn't fit the CPU/GPU/NVMe
+/// summary fields — chassis (acpitz), Wi-Fi module, SATA drives, extra
+/// NVMe sub-sensors, etc. Populated by walking every hwmon and picking
+/// interesting labels.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TempEntry {
+    /// Human label the UI shows verbatim ("Chassis", "Wi-Fi", "NVMe 1").
+    pub label: String,
+    /// Temperature in whole degrees Celsius.
+    pub c: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GpuSnapshot {
     pub id: String,
@@ -135,6 +147,10 @@ pub struct Snapshot {
     /// BIOS may refuse a deactivate-dGPU / iGPU-only switch.
     #[serde(default)]
     pub dgpu_consumers: Vec<legionix_hal::gpu::DGpuConsumer>,
+    /// Extra temperatures (chassis, Wi-Fi module, SSDs) that don't have
+    /// their own big card. Rendered as compact rows in the Cooling widget.
+    #[serde(default)]
+    pub extra_temps: Vec<TempEntry>,
 }
 
 /// Return the first hwmon chip whose kernel name matches. `libmedium` handles
@@ -221,6 +237,69 @@ fn sample_gpus() -> Vec<GpuSnapshot> {
             power_state: g.power_state(),
         })
         .collect()
+}
+
+/// Pick out "interesting" temperatures the top-of-dashboard cards don't
+/// already surface: chassis skin, Wi-Fi module, SSDs (both NVMe extras
+/// beyond the top-level nvme_temp_c, and any SATA drives via drivetemp).
+/// We deliberately skip k10temp / coretemp / amdgpu / nvidia / yogafan /
+/// legionix — they belong to the CPU / GPU / fan panels.
+fn sample_extra_temps(hwmons: &[&Hwmon]) -> Vec<TempEntry> {
+    let mut out = Vec::new();
+    // Chassis skin — this is what the user feels under their palms.
+    if let Some(h) = hwmon_by_name(hwmons, "acpitz")
+        && let Some(c) = temp1_c(h)
+    {
+        out.push(TempEntry {
+            label: "Chassis".into(),
+            c,
+        });
+    }
+    // Wi-Fi module. Matches every mt7921/iwlwifi/etc — the name isn't
+    // fixed, but the chip driver conventionally prefixes with the vendor.
+    for h in hwmons {
+        let n = h.name();
+        let is_wifi = n.starts_with("mt7921")
+            || n.starts_with("iwlwifi")
+            || n.starts_with("rtw88")
+            || n.starts_with("rtw89");
+        if is_wifi && let Some(c) = temp1_c(h) {
+            out.push(TempEntry {
+                label: "Wi-Fi".into(),
+                c,
+            });
+            break;
+        }
+    }
+    // Every NVMe drive — take the composite (first sensor) which the
+    // spec defines as the hottest of the die/controller/media triple,
+    // so a single label per drive is enough for a dashboard glance.
+    let mut nvme_idx = 1;
+    for h in hwmons {
+        if h.name() == "nvme"
+            && let Some(c) = temp1_c(h)
+        {
+            out.push(TempEntry {
+                label: format!("NVMe {nvme_idx}"),
+                c,
+            });
+            nvme_idx += 1;
+        }
+    }
+    // SATA drives via the standard `drivetemp` in-tree module.
+    let mut sata_idx = 1;
+    for h in hwmons {
+        if h.name() == "drivetemp"
+            && let Some(c) = temp1_c(h)
+        {
+            out.push(TempEntry {
+                label: format!("Drive {sata_idx}"),
+                c,
+            });
+            sata_idx += 1;
+        }
+    }
+    out
 }
 
 /// Fill CPU/NVMe temp fields from the standard hwmon chip names. GPU temps
@@ -432,6 +511,7 @@ pub fn snapshot() -> Result<Snapshot> {
     snap.camera_power = crate::firmware::ideapad::camera_power();
 
     snap.dgpu_consumers = legionix_hal::gpu::dgpu_consumers();
+    snap.extra_temps = sample_extra_temps(&hwmons);
 
     if crate::firmware::wmi_bridge::available() {
         snap.gpu_mode = crate::firmware::wmi_bridge::get_gpu_mode()

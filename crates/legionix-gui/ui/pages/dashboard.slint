@@ -1,5 +1,5 @@
 import { ComboBox, Switch, Button, ScrollView } from "std-widgets.slint";
-import { UiText, FanEntry, GpuEntry } from "../types.slint";
+import { UiText, FanEntry, TempEntry, GpuEntry } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { Tooltip } from "../tooltip.slint";
 import { Icon } from "../components/icon.slint";
@@ -116,6 +116,7 @@ export component DashboardPage inherits VerticalLayout {
     in property <string> mem-used;
     in property <string> mem-total;
     in property <[FanEntry]> fans;
+    in property <[TempEntry]> extra-temps;
     in property <[GpuEntry]> gpus;
     in property <string> battery;
     in property <string> ac-state;
@@ -255,6 +256,20 @@ export component DashboardPage inherits VerticalLayout {
                     color: Theme.text-secondary;
                     font-size: Theme.font-caption;
                     wrap: word-wrap;
+                }
+                // Extra thermals — chassis skin, Wi-Fi, SSDs. Compact rows
+                // in the same card so we don't spawn a separate widget
+                // per sensor. A subtle divider separates fans from temps
+                // so the eye can group them at a glance.
+                if root.extra-temps.length > 0 : Rectangle {
+                    background: Theme.border;
+                    height: 1px;
+                }
+                for t[i] in root.extra-temps : MetricRow {
+                    label: t.label;
+                    value: t.value;
+                    unit: "°C";
+                    fraction: t.fraction;
                 }
             }
         }
