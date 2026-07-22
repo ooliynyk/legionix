@@ -194,9 +194,7 @@ impl AppState {
         app.set_auto_update(cfg.auto_update_check);
         app.set_auto_apply_preset_on_custom(cfg.auto_apply_preset_on_custom);
         app.set_igpu_primary(legionix_core::compositor::igpu_primary_enabled());
-        app.set_igpu_primary_supported(
-            legionix_core::compositor::detect_compositor().supports_env_pinning(),
-        );
+        app.set_igpu_primary_supported(legionix_core::compositor::igpu_primary_supported());
 
         if cfg.auto_update_check {
             run_update_check(self.weak.clone(), false);

@@ -38,9 +38,21 @@ pub enum CompositorKind {
 impl CompositorKind {
     /// True when the compositor actually reads the env vars our file
     /// writes. False → the toggle is misleading, UI should warn.
-    pub fn supports_env_pinning(self) -> bool {
+    fn supports_wayland_env_pinning(self) -> bool {
         matches!(self, Self::Kde | Self::Wlroots)
     }
+}
+
+/// True when the iGPU-primary toggle actually does something on this
+/// session. Wayland-only compositors like Mutter ignore the env vars,
+/// but on X11 the xorg.conf.d OutputClass path works for any DE — so
+/// the toggle stays useful for X11+GNOME users too.
+pub fn igpu_primary_supported() -> bool {
+    let session_type = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
+    if session_type.eq_ignore_ascii_case("x11") {
+        return true;
+    }
+    detect_compositor().supports_wayland_env_pinning()
 }
 
 /// Best-effort detection from `XDG_CURRENT_DESKTOP` (the freedesktop
