@@ -31,6 +31,11 @@ MODE=${1:-install}
 # dialog and self-relaunch on the user's terms.
 [ "${2:-}" = "--skip-gui-restart" ] && SKIP_GUI_RESTART=1
 
+# Version stamped into the DKMS package name so upgrades don't collide
+# with older builds still registered in /var/lib/dkms.
+DKMS_MODULE="legionix-wmi-bridge"
+DKMS_VERSION="@LEGIONIX_VERSION@"
+
 # Gist API refuses binary uploads, so the tarball is stored base64-encoded.
 # Compression is zstd (better ratio than gzip + fast decode); `tar --zstd`
 # is standard on util-linux ≥ 2.32 (all mainstream distros since 2020).
@@ -75,6 +80,7 @@ if [ "$MODE" = "install" ]; then
     echo "-> daemon-reload + enable+start legionixd"
     systemctl daemon-reload
     systemctl enable --now legionixd
+    install_dkms_module
 else
     if ! cmp -s "$PKG/dist/dev.legionix.policy" /usr/share/polkit-1/actions/dev.legionix.policy 2>/dev/null; then
         install -m644 "$PKG/dist/dev.legionix.policy"    /usr/share/polkit-1/actions/
@@ -89,6 +95,7 @@ else
     install -m755 "$PKG/dist/install.sh"             /usr/local/bin/legionix-installer
     echo "-> restarting legionixd"
     systemctl restart legionixd
+    install_dkms_module
 fi
 
 # GNOME (and some other DEs) cache the hicolor icon set and the .desktop
@@ -106,6 +113,65 @@ fi
 # enough to bring the whole app onto the new binary.
 # `SKIP_GUI_RESTART=1` skips this entirely (GUI update button sets it
 # because it drives its own Slint restart dialog).
+# Build + install the optional legionix-wmi-bridge kernel module via DKMS.
+# The module publishes /sys/class/hwmon/hwmonN/fan{1,2}_input for Legion
+# Gaming AMD firmware — a stopgap until kernels ship the mainline v7.2
+# `lenovo-wmi-other` fan-hwmon patch. Skipped on kernels ≥ 7.2 (upstream
+# does it natively) and on systems without dkms/headers (users get all
+# other legionix features minus fan RPM).
+install_dkms_module() {
+    KVER=$(uname -r)
+    K_MAJ=${KVER%%.*}
+    K_REST=${KVER#*.}
+    K_MIN=${K_REST%%.*}
+    if [ "${K_MAJ:-0}" -gt 7 ] \
+        || { [ "${K_MAJ:-0}" -eq 7 ] && [ "${K_MIN:-0}" -ge 2 ]; }; then
+        echo "-> kernel $KVER has native fan hwmon (lenovo-wmi-other v7.2+); skipping DKMS bridge"
+        return 0
+    fi
+    if ! command -v dkms >/dev/null 2>&1; then
+        echo "-> dkms not installed; skipping fan-RPM bridge (install 'dkms' + kernel headers to enable)"
+        return 0
+    fi
+    if [ ! -d "/lib/modules/$KVER/build" ]; then
+        echo "-> kernel headers for $KVER not installed; skipping fan-RPM bridge"
+        return 0
+    fi
+
+    src="/usr/src/${DKMS_MODULE}-${DKMS_VERSION}"
+    echo "-> installing DKMS source tree at $src"
+    rm -rf "$src"
+    install -d "$src"
+    install -m644 "$PKG/dist/legionix-wmi-bridge/legionix-wmi-bridge.c" "$src/"
+    install -m644 "$PKG/dist/legionix-wmi-bridge/Makefile"              "$src/"
+    # dkms.conf ships with a @PACKAGE_VERSION@ placeholder so a single
+    # source file drives every stamped version consistently.
+    sed "s/@PACKAGE_VERSION@/${DKMS_VERSION}/" \
+        "$PKG/dist/legionix-wmi-bridge/dkms.conf" > "$src/dkms.conf"
+
+    # Nuke any older stamped version — dkms rejects duplicate module
+    # sources at build time and we want the freshest source to win.
+    dkms status | awk -F', ' -v m="$DKMS_MODULE" '$1==m || $1 ~ ("^"m"/") { print $1 }' \
+        | while IFS= read -r entry; do
+            case "$entry" in
+                "$DKMS_MODULE") old_ver=$(echo "$entry" | cut -d/ -f2) ;;
+                *)              old_ver=$(echo "$entry" | cut -d/ -f2) ;;
+            esac
+            [ -n "$old_ver" ] && [ "$old_ver" != "$DKMS_VERSION" ] \
+                && dkms remove "${DKMS_MODULE}/${old_ver}" --all 2>/dev/null || true
+        done
+
+    if dkms add    "${DKMS_MODULE}/${DKMS_VERSION}" 2>/dev/null \
+        && dkms build   "${DKMS_MODULE}/${DKMS_VERSION}" \
+        && dkms install "${DKMS_MODULE}/${DKMS_VERSION}"; then
+        echo "-> fan-RPM bridge built + installed"
+        modprobe -r legionix-wmi-bridge 2>/dev/null || true
+        modprobe legionix-wmi-bridge   2>/dev/null || true
+    else
+        echo "-> DKMS build failed; other legionix features unaffected"
+    fi
+}
+
 restart_processes() {
     [ "${SKIP_GUI_RESTART:-}" != "1" ] || return 0
     uid="${PKEXEC_UID:-${SUDO_UID:-}}"

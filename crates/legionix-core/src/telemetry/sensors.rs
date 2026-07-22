@@ -210,11 +210,21 @@ fn sample_temps(hwmons: &[&Hwmon], snap: &mut Snapshot) {
 }
 
 fn sample_fans(hwmons: &[&Hwmon]) -> Vec<i64> {
-    // `yogafan` (in-tree driver used by many Legion models) misuses
-    // `fan*_input`: it reports the EC's fan level (0–10) instead of the
-    // RPM the hwmon spec demands. Upstream fix would delete this branch;
-    // until then, scale so the displayed number is comparable to other
-    // hwmon-fan sources that DO report true RPM.
+    // Prefer the `legionix` hwmon (our WMI bridge — real RPM via
+    // LENOVO_OTHER_METHOD.GetFeatureValue) over `yogafan` when both are
+    // present. `yogafan` reports 0 on Legion Gaming AMD 2023+ generations
+    // because the firmware moved fan RPM out of its ACPI EC path; on
+    // older Legions it reports fan level (0–10) instead of RPM. Reading
+    // both concurrently and preferring `legionix` gives us live values
+    // on new machines and the legacy path on older ones.
+    if let Some(h) = hwmons.iter().find(|h| h.name() == "legionix") {
+        return h
+            .fans()
+            .into_iter()
+            .filter_map(|(_, s)| s.read_input().ok())
+            .map(|rpm| rpm.as_rpm() as i64)
+            .collect();
+    }
     hwmons
         .iter()
         .flat_map(|h| {

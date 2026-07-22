@@ -2,8 +2,9 @@
 
 Control Lenovo Legion laptops on Linux: platform profiles, firmware tunables
 (temperature/power limits, GPU cTGP) and telemetry — through the in-tree
-`lenovo-wmi-*` kernel drivers. Optionally uses `acpi_call` to read accurate
-fan RPM (the `yogafan` hwmon driver floors low speeds on some models).
+`lenovo-wmi-*` kernel drivers. Ships an optional DKMS bridge module for
+accurate fan RPM on kernels older than 7.2, where the mainline
+`lenovo-wmi-other` driver doesn't yet expose fan hwmon.
 
 ## What it does
 
@@ -21,8 +22,8 @@ fan RPM (the `yogafan` hwmon driver floors low speeds on some models).
   mode (80 % cap) and Rapid Charge toggles where supported.
 - **System toggles** — Fn Lock and hardware camera privacy.
 - **Live telemetry** — CPU / GPU temperature, clock, power (via RAPL /
-  amdgpu), utilisation, NVMe temperature, RAM usage, accurate fan RPM
-  through the EC (with `acpi_call`).
+  amdgpu), utilisation, NVMe temperature, RAM usage, and true fan RPM via
+  the DKMS bridge (with `yogafan`/level fallback on older machines).
 - **Tray icon** — CPU temperature inside a fan-speed gauge that recolours
   per power mode, right-click menu with the profile list, two-line hover
   tooltip.
@@ -56,7 +57,10 @@ fan RPM (the `yogafan` hwmon driver floors low speeds on some models).
 - For the tray on GNOME: the *AppIndicator and KStatusNotifierItem Support*
   extension (KDE supports it natively). The app warns in-window if no tray host
   is found.
-- Optional: `acpi_call` kernel module for accurate low fan RPM.
+- Optional (for accurate fan RPM on kernels < 7.2): `dkms` package + the
+  kernel headers matching your running kernel (e.g. `linux-headers`).
+  The installer builds and loads `legionix-wmi-bridge` automatically; if
+  either is missing it prints a warning and everything else keeps working.
 
 ## Install from a GitHub build
 
@@ -106,9 +110,6 @@ legionix-installer --update
 
 </details>
 
-(Optional, for accurate low fan RPM) install the `acpi_call` module — e.g.
-`acpi_call-dkms` on Arch, `acpi-call-dkms` on Debian/Ubuntu.
-
 Launch the GUI from your app menu (*legionix*) or run `legionix-gui`; use the
 CLI with `legionix status`.
 
@@ -135,4 +136,11 @@ sudo systemctl daemon-reload && sudo systemctl enable --now legionixd
   and clamps values to the firmware-reported range.
 - Fan curve tables are imported and stored for reference but never written: on
   some firmware generations the WMI fan-table path is unsafe.
+- `legionix-wmi-bridge` (in `dist/legionix-wmi-bridge/`) is a small kernel
+  module that calls `wmi_evaluate_method` against the Lenovo Gaming AMD
+  `DC2A8805` GUID and publishes fan RPM through the standard hwmon
+  interface. It doesn't own the WMI device — the in-tree `lenovo-wmi-other`
+  driver keeps its firmware-attributes intact — so the two coexist.
+  On kernel 7.2+ the mainline driver ships the same feature; the DKMS
+  install skips itself there via `BUILD_EXCLUSIVE_KERNEL`.
 
