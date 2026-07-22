@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=legionix (tray)
+Comment=Persistent tray icon for legionix — profile switch + telemetry
+Exec=/usr/local/bin/legionix-tray
+Icon=legionix
+Categories=System;
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

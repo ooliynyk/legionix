@@ -1,0 +1,18 @@
+[package]
+name = "legionix-tray"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+legionix-core = { path = "../legionix-core", features = ["client"] }
+ksni = { version = "0.3", default-features = false, features = ["async-io"] }
+async-io = "2"
+tiny-skia = "0.12"
+zbus = { workspace = true, features = ["blocking-api"] }
+log.workspace = true
+env_logger.workspace = true
+rust-i18n.workspace = true
+
+[lints]
+workspace = true

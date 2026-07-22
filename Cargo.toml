@@ -5,6 +5,7 @@ members = [
     "crates/legionix",
     "crates/legionixd",
     "crates/legionix-gui",
+    "crates/legionix-tray",
     "crates/legionix-sysfs",
     "crates/legionix-gpu-facade",
     "crates/legionix-ec-facade",
@@ -13,7 +14,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.25"
+version = "0.2.26"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/ooliynyk/legionix"

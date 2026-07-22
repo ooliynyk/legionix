@@ -48,6 +48,7 @@ echo "-> installing binaries into /usr/local/bin"
 install -m755 "$PKG/bin/legionix"      /usr/local/bin/
 install -m755 "$PKG/bin/legionixd"     /usr/local/bin/
 install -m755 "$PKG/bin/legionix-gui"  /usr/local/bin/
+install -m755 "$PKG/bin/legionix-tray" /usr/local/bin/
 
 if [ "$MODE" = "install" ]; then
     echo "-> installing dist files"
@@ -55,6 +56,7 @@ if [ "$MODE" = "install" ]; then
     install -m644 "$PKG/dist/dev.legionix.policy"    /usr/share/polkit-1/actions/
     install -m644 "$PKG/dist/legionixd.service"      /etc/systemd/system/
     install -m644 "$PKG/dist/legionix-gui.desktop"   /usr/share/applications/
+    install -m644 "$PKG/dist/legionix-tray.desktop"  /etc/xdg/autostart/
     install -d /usr/share/icons/hicolor/scalable/apps
     install -m644 "$PKG/dist/legionix-mark.svg"      /usr/share/icons/hicolor/scalable/apps/legionix.svg
     install -m755 "$PKG/dist/install.sh"             /usr/local/bin/legionix-installer
@@ -70,6 +72,9 @@ else
         install -d /usr/share/icons/hicolor/scalable/apps
         install -m644 "$PKG/dist/legionix-mark.svg"      /usr/share/icons/hicolor/scalable/apps/legionix.svg
     fi
+    if ! cmp -s "$PKG/dist/legionix-tray.desktop" /etc/xdg/autostart/legionix-tray.desktop 2>/dev/null; then
+        install -m644 "$PKG/dist/legionix-tray.desktop"  /etc/xdg/autostart/
+    fi
     install -m755 "$PKG/dist/install.sh"             /usr/local/bin/legionix-installer
     echo "-> restarting legionixd"
     systemctl restart legionixd
@@ -83,6 +88,20 @@ fi
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database -q /usr/share/applications 2>/dev/null || true
 fi
+
+# Restart legionix-tray so the just-installed binary owns the SNI icon.
+# On a fresh install we spawn one so users don't have to log out; on
+# update we kill+respawn.
+restart_tray() {
+    uid="${PKEXEC_UID:-${SUDO_UID:-}}"
+    [ -n "$uid" ] || return 0
+    uname=$(getent passwd "$uid" | cut -d: -f1)
+    pkill -u "$uid" -x legionix-tray 2>/dev/null || true
+    sleep 1
+    echo "-> starting legionix-tray as $uname"
+    su - "$uname" -c "setsid /usr/local/bin/legionix-tray </dev/null >/dev/null 2>&1 &" || true
+}
+restart_tray
 
 # Offer to restart (if running) or start (if not) legionix-gui as the
 # invoking user. `SKIP_GUI_RESTART=1` skips both — used by the GUI update

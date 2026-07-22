@@ -7,21 +7,6 @@
 
 use ashpd::desktop::background::{BackgroundProxy, SetStatusOptions};
 use async_io::block_on;
-use zbus::blocking::{Connection, fdo::DBusProxy};
-
-const PORTAL_BUS: &str = "org.freedesktop.portal.Desktop";
-
-/// True when the xdg-desktop-portal is reachable on the session bus.
-/// Callers use this to decide whether closing the window should hide
-/// (reachable from the panel) or quit.
-pub fn available() -> bool {
-    (|| -> zbus::Result<bool> {
-        let conn = Connection::session()?;
-        let dbus = DBusProxy::new(&conn)?;
-        Ok(dbus.name_has_owner(PORTAL_BUS.try_into()?)?)
-    })()
-    .unwrap_or(false)
-}
 
 /// Fire-and-forget: register our background status via `ashpd`. The
 /// portal correlates the caller to a `.desktop` entry via its app-id,

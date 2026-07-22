@@ -1,0 +1,231 @@
+//! Standalone tray process.
+//!
+//! Owns the StatusNotifierItem icon and menu; talks to legionixd via zbus
+//! for platform-profile switching; spawns / activates `legionix-gui` on
+//! click. Independent of Slint — a couple of MB resident, ~zero CPU while
+//! idle, so it can autostart on login without punishing the memory budget
+//! that the GUI would otherwise cost 24/7.
+
+mod gui;
+mod render;
+mod segdigits;
+mod theme;
+
+use std::time::Duration;
+
+use legionix_core::i18n::Lang;
+use legionix_core::t;
+use legionix_core::{attributes, client, preset, profile::ProfileInterface, sensors};
+
+legionix_core::init!();
+
+struct LegionixTray {
+    temp: i64,
+    rpm: i64,
+    cpu_freq_mhz: Option<i64>,
+    cpu_power_w: Option<f32>,
+    profile: String,
+    choices: Vec<String>,
+    lang: Lang,
+    active_preset: String,
+}
+
+impl ksni::Tray for LegionixTray {
+    fn id(&self) -> String {
+        "legionix".into()
+    }
+
+    fn title(&self) -> String {
+        "legionix".into()
+    }
+
+    fn activate(&mut self, _x: i32, _y: i32) {
+        gui::open_window();
+    }
+
+    fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+        render::SIZES
+            .iter()
+            .map(|&s| render::render_icon(s, self.temp, self.rpm, &self.profile))
+            .collect()
+    }
+
+    fn tool_tip(&self) -> ksni::ToolTip {
+        let code = self.lang.code();
+        let profile_display = {
+            let key = format!("profile.{}", self.profile);
+            let tr = t!(&key, locale = code);
+            if tr == key {
+                self.profile.clone()
+            } else {
+                tr.into_owned()
+            }
+        };
+        let label = t!("card.platform_profile", locale = code);
+        let show_preset = !self.active_preset.is_empty()
+            && matches!(self.profile.as_str(), "custom" | "max-power");
+        let profile_line = if show_preset {
+            format!("{label}: {profile_display} [{}]", self.active_preset)
+        } else {
+            format!("{label}: {profile_display}")
+        };
+        let mut cpu_bits: Vec<String> = vec![format!("{}°C", self.temp)];
+        if let Some(freq) = self.cpu_freq_mhz {
+            cpu_bits.push(format!("{freq} MHz"));
+        }
+        if let Some(pw) = self.cpu_power_w {
+            cpu_bits.push(format!("{pw:.0} W"));
+        }
+        let stats_line = format!("CPU {} · {} RPM", cpu_bits.join(" · "), self.rpm);
+        ksni::ToolTip {
+            title: stats_line,
+            description: profile_line,
+            icon_name: String::new(),
+            icon_pixmap: vec![],
+        }
+    }
+
+    fn menu(&self) -> Vec<ksni::menu::MenuItem<Self>> {
+        use ksni::menu::*;
+        let mut items: Vec<MenuItem<Self>> = Vec::new();
+
+        items.push(
+            StandardItem {
+                label: t!("tray.open", locale = self.lang.code()).into_owned(),
+                activate: Box::new(|_tray: &mut Self| gui::open_window()),
+                ..Default::default()
+            }
+            .into(),
+        );
+        items.push(MenuItem::Separator);
+
+        for choice in &self.choices {
+            let c = choice.clone();
+            let display = {
+                let key = format!("profile.{choice}");
+                let translated = t!(&key, locale = self.lang.code());
+                if translated == key {
+                    choice.clone()
+                } else {
+                    translated.into_owned()
+                }
+            };
+            let label = if *choice == self.profile {
+                format!("● {display}")
+            } else {
+                format!("   {display}")
+            };
+            items.push(
+                StandardItem {
+                    label,
+                    activate: Box::new(move |_tray: &mut Self| {
+                        let c = c.clone();
+                        std::thread::spawn(move || {
+                            if let Some(proxy) = client::connect()
+                                && let Err(e) = proxy.set_profile(&c)
+                            {
+                                log::warn!("tray: set_profile {c:?} failed: {e}");
+                            }
+                        });
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+            );
+        }
+
+        items.push(MenuItem::Separator);
+        items.push(
+            StandardItem {
+                label: t!("tray.quit", locale = self.lang.code()).into_owned(),
+                activate: Box::new(|_tray: &mut Self| {
+                    gui::kill_gui();
+                    std::process::exit(0);
+                }),
+                ..Default::default()
+            }
+            .into(),
+        );
+        items
+    }
+}
+
+fn effective_lang() -> Lang {
+    for var in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if let Ok(v) = std::env::var(var) {
+            let two = v.split(['_', '.', '@']).next().unwrap_or("");
+            match two {
+                "uk" | "ua" => return Lang::Uk,
+                "en" => return Lang::En,
+                _ => {}
+            }
+        }
+    }
+    Lang::En
+}
+
+fn main() {
+    env_logger::Builder::from_env(
+        env_logger::Env::default().default_filter_or("info,zbus=warn,tracing=warn"),
+    )
+    .format_timestamp_secs()
+    .init();
+
+    log::info!("legionix-tray v{} starting", env!("CARGO_PKG_VERSION"));
+
+    use ksni::TrayMethods;
+    async_io::block_on(async {
+        let tray = LegionixTray {
+            temp: 0,
+            rpm: 0,
+            cpu_freq_mhz: None,
+            cpu_power_w: None,
+            profile: String::from("?"),
+            choices: vec![],
+            lang: effective_lang(),
+            active_preset: String::new(),
+        };
+        let handle = match tray.spawn().await {
+            Ok(h) => h,
+            Err(e) => {
+                log::warn!("no StatusNotifier host reachable: {e}");
+                return;
+            }
+        };
+
+        loop {
+            let snap = sensors::snapshot().unwrap_or_default();
+            let (profile, choices) = match ProfileInterface::discover() {
+                Ok(iface) => (
+                    iface.current().unwrap_or_else(|_| "?".into()),
+                    iface.choices.clone(),
+                ),
+                Err(_) => ("?".into(), vec![]),
+            };
+            let lang = effective_lang();
+            let active_preset = preset::Store::load()
+                .ok()
+                .and_then(|store| {
+                    let live = attributes::list().unwrap_or_default();
+                    store.find_active(&live).map(|p| p.name.clone())
+                })
+                .unwrap_or_default();
+            let updated = handle
+                .update(move |tray| {
+                    tray.temp = snap.cpu_temp_c.unwrap_or(0);
+                    tray.rpm = snap.fans.iter().copied().max().unwrap_or(0);
+                    tray.cpu_freq_mhz = snap.cpu_freq_mhz;
+                    tray.cpu_power_w = snap.cpu_power_w;
+                    tray.profile = profile.clone();
+                    tray.choices = choices.clone();
+                    tray.lang = lang;
+                    tray.active_preset = active_preset;
+                })
+                .await;
+            if updated.is_none() {
+                break;
+            }
+            async_io::Timer::after(Duration::from_secs(3)).await;
+        }
+    });
+}

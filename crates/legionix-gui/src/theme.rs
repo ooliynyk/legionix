@@ -5,7 +5,7 @@
 //! signals. When preference is "dark" or "light", we fix the scheme and skip
 //! the portal.
 
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -18,17 +18,7 @@ use crate::gui_config::GuiConfig;
 /// Cancel flag for the currently active portal listener thread, if any.
 static LISTENER_CANCEL: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
 
-/// Current effective color scheme (0=dark, 1=light). Read from non-Slint
-/// threads (e.g. the tray render loop) that need to render into the system
-/// tray bg with correct contrast.
-static CURRENT_SCHEME: AtomicI32 = AtomicI32::new(0);
-
-pub fn current_scheme() -> i32 {
-    CURRENT_SCHEME.load(Ordering::Relaxed)
-}
-
 fn set_scheme(app: &AppWindow, scheme: i32) {
-    CURRENT_SCHEME.store(scheme, Ordering::Relaxed);
     app.set_theme_scheme(scheme);
 }
 

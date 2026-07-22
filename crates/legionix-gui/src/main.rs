@@ -7,12 +7,10 @@ mod background;
 mod gui_config;
 mod i18n;
 mod notify;
-mod segdigits;
 mod service;
 mod single_instance;
 mod strings;
 mod theme;
-mod tray;
 mod update;
 
 use std::rc::Rc;
@@ -23,10 +21,11 @@ use slint::Timer;
 legionix_core::init!();
 slint::include_modules!();
 
-/// Whether a StatusNotifierItem host is present (KDE natively; GNOME only with
-/// the AppIndicator extension). When absent, closing the window must quit —
-/// otherwise it would vanish with no tray icon to bring it back.
-fn has_tray_host() -> bool {
+/// True when legionix-tray owns an SNI icon on the session bus. Requires
+/// both an SNI host (KDE natively, GNOME with AppIndicator extension, etc.)
+/// AND legionix-tray running. We probe the standard StatusNotifierWatcher
+/// bus name — if it's absent the panel wouldn't show our icon anyway.
+fn tray_daemon_running() -> bool {
     use zbus::blocking::{Connection, fdo::DBusProxy};
     (|| -> zbus::Result<bool> {
         let conn = Connection::session()?;
@@ -185,44 +184,34 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    tray::spawn(state.show_window_fn(), Box::new(quit));
     if let Some(listener) = listener {
         let show = state.show_window_fn();
         single_instance::serve(listener, show);
     }
 
-    let tray_host = has_tray_host();
-    app.set_tray_available(tray_host);
-    if !tray_host {
+    // Tray runs as its own process (`legionix-tray`) so closing the window
+    // fully drops the Slint runtime and everything it holds. If a tray
+    // isn't running the user can still relaunch via the app menu.
+    let tray_available = tray_daemon_running();
+    app.set_tray_available(tray_available);
+    if !tray_available {
         app.set_tray_warning(strings::tray_warning(i18n::effective_lang(), is_gnome()).into());
         app.set_tray_missing_gnome(is_gnome());
     }
 
-    // xdg-desktop-portal is a cross-DE standard (GNOME's Background Apps,
-    // KDE's portal, etc.); calling SetStatus is a no-op wherever the portal
-    // isn't reachable, so it stays DE-agnostic.
+    // Advertise via xdg-desktop-portal (DE-agnostic, cross-DE — GNOME +
+    // KDE Plasma 6+ portals) so the app is discoverable from panel Quick
+    // Settings even when no tray daemon is running.
     std::thread::spawn(|| background::advertise("legionix running"));
-    let portal_background = background::available();
-    // Keep the process alive on close if we're reachable from the panel:
-    // either an SNI tray host (KDE, LXQt, Cinnamon, GNOME+extension) is
-    // present, or the xdg background portal is available (GNOME 44+, KDE
-    // Plasma 6+). Otherwise there's no way to bring us back, so quit.
-    let hide_on_close = tray_host || portal_background;
-    app.window().on_close_requested(move || {
-        if hide_on_close {
-            slint::CloseRequestResponse::HideWindow
-        } else {
-            let _ = slint::quit_event_loop();
-            slint::CloseRequestResponse::KeepWindowShown
-        }
+
+    // Close always quits — tray daemon (if any) keeps the app reachable
+    // from the panel; if nothing does, the user simply relaunches from
+    // the app menu. No hidden zombie process holding Slint in RAM.
+    app.window().on_close_requested(|| {
+        let _ = slint::quit_event_loop();
+        slint::CloseRequestResponse::KeepWindowShown
     });
 
     app.show()?;
     slint::run_event_loop_until_quit()
-}
-
-fn quit() {
-    let _ = slint::invoke_from_event_loop(|| {
-        let _ = slint::quit_event_loop();
-    });
 }
