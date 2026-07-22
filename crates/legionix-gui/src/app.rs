@@ -170,7 +170,11 @@ impl AppState {
 
     pub fn refresh_all(&self, app: &AppWindow) {
         let lang = i18n::effective_lang();
-        app.set_app_version(concat!("v", env!("CARGO_PKG_VERSION")).into());
+        // Header shows version + short SHA — separate builds under the
+        // same workspace version bump are distinguishable at a glance.
+        let sha = env!("GIT_SHA");
+        let short = &sha[..sha.len().min(7)];
+        app.set_app_version(format!("v{} · {short}", env!("CARGO_PKG_VERSION")).into());
         i18n::refresh_text(app);
         service::refresh_models(app);
         service::refresh_sensors(app);
@@ -1218,7 +1222,10 @@ pub(crate) fn run_update_check(weak: slint::Weak<AppWindow>, manual: bool) {
                     app.set_update_available(has_update);
                     if has_update {
                         let published = format_published(&info.published_at);
-                        app.set_update_version(format!("v{}", info.version).into());
+                        let remote_short = &info.commit[..info.commit.len().min(7)];
+                        app.set_update_version(
+                            format!("v{} · {remote_short}", info.version).into(),
+                        );
                         app.set_update_published(published.into());
                         app.set_update_info_text("".into());
                         // Proactively surface the update once per session:

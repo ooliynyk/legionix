@@ -117,9 +117,11 @@ impl Service {
         legionix_core::ideapad::set_camera_power(enabled).map_err(to_fdo)
     }
 
-    /// Apply a map of tunables (JSON object: attribute -> value). The platform
-    /// profile is switched to `custom` first, as tunables only apply there.
-    /// Returns per-attribute outcomes as JSON.
+    /// Apply a map of tunables (JSON object: attribute -> value). Requires
+    /// the platform profile to already be `custom`/`max-power` — caller
+    /// switches first if needed. We deliberately do NOT auto-switch here,
+    /// because every `set_profile("custom")` write invalidates the Vantage-
+    /// configured fan curve in the EC on Legion Slim generations.
     async fn apply_tunables(
         &self,
         #[zbus(header)] header: Header<'_>,
@@ -132,14 +134,11 @@ impl Service {
                 .map_err(|e| fdo::Error::InvalidArgs(format!("bad tunables JSON: {e}")))?;
 
         let iface = ProfileInterface::discover().map_err(to_fdo)?;
-        if iface.current().map_err(to_fdo)? != "custom" {
-            let snap = sensors::snapshot().map_err(to_fdo)?;
-            if snap.ac_online == Some(false) {
-                return Err(fdo::Error::Failed(
-                    "custom profile requires AC power".into(),
-                ));
-            }
-            iface.set("custom").map_err(to_fdo)?;
+        let current = iface.current().map_err(to_fdo)?;
+        if !matches!(current.as_str(), "custom" | "max-power") {
+            return Err(fdo::Error::Failed(format!(
+                "tunables apply only in custom/max-power (current: {current})"
+            )));
         }
 
         let p = preset::Preset {

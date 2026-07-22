@@ -82,15 +82,22 @@ pub fn check_latest() -> Option<UpdateInfo> {
     })
 }
 
-/// Returns true if the remote commit differs from our built-in SHA.
+/// True when the remote build is a newer semver than ours. Compares
+/// versions component-by-component (0.2.37 > 0.2.36 > 0.2.9) — using
+/// SHA-only comparison marked every mid-version code fix as "update
+/// available", so users bounced between "same" installs.
 pub fn compare(remote: &UpdateInfo) -> bool {
-    let ours = current_commit();
-    let differs = !remote.commit.starts_with(ours) && ours != "unknown";
+    let local = env!("CARGO_PKG_VERSION");
+    let newer = version_gt(&remote.version, local);
     log::info!(
-        "update check: local={} remote={} → differs={}",
-        ours,
-        remote.commit,
-        differs
+        "update check: local=v{local} remote=v{} sha={} → newer={newer}",
+        remote.version,
+        remote.commit
     );
-    differs
+    newer
+}
+
+fn version_gt(remote: &str, local: &str) -> bool {
+    let parts = |s: &str| -> Vec<u32> { s.split('.').filter_map(|p| p.parse().ok()).collect() };
+    parts(remote) > parts(local)
 }
