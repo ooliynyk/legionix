@@ -192,6 +192,16 @@ export component DashboardPage inherits VerticalLayout {
                     title: root.t.gpu;
                     subtitle: g.subtitle;
                 }
+                if g.status != "" : HorizontalLayout {
+                    alignment: end;
+                    Text {
+                        text: g.status;
+                        color: g.status == root.t.gpu-active
+                            ? Theme.accent
+                            : Theme.text-muted;
+                        font-size: Theme.font-caption;
+                    }
+                }
                 MetricRow { label: root.t.utilization; value: g.util; unit: "%"; fraction: g.util-frac; }
                 MetricRow { label: root.t.frequency; value: g.freq; unit: "MHz"; fraction: g.freq-frac; }
                 MetricRow { label: root.t.temperature; value: g.temp; unit: "°C"; fraction: g.temp-frac; }
@@ -539,12 +549,13 @@ export component DashboardPage inherits VerticalLayout {
                     }
                 }
             }
-            if !root.gpu-mode-applied : Text {
-                text: root.t.gpu-mode-pending;
-                color: Theme.text-error;
-                font-size: Theme.font-small;
-                wrap: word-wrap;
-            }
+            // NB: firmware's IGPUModeChangeStatus attribute is 0 in the
+            // steady state (nothing pending) AND while a change is being
+            // queued (dGPU busy) — same value, ambiguous. We used to
+            // paint an unconditional "dGPU busy" banner on every refresh,
+            // which was a false-positive right after boot. Drop the
+            // banner until we can disambiguate (e.g. only poll status
+            // for a few seconds after a set_gpu_mode call).
         }
     }
     if root.bridge-available : Rectangle {

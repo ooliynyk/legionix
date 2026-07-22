@@ -28,6 +28,7 @@ export struct FanEntry {
 
 export struct GpuEntry {
     subtitle: string,   // e.g. "AMD Radeon 780M" or vendor+id fallback
+    status: string,     // "Active" / "Suspended" / "" — hides row when empty
     freq: string,
     util: string,
     power: string,
@@ -89,6 +90,8 @@ export struct UiText {
     gpu-mode-hybrid: string,
     gpu-mode-igpu-only: string,
     gpu-mode-auto: string,
+    gpu-active: string,
+    gpu-suspended: string,
     gpu-mode-pending: string,
     deactivate-dgpu: string,
     deactivate-dgpu-desc: string,
@@ -97,6 +100,7 @@ export struct UiText {
     fan-curve-desc: string,
     fan-curve-apply: string,
     fan-curve-reset: string,
+    fan-curve-y-label: string,
     font-size: string,
     font-size-desc: string,
     font-xs: string,

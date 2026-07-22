@@ -257,14 +257,17 @@ export component AppWindow inherits Window {
                         // Logs icon lives on the LEFT next to the version
                         // string — logs are a metadata / diagnostic control
                         // like the version tag, not a live-status one like
-                        // the profile badge on the right.
+                        // the profile badge on the right. Baseline-aligned
+                        // to the version text (same alignment+padding-bottom)
+                        // so its vertical position tracks the caption row.
                         VerticalLayout {
-                            alignment: center;
+                            alignment: end;
                             horizontal-stretch: 0;
+                            padding-bottom: 4px;
                             padding-left: 4px;
                             TouchArea {
-                                width: 20px;
-                                height: 20px;
+                                width: 18px;
+                                height: 18px;
                                 mouse-cursor: pointer;
                                 clicked => { root.open-logs(); }
                                 Icon {

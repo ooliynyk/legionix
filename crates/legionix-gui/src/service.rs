@@ -233,8 +233,20 @@ pub fn refresh_sensors(app: &AppWindow) {
                 .model
                 .clone()
                 .unwrap_or_else(|| format!("{} {}", g.vendor, g.kind));
+            // PCIe D-state → human label. D0 = active. D3cold/D3hot =
+            // PRIME-suspended (typical iGPU-preferred / dGPU-idle path).
+            // Anything else = empty → row hides in the widget rather
+            // than showing an unfamiliar kernel string.
+            let status = match g.power_state.as_deref() {
+                Some("D0") => t!("card.gpu_active", locale = lang.code()).into_owned(),
+                Some(s) if s.starts_with("D3") => {
+                    t!("card.gpu_suspended", locale = lang.code()).into_owned()
+                }
+                _ => String::new(),
+            };
             GpuEntry {
                 subtitle: subtitle.into(),
+                status: status.into(),
                 freq: fmt(g.freq_mhz),
                 util: fmt_f(g.util_pct),
                 power: fmt_f(g.power_w),

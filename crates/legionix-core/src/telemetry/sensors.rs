@@ -50,6 +50,11 @@ pub struct GpuSnapshot {
     pub vram_used_mb: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vram_total_mb: Option<u64>,
+    /// PCIe D-state exposed by the kernel — "D0" = active, "D3cold" =
+    /// PRIME-suspended, etc. UI turns this into a human "Active/Suspended"
+    /// label so the empty widget on a suspended dGPU doesn't look broken.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power_state: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -209,15 +214,23 @@ fn sample_gpus() -> Vec<GpuSnapshot> {
             temp_c: g.temp_c(),
             vram_used_mb: g.vram_used_mb(),
             vram_total_mb: g.vram_total_mb(),
+            power_state: g.power_state(),
         })
         .collect()
 }
 
 /// Fill CPU/NVMe temp fields from the standard hwmon chip names. GPU temps
 /// live per-GPU in `snap.gpus` and are populated by the GPU facade.
+///
+/// CPU-temp source depends on vendor: `k10temp` for AMD Ryzen, `coretemp`
+/// for Intel. Both are in-tree drivers; we try in order and stop at the
+/// first one present.
 fn sample_temps(hwmons: &[&Hwmon], snap: &mut Snapshot) {
-    if let Some(h) = hwmon_by_name(hwmons, "k10temp") {
-        snap.cpu_temp_c = temp1_c(h);
+    for name in ["k10temp", "coretemp", "zenpower"] {
+        if let Some(h) = hwmon_by_name(hwmons, name) {
+            snap.cpu_temp_c = temp1_c(h);
+            break;
+        }
     }
     if let Some(h) = hwmon_by_name(hwmons, "nvme") {
         snap.nvme_temp_c = temp1_c(h);
@@ -225,13 +238,16 @@ fn sample_temps(hwmons: &[&Hwmon], snap: &mut Snapshot) {
 }
 
 fn sample_fans(hwmons: &[&Hwmon]) -> Vec<i64> {
-    // Prefer the `legionix` hwmon (our WMI bridge — real RPM via
-    // LENOVO_OTHER_METHOD.GetFeatureValue) over `yogafan` when both are
-    // present. `yogafan` reports 0 on Legion Gaming AMD 2023+ generations
-    // because the firmware moved fan RPM out of its ACPI EC path; on
-    // older Legions it reports fan level (0–10) instead of RPM. Reading
-    // both concurrently and preferring `legionix` gives us live values
-    // on new machines and the legacy path on older ones.
+    // Preference order for the fan RPM source:
+    //   1. `legionix` — our WMI bridge, real RPM via LENOVO_OTHER_METHOD.
+    //   2. Any other hwmon publishing `fan_input`, minus yogafan — picks
+    //      up mainline `lenovo-wmi-other` on kernel ≥ 7.2 automatically,
+    //      plus any future in-tree driver, without hard-coding names.
+    //   3. `yogafan` — last resort. Its output is unpredictable across
+    //      Legion generations (sometimes real RPM, sometimes fan-level
+    //      0-10 that presents as tiny "RPM", sometimes 0). Ship it only
+    //      when nothing better is available — better a rough number than
+    //      an empty panel.
     if let Some(h) = hwmons.iter().find(|h| h.name() == "legionix") {
         return h
             .fans()
@@ -240,14 +256,27 @@ fn sample_fans(hwmons: &[&Hwmon]) -> Vec<i64> {
             .map(|rpm| rpm.as_rpm() as i64)
             .collect();
     }
-    hwmons
+    let others: Vec<i64> = hwmons
         .iter()
+        .filter(|h| h.name() != "yogafan")
         .flat_map(|h| {
-            let scale = if h.name() == "yogafan" { 100 } else { 1 };
             h.fans()
                 .into_iter()
                 .filter_map(|(_, s)| s.read_input().ok())
-                .map(move |rpm| rpm.as_rpm() as i64 * scale)
+                .map(|rpm| rpm.as_rpm() as i64)
+        })
+        .collect();
+    if !others.is_empty() {
+        return others;
+    }
+    hwmons
+        .iter()
+        .filter(|h| h.name() == "yogafan")
+        .flat_map(|h| {
+            h.fans()
+                .into_iter()
+                .filter_map(|(_, s)| s.read_input().ok())
+                .map(|rpm| rpm.as_rpm() as i64)
         })
         .collect()
 }

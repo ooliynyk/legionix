@@ -25,6 +25,10 @@ pub trait GpuTelemetry {
     /// Stable per-boot identifier (PCI bus path). Used to key metrics across
     /// snapshots so the UI can label rows consistently.
     fn id(&self) -> String;
+    /// PCIe D-state string as reported by the kernel — "D0" (fully powered,
+    /// running), "D3cold" (suspended by PRIME / runpm), etc. `None` when
+    /// the driver doesn't expose it.
+    fn power_state(&self) -> Option<String>;
 
     fn freq_mhz(&self) -> Option<i64>;
     fn power_w(&self) -> Option<f32>;
@@ -32,6 +36,13 @@ pub trait GpuTelemetry {
     fn temp_c(&self) -> Option<i64>;
     fn vram_used_mb(&self) -> Option<u64>;
     fn vram_total_mb(&self) -> Option<u64>;
+}
+
+fn read_power_state(device_path: &Path) -> Option<String> {
+    std::fs::read_to_string(device_path.join("power_state"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }
 
 /// AMD GPU backed by the `amdgpu-sysfs` crate. Covers Ryzen iGPUs and the
@@ -140,6 +151,10 @@ impl GpuTelemetry for AmdGpu {
     fn vram_total_mb(&self) -> Option<u64> {
         self.handle.get_total_vram().ok().map(|b| b / 1024 / 1024)
     }
+
+    fn power_state(&self) -> Option<String> {
+        read_power_state(&self.device_path)
+    }
 }
 
 /// NVIDIA GPU backed by `nvidia-smi`. The proprietary driver doesn't publish
@@ -150,6 +165,7 @@ impl GpuTelemetry for AmdGpu {
 pub struct NvidiaGpu {
     pci_id: String,
     model: Option<String>,
+    power_state: Option<String>,
     temp_c: Option<i64>,
     util_pct: Option<f32>,
     power_w: Option<f32>,
@@ -163,9 +179,11 @@ impl NvidiaGpu {
         let pci_id = std::fs::canonicalize(&device_path)
             .ok()
             .and_then(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()))?;
+        let power_state = read_power_state(&device_path);
         let mut gpu = Self {
             pci_id: pci_id.clone(),
             model: None,
+            power_state: power_state.clone(),
             temp_c: None,
             util_pct: None,
             power_w: None,
@@ -176,12 +194,8 @@ impl NvidiaGpu {
         // If the dGPU is asleep (power_state != D0), skip nvidia-smi — it
         // would wake the card to answer, defeating Auto/iGPU-only power
         // savings. Report the card's presence but leave metrics as None.
-        let power_state = std::fs::read_to_string(device_path.join("power_state"))
-            .ok()
-            .map(|s| s.trim().to_string())
-            .unwrap_or_default();
-        if power_state != "D0" {
-            log::debug!("nvidia gpu {pci_id} power_state={power_state}, skipping nvidia-smi");
+        if power_state.as_deref() != Some("D0") {
+            log::debug!("nvidia gpu {pci_id} power_state={power_state:?}, skipping nvidia-smi");
             return Some(gpu);
         }
         let out = match std::process::Command::new("nvidia-smi")
@@ -257,6 +271,108 @@ impl GpuTelemetry for NvidiaGpu {
     fn vram_total_mb(&self) -> Option<u64> {
         self.vram_total_mb
     }
+    fn power_state(&self) -> Option<String> {
+        self.power_state.clone()
+    }
+}
+
+/// Generic DRM GPU — for any driver we don't have a vendor-specific impl
+/// for (Intel `i915`/`xe`, VMware `vmwgfx`, virtio-gpu on VMs, etc). Reads
+/// whatever the driver exposes through standard hwmon: temp, power, and
+/// (best-effort) VRAM. Freq and util are usually driver-specific, so we
+/// leave them None rather than guess.
+pub struct GenericGpu {
+    device_path: PathBuf,
+    driver: String,
+    vendor_id: Option<u16>,
+}
+
+impl GenericGpu {
+    fn new(device_path: PathBuf, driver: String) -> Option<Self> {
+        let vendor_id = std::fs::read_to_string(device_path.join("vendor"))
+            .ok()
+            .and_then(|s| {
+                let s = s.trim().trim_start_matches("0x");
+                u16::from_str_radix(s, 16).ok()
+            });
+        Some(Self {
+            device_path,
+            driver,
+            vendor_id,
+        })
+    }
+
+    fn hwmon(&self) -> Option<PathBuf> {
+        std::fs::read_dir(self.device_path.join("hwmon"))
+            .ok()?
+            .flatten()
+            .next()
+            .map(|e| e.path())
+    }
+
+    fn hwmon_i64(&self, file: &str) -> Option<i64> {
+        let path = self.hwmon()?.join(file);
+        let s = std::fs::read_to_string(&path).ok()?;
+        s.trim().parse().ok()
+    }
+}
+
+impl GpuTelemetry for GenericGpu {
+    fn vendor(&self) -> &'static str {
+        // Map the PCI vendor id → human vendor label. The full IANA list
+        // is huge; we recognise the three vendors that ship laptop GPUs.
+        match self.vendor_id {
+            Some(0x8086) => "Intel",
+            Some(0x10de) => "NVIDIA",
+            Some(0x1002) => "AMD",
+            _ => "GPU",
+        }
+    }
+    fn model(&self) -> Option<String> {
+        // Some drivers publish product_name in device/; fall back to the
+        // driver name so the card at least has an identifier in the UI.
+        std::fs::read_to_string(self.device_path.join("product_name"))
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| Some(self.driver.clone()))
+    }
+    fn kind(&self) -> GpuKind {
+        // Intel iGPU on 8086 is always integrated; anything else without
+        // a VRAM hint we can't tell apart, so mark Unknown.
+        match self.vendor_id {
+            Some(0x8086) => GpuKind::Integrated,
+            _ => GpuKind::Unknown,
+        }
+    }
+    fn id(&self) -> String {
+        std::fs::canonicalize(&self.device_path)
+            .ok()
+            .and_then(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| self.device_path.to_string_lossy().into_owned())
+    }
+    fn power_state(&self) -> Option<String> {
+        read_power_state(&self.device_path)
+    }
+    fn freq_mhz(&self) -> Option<i64> {
+        None
+    }
+    fn power_w(&self) -> Option<f32> {
+        self.hwmon_i64("power1_average")
+            .map(|uw| uw as f32 / 1_000_000.0)
+    }
+    fn util_pct(&self) -> Option<f32> {
+        None
+    }
+    fn temp_c(&self) -> Option<i64> {
+        self.hwmon_i64("temp1_input").map(|v| v / 1000)
+    }
+    fn vram_used_mb(&self) -> Option<u64> {
+        None
+    }
+    fn vram_total_mb(&self) -> Option<u64> {
+        None
+    }
 }
 
 /// Enumerate every GPU present. Vendor-specific implementations sit behind
@@ -267,7 +383,7 @@ pub fn discover() -> Vec<Box<dyn GpuTelemetry>> {
     let entries = match std::fs::read_dir("/sys/class/drm") {
         Ok(e) => e,
         Err(e) => {
-            log::warn!("gpu-facade: read /sys/class/drm failed: {e}");
+            log::warn!("gpu-bridge: read /sys/class/drm failed: {e}");
             return out;
         }
     };
@@ -289,7 +405,16 @@ pub fn discover() -> Vec<Box<dyn GpuTelemetry>> {
                     out.push(Box::new(gpu));
                 }
             }
-            other => log::debug!("gpu-facade: skipping {name}: driver={other:?}"),
+            // Any other driver (i915, xe, vmwgfx, virtio-gpu, …) falls
+            // through to the generic hwmon reader. We publish temp/power
+            // when the driver exposes them; freq/util/vram stay `None`
+            // because they're vendor-specific.
+            Some(other) => {
+                if let Some(gpu) = GenericGpu::new(dev, other.to_string()) {
+                    out.push(Box::new(gpu));
+                }
+            }
+            None => log::debug!("gpu-bridge: skipping {name}: no driver bound"),
         }
     }
     out

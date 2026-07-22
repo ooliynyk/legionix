@@ -318,9 +318,12 @@ export component PerformancePage inherits VerticalLayout {
                 edited(name, v) => { root.attr-edited(name, v); }
             }
 
-            // Fan-curve editor: 10 sliders (values 1-10). One-shot Apply
-            // pushes the whole array; Reset restores the linear ramp the
-            // firmware treats as its default.
+            // Fan-curve chart. Mirrors Vantage: y-axis fan-speed %
+            // (20/40/60/80/100), x-axis temperature (0..100°C — the
+            // firmware picks the actual per-tick threshold, we just
+            // visualise the 10 points evenly). Auto-applies on drag
+            // release via a 300ms debounce timer so we don't spam the
+            // daemon while the mouse is still moving.
             if root.bridge-available : Rectangle { height: 6px; }
             if root.bridge-available : Text {
                 text: root.t.fan-curve;
@@ -328,84 +331,120 @@ export component PerformancePage inherits VerticalLayout {
                 font-size: Theme.font-body;
                 font-weight: 700;
             }
-            if root.bridge-available : Text {
-                text: root.t.fan-curve-desc;
-                color: Theme.text-muted;
-                font-size: Theme.font-small;
-                wrap: word-wrap;
-            }
-            if root.bridge-available : Rectangle {
+            if root.bridge-available : chart := Rectangle {
                 background: Theme.bg-card;
                 border-radius: 10px;
-                min-height: 160px;
-                VerticalLayout {
-                    padding: 16px;
-                    spacing: 10px;
-                    HorizontalLayout {
-                        spacing: 6px;
-                        alignment: space-between;
-                        for level[i] in root.fan-curve : VerticalLayout {
-                            spacing: 4px;
-                            alignment: end;
-                            width: 44px;
-                            // Vertical bar-visual + label. Slint std-widgets
-                            // Slider is horizontal-only, so we drive a
-                            // TouchArea + rectangle proportional to level.
-                            Rectangle {
-                                width: 20px;
-                                height: 90px;
-                                background: Theme.bg-nav;
-                                border-radius: 4px;
-                                x: (parent.width - self.width) / 2;
-                                Rectangle {
-                                    background: Theme.accent;
-                                    width: parent.width;
-                                    height: parent.height * (level / 10);
-                                    y: parent.height - self.height;
-                                    border-radius: 4px;
+                min-height: 260px;
+                property <length> chart-margin-left: 44px;
+                property <length> chart-margin-right: 18px;
+                property <length> chart-margin-top: 12px;
+                property <length> chart-margin-bottom: 24px;
+                property <length> chart-w: self.width - self.chart-margin-left - self.chart-margin-right;
+                property <length> chart-h: self.height - self.chart-margin-top - self.chart-margin-bottom;
+                property <int> point-count: 10;
+                property <bool> curve-dirty: false;
+
+                fan-curve-debounce := Timer {
+                    interval: 300ms;
+                    running: false;
+                    triggered => {
+                        self.running = false;
+                        if (chart.curve-dirty) {
+                            chart.curve-dirty = false;
+                            root.set-fan-curve(root.fan-curve);
+                        }
+                    }
+                }
+
+                // Y-axis labels: 20/40/60/80/100 %.
+                for pct[j] in [20, 40, 60, 80, 100] : Text {
+                    text: pct + "%";
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    x: 8px;
+                    y: parent.chart-margin-top
+                        + parent.chart-h * (100 - pct) / 100
+                        - self.preferred-height / 2;
+                }
+                // Y-axis label at very bottom (level below 20% band).
+                Text {
+                    text: root.t.fan-curve-y-label;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    x: 8px;
+                    y: parent.chart-margin-top + parent.chart-h - self.preferred-height / 2 + 8px;
+                }
+                // Vertical gridlines — one per tick, marks the 10 temp bands.
+                for tick[k] in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] : Rectangle {
+                    width: 1px;
+                    background: Theme.border;
+                    x: parent.chart-margin-left + parent.chart-w * tick / 9;
+                    y: parent.chart-margin-top;
+                    height: parent.chart-h;
+                }
+                // Baseline at bottom.
+                Rectangle {
+                    background: Theme.border;
+                    height: 1px;
+                    x: parent.chart-margin-left;
+                    y: parent.chart-margin-top + parent.chart-h;
+                    width: parent.chart-w;
+                }
+                // X-axis end-label (right-aligned "100 °C").
+                Text {
+                    text: "100 °C";
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    x: parent.chart-margin-left + parent.chart-w - self.preferred-width;
+                    y: parent.chart-margin-top + parent.chart-h + 6px;
+                }
+
+                // Draggable point per fan-curve entry. Position: y is
+                // driven by `level`, x is fixed at index tick. Dragging
+                // updates `root.fan-curve[i]` and queues auto-apply.
+                for level[i] in root.fan-curve : Rectangle {
+                    width: 18px;
+                    height: 18px;
+                    border-radius: 9px;
+                    background: Theme.accent;
+                    x: chart.chart-margin-left
+                        + chart.chart-w * i / 9
+                        - self.width / 2;
+                    y: chart.chart-margin-top
+                        + chart.chart-h * (10 - level) / 10
+                        - self.height / 2;
+                    TouchArea {
+                        moved => {
+                            if (self.pressed) {
+                                let mouse-y-abs = self.absolute-position.y + self.mouse-y;
+                                let chart-y = mouse-y-abs
+                                    - chart.absolute-position.y
+                                    - chart.chart-margin-top;
+                                let frac = 1.0 - (chart-y / chart.chart-h);
+                                let raw = Math.round(frac * 10);
+                                let clamped = max(1, min(10, raw));
+                                if (clamped != level) {
+                                    root.fan-curve[i] = clamped;
+                                    chart.curve-dirty = true;
+                                    fan-curve-debounce.running = false;
+                                    fan-curve-debounce.running = true;
                                 }
-                                TouchArea {
-                                    moved => {
-                                        if (self.pressed) {
-                                            // Cursor within bar → level 1..10.
-                                            // Bar y grows downward; invert.
-                                            let frac = 1.0 - (self.mouse-y / parent.height);
-                                            let raw = 1 + Math.round(frac * 9);
-                                            let clamped = max(1, min(10, raw));
-                                            root.fan-curve[i] = clamped;
-                                        }
-                                    }
-                                    clicked => {
-                                        let frac = 1.0 - (self.mouse-y / parent.height);
-                                        let raw = 1 + Math.round(frac * 9);
-                                        let clamped = max(1, min(10, raw));
-                                        root.fan-curve[i] = clamped;
-                                    }
-                                }
-                            }
-                            Text {
-                                text: level;
-                                color: Theme.text-primary;
-                                font-size: Theme.font-small;
-                                horizontal-alignment: center;
                             }
                         }
                     }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: end;
-                        ActionButton {
-                            width: 200px;
-                            label: root.t.fan-curve-reset;
-                            clicked => {
-                                root.fan-curve = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-                                root.set-fan-curve(root.fan-curve);
-                            }
-                        }
-                        ActionButton {
-                            width: 200px;
-                            label: root.t.fan-curve-apply;
-                            clicked => { root.set-fan-curve(root.fan-curve); }
+                }
+
+                // Reset-to-default button (right-aligned under the chart).
+                Rectangle {
+                    x: parent.width - self.width - 12px;
+                    y: parent.height - self.height - 8px;
+                    width: 200px;
+                    height: 34px;
+                    ActionButton {
+                        label: root.t.fan-curve-reset;
+                        clicked => {
+                            root.fan-curve = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+                            root.set-fan-curve(root.fan-curve);
                         }
                     }
                 }

@@ -10,6 +10,8 @@ nav:
 card:
   cpu: CPU
   gpu: GPU
+  gpu_active: Active
+  gpu_suspended: Suspended
   nvme: NVMe
   fan1: Fan 1
   fan2: Fan 2
@@ -37,7 +39,8 @@ perf:
   fan_curve: Fan curve
   fan_curve_desc: "10 fan-level points (1–10) — the firmware maps each to a temperature band and picks the corresponding fan speed. Same WMI path Windows Vantage uses. Requires the legionix-wmi-bridge kernel module (kernels < 7.2)."
   fan_curve_apply: Apply fan curve
-  fan_curve_reset: Reset to linear (1..10)
+  fan_curve_reset: Reset to default
+  fan_curve_y_label: Fan speed
 
 profile:
   performance: Performance

@@ -10,6 +10,8 @@ nav:
 card:
   cpu: ЦП
   gpu: ГП
+  gpu_active: Активна
+  gpu_suspended: Призупинена
   nvme: NVMe
   fan1: Кулер 1
   fan2: Кулер 2
@@ -37,7 +39,8 @@ perf:
   fan_curve: Крива кулерів
   fan_curve_desc: "10 рівнів кулерів (1–10) — firmware мапить кожен на температурний діапазон та обирає відповідну швидкість. Той самий WMI-шлях, який юзає Windows Vantage. Потрібен kernel-модуль legionix-wmi-bridge (для ядер < 7.2)."
   fan_curve_apply: Застосувати криву
-  fan_curve_reset: Скинути до лінійної (1..10)
+  fan_curve_reset: За замовчуванням
+  fan_curve_y_label: Швидкість кулерів
 
 profile:
   performance: Продуктивність
