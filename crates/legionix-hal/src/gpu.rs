@@ -49,10 +49,90 @@ fn read_power_state(device_path: &Path) -> Option<String> {
 /// through `/dev/nvidia0`, `/dev/nvidia-modeset`, or `/dev/nvidia-uvm`).
 /// The presence of any such process is what makes BIOS reject a
 /// deactivate-dGPU request or a switch to iGPU-only mode.
+///
+/// `pgid` groups related workers with their parent — e.g. IntelliJ's
+/// `cef_server --type=gpu-process` is grouped under the JCEF browser
+/// process, which is grouped under the IDE's launch group. Killing the
+/// group leader (`kill -<pgid>`) shuts the whole tree down instead of
+/// letting the parent respawn the child we just SIGTERM'd.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DGpuConsumer {
     pub pid: u32,
     pub name: String,
+    pub pgid: u32,
+    pub leader_name: String,
+}
+
+/// Parse `/proc/<pid>/stat` — returns (ppid, pgid, sid). The `comm`
+/// field is surrounded by parentheses and can contain spaces, so we
+/// split after the last `)` and take positional fields from there.
+fn stat_of_pid(pid: u32) -> Option<(u32, u32, u32)> {
+    let raw = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let rparen = raw.rfind(')')?;
+    let after = &raw[rparen + 1..];
+    let mut parts = after.split_whitespace();
+    let _state = parts.next()?;
+    let ppid: u32 = parts.next()?.parse().ok()?;
+    let pgid: u32 = parts.next()?.parse().ok()?;
+    let sid: u32 = parts.next()?.parse().ok()?;
+    Some((ppid, pgid, sid))
+}
+
+fn comm_of_pid(pid: u32) -> String {
+    std::fs::read_to_string(format!("/proc/{pid}/comm"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
+}
+
+/// Walk up the parent chain until we find the "user-visible root" of
+/// this app — the first PID whose parent is a session infrastructure
+/// process (init, systemd-user, a shell, a display manager). That
+/// process IS the launch of the user's app; its own children (workers,
+/// GPU processes, JCEF cef_server chains, …) will die with it when we
+/// send SIGTERM. Safer than killing the whole process group because we
+/// stop at the app's outer boundary instead of engulfing whatever else
+/// happens to share the pgid.
+fn user_app_root(pid: u32) -> u32 {
+    let mut cur = pid;
+    for _ in 0..32 {
+        // Depth cap in case of a weird cycle / stale procfs.
+        let Some((ppid, _, _)) = stat_of_pid(cur) else {
+            return cur;
+        };
+        if ppid <= 1 {
+            return cur;
+        }
+        let parent_comm = comm_of_pid(ppid);
+        let session_frame = matches!(
+            parent_comm.as_str(),
+            "systemd"
+                | "init"
+                | "login"
+                | "sshd"
+                | "sh"
+                | "bash"
+                | "zsh"
+                | "fish"
+                | "dash"
+                | "sddm"
+                | "gdm"
+                | "gdm-session-wor"
+                | "lightdm"
+                | "kwin_wayland"
+                | "kwin_x11"
+                | "plasmashell"
+                | "mutter"
+                | "gnome-shell"
+                | "sway"
+                | "hyprland"
+        );
+        if session_frame {
+            return cur;
+        }
+        cur = ppid;
+    }
+    cur
 }
 
 /// Process names that we deliberately never touch when clearing dGPU
@@ -114,35 +194,51 @@ pub fn dgpu_consumers() -> Vec<DGpuConsumer> {
             }
         }
         if holds {
-            let comm = std::fs::read_to_string(entry.path().join("comm"))
-                .ok()
-                .map(|s| s.trim().to_string())
-                .unwrap_or_default();
-            out.push(DGpuConsumer { pid, name: comm });
+            let comm = comm_of_pid(pid);
+            let (pgid, leader_name) = stat_of_pid(pid)
+                .map(|(_, pgid, _)| (pgid, comm_of_pid(pgid)))
+                .unwrap_or((pid, comm.clone()));
+            out.push(DGpuConsumer {
+                pid,
+                name: comm,
+                pgid,
+                leader_name,
+            });
         }
     }
     out
 }
 
-/// Send SIGTERM to every current dGPU consumer. Returns the PIDs we
-/// signalled — callers can display them in a toast. Requires the caller
-/// to already be root (invoked via the daemon after polkit).
+/// Send SIGTERM to the user-visible "root" ancestor of every dGPU
+/// consumer. Dedupes so an IDE with three cef_server workers gets
+/// signalled once. Requires root (invoked via the daemon).
+///
+/// We deliberately do NOT kill the whole process group — that would
+/// engulf unrelated processes that happen to share the pgid (e.g. a
+/// terminal-launched app whose group leader is the terminal itself).
+/// Well-behaved apps handle SIGTERM by shutting their own children
+/// down cleanly; the few that don't get their orphans reaped by init.
 pub fn kill_dgpu_consumers() -> Vec<u32> {
     let consumers = dgpu_consumers();
     let mut hit = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for c in consumers
         .into_iter()
         .filter(|c| !is_essential_dgpu_holder(&c.name))
     {
-        // `/usr/bin/kill` is in every base install; shelling out lets us
-        // avoid pulling libc into hal just for one syscall. SIGTERM is
-        // the default signal — apps that trap it get their normal exit
-        // path (session save, etc) instead of a hard SIGKILL truncation.
+        let root_pid = user_app_root(c.pid);
+        let root_name = comm_of_pid(root_pid);
+        if is_essential_dgpu_holder(&root_name) {
+            continue;
+        }
+        if !seen.insert(root_pid) {
+            continue;
+        }
         let rc = std::process::Command::new("kill")
-            .arg(c.pid.to_string())
+            .arg(root_pid.to_string())
             .status();
         if matches!(rc, Ok(s) if s.success()) {
-            hit.push(c.pid);
+            hit.push(root_pid);
         }
     }
     hit
@@ -184,20 +280,31 @@ fn cmdline_of_pid(pid: u32) -> Option<Vec<String>> {
 pub fn restart_dgpu_consumers_on_igpu() -> Vec<u32> {
     let consumers = dgpu_consumers();
     let mut hit = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for c in consumers
         .into_iter()
         .filter(|c| !is_essential_dgpu_holder(&c.name))
     {
-        let uid = uid_of_pid(c.pid);
-        let argv = cmdline_of_pid(c.pid);
+        let root_pid = user_app_root(c.pid);
+        let root_name = comm_of_pid(root_pid);
+        if is_essential_dgpu_holder(&root_name) {
+            continue;
+        }
+        if !seen.insert(root_pid) {
+            continue;
+        }
+        // Respawn the user-app-root's cmdline (not the GPU worker's) —
+        // relaunching the GPU worker alone would leave it an orphan.
+        let uid = uid_of_pid(root_pid);
+        let argv = cmdline_of_pid(root_pid);
 
         let killed = std::process::Command::new("kill")
-            .arg(c.pid.to_string())
+            .arg(root_pid.to_string())
             .status();
         if !matches!(killed, Ok(s) if s.success()) {
             continue;
         }
-        hit.push(c.pid);
+        hit.push(root_pid);
         std::thread::sleep(std::time::Duration::from_millis(500));
 
         let Some(argv) = argv else { continue };
@@ -228,11 +335,7 @@ pub fn restart_dgpu_consumers_on_igpu() -> Vec<u32> {
         cmd.env_remove("__GLX_VENDOR_LIBRARY_NAME");
         cmd.env_remove("VK_ICD_FILENAMES");
         if let Err(e) = cmd.spawn() {
-            log::warn!(
-                "dgpu restart: respawn of pid {} ({}) failed: {e}",
-                c.pid,
-                c.name
-            );
+            log::warn!("dgpu restart: respawn of pid {root_pid} ({root_name}) failed: {e}");
         }
     }
     hit
