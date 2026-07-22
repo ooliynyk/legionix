@@ -169,9 +169,9 @@ pub struct Snapshot {
     /// Empty means "do not render a selector", never "assume three modes".
     #[serde(default)]
     pub gpu_modes: Vec<u32>,
-    /// True after `set_gpu_mode` has been applied; false while the dGPU
-    /// is still busy and firmware is queueing the change. `None` when
-    /// the bridge isn't loaded.
+    /// Legacy firmware status bit, retained solely for diagnostics. It is
+    /// not a reliable cross-model indication that a mode write succeeded;
+    /// consumers must use `gpu_mode` read-back as the source of truth.
     #[serde(default)]
     pub gpu_mode_applied: Option<bool>,
     /// 10 fan levels (1..10) forming the active fan curve. Read from the

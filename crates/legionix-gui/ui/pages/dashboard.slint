@@ -148,6 +148,9 @@ export component DashboardPage inherits VerticalLayout {
     in property <[int]> gpu-mode-options: [];
     in property <[string]> gpu-mode-option-labels: [];
     in property <bool> gpu-mode-applied: true;
+    in property <bool> gpu-mode-switching: false;
+    in property <string> gpu-mode-detail: "";
+    in property <bool> gpu-mode-detail-error: false;
     in property <string> dgpu-consumers-text: "";
     in property <bool> has-dgpu-consumers: false;
     // iGPU-primary session — surfaced here (and in Settings) so the
@@ -155,6 +158,7 @@ export component DashboardPage inherits VerticalLayout {
     in property <bool> igpu-primary: false;
     in property <bool> igpu-primary-supported: false;
     in property <bool> nvidia-loaded: true;
+    in property <bool> nvidia-switching: false;
     in property <bool> nvidia-boot-blacklisted: false;
     in property <bool> has-igpu: true;
     callback set-profile(string);
@@ -473,16 +477,22 @@ export component DashboardPage inherits VerticalLayout {
                     horizontal-stretch: 0;
                     ComboBox {
                         width: 160px;
-                        enabled: root.has-igpu && root.gpu-mode-options.length > 0;
+                        enabled: root.has-igpu && root.gpu-mode-options.length > 0 && !root.gpu-mode-switching;
                         model: root.gpu-mode-option-labels;
                         current-index: root.gpu-mode-index;
                         selected(v) => { root.set-gpu-mode(root.gpu-mode-options[self.current-index]); }
                     }
                 }
             }
-            if !root.gpu-mode-applied : Text {
+            if root.gpu-mode-switching : Text {
                 text: root.t.gpu-mode-pending;
                 color: Theme.text-error;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+            if root.gpu-mode-detail != "" : Text {
+                text: root.gpu-mode-detail;
+                color: root.gpu-mode-detail-error ? Theme.text-error : Theme.text-muted;
                 font-size: Theme.font-small;
                 wrap: word-wrap;
             }
@@ -554,7 +564,10 @@ export component DashboardPage inherits VerticalLayout {
                     horizontal-stretch: 0;
                     Switch {
                         checked: root.nvidia-loaded;
-                        enabled: root.has-igpu;
+                        // Never unload the driver while firmware routes the
+                        // internal display to the dGPU. An iGPU being present
+                        // does not make that runtime transition safe.
+                        enabled: root.has-igpu && root.gpu-mode != 3 && !root.gpu-mode-switching && !root.nvidia-switching;
                         toggled => { root.set-nvidia-loaded(self.checked); }
                     }
                 }
@@ -647,11 +660,11 @@ export component DashboardPage inherits VerticalLayout {
                     // gated when there's nothing to deactivate: no iGPU
                     // to fall back on, firmware already in iGPU-only, or
                     // Nvidia driver already unloaded (Suspended state).
-                    property <bool> already-off: root.gpu-mode == 1 || !root.nvidia-loaded;
+                    property <bool> already-off: root.gpu-mode == 1 || root.gpu-mode == 3 || !root.nvidia-loaded;
                     Button {
                         text: root.t.dgpu-deactivate-menu;
                         primary: true;
-                        enabled: root.has-igpu && !parent.already-off;
+                        enabled: root.has-igpu && !parent.already-off && !root.gpu-mode-switching;
                         clicked => { deactivate-menu.show(); }
                     }
                     deactivate-menu := PopupWindow {

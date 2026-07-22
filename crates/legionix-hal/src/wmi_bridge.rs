@@ -111,10 +111,13 @@ pub fn set_gpu_mode(mode: GpuMode) -> Result<()> {
     );
     write_str(&path("gpu_working_mode"), &(mode as u32).to_string())?;
     let after = get_gpu_mode();
-    let applied = get_gpu_mode_status();
-    match (&after, &applied) {
-        (Ok(got), Ok(true)) if *got == mode => {
-            log::info!("legionix-wmi-bridge: gpu_mode applied={got:?}");
+    // `gpu_mode_status` is not a portable completion signal: on some
+    // firmware it remains 0 even after a mode read-back has changed (for
+    // example Auto on the 14APH8). The only cross-generation confirmation
+    // is the value we can read back from the mode endpoint itself.
+    match &after {
+        Ok(got) if *got == mode => {
+            log::info!("legionix-wmi-bridge: gpu_mode read-back confirmed={got:?}");
             Ok(())
         }
         _ => {
@@ -122,20 +125,19 @@ pub fn set_gpu_mode(mode: GpuMode) -> Result<()> {
                 .into_iter()
                 .map(|c| format!("{}:{}", c.pid, c.name))
                 .collect::<Vec<_>>();
-            let detail = format!(
-                "requested={mode:?}; read_back={after:?}; applied={applied:?}; dGPU consumers={consumers:?}"
-            );
+            let detail =
+                format!("requested={mode:?}; read_back={after:?}; dGPU consumers={consumers:?}");
             log::warn!(
-                "legionix-wmi-bridge: GPU working-mode write accepted but not applied yet; {detail}; firmware queue or a driver/display holder may block it. Legionix will not restart the compositor or kill session processes."
+                "legionix-wmi-bridge: GPU working-mode write did not read back as requested; {detail}; firmware queue or a driver/display holder may block it. Legionix will not restart the compositor or kill session processes."
             );
             Err(Error::NotApplied(detail))
         }
     }
 }
 
-/// True when the last `set_gpu_mode` call has taken effect. Firmware
-/// returns 0 while the dGPU is still busy (open GL/CL/CUDA context);
-/// callers should retry after the user closes dGPU consumers.
+/// Raw legacy status bit exported by some firmware. It is diagnostic only:
+/// it is known to remain 0 on firmware that has already accepted and exposed
+/// a new working mode, so UI must not use it as an apply verdict.
 pub fn get_gpu_mode_status() -> Result<bool> {
     Ok(read_u32("gpu_mode_status")? == 1)
 }
@@ -278,10 +280,12 @@ pub fn set_fan_curve(levels: &[u8; FAN_CURVE_POINTS]) -> Result<()> {
     let read_back = get_fan_curve();
     if read_back.as_ref().is_ok_and(|got| got == levels) {
         log::info!("legionix-wmi-bridge: fan curve verified after write");
+        Ok(())
     } else {
-        log::warn!(
-            "legionix-wmi-bridge: fan curve read-back differs or failed: requested={levels:?}; read_back={read_back:?}"
+        let detail = format!(
+            "fan curve read-back differs or failed: requested={levels:?}; read_back={read_back:?}"
         );
+        log::warn!("legionix-wmi-bridge: {detail}");
+        Err(Error::NotApplied(detail))
     }
-    Ok(())
 }

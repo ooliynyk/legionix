@@ -174,14 +174,6 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
     consumer_names.dedup();
     app.set_has_dgpu_consumers(!consumer_names.is_empty());
     app.set_dgpu_consumers_text(consumer_names.join(", ").into());
-    if let Some(m) = snap.gpu_mode {
-        app.set_gpu_mode(m as i32);
-    }
-    app.set_gpu_mode_index(
-        snap.gpu_mode
-            .and_then(|current| snap.gpu_modes.iter().position(|mode| *mode == current))
-            .unwrap_or(0) as i32,
-    );
     let lang = crate::i18n::effective_lang();
     let labels: Vec<SharedString> = snap
         .gpu_modes
@@ -207,7 +199,20 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
             .collect::<Vec<_>>(),
     )));
     app.set_gpu_mode_option_labels(ModelRc::new(VecModel::from(labels)));
-    app.set_gpu_mode_applied(snap.gpu_mode_applied.unwrap_or(true));
+    // Set the model first. Slint resets ComboBox selection when its model is
+    // replaced; the old order made the card visually select index 0 even
+    // while firmware reported a different actual mode.
+    if let Some(m) = snap.gpu_mode {
+        app.set_gpu_mode(m as i32);
+    }
+    app.set_gpu_mode_index(
+        snap.gpu_mode
+            .and_then(|current| snap.gpu_modes.iter().position(|mode| *mode == current))
+            .unwrap_or(0) as i32,
+    );
+    // A successful mode read-back is the only portable apply confirmation.
+    // The legacy `gpu_mode_status` bit can be 0 for a confirmed Auto mode.
+    app.set_gpu_mode_applied(snap.gpu_mode.is_some());
     app.set_nvidia_loaded(snap.nvidia_loaded);
     app.set_nvidia_boot_blacklisted(snap.nvidia_boot_blacklisted);
     app.set_has_igpu(snap.has_igpu);
@@ -216,6 +221,7 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
     // back to stale firmware values mid-drag.
     if let Some(curve) = &snap.fan_curve
         && !app.get_fan_curve_editing()
+        && !app.get_fan_curve_dirty()
     {
         let model: Vec<i32> = curve.iter().map(|&v| v as i32).collect();
         app.set_fan_curve(ModelRc::new(VecModel::from(model)));

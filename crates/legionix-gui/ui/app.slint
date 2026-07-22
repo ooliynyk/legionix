@@ -170,6 +170,7 @@ export component AppWindow inherits Window {
     /// True when the Nvidia kernel modules are loaded (dGPU present).
     /// User can flip the Switch off to rmmod the driver.
     in property <bool> nvidia-loaded: true;
+    in property <bool> nvidia-switching: false;
     callback set-nvidia-loaded(bool);
     /// True when the modprobe-blacklist file is in place — Nvidia won't
     /// load at next boot. Separate from `nvidia-loaded` (runtime state).
@@ -210,6 +211,9 @@ export component AppWindow inherits Window {
     in property <[int]> gpu-mode-options: [];
     in property <[string]> gpu-mode-option-labels: [];
     in property <bool> gpu-mode-applied: true;  // false → dGPU busy, retry
+    in property <bool> gpu-mode-switching: false;
+    in property <string> gpu-mode-detail: "";
+    in property <bool> gpu-mode-detail-error: false;
     in property <[int]> fan-curve: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
     // The firmware's own temperature/RPM table. Empty means this machine
     // exposes editable levels but not a trustworthy physical scale.
@@ -217,6 +221,7 @@ export component AppWindow inherits Window {
     in property <[int]> fan-curve-rpms: [];
     in property <int> fan-curve-max-rpm: 0;
     in-out property <bool> fan-curve-editing: false;
+    in-out property <bool> fan-curve-dirty: false;
     in property <string> dgpu-consumers-text: "";
     in property <bool> has-dgpu-consumers: false;
     in-out property <bool> dgpu-action-shown: false;
@@ -600,11 +605,15 @@ export component AppWindow inherits Window {
                 gpu-mode-options: root.gpu-mode-options;
                 gpu-mode-option-labels: root.gpu-mode-option-labels;
                 gpu-mode-applied: root.gpu-mode-applied;
+                gpu-mode-switching: root.gpu-mode-switching;
+                gpu-mode-detail: root.gpu-mode-detail;
+                gpu-mode-detail-error: root.gpu-mode-detail-error;
                 dgpu-consumers-text: root.dgpu-consumers-text;
                 has-dgpu-consumers: root.has-dgpu-consumers;
                 igpu-primary: root.igpu-primary;
                 igpu-primary-supported: root.igpu-primary-supported;
                 nvidia-loaded: root.nvidia-loaded;
+                nvidia-switching: root.nvidia-switching;
                 nvidia-boot-blacklisted: root.nvidia-boot-blacklisted;
                 has-igpu: root.has-igpu;
                 set-gpu-mode(v) => { root.set-gpu-mode(v); }
@@ -647,6 +656,7 @@ export component AppWindow inherits Window {
                 fan-curve-rpms: root.fan-curve-rpms;
                 fan-curve-max-rpm: root.fan-curve-max-rpm;
                 fan-curve-editing: root.fan-curve-editing;
+                fan-curve-dirty: root.fan-curve-dirty;
                 set-fan-curve(c) => { root.set-fan-curve(c); }
             }
 

@@ -574,6 +574,13 @@ impl AppState {
             app.on_set_gpu_mode(move |mode| {
                 use legionix_core::t;
                 let weak = weak.clone();
+                if let Some(app) = weak.upgrade() {
+                    // Do not allow a second selection to race the daemon;
+                    // the combo returns to the firmware read-back afterward.
+                    app.set_gpu_mode_switching(true);
+                    app.set_gpu_mode_detail("".into());
+                    app.set_gpu_mode_detail_error(false);
+                }
                 std::thread::spawn(move || {
                     log::info!("UI SetGpuMode request: raw={mode}");
                     let result = match client::connect() {
@@ -581,9 +588,14 @@ impl AppState {
                         None => Err(t!("status.daemon_not_running").into_owned()),
                     };
                     let _ = weak.upgrade_in_event_loop(move |app| {
+                        app.set_gpu_mode_switching(false);
                         match result {
                             Ok(()) => {
-                                log::info!("UI SetGpuMode result: raw={mode}; request accepted")
+                                log::info!("UI SetGpuMode result: raw={mode}; read-back confirmed");
+                                app.set_gpu_mode_detail(
+                                    format!("Firmware read-back confirmed mode {mode}").into(),
+                                );
+                                app.set_gpu_mode_detail_error(false);
                             }
                             Err(e) => {
                                 log::warn!("UI SetGpuMode result: raw={mode}; failed: {e}");
@@ -591,6 +603,8 @@ impl AppState {
                                     &app,
                                     t!("status.error", detail = e).into_owned(),
                                 );
+                                app.set_gpu_mode_detail(e.into());
+                                app.set_gpu_mode_detail_error(true);
                             }
                         }
                         service::refresh_sensors(&app);
@@ -747,6 +761,7 @@ impl AppState {
                                     "fan curve: stored verified user curve for future custom/max-power profile transitions; levels={levels_vec:?}"
                                 );
                             }
+                            app.set_fan_curve_dirty(false);
                         }
                         service::refresh_sensors(&app);
                     });
@@ -1176,6 +1191,9 @@ impl AppState {
             app.on_set_nvidia_loaded(move |loaded| {
                 use legionix_core::t;
                 let weak = weak.clone();
+                if let Some(app) = weak.upgrade() {
+                    app.set_nvidia_switching(true);
+                }
                 std::thread::spawn(move || {
                     log::info!("UI SetNvidiaLoaded request: loaded={loaded}");
                     let result = match client::connect() {
@@ -1188,6 +1206,7 @@ impl AppState {
                         None => Err(t!("status.daemon_not_running").into_owned()),
                     };
                     let _ = weak.upgrade_in_event_loop(move |app| {
+                        app.set_nvidia_switching(false);
                         match result {
                             Ok(()) => log::info!(
                                 "UI SetNvidiaLoaded result: loaded={loaded}; request accepted"

@@ -12,6 +12,7 @@ component IconButton inherits Rectangle {
     in property <image> source;
     in property <color> tint;
     in property <string> hint;
+    in property <bool> enabled: true;
     callback clicked;
 
     width: 36px;
@@ -29,6 +30,7 @@ component IconButton inherits Rectangle {
         y: (parent.height - self.height) / 2;
     }
     ta := TouchArea {
+        enabled: root.enabled;
         clicked => { root.clicked(); }
         changed has-hover => {
             if (self.has-hover && root.hint != "") {
@@ -78,6 +80,7 @@ export component PerformancePage inherits VerticalLayout {
     in property <[int]> fan-curve-rpms: [];
     in property <int> fan-curve-max-rpm: 0;
     in-out property <bool> fan-curve-editing: false;
+    in-out property <bool> fan-curve-dirty: false;
     callback set-fan-curve([int]);
 
     padding: 24px;
@@ -344,20 +347,11 @@ export component PerformancePage inherits VerticalLayout {
                 property <length> chart-w: self.width - self.chart-margin-left - self.chart-margin-right;
                 property <length> chart-h: self.height - self.chart-margin-top - self.chart-margin-bottom;
                 property <int> point-count: 10;
-                property <bool> has-rpm-table: root.fan-curve-rpms.length == root.fan-curve.length && root.fan-curve-rpms.length > 0 && root.fan-curve-max-rpm > 0;
+                // A physical chart is valid only when the complete firmware
+                // table is present. Keep the level editor usable otherwise,
+                // but never index a partial table while rendering or dragging.
+                property <bool> has-rpm-table: root.fan-curve-temps.length == root.fan-curve.length && root.fan-curve-rpms.length == root.fan-curve.length && root.fan-curve-rpms.length > 0 && root.fan-curve-max-rpm > 0;
                 property <bool> curve-dirty: false;
-
-                fan-curve-debounce := Timer {
-                    interval: 300ms;
-                    running: false;
-                    triggered => {
-                        self.running = false;
-                        if (chart.curve-dirty) {
-                            chart.curve-dirty = false;
-                            root.set-fan-curve(root.fan-curve);
-                        }
-                    }
-                }
 
                 // Actual RPM scale: each label derives from the firmware
                 // table's highest advertised speed.
@@ -409,16 +403,35 @@ export component PerformancePage inherits VerticalLayout {
                 // axis. The table normally contains ten entries.
                 for tick[k] in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] : Text {
                     text: root.fan-curve-temps.length > k ? root.fan-curve-temps[k] + "°" : "";
+                    // Ten labels do not fit at typical laptop-window
+                    // widths. Keep alternating physical thresholds plus the
+                    // final one; the selected-stage readout exposes every
+                    // exact value on interaction.
+                    opacity: Math.mod(k, 2) == 0 || k == 9 ? 1 : 0;
                     color: Theme.text-muted;
                     font-size: Theme.font-small;
                     x: parent.chart-margin-left + parent.chart-w * tick / 9 - self.preferred-width / 2;
                     y: parent.chart-margin-top + parent.chart-h + 6px;
                 }
 
-                // Purely visual dots — the interaction runs through the
+                // Physical-speed stems make the table's actual RPM mapping
+                // legible even when the user intentionally creates a
+                // non-monotonic curve. The interaction runs through the
                 // single TouchArea below. Per-dot TouchAreas were losing
                 // pointer capture whenever the dot moved out from under
                 // the cursor on drag, making the curve fight the user.
+                for level[i] in root.fan-curve : Rectangle {
+                    width: 10px;
+                    border-radius: 5px;
+                    background: Theme.accent;
+                    opacity: 0.28;
+                    x: chart.chart-margin-left + chart.chart-w * i / 9 - self.width / 2;
+                    y: chart.chart-margin-top + chart.chart-h
+                        * (chart.has-rpm-table
+                            ? (root.fan-curve-max-rpm - root.fan-curve-rpms[level - 1]) / root.fan-curve-max-rpm
+                            : (10 - level) / 10);
+                    height: chart.chart-margin-top + chart.chart-h - self.y;
+                }
                 for level[i] in root.fan-curve : Rectangle {
                     width: 16px;
                     height: 16px;
@@ -457,6 +470,11 @@ export component PerformancePage inherits VerticalLayout {
                             root.fan-curve-editing = true;
                         } else if (ev.kind == PointerEventKind.up) {
                             chart.active-index = -1;
+                            if (chart.curve-dirty) {
+                                chart.curve-dirty = false;
+                                // Dragging is local-only. Save explicitly.
+                                root.fan-curve-dirty = true;
+                            }
                             root.fan-curve-editing = false;
                         }
                     }
@@ -469,8 +487,6 @@ export component PerformancePage inherits VerticalLayout {
                             if (clamped != root.fan-curve[i]) {
                                 root.fan-curve[i] = clamped;
                                 chart.curve-dirty = true;
-                                fan-curve-debounce.running = false;
-                                fan-curve-debounce.running = true;
                             }
                         }
                     }
@@ -516,12 +532,19 @@ export component PerformancePage inherits VerticalLayout {
             }
             if root.bridge-available : HorizontalLayout {
                 alignment: end;
+                IconButton {
+                    source: @image-url("../../assets/icons/save.svg");
+                    tint: root.fan-curve-dirty ? Theme.accent : Theme.text-muted;
+                    hint: root.t.fan-curve-apply;
+                    enabled: root.fan-curve-dirty;
+                    clicked => { root.set-fan-curve(root.fan-curve); }
+                }
                 ActionButton {
                     width: 220px;
                     label: root.t.fan-curve-reset;
                     clicked => {
                         root.fan-curve = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-                        root.set-fan-curve(root.fan-curve);
+                        root.fan-curve-dirty = true;
                     }
                 }
             }
