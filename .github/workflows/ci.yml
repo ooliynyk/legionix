@@ -106,5 +106,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.LEGIONIX_GIST_TOKEN }}
         run: |
-          gh gist edit "$GIST_ID" --add legionix-latest-x86_64.tar.gz.b64
-          gh gist edit "$GIST_ID" --add metadata.json
+          # 20 MB base64 payload occasionally trips an HTTP/2 CANCEL from
+          # GitHub's API. Retry three times with a short backoff.
+          retry() {
+              n=0
+              until [ "$n" -ge 3 ]; do
+                  if "$@"; then return 0; fi
+                  n=$((n+1))
+                  echo "retry $n/3 after 5s..." >&2
+                  sleep 5
+              done
+              return 1
+          }
+          retry gh gist edit "$GIST_ID" --add legionix-latest-x86_64.tar.gz.b64
+          retry gh gist edit "$GIST_ID" --add metadata.json
