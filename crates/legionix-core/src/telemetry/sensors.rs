@@ -247,11 +247,13 @@ fn sample_gpus() -> Vec<GpuSnapshot> {
 fn sample_extra_temps(hwmons: &[&Hwmon]) -> Vec<TempEntry> {
     let mut out = Vec::new();
     // Chassis skin — this is what the user feels under their palms.
+    // Labels are i18n keys resolved on the GUI side, so the daemon
+    // stays locale-agnostic (systemd runs it under C locale by default).
     if let Some(h) = hwmon_by_name(hwmons, "acpitz")
         && let Some(c) = temp1_c(h)
     {
         out.push(TempEntry {
-            label: "Chassis".into(),
+            label: "chassis".into(),
             c,
         });
     }
@@ -265,7 +267,7 @@ fn sample_extra_temps(hwmons: &[&Hwmon]) -> Vec<TempEntry> {
             || n.starts_with("rtw89");
         if is_wifi && let Some(c) = temp1_c(h) {
             out.push(TempEntry {
-                label: "Wi-Fi".into(),
+                label: "wifi".into(),
                 c,
             });
             break;
@@ -280,7 +282,7 @@ fn sample_extra_temps(hwmons: &[&Hwmon]) -> Vec<TempEntry> {
             && let Some(c) = temp1_c(h)
         {
             out.push(TempEntry {
-                label: format!("NVMe {nvme_idx}"),
+                label: format!("nvme:{nvme_idx}"),
                 c,
             });
             nvme_idx += 1;
@@ -293,7 +295,7 @@ fn sample_extra_temps(hwmons: &[&Hwmon]) -> Vec<TempEntry> {
             && let Some(c) = temp1_c(h)
         {
             out.push(TempEntry {
-                label: format!("Drive {sata_idx}"),
+                label: format!("drive:{sata_idx}"),
                 c,
             });
             sata_idx += 1;

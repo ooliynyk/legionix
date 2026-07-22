@@ -264,11 +264,28 @@ pub fn refresh_sensors(app: &AppWindow) {
 
     // Extra temperatures — chassis / Wi-Fi / SSDs. Normalise the fraction
     // against a 100°C scale so the bar visually matches CPU/GPU temp bars.
+    // Sensors ship i18n keys (chassis / wifi / nvme:<n> / drive:<n>) so
+    // the label matches the GUI's chosen language, not the daemon's.
+    let translate_temp_label = |key: &str| -> String {
+        if let Some(idx) = key.strip_prefix("nvme:") {
+            let n: u32 = idx.parse().unwrap_or(1);
+            return t!("temp.nvme_n", locale = lang.code(), n = n).into_owned();
+        }
+        if let Some(idx) = key.strip_prefix("drive:") {
+            let n: u32 = idx.parse().unwrap_or(1);
+            return t!("temp.drive_n", locale = lang.code(), n = n).into_owned();
+        }
+        match key {
+            "chassis" => t!("temp.chassis", locale = lang.code()).into_owned(),
+            "wifi" => t!("temp.wifi", locale = lang.code()).into_owned(),
+            other => other.to_string(),
+        }
+    };
     let extra_temp_entries: Vec<TempEntry> = snap
         .extra_temps
         .iter()
         .map(|t| TempEntry {
-            label: t.label.clone().into(),
+            label: translate_temp_label(&t.label).into(),
             value: t.c.to_string().into(),
             fraction: (t.c as f32 / 100.0).clamp(0.0, 1.0),
         })

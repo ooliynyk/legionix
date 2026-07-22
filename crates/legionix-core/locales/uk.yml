@@ -13,6 +13,12 @@ card:
   gpu_active: Активна
   gpu_suspended: Призупинена
   nvme: NVMe
+
+temp:
+  chassis: Корпус
+  wifi: Wi-Fi
+  nvme_n: "NVMe %{n}"
+  drive_n: "Диск %{n}"
   fan1: Кулер 1
   fan2: Кулер 2
   power: Живлення

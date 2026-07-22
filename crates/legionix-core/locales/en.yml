@@ -13,6 +13,12 @@ card:
   gpu_active: Active
   gpu_suspended: Suspended
   nvme: NVMe
+
+temp:
+  chassis: Chassis
+  wifi: Wi-Fi
+  nvme_n: "NVMe %{n}"
+  drive_n: "Drive %{n}"
   fan1: Fan 1
   fan2: Fan 2
   power: Power

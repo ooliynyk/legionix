@@ -6,9 +6,9 @@ use crate::segdigits;
 
 // Common tray-icon sizes across DEs: KDE panel 22, GNOME AppIndicator 22,
 // XFCE 24/48, Cinnamon 22, LXQt 22. External / hi-DPI displays often ask
-// for 96–192px — rendering natively at every target lets the host pick
-// without upscaling, which was pixelating the icon on big trays.
-pub const SIZES: &[u32] = &[16, 22, 24, 32, 48, 64, 96, 128, 192];
+// for 96–256px — rendering natively at every target lets the host pick
+// without upscaling.
+pub const SIZES: &[u32] = &[16, 22, 24, 32, 48, 64, 96, 128, 192, 256];
 const MAX_RPM: f32 = 7000.0;
 
 fn ring_accent(profile: &str, light_scheme: bool) -> Color {
@@ -49,7 +49,11 @@ pub fn render_icon(size: u32, temp: i64, rpm: i64, profile: &str) -> ksni::Icon 
     let padding = (s * 0.12).max(2.0);
     let radius = center - padding;
     let stroke_w = (s * 0.08).max(1.2);
-    let digit_size = (s * 0.42).min(16.0);
+    // Digit height scales linearly with the icon so a 192-icon shows a
+    // readable "72°" instead of a tiny pixel-crisp label lost in the
+    // middle of a huge ring. Was capped at 16px which made big trays
+    // look empty and stretched.
+    let digit_size = s * 0.42;
     let light_scheme = crate::theme::current_scheme() == 1;
 
     let mut ring = Paint::default();
