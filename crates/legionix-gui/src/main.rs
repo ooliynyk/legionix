@@ -100,7 +100,7 @@ fn init_logging() {
         l.log_to_file(
             FileSpec::default()
                 .directory(&dir)
-                .basename("legionix-gui")
+                .basename("legionix")
                 .suppress_timestamp(),
         )
         .rotate(
@@ -130,6 +130,7 @@ fn main() -> Result<(), slint::PlatformError> {
         log::info!("another instance is already running, exiting");
         return Ok(());
     }
+    legionix_core::diagnostics::log_startup_inventory("legionix-gui");
     log::info!("legionix-gui v{} starting", env!("CARGO_PKG_VERSION"));
 
     // Winit picks Wayland whenever WAYLAND_DISPLAY is set, but that env

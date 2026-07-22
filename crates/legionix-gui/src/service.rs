@@ -443,8 +443,27 @@ pub fn refresh_models(app: &AppWindow) {
 }
 
 pub fn load_attrs(app: &AppWindow, lang: Lang) {
-    let rows: Vec<AttrRow> = attributes::list()
-        .unwrap_or_default()
+    let attrs = match attributes::list() {
+        Ok(attrs) => {
+            log::info!(
+                "performance controls: {} firmware attributes exposed: {}",
+                attrs.len(),
+                attrs
+                    .iter()
+                    .map(|a| a.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            attrs
+        }
+        Err(e) => {
+            log::warn!(
+                "performance controls unavailable: firmware attribute discovery failed: {e}"
+            );
+            Vec::new()
+        }
+    };
+    let rows: Vec<AttrRow> = attrs
         .into_iter()
         .map(|a| {
             let (title, desc, unit) = match labels::label(&a.name, lang) {

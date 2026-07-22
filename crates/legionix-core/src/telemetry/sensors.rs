@@ -1,7 +1,7 @@
 //! Read-only telemetry: temperatures, fan speeds, AC/battery state.
 
 use std::path::Path;
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, OnceLock};
 use std::time::Instant;
 
 use legionix_hal::gpu::GpuKind;
@@ -29,6 +29,26 @@ static CPU_ENERGY_LAST: LazyLock<Mutex<Option<(Instant, u64, f32)>>> =
 /// Persistent sysinfo::System so its delta-based CPU usage has a prior sample
 /// to compare against between snapshots.
 static SYS_INFO: LazyLock<Mutex<System>> = LazyLock::new(|| Mutex::new(System::new()));
+
+/// A missing driver is useful diagnostic information once, but snapshot runs
+/// every second while the dashboard is open. Latch these reports to avoid
+/// turning a genuinely missing device into a multi-megabyte log file.
+static NO_FAN_SOURCE_LOGGED: OnceLock<()> = OnceLock::new();
+static NO_BATTERY_LOGGED: OnceLock<()> = OnceLock::new();
+
+fn log_no_fan_source_once() {
+    if NO_FAN_SOURCE_LOGGED.set(()).is_ok() {
+        log::warn!(
+            "telemetry: no readable fan_input in any hwmon device; install/load the bridge or use a kernel exposing lenovo-wmi-other fan hwmon"
+        );
+    }
+}
+
+fn log_no_battery_once(reason: impl std::fmt::Display) {
+    if NO_BATTERY_LOGGED.set(()).is_ok() {
+        log::warn!("telemetry: battery metrics unavailable: {reason}");
+    }
+}
 
 /// A single "extra" temperature reading that doesn't fit the CPU/GPU/NVMe
 /// summary fields — chassis (acpitz), Wi-Fi module, SATA drives, extra
@@ -376,7 +396,7 @@ fn sample_fans(hwmons: &[&Hwmon]) -> Vec<i64> {
     if !others.is_empty() {
         return others;
     }
-    hwmons
+    let fallback: Vec<i64> = hwmons
         .iter()
         .filter(|h| h.name() == "yogafan")
         .flat_map(|h| {
@@ -385,7 +405,11 @@ fn sample_fans(hwmons: &[&Hwmon]) -> Vec<i64> {
                 .filter_map(|s| s.read_input().ok())
                 .map(|rpm| rpm.as_rpm() as i64)
         })
-        .collect()
+        .collect();
+    if fallback.is_empty() {
+        log_no_fan_source_once();
+    }
+    fallback
 }
 
 fn sample_mem() -> (Option<f32>, Option<f32>) {
@@ -410,6 +434,7 @@ fn sample_battery(snap: &mut Snapshot) {
         Ok(m) => m,
         Err(e) => {
             log::debug!("battery: Manager init failed: {e}");
+            log_no_battery_once(format!("starship-battery manager init failed: {e}"));
             return;
         }
     };
@@ -417,6 +442,7 @@ fn sample_battery(snap: &mut Snapshot) {
         Ok(i) => i,
         Err(e) => {
             log::debug!("battery: enumerate failed: {e}");
+            log_no_battery_once(format!("battery enumeration failed: {e}"));
             return;
         }
     };
@@ -424,9 +450,13 @@ fn sample_battery(snap: &mut Snapshot) {
         Some(Ok(b)) => b,
         Some(Err(e)) => {
             log::debug!("battery: read first entry failed: {e}");
+            log_no_battery_once(format!("battery read failed: {e}"));
             return;
         }
-        None => return,
+        None => {
+            log_no_battery_once("no Battery entry in /sys/class/power_supply");
+            return;
+        }
     };
     snap.battery_percent = Some((bat.state_of_charge().value * 100.0).round() as i64);
     // Prefer the authoritative Linux sysfs status string (Charging /

@@ -3092,7 +3092,7 @@ checksum = "7a79a3332a6609480d7d0c9eab957bca6b455b91bb84e66d19f5ff66294b85b8"
 
 [[package]]
 name = "legionix"
-version = "0.3.37"
+version = "0.3.38"
 dependencies = [
  "clap",
  "legionix-core",
@@ -3101,7 +3101,7 @@ dependencies = [
 
 [[package]]
 name = "legionix-core"
-version = "0.3.37"
+version = "0.3.38"
 dependencies = [
  "legionix-hal",
  "libmedium",
@@ -3118,7 +3118,7 @@ dependencies = [
 
 [[package]]
 name = "legionix-gui"
-version = "0.3.37"
+version = "0.3.38"
 dependencies = [
  "arboard",
  "ashpd 0.13.13",
@@ -3143,7 +3143,7 @@ dependencies = [
 
 [[package]]
 name = "legionix-hal"
-version = "0.3.37"
+version = "0.3.38"
 dependencies = [
  "amdgpu-sysfs",
  "log",
@@ -3153,7 +3153,7 @@ dependencies = [
 
 [[package]]
 name = "legionix-tray"
-version = "0.3.37"
+version = "0.3.38"
 dependencies = [
  "async-io",
  "env_logger",
@@ -3168,7 +3168,7 @@ dependencies = [
 
 [[package]]
 name = "legionixd"
-version = "0.3.37"
+version = "0.3.38"
 dependencies = [
  "env_logger",
  "legionix-core",

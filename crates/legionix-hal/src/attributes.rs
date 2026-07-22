@@ -23,6 +23,10 @@ pub struct Attribute {
 pub fn list() -> Result<Vec<Attribute>> {
     let dir = PathBuf::from(ATTR_DIR);
     if !dir.exists() {
+        log::warn!(
+            "firmware attributes unavailable: {} does not exist",
+            dir.display()
+        );
         return Err(Error::NotFound("firmware-attributes (lenovo-wmi-other)"));
     }
     let mut attrs = Vec::new();
@@ -50,6 +54,10 @@ pub fn list() -> Result<Vec<Attribute>> {
         });
     }
     attrs.sort_by(|a, b| a.name.cmp(&b.name));
+    log::debug!(
+        "firmware attribute inventory complete: {} attributes",
+        attrs.len()
+    );
     Ok(attrs)
 }
 
@@ -67,9 +75,10 @@ pub fn get(name: &str) -> Result<Attribute> {
 /// (the firmware itself accepts values outside them in some states), so the
 /// kernel driver is the authority. The range is attached to error messages.
 pub fn set(name: &str, value: i64) -> Result<()> {
+    log::info!("firmware attribute write requested: {name}={value}");
     let attr = get(name)?;
     let path = PathBuf::from(ATTR_DIR).join(name).join("current_value");
-    write_str(&path, &value.to_string()).map_err(|e| match e {
+    let result = write_str(&path, &value.to_string()).map_err(|e| match e {
         Error::Write { path, source } => Error::Write {
             path,
             source: std::io::Error::new(
@@ -78,5 +87,10 @@ pub fn set(name: &str, value: i64) -> Result<()> {
             ),
         },
         other => other,
-    })
+    });
+    match &result {
+        Ok(()) => log::info!("firmware attribute write succeeded: {name}={value}"),
+        Err(e) => log::warn!("firmware attribute write failed: {name}={value}: {e}"),
+    }
+    result
 }

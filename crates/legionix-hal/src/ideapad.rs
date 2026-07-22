@@ -11,7 +11,12 @@ const VPC: &str = "/sys/bus/platform/devices/VPC2004:00";
 
 fn node(name: &str) -> Option<PathBuf> {
     let p = PathBuf::from(VPC).join(name);
-    p.exists().then_some(p)
+    if p.exists() {
+        Some(p)
+    } else {
+        log::debug!("ideapad_laptop endpoint unavailable: {}", p.display());
+        None
+    }
 }
 
 // ── rapid_charge ──────────────────────────────────────────────────────────
@@ -23,6 +28,7 @@ pub fn rapid_charge() -> Option<bool> {
 
 pub fn set_rapid_charge(enabled: bool) -> Result<()> {
     let p = node("rapid_charge").ok_or(Error::NotFound("rapid_charge"))?;
+    log::info!("ideapad_laptop: set rapid_charge={enabled}");
     write_str(&p, if enabled { "1" } else { "0" })
 }
 
@@ -35,6 +41,7 @@ pub fn fn_lock() -> Option<bool> {
 
 pub fn set_fn_lock(enabled: bool) -> Result<()> {
     let p = node("fn_lock").ok_or(Error::NotFound("fn_lock"))?;
+    log::info!("ideapad_laptop: set fn_lock={enabled}");
     write_str(&p, if enabled { "1" } else { "0" })
 }
 
@@ -48,13 +55,19 @@ pub fn camera_power() -> Option<bool> {
 pub fn set_camera_power(enabled: bool) -> Result<()> {
     let p = node("camera_power").ok_or(Error::NotFound("camera_power"))?;
     let want = i64::from(enabled);
+    log::info!("ideapad_laptop: set camera_power={enabled}");
     write_str(&p, if enabled { "1" } else { "0" })?;
     // Some Legion generations (e.g. Slim 5 14APH8) expose the sysfs node as
     // writable but the firmware silently ignores the write. Read back so
     // callers surface an accurate error instead of a fake success.
     match read_i64(&p) {
         Ok(got) if got == want => Ok(()),
-        Ok(_) => Err(Error::NotFound("camera_power (firmware ignores writes)")),
+        Ok(got) => {
+            log::warn!(
+                "ideapad_laptop: camera_power write ignored; requested={want}, read_back={got}"
+            );
+            Err(Error::NotFound("camera_power (firmware ignores writes)"))
+        }
         Err(_) => Ok(()),
     }
 }
@@ -76,5 +89,6 @@ pub fn conservation() -> Result<bool> {
 
 /// Requires root.
 pub fn set_conservation(enabled: bool) -> Result<()> {
+    log::info!("ideapad_laptop: set conservation_mode={enabled}");
     write_str(&conservation_node()?, if enabled { "1" } else { "0" })
 }

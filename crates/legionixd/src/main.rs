@@ -292,6 +292,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     .format_module_path(true)
     .init();
 
+    legionix_core::diagnostics::log_startup_inventory("legionixd");
+
     zbus::block_on(async {
         let connection = connection::Connection::system().await?;
         let authority = AuthorityProxy::new(&connection).await?;

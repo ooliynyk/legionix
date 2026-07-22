@@ -43,7 +43,13 @@ impl GpuMode {
 /// this is false (e.g. on kernels ≥ 7.2 where upstream `lenovo-wmi-other`
 /// covers the same functionality via different endpoints).
 pub fn available() -> bool {
-    Path::new(SYSFS_ROOT).exists()
+    let available = Path::new(SYSFS_ROOT).exists();
+    log::debug!(
+        "legionix-wmi-bridge sysfs root {}: {}",
+        SYSFS_ROOT,
+        if available { "present" } else { "absent" }
+    );
+    available
 }
 
 fn path(name: &str) -> PathBuf {
@@ -69,6 +75,7 @@ pub fn get_gpu_mode() -> Result<GpuMode> {
 }
 
 pub fn set_gpu_mode(mode: GpuMode) -> Result<()> {
+    log::info!("legionix-wmi-bridge: set gpu_mode={mode:?}");
     write_str(&path("gpu_mode"), &(mode as u32).to_string())
 }
 
@@ -83,6 +90,7 @@ pub fn get_gpu_mode_status() -> Result<bool> {
 /// PCI device — it lets BIOS suspend the dGPU if no one is currently
 /// using it. Idempotent write; `1` is the only accepted value.
 pub fn deactivate_dgpu() -> Result<()> {
+    log::info!("legionix-wmi-bridge: request dGPU deactivation");
     write_str(&path("deactivate_dgpu"), "1")
 }
 
@@ -144,5 +152,6 @@ pub fn set_fan_curve(levels: &[u8; FAN_CURVE_POINTS]) -> Result<()> {
         .map(|v| v.to_string())
         .collect::<Vec<_>>()
         .join(" ");
+    log::info!("legionix-wmi-bridge: set fan curve={s}");
     write_str(&path("fan_curve"), &s)
 }

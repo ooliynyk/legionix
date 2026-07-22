@@ -13,6 +13,7 @@ rust_i18n::i18n!("locales");
 
 #[cfg(feature = "client")]
 pub mod client;
+pub mod diagnostics;
 pub mod error;
 pub mod firmware;
 pub mod gui_config;
