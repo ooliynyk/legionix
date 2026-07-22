@@ -190,8 +190,8 @@ export component DashboardPage inherits VerticalLayout {
                 MetricRow { label: root.t.utilization; value: g.util; unit: "%"; fraction: g.util-frac; }
                 MetricRow { label: root.t.frequency; value: g.freq; unit: "MHz"; fraction: g.freq-frac; }
                 MetricRow { label: root.t.temperature; value: g.temp; unit: "°C"; fraction: g.temp-frac; }
+                if g.has-vram : MetricRow { label: "VRAM"; value: g.vram-used + " / " + g.vram-total; unit: "MiB"; fraction: g.vram-frac; }
                 MetricRow { label: root.t.power-w; value: g.power; unit: "W"; }
-                if g.has-vram : MetricRow { label: "VRAM"; value: g.vram-used + " / " + g.vram-total; unit: "MiB"; }
             }
         }
     }

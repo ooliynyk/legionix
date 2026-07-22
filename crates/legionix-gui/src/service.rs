@@ -239,6 +239,10 @@ pub fn refresh_sensors(app: &AppWindow) {
                 freq_frac: frac_freq(g.freq_mhz, MAX_GPU_FREQ_MHZ),
                 util_frac: frac_pct(g.util_pct),
                 temp_frac: frac_temp(g.temp_c),
+                vram_frac: match (g.vram_used_mb, g.vram_total_mb) {
+                    (Some(u), Some(t)) if t > 0 => (u as f32 / t as f32).clamp(0.0, 1.0),
+                    _ => 0.0,
+                },
                 has_vram: g.vram_total_mb.is_some(),
             }
         })
