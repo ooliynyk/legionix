@@ -14,7 +14,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.32"
+version = "0.2.33"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/ooliynyk/legionix"
@@ -34,7 +34,6 @@ suspicious  = { level = "warn", priority = -1 }
 
 [profile.release]
 strip = true
-lto = "thin"
 
 [workspace.dependencies]
 thiserror = "2"

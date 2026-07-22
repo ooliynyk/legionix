@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=legionixd
+Comment=Lenovo Legion firmware daemon
+Exec=/usr/local/bin/legionixd
+Icon=legionix
+NoDisplay=true
+Categories=System;

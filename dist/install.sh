@@ -58,6 +58,7 @@ if [ "$MODE" = "install" ]; then
     install -m644 "$PKG/dist/dev.legionix.policy"    /usr/share/polkit-1/actions/
     install -m644 "$PKG/dist/legionixd.service"      /etc/systemd/system/
     install -m644 "$PKG/dist/legionix-gui.desktop"   /usr/share/applications/
+    install -m644 "$PKG/dist/legionixd.desktop"      /usr/share/applications/
     install -m644 "$PKG/dist/legionix-tray.desktop"  /etc/xdg/autostart/
     install -d /usr/share/icons/hicolor/scalable/apps
     install -m644 "$PKG/dist/legionix-mark.svg"      /usr/share/icons/hicolor/scalable/apps/legionix.svg
