@@ -52,7 +52,6 @@ export component AppWindow inherits Window {
     in property <string> nvme-temp: "—";
     in property <[FanEntry]> fans: [];
     in property <[GpuEntry]> gpus: [];
-    in property <bool> acpi-call-available: false;
     in property <string> ac-state: "—";
     in property <string> battery: "—";
     in property <string> bat-status: "—";
@@ -427,7 +426,6 @@ export component AppWindow inherits Window {
                 t: root.t;
                 cpu-temp: root.cpu-temp;
                 fans: root.fans;
-                acpi-call-available: root.acpi-call-available;
                 battery: root.battery;
                 ac-state: root.ac-state;
                 cpu-freq: root.cpu-freq;

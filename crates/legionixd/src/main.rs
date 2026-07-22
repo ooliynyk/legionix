@@ -185,19 +185,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     .format_module_path(true)
     .init();
 
-    // acpi_call lets us read true fan RPM from the EC (yogafan floors low speeds
-    // on this model). Best-effort: falls back to yogafan if unavailable.
-    match std::process::Command::new("modprobe")
-        .arg("acpi_call")
-        .status()
-    {
-        Ok(status) if !status.success() => {
-            log::info!("modprobe acpi_call exited {status} — fan RPM will fall back to yogafan");
-        }
-        Err(e) => log::warn!("modprobe acpi_call: spawn failed: {e}"),
-        _ => {}
-    }
-
     zbus::block_on(async {
         let connection = connection::Connection::system().await?;
         let authority = AuthorityProxy::new(&connection).await?;

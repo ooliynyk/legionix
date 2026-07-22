@@ -1,9 +1,4 @@
 //! Read-only telemetry: temperatures, fan speeds, AC/battery state.
-//!
-//! Fan speeds: the `yogafan` hwmon driver misreads this model — it treats the
-//! EC fan *level* as raw RPM and floors anything below ~50, so low-to-mid fan
-//! speeds show as 0. When we can reach the EC directly (root + acpi_call) we
-//! read the real levels; otherwise we fall back to yogafan.
 
 use std::path::Path;
 use std::sync::{LazyLock, Mutex};
@@ -23,8 +18,6 @@ use starship_battery::units::{
 use sysinfo::{MemoryRefreshKind, System};
 
 use crate::error::{Result, read_i64};
-
-const FAN_LEVEL_TO_RPM: i64 = 100;
 
 /// (last sample instant, last energy microjoules, last computed power W).
 /// The power field is a small cache so back-to-back callers within 100ms —
@@ -216,37 +209,13 @@ fn sample_temps(hwmons: &[&Hwmon], snap: &mut Snapshot) {
     }
 }
 
-/// Read every fan sensor exposed by any hwmon chip. Preferred order:
-///   1. EC (`acpi_call`) — accurate low RPM on Legion generations where the
-///      hwmon driver floors sub-1000 readings.
-///   2. `yogafan` — kernel driver on our Legion Slim 5; reports "levels" that
-///      we scale to RPM.
-///   3. Any other hwmon chip that exposes `fan*_input` — future drivers,
-///      third-party modules, etc.
 fn sample_fans(hwmons: &[&Hwmon]) -> Vec<i64> {
-    if let Some((f1, f2)) = legionix_hal::ec::fan_rpm() {
-        return vec![f1, f2];
-    }
-    if let Some(h) = hwmon_by_name(hwmons, "yogafan") {
-        return h
-            .fans()
-            .into_iter()
-            .filter_map(|(_, s)| s.read_input().ok())
-            .map(|rpm| rpm.as_rpm() as i64 * FAN_LEVEL_TO_RPM)
-            .collect();
-    }
-    for h in hwmons {
-        let rpms: Vec<i64> = h
-            .fans()
-            .into_iter()
-            .filter_map(|(_, s)| s.read_input().ok())
-            .map(|rpm| rpm.as_rpm() as i64)
-            .collect();
-        if !rpms.is_empty() {
-            return rpms;
-        }
-    }
-    Vec::new()
+    hwmons
+        .iter()
+        .flat_map(|h| h.fans().into_iter())
+        .filter_map(|(_, s)| s.read_input().ok())
+        .map(|rpm| rpm.as_rpm() as i64)
+        .collect()
 }
 
 fn sample_mem() -> (Option<f32>, Option<f32>) {
