@@ -193,6 +193,16 @@ impl AppState {
         if cfg.auto_update_check {
             run_update_check(self.weak.clone(), false);
         }
+
+        // Startup preset re-apply: if the machine is already in a custom
+        // profile and the user opted into auto-apply, push the active
+        // preset back to the firmware. Firmware routinely resets tunables
+        // after reboot or when the profile was reached through the tray /
+        // Fn+Q instead of Slint's own set_profile handler.
+        if cfg.auto_apply_preset_on_custom {
+            let active = app.get_active_preset_name().to_string();
+            std::thread::spawn(move || startup_reapply_preset(active));
+        }
     }
 
     pub fn wire_callbacks(&self, app: &AppWindow) {
@@ -1097,6 +1107,65 @@ fn advance_import(app: &AppWindow, session: &Arc<Mutex<Option<ImportSession>>>) 
     };
     service::status_line(app, msg);
     service::load_presets(app);
+}
+
+/// Push a preset's attrs to the daemon on startup, but only when the
+/// firmware is currently in a custom-family profile — otherwise the
+/// tunables would be no-ops and we'd still trigger a polkit round-trip.
+///
+/// `preset_name` is the app's current "active preset" pick; empty means
+/// nothing matched, in which case we fall back to the seeded default
+/// preset (first entry in the store) so the machine always starts up in a
+/// known limits state instead of firmware defaults.
+fn startup_reapply_preset(preset_name: String) {
+    use legionix_core::{preset, profile::ProfileInterface};
+    let iface = match ProfileInterface::discover() {
+        Ok(i) => i,
+        Err(e) => {
+            log::debug!("startup reapply: profile discover failed: {e}");
+            return;
+        }
+    };
+    let current = iface.current().unwrap_or_default();
+    if !matches!(current.as_str(), "custom" | "max-power") {
+        return;
+    }
+    let store = match preset::Store::load() {
+        Ok(s) => s,
+        Err(e) => {
+            log::warn!("startup reapply: preset store load failed: {e}");
+            return;
+        }
+    };
+    let preset = if !preset_name.is_empty()
+        && let Some(p) = store.find(&preset_name)
+    {
+        p
+    } else if let Some(p) = store.presets.first() {
+        log::info!(
+            "startup reapply: no active preset, falling back to {:?}",
+            p.name
+        );
+        p
+    } else {
+        log::debug!("startup reapply: preset store empty");
+        return;
+    };
+    let json = match serde_json::to_string(&preset.attrs) {
+        Ok(j) => j,
+        Err(e) => {
+            log::warn!("startup reapply: serialize failed: {e}");
+            return;
+        }
+    };
+    let Some(proxy) = client::connect() else {
+        log::debug!("startup reapply: daemon unreachable");
+        return;
+    };
+    match proxy.apply_tunables(&json) {
+        Ok(_) => log::info!("startup: re-applied preset {:?} on {current}", preset.name),
+        Err(e) => log::warn!("startup: apply_tunables failed: {e}"),
+    }
 }
 
 /// Format ISO 8601 UTC ("2026-07-22T20:50:45Z") as a locale-friendly local

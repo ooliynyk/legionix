@@ -162,14 +162,12 @@ fn switch_profile(profile: String, active_preset: String) {
         return;
     }
     let is_custom = matches!(profile.as_str(), "custom" | "max-power");
-    if !is_custom || active_preset.is_empty() {
+    if !is_custom {
         return;
     }
     if !GuiConfig::load().auto_apply_preset_on_custom {
         return;
     }
-    // Look up the preset by name in the on-disk store, serialize its
-    // `attrs` map to JSON, and hand it to the daemon.
     let store = match preset::Store::load() {
         Ok(s) => s,
         Err(e) => {
@@ -177,8 +175,18 @@ fn switch_profile(profile: String, active_preset: String) {
             return;
         }
     };
-    let Some(preset) = store.find(&active_preset) else {
-        log::debug!("tray: active preset {active_preset:?} not found in store");
+    // Prefer the app-designated active preset; if none, fall back to the
+    // first entry in the store (Performance by default) so the machine
+    // never lands in bare firmware limits.
+    let preset = if !active_preset.is_empty()
+        && let Some(p) = store.find(&active_preset)
+    {
+        p
+    } else if let Some(p) = store.presets.first() {
+        log::info!("tray: no active preset, falling back to {:?}", p.name);
+        p
+    } else {
+        log::debug!("tray: preset store empty");
         return;
     };
     let json = match serde_json::to_string(&preset.attrs) {
@@ -189,8 +197,8 @@ fn switch_profile(profile: String, active_preset: String) {
         }
     };
     match proxy.apply_tunables(&json) {
-        Ok(_) => log::info!("tray: re-applied preset {active_preset:?} on {profile}"),
-        Err(e) => log::warn!("tray: apply_tunables {active_preset:?}: {e}"),
+        Ok(_) => log::info!("tray: re-applied preset {:?} on {profile}", preset.name),
+        Err(e) => log::warn!("tray: apply_tunables failed: {e}"),
     }
 }
 
