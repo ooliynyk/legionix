@@ -155,6 +155,13 @@ fn main() -> Result<(), slint::PlatformError> {
         let timer = timer.clone();
         let weak = app.as_weak();
         Rc::new(move |interval_ms: u64| {
+            if interval_ms == 0 {
+                // 0 = "stop polling entirely" — Performance/System/Settings
+                // pages read attrs once on entry (via `load_attrs` in the
+                // handler above) and don't need periodic sensor refreshes.
+                timer.stop();
+                return;
+            }
             let weak = weak.clone();
             timer.start(
                 slint::TimerMode::Repeated,
@@ -167,12 +174,20 @@ fn main() -> Result<(), slint::PlatformError> {
             );
         })
     };
-    restart_timer(2000);
+    restart_timer(1000);
     {
         let restart = restart_timer.clone();
         let weak = app.as_weak();
         app.on_set_page_hint(move |page| {
-            restart(if page == 0 { 1000 } else { 2000 });
+            // Only pages that render live sensor scalars need polling:
+            // Dashboard (0, tight) and Battery (2, relaxed). Others stop
+            // the timer — no reason to redraw scalar strings under a
+            // static Performance / System / Settings screen.
+            restart(match page {
+                0 => 1000,
+                2 => 2000,
+                _ => 0,
+            });
             // Clear the stale "up to date" / update-available banner when
             // navigating away from Settings (page 4) so it doesn't linger
             // across tab switches.
