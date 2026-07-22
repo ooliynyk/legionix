@@ -72,18 +72,24 @@ fn env_file_path() -> Option<PathBuf> {
     env_file_dir().map(|d| d.join(ENV_FILE_NAME))
 }
 
-/// The `/dev/dri/by-path/pci-<PCI>-card` symlink for the first
-/// integrated GPU we can find. Used as the KWIN_DRM_DEVICES /
-/// WLR_DRM_DEVICES value so the compositor binds to the iGPU instead
-/// of probing the dGPU at session start.
+/// Absolute `/dev/dri/cardN` path for the first integrated GPU we can
+/// find. Written into KWIN_DRM_DEVICES / WLR_DRM_DEVICES so the
+/// compositor binds to the iGPU on session start.
+///
+/// We deliberately resolve the by-path symlink to the concrete
+/// `/dev/dri/cardN` — both KWin and wlroots parse these env vars with
+/// `:` as the multi-device separator, so a by-path value like
+/// `/dev/dri/by-path/pci-0000:06:00.0-card` gets split into three
+/// junk fragments and the Wayland session refuses to start.
 pub fn igpu_drm_path() -> Option<PathBuf> {
     let igpu = discover()
         .into_iter()
         .find(|g| g.kind() == GpuKind::Integrated)?;
-    Some(PathBuf::from(format!(
-        "/dev/dri/by-path/pci-{}-card",
-        igpu.id()
-    )))
+    let by_path = PathBuf::from(format!("/dev/dri/by-path/pci-{}-card", igpu.id()));
+    // Canonicalize follows the symlink to /dev/dri/cardN. Fall back to
+    // the raw symlink only if canonicalization fails — unlikely, but
+    // better than returning nothing.
+    Some(std::fs::canonicalize(&by_path).unwrap_or(by_path))
 }
 
 /// True when the env file currently exists — the toggle's ON state.
