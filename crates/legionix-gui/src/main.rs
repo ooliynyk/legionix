@@ -99,11 +99,10 @@ fn ensure_tray_running() {
 
 /// Structured logging with rotation.
 ///
-/// Sink: `$XDG_STATE_HOME/legionix/legionix-gui.log` (falls back to
-/// `~/.local/state/legionix/…`). Rotates when the file crosses 2 MiB, keeps
-/// the last 5 archives, gzip-free (plain `.log` on disk). Same messages
-/// also mirror to stderr so `journalctl --user _COMM=legionix-gui` and
-/// `RUST_LOG=debug legionix-gui` still work.
+/// Sink: `$XDG_STATE_HOME/legionix/legionix*.log` (falls back to
+/// `~/.local/state/legionix/…`). System-side WMI and firmware outcomes live
+/// separately in `/var/log/legionix/legionixd*.log`. Rotates at 2 MiB and
+/// keeps five archives; warnings also mirror to the user journal.
 fn init_logging() {
     use flexi_logger::{Cleanup, Criterion, Duplicate, FileSpec, Logger, Naming, WriteMode};
 

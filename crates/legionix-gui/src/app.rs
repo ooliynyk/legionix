@@ -781,20 +781,15 @@ impl AppState {
                     };
                     let _ = weak.upgrade_in_event_loop(move |app| {
                         if let Err(e) = result {
-                            if e.contains("firmware ignores writes") {
-                                // Firmware-side no-op: grey out the toggle so
-                                // retrying is impossible, surface the neutral
-                                // hint from the Settings page, and stay out
-                                // of the status bar (raw D-Bus text there
-                                // was noisy for a case we already handle).
-                                app.set_camera_privacy_enabled(false);
-                                log::info!(
-                                    "camera_privacy: firmware ignores writes — disabling toggle"
-                                );
-                            } else {
-                                let msg = t!("status.error", detail = e.clone()).into_owned();
-                                service::status_line(&app, msg);
-                            }
+                            let msg = t!("status.error", detail = e.clone()).into_owned();
+                            service::status_line(&app, msg);
+                            // A writable endpoint may reject one state under
+                            // a particular firmware/session condition. Keep
+                            // the control available: periodic telemetry
+                            // restores its actual checked state instead of
+                            // permanently disabling a capability after one
+                            // failed attempt.
+                            log::warn!("camera_privacy: requested={enabled}; failed: {e}");
                         }
                         service::refresh_sensors(&app);
                     });
@@ -1345,13 +1340,11 @@ impl AppState {
         }
         {
             app.on_open_logs(|| {
-                let dir = std::env::var_os("XDG_STATE_HOME")
-                    .map(std::path::PathBuf::from)
-                    .unwrap_or_else(|| {
-                        std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-                            .join(".local/state")
-                    })
-                    .join("legionix");
+                // The daemon owns the consequential operations (WMI,
+                // firmware writes, NVIDIA module changes) and writes their
+                // verified outcomes here. This is the support-log folder,
+                // rather than the old GUI-only state directory.
+                let dir = std::path::PathBuf::from("/var/log/legionix");
                 if let Err(e) = std::process::Command::new("xdg-open").arg(&dir).status() {
                     log::warn!("xdg-open {dir:?}: {e}");
                 }

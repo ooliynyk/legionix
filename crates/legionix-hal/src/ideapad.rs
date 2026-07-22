@@ -3,7 +3,7 @@
 //! and return `None` (or `Error::NotFound`) when the corresponding sysfs node
 //! is absent — Legion generations vary in which knobs land.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, thread, time::Duration};
 
 use crate::error::{Error, Result, read_i64, write_str};
 
@@ -57,19 +57,33 @@ pub fn set_camera_power(enabled: bool) -> Result<()> {
     let want = i64::from(enabled);
     log::info!("ideapad_laptop: set camera_power={enabled}");
     write_str(&p, if enabled { "1" } else { "0" })?;
-    // Some Legion generations (e.g. Slim 5 14APH8) expose the sysfs node as
-    // writable but the firmware silently ignores the write. Read back so
-    // callers surface an accurate error instead of a fake success.
-    match read_i64(&p) {
-        Ok(got) if got == want => Ok(()),
-        Ok(got) => {
-            log::warn!(
-                "ideapad_laptop: camera_power write ignored; requested={want}, read_back={got}"
+    // Firmware may acknowledge the VPC command before the EC updates the
+    // value. Poll briefly, then distinguish a real no-op from a missing
+    // endpoint or an I/O failure. The GUI can safely keep the control visible
+    // while surfacing an actionable firmware-not-applied result.
+    const READBACK_ATTEMPTS: u8 = 8;
+    const READBACK_DELAY: Duration = Duration::from_millis(125);
+    let mut observed = read_i64(&p);
+    for attempt in 1..=READBACK_ATTEMPTS {
+        if observed.as_ref().is_ok_and(|got| *got == want) {
+            log::info!(
+                "ideapad_laptop: camera_power verified={enabled}; attempt={attempt}/{READBACK_ATTEMPTS}"
             );
-            Err(Error::NotFound("camera_power (firmware ignores writes)"))
+            return Ok(());
         }
-        Err(_) => Ok(()),
+        if attempt < READBACK_ATTEMPTS {
+            log::debug!(
+                "ideapad_laptop: camera_power read-back pending; requested={want}; attempt={attempt}/{READBACK_ATTEMPTS}; observed={observed:?}"
+            );
+            thread::sleep(READBACK_DELAY);
+            observed = read_i64(&p);
+        }
     }
+    let detail = format!(
+        "camera_power requested={want}; read_back={observed:?}; attempts={READBACK_ATTEMPTS}"
+    );
+    log::warn!("ideapad_laptop: camera_power firmware did not apply write; {detail}");
+    Err(Error::NotApplied(detail))
 }
 
 // ── conservation_mode ─────────────────────────────────────────────────────
