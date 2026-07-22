@@ -45,6 +45,167 @@ fn read_power_state(device_path: &Path) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// A userspace process holding the NVIDIA discrete GPU open (typically
+/// through `/dev/nvidia0`, `/dev/nvidia-modeset`, or `/dev/nvidia-uvm`).
+/// The presence of any such process is what makes BIOS reject a
+/// deactivate-dGPU request or a switch to iGPU-only mode.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct DGpuConsumer {
+    pub pid: u32,
+    pub name: String,
+}
+
+/// Enumerate every process with an open fd on any `/dev/nvidia*` device.
+/// Walks `/proc/<pid>/fd/` — symlink targets pointing into `/dev/nvidia`
+/// are the ones we care about. Other users' fds are only visible when
+/// this runs as root (i.e. from `legionixd`); called from an unprivileged
+/// process it will just miss those PIDs, which the UI can flag.
+pub fn dgpu_consumers() -> Vec<DGpuConsumer> {
+    let mut out = Vec::new();
+    let entries = match std::fs::read_dir("/proc") {
+        Ok(e) => e,
+        Err(_) => return out,
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        let pid: u32 = match name_str.parse() {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        let fd_dir = entry.path().join("fd");
+        let fds = match std::fs::read_dir(&fd_dir) {
+            Ok(f) => f,
+            Err(_) => continue, // permission denied / short-lived process
+        };
+        let mut holds = false;
+        for fd in fds.flatten() {
+            if let Ok(target) = std::fs::read_link(fd.path())
+                && target.to_string_lossy().starts_with("/dev/nvidia")
+            {
+                holds = true;
+                break;
+            }
+        }
+        if holds {
+            let comm = std::fs::read_to_string(entry.path().join("comm"))
+                .ok()
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default();
+            out.push(DGpuConsumer { pid, name: comm });
+        }
+    }
+    out
+}
+
+/// Send SIGTERM to every current dGPU consumer. Returns the PIDs we
+/// signalled — callers can display them in a toast. Requires the caller
+/// to already be root (invoked via the daemon after polkit).
+pub fn kill_dgpu_consumers() -> Vec<u32> {
+    let consumers = dgpu_consumers();
+    let mut hit = Vec::new();
+    for c in consumers {
+        // `/usr/bin/kill` is in every base install; shelling out lets us
+        // avoid pulling libc into hal just for one syscall. SIGTERM is
+        // the default signal — apps that trap it get their normal exit
+        // path (session save, etc) instead of a hard SIGKILL truncation.
+        let rc = std::process::Command::new("kill")
+            .arg(c.pid.to_string())
+            .status();
+        if matches!(rc, Ok(s) if s.success()) {
+            hit.push(c.pid);
+        }
+    }
+    hit
+}
+
+/// Read `/proc/<pid>/status`, return the process's real UID.
+fn uid_of_pid(pid: u32) -> Option<u32> {
+    let raw = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    for line in raw.lines() {
+        if let Some(rest) = line.strip_prefix("Uid:") {
+            return rest.split_whitespace().next()?.parse().ok();
+        }
+    }
+    None
+}
+
+/// Read `/proc/<pid>/cmdline` (NUL-separated argv) into a Vec.
+fn cmdline_of_pid(pid: u32) -> Option<Vec<String>> {
+    let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    if raw.is_empty() {
+        return None;
+    }
+    Some(
+        raw.split(|&b| b == 0)
+            .filter(|s| !s.is_empty())
+            .map(|s| String::from_utf8_lossy(s).into_owned())
+            .collect(),
+    )
+}
+
+/// Restart every dGPU consumer on the iGPU: SIGTERM the process, wait
+/// briefly, then re-launch its original cmdline as the owning user with
+/// NVIDIA PRIME env vars stripped so the app boots against Mesa's iGPU
+/// path instead of asking the dGPU driver for a context.
+///
+/// Returns the PIDs of the processes that were successfully signalled;
+/// callers report those to the user (even if respawn silently failed —
+/// the kill part still shifts pressure off the dGPU).
+pub fn restart_dgpu_consumers_on_igpu() -> Vec<u32> {
+    let consumers = dgpu_consumers();
+    let mut hit = Vec::new();
+    for c in consumers {
+        let uid = uid_of_pid(c.pid);
+        let argv = cmdline_of_pid(c.pid);
+
+        let killed = std::process::Command::new("kill")
+            .arg(c.pid.to_string())
+            .status();
+        if !matches!(killed, Ok(s) if s.success()) {
+            continue;
+        }
+        hit.push(c.pid);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+
+        let Some(argv) = argv else { continue };
+        let Some(uid) = uid else { continue };
+        // Look up the login name for `runuser` — falls back to plain
+        // `id -nu <uid>`; if that fails too we skip the respawn (the
+        // kill still happened, which achieves the dGPU-release goal).
+        let username = std::process::Command::new("id")
+            .args(["-nu", &uid.to_string()])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|s| !s.is_empty());
+        let Some(username) = username else { continue };
+
+        // `runuser -u <name> -- setsid <argv…>` drops root and detaches
+        // the child from our session. Strip PRIME env so the relaunched
+        // process uses iGPU by default; strip DISPLAY only if the app
+        // is a graphical one that would try to talk to a session bus
+        // we don't have — usually the reader-app inherits enough env
+        // from the systemd user session it's still bound to.
+        let mut cmd = std::process::Command::new("runuser");
+        cmd.args(["-u", &username, "--", "setsid"]);
+        cmd.args(&argv);
+        cmd.env_remove("__NV_PRIME_RENDER_OFFLOAD");
+        cmd.env_remove("__VK_LAYER_NV_optimus");
+        cmd.env_remove("__GLX_VENDOR_LIBRARY_NAME");
+        cmd.env_remove("VK_ICD_FILENAMES");
+        if let Err(e) = cmd.spawn() {
+            log::warn!(
+                "dgpu restart: respawn of pid {} ({}) failed: {e}",
+                c.pid,
+                c.name
+            );
+        }
+    }
+    hit
+}
+
 /// AMD GPU backed by the `amdgpu-sysfs` crate. Covers Ryzen iGPUs and the
 /// Radeon dGPUs shipped in some Legion configurations.
 pub struct AmdGpu {

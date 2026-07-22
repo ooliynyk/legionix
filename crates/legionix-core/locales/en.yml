@@ -121,6 +121,10 @@ system:
   deactivate_dgpu: Deactivate discrete GPU
   deactivate_dgpu_desc: "Ask BIOS to power down the discrete GPU if nothing is using it right now."
   deactivate_dgpu_action: Deactivate now
+  dgpu_consumers: Apps using dGPU
+  dgpu_no_consumers: No app is currently using the dGPU.
+  dgpu_kill: Kill apps
+  dgpu_restart_on_igpu: Restart on iGPU
 
 tray:
   open: Open legionix

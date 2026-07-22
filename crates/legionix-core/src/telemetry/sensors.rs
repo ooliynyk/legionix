@@ -131,6 +131,10 @@ pub struct Snapshot {
     /// loaded.
     #[serde(default)]
     pub fan_curve: Option<Vec<u8>>,
+    /// Userspace processes currently holding the dGPU open — the reason
+    /// BIOS may refuse a deactivate-dGPU / iGPU-only switch.
+    #[serde(default)]
+    pub dgpu_consumers: Vec<legionix_hal::gpu::DGpuConsumer>,
 }
 
 /// Return the first hwmon chip whose kernel name matches. `libmedium` handles
@@ -251,8 +255,8 @@ fn sample_fans(hwmons: &[&Hwmon]) -> Vec<i64> {
     if let Some(h) = hwmons.iter().find(|h| h.name() == "legionix") {
         return h
             .fans()
-            .into_iter()
-            .filter_map(|(_, s)| s.read_input().ok())
+            .values()
+            .filter_map(|s| s.read_input().ok())
             .map(|rpm| rpm.as_rpm() as i64)
             .collect();
     }
@@ -261,8 +265,8 @@ fn sample_fans(hwmons: &[&Hwmon]) -> Vec<i64> {
         .filter(|h| h.name() != "yogafan")
         .flat_map(|h| {
             h.fans()
-                .into_iter()
-                .filter_map(|(_, s)| s.read_input().ok())
+                .values()
+                .filter_map(|s| s.read_input().ok())
                 .map(|rpm| rpm.as_rpm() as i64)
         })
         .collect();
@@ -274,8 +278,8 @@ fn sample_fans(hwmons: &[&Hwmon]) -> Vec<i64> {
         .filter(|h| h.name() == "yogafan")
         .flat_map(|h| {
             h.fans()
-                .into_iter()
-                .filter_map(|(_, s)| s.read_input().ok())
+                .values()
+                .filter_map(|s| s.read_input().ok())
                 .map(|rpm| rpm.as_rpm() as i64)
         })
         .collect()
@@ -426,6 +430,8 @@ pub fn snapshot() -> Result<Snapshot> {
     snap.rapid_charge = crate::firmware::ideapad::rapid_charge();
     snap.fn_lock = crate::firmware::ideapad::fn_lock();
     snap.camera_power = crate::firmware::ideapad::camera_power();
+
+    snap.dgpu_consumers = legionix_hal::gpu::dgpu_consumers();
 
     if crate::firmware::wmi_bridge::available() {
         snap.gpu_mode = crate::firmware::wmi_bridge::get_gpu_mode()

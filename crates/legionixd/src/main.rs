@@ -135,6 +135,30 @@ impl Service {
         legionix_core::wmi_bridge::deactivate_dgpu().map_err(to_fdo)
     }
 
+    /// Send SIGTERM to every process holding an fd on `/dev/nvidia*`.
+    /// Returns the PIDs actually signalled. Callers typically pair this
+    /// with `deactivate_dgpu` — BIOS refuses to power the dGPU down while
+    /// consumers exist, so we clear the blockers first.
+    async fn kill_dgpu_consumers(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+    ) -> fdo::Result<Vec<u32>> {
+        self.authorize(&header).await?;
+        Ok(legionix_core::gpu::kill_dgpu_consumers())
+    }
+
+    /// Respawn every dGPU consumer on the iGPU (SIGTERM + relaunch with
+    /// NVIDIA PRIME env stripped). Less destructive than a raw kill —
+    /// apps come back on the iGPU instead of just going away — but the
+    /// respawn is best-effort (wrapper scripts and cwd may not survive).
+    async fn restart_dgpu_consumers_on_igpu(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+    ) -> fdo::Result<Vec<u32>> {
+        self.authorize(&header).await?;
+        Ok(legionix_core::gpu::restart_dgpu_consumers_on_igpu())
+    }
+
     /// Write the 10-point fan curve (levels 1..10). Persists in EC across
     /// profile switches (this is the same WMI path Windows Vantage uses
     /// for its Custom preset fan-curve). Read-only endpoint sits on

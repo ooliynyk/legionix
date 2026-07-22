@@ -550,6 +550,56 @@ impl AppState {
         }
         {
             let weak = self.weak.clone();
+            app.on_kill_dgpu_consumers(move || {
+                use legionix_core::t;
+                let weak = weak.clone();
+                std::thread::spawn(move || {
+                    let result = match client::connect() {
+                        Some(proxy) => proxy.kill_dgpu_consumers().map_err(|e| e.to_string()),
+                        None => Err(t!("status.daemon_not_running").into_owned()),
+                    };
+                    let _ = weak.upgrade_in_event_loop(move |app| {
+                        match result {
+                            Ok(pids) => log::info!("dgpu kill: signalled {} pid(s)", pids.len()),
+                            Err(e) => service::status_line(
+                                &app,
+                                t!("status.error", detail = e).into_owned(),
+                            ),
+                        }
+                        service::refresh_sensors(&app);
+                    });
+                });
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_restart_dgpu_consumers_on_igpu(move || {
+                use legionix_core::t;
+                let weak = weak.clone();
+                std::thread::spawn(move || {
+                    let result = match client::connect() {
+                        Some(proxy) => proxy
+                            .restart_dgpu_consumers_on_igpu()
+                            .map_err(|e| e.to_string()),
+                        None => Err(t!("status.daemon_not_running").into_owned()),
+                    };
+                    let _ = weak.upgrade_in_event_loop(move |app| {
+                        match result {
+                            Ok(pids) => {
+                                log::info!("dgpu restart-on-igpu: signalled {} pid(s)", pids.len())
+                            }
+                            Err(e) => service::status_line(
+                                &app,
+                                t!("status.error", detail = e).into_owned(),
+                            ),
+                        }
+                        service::refresh_sensors(&app);
+                    });
+                });
+            });
+        }
+        {
+            let weak = self.weak.clone();
             app.on_set_fan_curve(move |levels| {
                 use legionix_core::t;
                 let weak = weak.clone();

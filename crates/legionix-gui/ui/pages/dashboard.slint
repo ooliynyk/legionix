@@ -144,6 +144,8 @@ export component DashboardPage inherits VerticalLayout {
     in property <bool> bridge-available: false;
     in property <int> gpu-mode: 0;
     in property <bool> gpu-mode-applied: true;
+    in property <string> dgpu-consumers-text: "";
+    in property <bool> has-dgpu-consumers: false;
     callback set-profile(string);
     callback set-conservation(bool);
     callback set-rapid-charge(bool);
@@ -151,6 +153,8 @@ export component DashboardPage inherits VerticalLayout {
     callback set-camera-privacy(bool);
     callback set-gpu-mode(int);
     callback deactivate-dgpu();
+    callback kill-dgpu-consumers();
+    callback restart-dgpu-consumers-on-igpu();
 
     padding: 20px;
     spacing: 14px;
@@ -410,6 +414,85 @@ export component DashboardPage inherits VerticalLayout {
         }
     }
 
+    // Discrete GPU controls — one consolidated card right under Power Mode.
+    // Only visible when the legionix-wmi-bridge kernel module is loaded
+    // (the rest of legionix keeps working without it; we just have nothing
+    // to toggle). The card is split into three visual rows: mode selector
+    // on top, consumer summary in the middle, action buttons at the
+    // bottom. Kill / Restart are disabled when no process holds the dGPU.
+    if root.bridge-available : QuickActionCard {
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 14px;
+                CenteredIcon { source: @image-url("../../assets/icons/gpu.svg"); tint: Theme.text-secondary; size: 18px; }
+                VerticalLayout {
+                    spacing: 3px;
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Text { text: root.t.gpu-mode; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; }
+                    Text { text: root.t.gpu-mode-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+                    ComboBox {
+                        width: 160px;
+                        model: [
+                            root.t.gpu-mode-hybrid,
+                            root.t.gpu-mode-igpu-only,
+                            root.t.gpu-mode-auto,
+                        ];
+                        current-index: root.gpu-mode;
+                        selected(v) => { root.set-gpu-mode(self.current-index); }
+                    }
+                }
+            }
+            Rectangle { background: Theme.border; height: 1px; }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                VerticalLayout {
+                    spacing: 2px;
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: root.t.dgpu-consumers + ":";
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-small;
+                        font-weight: 500;
+                    }
+                    Text {
+                        text: root.has-dgpu-consumers ? root.dgpu-consumers-text : root.t.dgpu-no-consumers;
+                        color: root.has-dgpu-consumers ? Theme.text-primary : Theme.text-muted;
+                        font-size: Theme.font-small;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Button {
+                    text: root.t.dgpu-restart-on-igpu;
+                    enabled: root.has-dgpu-consumers;
+                    clicked => { root.restart-dgpu-consumers-on-igpu(); }
+                }
+                Button {
+                    text: root.t.dgpu-kill;
+                    enabled: root.has-dgpu-consumers;
+                    clicked => { root.kill-dgpu-consumers(); }
+                }
+                Button {
+                    text: root.t.deactivate-dgpu-action;
+                    primary: true;
+                    clicked => { root.deactivate-dgpu(); }
+                }
+            }
+        }
+    }
+
     // Battery Conservation
     QuickActionCard {
         HorizontalLayout {
@@ -512,71 +595,6 @@ export component DashboardPage inherits VerticalLayout {
                     checked: root.camera-privacy;
                     enabled: root.camera-privacy-enabled;
                     toggled => { root.set-camera-privacy(self.checked); }
-                }
-            }
-        }
-    }
-
-    // ── GPU mode + Deactivate dGPU (only when wmi-bridge module loaded) ─
-    if root.bridge-available : Rectangle {
-        background: Theme.bg-card;
-        border-radius: 12px;
-        min-height: 96px;
-        VerticalLayout {
-            padding: 18px;
-            spacing: 8px;
-            HorizontalLayout {
-                spacing: 12px;
-                alignment: space-between;
-                VerticalLayout {
-                    spacing: 2px;
-                    alignment: center;
-                    Text { text: root.t.gpu-mode; color: Theme.text-primary; font-size: Theme.font-nav; }
-                    Text { text: root.t.gpu-mode-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; max-width: 520px; }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    horizontal-stretch: 0;
-                    ComboBox {
-                        width: 180px;
-                        model: [
-                            root.t.gpu-mode-hybrid,
-                            root.t.gpu-mode-igpu-only,
-                            root.t.gpu-mode-auto,
-                        ];
-                        current-index: root.gpu-mode;
-                        selected(v) => { root.set-gpu-mode(self.current-index); }
-                    }
-                }
-            }
-            // NB: firmware's IGPUModeChangeStatus attribute is 0 in the
-            // steady state (nothing pending) AND while a change is being
-            // queued (dGPU busy) — same value, ambiguous. We used to
-            // paint an unconditional "dGPU busy" banner on every refresh,
-            // which was a false-positive right after boot. Drop the
-            // banner until we can disambiguate (e.g. only poll status
-            // for a few seconds after a set_gpu_mode call).
-        }
-    }
-    if root.bridge-available : Rectangle {
-        background: Theme.bg-card;
-        border-radius: 12px;
-        min-height: 72px;
-        HorizontalLayout {
-            padding: 18px;
-            spacing: 12px;
-            VerticalLayout {
-                spacing: 2px;
-                alignment: center;
-                Text { text: root.t.deactivate-dgpu; color: Theme.text-primary; font-size: Theme.font-nav; }
-                Text { text: root.t.deactivate-dgpu-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; max-width: 520px; }
-            }
-            VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 0;
-                Button {
-                    text: root.t.deactivate-dgpu-action;
-                    clicked => { root.deactivate-dgpu(); }
                 }
             }
         }

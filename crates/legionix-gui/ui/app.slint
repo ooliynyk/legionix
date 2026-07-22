@@ -179,8 +179,12 @@ export component AppWindow inherits Window {
     in property <int> gpu-mode: 0;              // 0=Hybrid, 1=iGPU, 2=Auto
     in property <bool> gpu-mode-applied: true;  // false → dGPU busy, retry
     in property <[int]> fan-curve: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    in property <string> dgpu-consumers-text: "";
+    in property <bool> has-dgpu-consumers: false;
     callback set-gpu-mode(int);
     callback deactivate-dgpu();
+    callback kill-dgpu-consumers();
+    callback restart-dgpu-consumers-on-igpu();
     callback set-fan-curve([int]);
 
     // Mirror the global Tooltip.pending-text into a local property so the
@@ -468,8 +472,12 @@ export component AppWindow inherits Window {
                 bridge-available: root.bridge-available;
                 gpu-mode: root.gpu-mode;
                 gpu-mode-applied: root.gpu-mode-applied;
+                dgpu-consumers-text: root.dgpu-consumers-text;
+                has-dgpu-consumers: root.has-dgpu-consumers;
                 set-gpu-mode(v) => { root.set-gpu-mode(v); }
                 deactivate-dgpu => { root.deactivate-dgpu(); }
+                kill-dgpu-consumers => { root.kill-dgpu-consumers(); }
+                restart-dgpu-consumers-on-igpu => { root.restart-dgpu-consumers-on-igpu(); }
             }
 
             // Performance

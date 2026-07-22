@@ -105,6 +105,24 @@ pub fn refresh_sensors(app: &AppWindow) {
     // ── legionix-wmi-bridge fields ──────────────────────────────────
     let bridge = snap.gpu_mode.is_some() || snap.fan_curve.is_some();
     app.set_bridge_available(bridge);
+    // dGPU consumers: unique process names, comma-joined. Duplicates get
+    // dropped so a list of ["chrome","chrome","chrome"] renders as one
+    // "chrome" rather than a repetitive smear.
+    let mut consumer_names: Vec<String> = snap
+        .dgpu_consumers
+        .iter()
+        .map(|c| {
+            if c.name.is_empty() {
+                format!("pid {}", c.pid)
+            } else {
+                c.name.clone()
+            }
+        })
+        .collect();
+    consumer_names.sort();
+    consumer_names.dedup();
+    app.set_has_dgpu_consumers(!consumer_names.is_empty());
+    app.set_dgpu_consumers_text(consumer_names.join(", ").into());
     if let Some(m) = snap.gpu_mode {
         app.set_gpu_mode(m as i32);
     }

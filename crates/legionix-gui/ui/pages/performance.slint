@@ -334,7 +334,8 @@ export component PerformancePage inherits VerticalLayout {
             if root.bridge-available : chart := Rectangle {
                 background: Theme.bg-card;
                 border-radius: 10px;
-                min-height: 260px;
+                min-height: 240px;
+                max-height: 240px;
                 property <length> chart-margin-left: 44px;
                 property <length> chart-margin-right: 18px;
                 property <length> chart-margin-top: 12px;
@@ -399,13 +400,14 @@ export component PerformancePage inherits VerticalLayout {
                     y: parent.chart-margin-top + parent.chart-h + 6px;
                 }
 
-                // Draggable point per fan-curve entry. Position: y is
-                // driven by `level`, x is fixed at index tick. Dragging
-                // updates `root.fan-curve[i]` and queues auto-apply.
+                // Purely visual dots — the interaction runs through the
+                // single TouchArea below. Per-dot TouchAreas were losing
+                // pointer capture whenever the dot moved out from under
+                // the cursor on drag, making the curve fight the user.
                 for level[i] in root.fan-curve : Rectangle {
-                    width: 18px;
-                    height: 18px;
-                    border-radius: 9px;
+                    width: 16px;
+                    height: 16px;
+                    border-radius: 8px;
                     background: Theme.accent;
                     x: chart.chart-margin-left
                         + chart.chart-w * i / 9
@@ -413,42 +415,68 @@ export component PerformancePage inherits VerticalLayout {
                     y: chart.chart-margin-top
                         + chart.chart-h * (10 - level) / 10
                         - self.height / 2;
-                    TouchArea {
-                        moved => {
-                            if (self.pressed) {
-                                let mouse-y-abs = self.absolute-position.y + self.mouse-y;
-                                let chart-y = mouse-y-abs
-                                    - chart.absolute-position.y
-                                    - chart.chart-margin-top;
-                                let frac = 1.0 - (chart-y / chart.chart-h);
-                                let raw = Math.round(frac * 10);
-                                let clamped = max(1, min(10, raw));
-                                if (clamped != level) {
-                                    root.fan-curve[i] = clamped;
-                                    chart.curve-dirty = true;
-                                    fan-curve-debounce.running = false;
-                                    fan-curve-debounce.running = true;
-                                }
+                }
+
+                // One TouchArea covers the entire plot region. On press
+                // we pick the point index closest to mouse-x; while the
+                // pointer is down we update THAT point's level from
+                // mouse-y — no dot-position feedback loop, so dots stay
+                // pinned to the cursor for the whole gesture.
+                property <int> active-index: -1;
+                TouchArea {
+                    x: chart.chart-margin-left;
+                    y: chart.chart-margin-top;
+                    width: chart.chart-w;
+                    height: chart.chart-h;
+                    pointer-event(ev) => {
+                        if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) {
+                            // Pick the nearest column tick (0..9).
+                            let raw-idx = Math.round(self.mouse-x / chart.chart-w * 9);
+                            chart.active-index = max(0, min(9, raw-idx));
+                        } else if (ev.kind == PointerEventKind.up) {
+                            chart.active-index = -1;
+                        }
+                    }
+                    moved => {
+                        if (self.pressed && chart.active-index >= 0) {
+                            let frac = 1.0 - (self.mouse-y / chart.chart-h);
+                            let raw = Math.round(frac * 10);
+                            let clamped = max(1, min(10, raw));
+                            let i = chart.active-index;
+                            if (clamped != root.fan-curve[i]) {
+                                root.fan-curve[i] = clamped;
+                                chart.curve-dirty = true;
+                                fan-curve-debounce.running = false;
+                                fan-curve-debounce.running = true;
                             }
                         }
                     }
                 }
 
-                // Reset-to-default button (right-aligned under the chart).
-                Rectangle {
-                    x: parent.width - self.width - 12px;
-                    y: parent.height - self.height - 8px;
-                    width: 200px;
-                    height: 34px;
-                    ActionButton {
-                        label: root.t.fan-curve-reset;
-                        clicked => {
-                            root.fan-curve = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-                            root.set-fan-curve(root.fan-curve);
-                        }
+            }
+            // Explanation + reset in a separate row under the chart so
+            // the plot itself keeps its clean visual weight and the
+            // button doesn't overlap the axis. Description first, then
+            // the button right-aligned. A trailing spacer stops the last
+            // Apply-changes ActionButton from touching this row.
+            if root.bridge-available : Text {
+                text: root.t.fan-curve-desc;
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+            if root.bridge-available : HorizontalLayout {
+                alignment: end;
+                ActionButton {
+                    width: 220px;
+                    label: root.t.fan-curve-reset;
+                    clicked => {
+                        root.fan-curve = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+                        root.set-fan-curve(root.fan-curve);
                     }
                 }
             }
+            if root.bridge-available : Rectangle { height: 12px; }
         }
     }
     if root.has-writes : ActionButton {

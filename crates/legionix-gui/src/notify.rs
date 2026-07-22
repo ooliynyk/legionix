@@ -46,10 +46,7 @@ pub fn spawn_state_watcher(_weak: slint::Weak<crate::AppWindow>) {
             use legionix_core::t;
             if profile.is_some() && profile != last_profile {
                 if let Some(p) = &profile {
-                    notify(
-                        "legionix",
-                        &t!("notification.profile_changed", name = p).into_owned(),
-                    );
+                    notify("legionix", &t!("notification.profile_changed", name = p));
                 }
                 last_profile = profile;
             }
@@ -62,7 +59,7 @@ pub fn spawn_state_watcher(_weak: slint::Weak<crate::AppWindow>) {
                     } else {
                         "notification.ac_disconnected"
                     };
-                    notify("legionix", &t!(key).into_owned());
+                    notify("legionix", &t!(key));
                 }
                 last_ac = Some(ac);
             }
@@ -73,10 +70,7 @@ pub fn spawn_state_watcher(_weak: slint::Weak<crate::AppWindow>) {
                     .map(|t| t.elapsed() > Duration::from_secs(600))
                     .unwrap_or(true)
             {
-                notify(
-                    "legionix",
-                    &t!("notification.battery_low", pct = pct).into_owned(),
-                );
+                notify("legionix", &t!("notification.battery_low", pct = pct));
                 last_low_batt_at = Some(Instant::now());
             }
         }

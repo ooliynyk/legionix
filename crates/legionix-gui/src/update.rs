@@ -29,10 +29,6 @@ struct MetadataJson {
     body: String,
 }
 
-pub fn current_commit() -> &'static str {
-    env!("GIT_SHA")
-}
-
 /// Fetch latest release info from the distribution gist. Returns None on any
 /// network/parse error; each failure path is logged so `RUST_LOG=debug`
 /// reveals the cause.
