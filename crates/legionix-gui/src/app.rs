@@ -984,10 +984,25 @@ impl AppState {
                 // Kill the old tray so ensure_tray_running() in the
                 // just-relaunched GUI spawns the freshly-installed binary
                 // instead of skipping (existing process still alive with
-                // the OLD build sitting in RAM).
+                // the OLD build sitting in RAM). Then wait for the process
+                // to actually exit — `pkill` returns immediately after
+                // sending SIGTERM, and if we exec'd right away the new
+                // GUI's `pgrep` would still see the dying tray and skip
+                // the respawn, leaving zero trays after the old one dies.
                 let _ = std::process::Command::new("pkill")
                     .args(["-x", "legionix-tray"])
                     .status();
+                for _ in 0..30 {
+                    let running = std::process::Command::new("pgrep")
+                        .args(["-x", "legionix-tray"])
+                        .status()
+                        .map(|s| s.success())
+                        .unwrap_or(false);
+                    if !running {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
                 // `exec()` replaces the current process image so the
                 // single-instance socket is released (fd closes on exec)
                 // and the new build owns the PID cleanly. Never returns on

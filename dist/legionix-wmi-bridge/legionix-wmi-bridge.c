@@ -51,6 +51,7 @@
  */
 #define LEGIONIX_ATTR_GPU_MODE           0x00010000u
 #define LEGIONIX_ATTR_GPU_MODE_STATUS    0x000F0000u
+#define LEGIONIX_ATTR_DGPU_NOTIFY        0x02070000u
 
 static inline u32 legionix_attr_id(u8 dev, u8 feature, u8 mode, u8 type)
 {
@@ -267,6 +268,28 @@ static ssize_t gpu_mode_status_show(struct device *dev,
 	return sysfs_emit(buf, "%u\n", v);
 }
 
+/*
+ * Write-only trigger: echo 1 > deactivate_dgpu hints the firmware to power
+ * down the discrete GPU if nothing is currently using it. Same WMI path
+ * LenovoLegionToolkit uses for its "Deactivate discrete GPU" button. No
+ * PCI-rescan / process-kill — purely a BIOS notification.
+ */
+static ssize_t deactivate_dgpu_store(struct device *dev,
+				     struct device_attribute *attr,
+				     const char *buf, size_t count)
+{
+	u32 v;
+	int err = kstrtou32(buf, 10, &v);
+	if (err)
+		return err;
+	if (v != 1)
+		return -EINVAL;
+	err = legionix_wmi_set_feature(LEGIONIX_ATTR_DGPU_NOTIFY, 1);
+	if (err)
+		return err;
+	return count;
+}
+
 static ssize_t fan_curve_show(struct device *dev,
 			      struct device_attribute *attr, char *buf)
 {
@@ -306,11 +329,13 @@ static ssize_t fan_curve_store(struct device *dev,
 
 static DEVICE_ATTR_RW(gpu_mode);
 static DEVICE_ATTR_RO(gpu_mode_status);
+static DEVICE_ATTR_WO(deactivate_dgpu);
 static DEVICE_ATTR_RW(fan_curve);
 
 static struct attribute *legionix_sysfs_attrs[] = {
 	&dev_attr_gpu_mode.attr,
 	&dev_attr_gpu_mode_status.attr,
+	&dev_attr_deactivate_dgpu.attr,
 	&dev_attr_fan_curve.attr,
 	NULL,
 };
