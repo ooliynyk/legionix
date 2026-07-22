@@ -5,10 +5,12 @@ use tiny_skia::{Color, Paint, PathBuilder, Pixmap, Stroke, Transform};
 use crate::segdigits;
 
 // Common tray-icon sizes across DEs: KDE panel 22, GNOME AppIndicator 22,
-// XFCE 24/48, Cinnamon 22, LXQt 22. External / hi-DPI displays often ask
-// for 96–256px — rendering natively at every target lets the host pick
-// without upscaling.
-pub const SIZES: &[u32] = &[16, 22, 24, 32, 48, 64, 96, 128, 192, 256];
+// XFCE 24/48, Cinnamon 22, LXQt 22. GNOME AppIndicator variants sometimes
+// pick the *first* SNI pixmap rather than the closest one, then scale it to
+// the panel. Start with 24px so that path receives a native/downscaled icon,
+// never the old 16px bitmap enlarged to 22–24px. The remaining entries still
+// let compliant hosts select their exact and hi-DPI targets.
+pub const SIZES: &[u32] = &[24, 22, 16, 32, 48, 64, 96, 128, 192, 256];
 
 /// Fallback fan ceiling used when the bridge module isn't loaded / firmware
 /// didn't answer `Fan_Get_MaxSpeed`. Callers should pass the real value
