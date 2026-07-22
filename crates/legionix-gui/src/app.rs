@@ -960,10 +960,17 @@ impl AppState {
                 if let Some(app) = weak.upgrade() {
                     app.set_restart_shown(false);
                 }
+                // Kill the old tray so ensure_tray_running() in the
+                // just-relaunched GUI spawns the freshly-installed binary
+                // instead of skipping (existing process still alive with
+                // the OLD build sitting in RAM).
+                let _ = std::process::Command::new("pkill")
+                    .args(["-x", "legionix-tray"])
+                    .status();
                 // `exec()` replaces the current process image so the
                 // single-instance socket is released (fd closes on exec)
-                // and the new build owns the PID/tray icon cleanly. Never
-                // returns on success; if it fails, fall back to spawn+quit.
+                // and the new build owns the PID cleanly. Never returns on
+                // success; if it fails, fall back to spawn+quit.
                 use std::os::unix::process::CommandExt;
                 let err = std::process::Command::new("/usr/local/bin/legionix-gui").exec();
                 log::warn!("restart: exec failed, falling back to spawn+quit: {err}");
