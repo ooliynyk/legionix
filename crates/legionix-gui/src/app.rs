@@ -1262,7 +1262,15 @@ pub(crate) fn run_update_check(weak: slint::Weak<AppWindow>, manual: bool) {
 /// minimized or hidden to the tray.
 pub fn show_window(weak: &Weak<AppWindow>) {
     let _ = weak.upgrade_in_event_loop(|app| {
-        app.window().set_minimized(false);
+        let w = app.window();
+        // Only bounce the surface (hide → show) when the window is
+        // actually hidden / minimized — on Wayland a plain `show()` won't
+        // un-minimize. When the window is already up and focused, doing
+        // the same dance visibly blinks the whole panel content.
+        if w.is_visible() && !w.is_minimized() {
+            return;
+        }
+        w.set_minimized(false);
         let _ = app.hide();
         let _ = app.show();
     });
