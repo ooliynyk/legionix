@@ -1265,17 +1265,16 @@ pub(crate) fn run_update_check(weak: slint::Weak<AppWindow>, manual: bool) {
 /// Wayland compositors ignore a client trying to un-minimize itself, so a plain
 /// `show()` won't restore a minimized window. Hiding then showing forces the
 /// surface to be re-mapped, which reliably brings it up whether it was
-/// minimized or hidden to the tray.
+/// minimized, hidden to the tray, or merely obscured behind other windows.
+///
+/// Slint's `is_visible()` on Wayland is true even when the window is buried
+/// under other apps — the earlier "skip bounce when visible" optimisation
+/// meant left-clicking the tray on an obscured GUI was a no-op. Always
+/// bouncing is worth the (visible-only) subtle re-map flicker: raising
+/// beats not raising.
 pub fn show_window(weak: &Weak<AppWindow>) {
     let _ = weak.upgrade_in_event_loop(|app| {
         let w = app.window();
-        // Only bounce the surface (hide → show) when the window is
-        // actually hidden / minimized — on Wayland a plain `show()` won't
-        // un-minimize. When the window is already up and focused, doing
-        // the same dance visibly blinks the whole panel content.
-        if w.is_visible() && !w.is_minimized() {
-            return;
-        }
         w.set_minimized(false);
         let _ = app.hide();
         let _ = app.show();
