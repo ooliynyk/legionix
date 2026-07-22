@@ -518,13 +518,23 @@ impl AppState {
                 use legionix_core::t;
                 let weak = weak.clone();
                 std::thread::spawn(move || {
+                    log::info!("UI SetGpuMode request: raw={mode}");
                     let result = match client::connect() {
                         Some(proxy) => proxy.set_gpu_mode(mode as u32).map_err(|e| e.to_string()),
                         None => Err(t!("status.daemon_not_running").into_owned()),
                     };
                     let _ = weak.upgrade_in_event_loop(move |app| {
-                        if let Err(e) = result {
-                            service::status_line(&app, t!("status.error", detail = e).into_owned());
+                        match result {
+                            Ok(()) => {
+                                log::info!("UI SetGpuMode result: raw={mode}; request accepted")
+                            }
+                            Err(e) => {
+                                log::warn!("UI SetGpuMode result: raw={mode}; failed: {e}");
+                                service::status_line(
+                                    &app,
+                                    t!("status.error", detail = e).into_owned(),
+                                );
+                            }
                         }
                         service::refresh_sensors(&app);
                     });
@@ -1044,6 +1054,7 @@ impl AppState {
                 use legionix_core::t;
                 let weak = weak.clone();
                 std::thread::spawn(move || {
+                    log::info!("UI SetNvidiaLoaded request: loaded={loaded}");
                     let result = match client::connect() {
                         Some(proxy) => if loaded {
                             proxy.load_nvidia_modules()
@@ -1054,8 +1065,19 @@ impl AppState {
                         None => Err(t!("status.daemon_not_running").into_owned()),
                     };
                     let _ = weak.upgrade_in_event_loop(move |app| {
-                        if let Err(e) = result {
-                            service::status_line(&app, t!("status.error", detail = e).into_owned());
+                        match result {
+                            Ok(()) => log::info!(
+                                "UI SetNvidiaLoaded result: loaded={loaded}; request accepted"
+                            ),
+                            Err(e) => {
+                                log::warn!(
+                                    "UI SetNvidiaLoaded result: loaded={loaded}; failed: {e}"
+                                );
+                                service::status_line(
+                                    &app,
+                                    t!("status.error", detail = e).into_owned(),
+                                );
+                            }
                         }
                         service::refresh_sensors(&app);
                     });
@@ -1065,6 +1087,7 @@ impl AppState {
         {
             let weak = self.weak.clone();
             app.on_set_igpu_primary(move |enabled| {
+                log::info!("UI SetIgpuPrimary request: enabled={enabled}");
                 // Wayland side — user env file, GUI writes it directly
                 // (lives in ~/.config, no daemon needed).
                 if let Err(e) = legionix_core::compositor::set_igpu_primary(enabled) {
@@ -1079,7 +1102,9 @@ impl AppState {
                     log::warn!("set_xorg_igpu_primary({enabled}) via daemon failed: {e}");
                 }
                 if let Some(app) = weak.upgrade() {
-                    app.set_igpu_primary(legionix_core::compositor::igpu_primary_enabled());
+                    let applied = legionix_core::compositor::igpu_primary_enabled();
+                    log::info!("UI SetIgpuPrimary result: requested={enabled}; user_config_applied={applied}");
+                    app.set_igpu_primary(applied);
                 }
             });
         }

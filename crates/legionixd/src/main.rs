@@ -59,6 +59,7 @@ impl Service {
         profile: String,
     ) -> fdo::Result<()> {
         self.authorize(&header).await?;
+        log::info!("D-Bus SetProfile request: profile={profile}");
         let iface = ProfileInterface::discover().map_err(to_fdo)?;
         if profile == "custom" {
             let snap = sensors::snapshot().map_err(to_fdo)?;
@@ -68,7 +69,14 @@ impl Service {
                 ));
             }
         }
-        iface.set(&profile).map_err(to_fdo)
+        let result = iface.set(&profile).map_err(to_fdo);
+        match &result {
+            Ok(()) => log::info!("D-Bus SetProfile result: profile={profile}; applied=true"),
+            Err(e) => {
+                log::warn!("D-Bus SetProfile result: profile={profile}; applied=false; error={e}")
+            }
+        }
+        result
     }
 
     async fn set_attribute(
@@ -78,7 +86,15 @@ impl Service {
         value: i64,
     ) -> fdo::Result<()> {
         self.authorize(&header).await?;
-        attributes::set(&name, value).map_err(to_fdo)
+        log::info!("D-Bus SetAttribute request: name={name}; value={value}");
+        let result = attributes::set(&name, value).map_err(to_fdo);
+        match &result {
+            Ok(()) => log::info!("D-Bus SetAttribute result: name={name}; applied=true"),
+            Err(e) => {
+                log::warn!("D-Bus SetAttribute result: name={name}; applied=false; error={e}")
+            }
+        }
+        result
     }
 
     async fn set_battery_conservation(
@@ -87,7 +103,17 @@ impl Service {
         enabled: bool,
     ) -> fdo::Result<()> {
         self.authorize(&header).await?;
-        legionix_core::battery::set_conservation(enabled).map_err(to_fdo)
+        log::info!("D-Bus SetBatteryConservation request: enabled={enabled}");
+        let result = legionix_core::battery::set_conservation(enabled).map_err(to_fdo);
+        match &result {
+            Ok(()) => {
+                log::info!("D-Bus SetBatteryConservation result: enabled={enabled}; applied=true")
+            }
+            Err(e) => log::warn!(
+                "D-Bus SetBatteryConservation result: enabled={enabled}; applied=false; error={e}"
+            ),
+        }
+        result
     }
 
     async fn set_rapid_charge(
@@ -96,7 +122,15 @@ impl Service {
         enabled: bool,
     ) -> fdo::Result<()> {
         self.authorize(&header).await?;
-        legionix_core::ideapad::set_rapid_charge(enabled).map_err(to_fdo)
+        log::info!("D-Bus SetRapidCharge request: enabled={enabled}");
+        let result = legionix_core::ideapad::set_rapid_charge(enabled).map_err(to_fdo);
+        match &result {
+            Ok(()) => log::info!("D-Bus SetRapidCharge result: enabled={enabled}; applied=true"),
+            Err(e) => log::warn!(
+                "D-Bus SetRapidCharge result: enabled={enabled}; applied=false; error={e}"
+            ),
+        }
+        result
     }
 
     async fn set_fn_lock(
@@ -105,7 +139,15 @@ impl Service {
         enabled: bool,
     ) -> fdo::Result<()> {
         self.authorize(&header).await?;
-        legionix_core::ideapad::set_fn_lock(enabled).map_err(to_fdo)
+        log::info!("D-Bus SetFnLock request: enabled={enabled}");
+        let result = legionix_core::ideapad::set_fn_lock(enabled).map_err(to_fdo);
+        match &result {
+            Ok(()) => log::info!("D-Bus SetFnLock result: enabled={enabled}; applied=true"),
+            Err(e) => {
+                log::warn!("D-Bus SetFnLock result: enabled={enabled}; applied=false; error={e}")
+            }
+        }
+        result
     }
 
     async fn set_camera_power(
@@ -114,7 +156,15 @@ impl Service {
         enabled: bool,
     ) -> fdo::Result<()> {
         self.authorize(&header).await?;
-        legionix_core::ideapad::set_camera_power(enabled).map_err(to_fdo)
+        log::info!("D-Bus SetCameraPower request: enabled={enabled}");
+        let result = legionix_core::ideapad::set_camera_power(enabled).map_err(to_fdo);
+        match &result {
+            Ok(()) => log::info!("D-Bus SetCameraPower result: enabled={enabled}; applied=true"),
+            Err(e) => log::warn!(
+                "D-Bus SetCameraPower result: enabled={enabled}; applied=false; error={e}"
+            ),
+        }
+        result
     }
 
     /// iGPU-mode switch (0=Hybrid, 1=iGPU-only, 2=Auto). Backed by the
@@ -142,7 +192,13 @@ impl Service {
     /// the dGPU if nothing is using it right now. Idempotent.
     async fn deactivate_dgpu(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
         self.authorize(&header).await?;
-        legionix_core::wmi_bridge::deactivate_dgpu().map_err(to_fdo)
+        log::info!("D-Bus DeactivateDgpu request");
+        let result = legionix_core::wmi_bridge::deactivate_dgpu().map_err(to_fdo);
+        match &result {
+            Ok(()) => log::info!("D-Bus DeactivateDgpu result: WMI request delivered"),
+            Err(e) => log::warn!("D-Bus DeactivateDgpu result: failed; error={e}"),
+        }
+        result
     }
 
     /// Write / remove the system-wide Xorg OutputClass config that
@@ -155,8 +211,18 @@ impl Service {
         enabled: bool,
     ) -> fdo::Result<()> {
         self.authorize(&header).await?;
-        legionix_core::compositor::set_xorg_igpu_primary(enabled)
-            .map_err(|e| fdo::Error::Failed(e.to_string()))
+        log::info!("D-Bus SetXorgIgpuPrimary request: enabled={enabled}");
+        let result = legionix_core::compositor::set_xorg_igpu_primary(enabled)
+            .map_err(|e| fdo::Error::Failed(e.to_string()));
+        match &result {
+            Ok(()) => {
+                log::info!("D-Bus SetXorgIgpuPrimary result: enabled={enabled}; applied=true")
+            }
+            Err(e) => log::warn!(
+                "D-Bus SetXorgIgpuPrimary result: enabled={enabled}; applied=false; error={e}"
+            ),
+        }
+        result
     }
 
     /// Send SIGTERM to every process holding an fd on `/dev/nvidia*`.
@@ -168,7 +234,10 @@ impl Service {
         #[zbus(header)] header: Header<'_>,
     ) -> fdo::Result<Vec<u32>> {
         self.authorize(&header).await?;
-        Ok(legionix_core::gpu::kill_dgpu_consumers())
+        log::info!("D-Bus KillDgpuConsumers request");
+        let pids = legionix_core::gpu::kill_dgpu_consumers();
+        log::info!("D-Bus KillDgpuConsumers result: signalled_pids={pids:?}");
+        Ok(pids)
     }
 
     /// Physically remove the NVIDIA driver from the kernel — the
@@ -178,12 +247,26 @@ impl Service {
     /// consumer we couldn't kill still holds an fd).
     async fn unload_nvidia_modules(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
         self.authorize(&header).await?;
-        legionix_core::gpu::unload_nvidia_modules().map_err(|e| fdo::Error::Failed(e.to_string()))
+        log::info!("D-Bus UnloadNvidiaModules request");
+        let result = legionix_core::gpu::unload_nvidia_modules()
+            .map_err(|e| fdo::Error::Failed(e.to_string()));
+        match &result {
+            Ok(()) => log::info!("D-Bus UnloadNvidiaModules result: applied=true"),
+            Err(e) => log::warn!("D-Bus UnloadNvidiaModules result: applied=false; error={e}"),
+        }
+        result
     }
 
     async fn load_nvidia_modules(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
         self.authorize(&header).await?;
-        legionix_core::gpu::load_nvidia_modules().map_err(|e| fdo::Error::Failed(e.to_string()))
+        log::info!("D-Bus LoadNvidiaModules request");
+        let result = legionix_core::gpu::load_nvidia_modules()
+            .map_err(|e| fdo::Error::Failed(e.to_string()));
+        match &result {
+            Ok(()) => log::info!("D-Bus LoadNvidiaModules result: applied=true"),
+            Err(e) => log::warn!("D-Bus LoadNvidiaModules result: applied=false; error={e}"),
+        }
+        result
     }
 
     /// Persistent, DE-agnostic Nvidia disable via
@@ -197,8 +280,18 @@ impl Service {
         enabled: bool,
     ) -> fdo::Result<()> {
         self.authorize(&header).await?;
-        legionix_core::gpu::set_nvidia_boot_blacklisted(enabled)
-            .map_err(|e| fdo::Error::Failed(e.to_string()))
+        log::info!("D-Bus SetNvidiaBootBlacklisted request: enabled={enabled}");
+        let result = legionix_core::gpu::set_nvidia_boot_blacklisted(enabled)
+            .map_err(|e| fdo::Error::Failed(e.to_string()));
+        match &result {
+            Ok(()) => {
+                log::info!("D-Bus SetNvidiaBootBlacklisted result: enabled={enabled}; applied=true")
+            }
+            Err(e) => log::warn!(
+                "D-Bus SetNvidiaBootBlacklisted result: enabled={enabled}; applied=false; error={e}"
+            ),
+        }
+        result
     }
 
     /// Respawn every dGPU consumer on the iGPU (SIGTERM + relaunch with
@@ -210,7 +303,10 @@ impl Service {
         #[zbus(header)] header: Header<'_>,
     ) -> fdo::Result<Vec<u32>> {
         self.authorize(&header).await?;
-        Ok(legionix_core::gpu::restart_dgpu_consumers_on_igpu())
+        log::info!("D-Bus RestartDgpuConsumersOnIgpu request");
+        let pids = legionix_core::gpu::restart_dgpu_consumers_on_igpu();
+        log::info!("D-Bus RestartDgpuConsumersOnIgpu result: signalled_pids={pids:?}");
+        Ok(pids)
     }
 
     /// Write the 10-point fan curve (levels 1..10). Persists in EC across
@@ -223,6 +319,7 @@ impl Service {
         levels: Vec<u8>,
     ) -> fdo::Result<()> {
         self.authorize(&header).await?;
+        log::info!("D-Bus SetFanCurve request: levels={levels:?}");
         if levels.len() != legionix_core::wmi_bridge::FAN_CURVE_POINTS {
             return Err(fdo::Error::InvalidArgs(format!(
                 "fan_curve needs {} points, got {}",
@@ -232,7 +329,14 @@ impl Service {
         }
         let mut arr = [0u8; legionix_core::wmi_bridge::FAN_CURVE_POINTS];
         arr.copy_from_slice(&levels);
-        legionix_core::wmi_bridge::set_fan_curve(&arr).map_err(to_fdo)
+        let result = legionix_core::wmi_bridge::set_fan_curve(&arr).map_err(to_fdo);
+        match &result {
+            Ok(()) => log::info!("D-Bus SetFanCurve result: applied=true; levels={levels:?}"),
+            Err(e) => {
+                log::warn!("D-Bus SetFanCurve result: applied=false; levels={levels:?}; error={e}")
+            }
+        }
+        result
     }
 
     /// Apply a map of tunables (JSON object: attribute -> value). Requires
@@ -246,6 +350,7 @@ impl Service {
         tunables_json: String,
     ) -> fdo::Result<String> {
         self.authorize(&header).await?;
+        log::info!("D-Bus ApplyTunables request: payload={tunables_json}");
 
         let attrs: std::collections::BTreeMap<String, i64> =
             serde_json::from_str(&tunables_json)
@@ -283,7 +388,9 @@ impl Service {
                 })
             })
             .collect();
-        Ok(serde_json::Value::Array(outcomes).to_string())
+        let response = serde_json::Value::Array(outcomes).to_string();
+        log::info!("D-Bus ApplyTunables result: {response}");
+        Ok(response)
     }
 }
 
