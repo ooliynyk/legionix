@@ -135,14 +135,6 @@ impl ksni::Tray for LegionixTray {
         items.push(MenuItem::Separator);
         items.push(
             StandardItem {
-                label: format!("v{}", env!("CARGO_PKG_VERSION")),
-                enabled: false,
-                ..Default::default()
-            }
-            .into(),
-        );
-        items.push(
-            StandardItem {
                 label: t!("tray.quit", locale = self.lang.code()).into_owned(),
                 activate: Box::new(|_tray: &mut Self| {
                     gui::kill_gui();
