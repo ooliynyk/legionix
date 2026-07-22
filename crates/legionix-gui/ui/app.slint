@@ -555,10 +555,12 @@ export component AppWindow inherits Window {
     // hovered element's `absolute-position`.
     if Tooltip.text != "" : Rectangle {
         property <length> ideal-x: Tooltip.anchor-x + Tooltip.anchor-w / 2 - self.width / 2;
+        // Text drives width up to 320 px, then wraps; the wrapper Rectangle
+        // auto-sizes to fit both height and width around the text +
+        // padding, so a one-liner shows as a small pill instead of the
+        // fixed 340 × 84 slab we used to draw regardless of content.
         x: clamp(self.ideal-x, 8px, root.width - self.width - 8px);
         y: min(Tooltip.anchor-y + Tooltip.anchor-h + 6px, root.height - self.height - 8px);
-        width: 340px;
-        height: 84px;
         background: Theme.bg-card;
         border-radius: 8px;
         border-width: 1px;
@@ -582,7 +584,7 @@ export component AppWindow inherits Window {
                 wrap: word-wrap;
                 font-size: Theme.font-caption;
                 color: Theme.text-primary;
-                horizontal-stretch: 1;
+                max-width: 320px;
             }
         }
     }

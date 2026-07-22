@@ -77,9 +77,13 @@ impl ksni::Tray for LegionixTray {
             cpu_bits.push(format!("{pw:.0} W"));
         }
         let stats_line = format!("CPU {} · {} RPM", cpu_bits.join(" · "), self.rpm);
+        let description = format!(
+            "{profile_line}\nlegionix-tray v{}",
+            env!("CARGO_PKG_VERSION")
+        );
         ksni::ToolTip {
             title: stats_line,
-            description: profile_line,
+            description,
             icon_name: String::new(),
             icon_pixmap: vec![],
         }
@@ -131,6 +135,14 @@ impl ksni::Tray for LegionixTray {
         }
 
         items.push(MenuItem::Separator);
+        items.push(
+            StandardItem {
+                label: format!("legionix-tray v{}", env!("CARGO_PKG_VERSION")),
+                enabled: false,
+                ..Default::default()
+            }
+            .into(),
+        );
         items.push(
             StandardItem {
                 label: t!("tray.quit", locale = self.lang.code()).into_owned(),
