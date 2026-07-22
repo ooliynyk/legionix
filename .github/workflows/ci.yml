@@ -88,6 +88,7 @@ jobs:
           version=$(awk -F '"' '/^\[workspace\.package\]/{p=1} p && /^version *=/{print $2; exit}' Cargo.toml)
           cat > metadata.json <<EOF
           {
+            "schema_version": 1,
             "tag": "rolling",
             "version": "$version",
             "commit": "$GITHUB_SHA",

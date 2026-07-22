@@ -15,12 +15,15 @@ pub struct UpdateInfo {
 
 #[derive(Deserialize)]
 struct MetadataJson {
-    /// Since 0.2.23. Older gist entries only had `tag: "rolling"`.
+    /// Every field but `commit` is optional so a metadata shape drift never
+    /// prevents the client from noticing that the SHA differs and prompting
+    /// the user to update.
     #[serde(default)]
     version: String,
     #[serde(default)]
     tag: String,
     commit: String,
+    #[serde(default)]
     published_at: String,
     #[serde(default)]
     body: String,
