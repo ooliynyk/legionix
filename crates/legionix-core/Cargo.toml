@@ -14,11 +14,7 @@ starship-battery.workspace = true
 sysinfo.workspace = true
 procfs.workspace = true
 libmedium.workspace = true
-legionix-sysfs = { path = "../legionix-sysfs" }
-legionix-ec-facade = { path = "../legionix-ec-facade" }
-legionix-firmware-facade = { path = "../legionix-firmware-facade" }
-legionix-ideapad-facade = { path = "../legionix-ideapad-facade" }
-legionix-gpu-facade = { path = "../legionix-gpu-facade" }
+legionix-hal = { path = "../legionix-hal" }
 zbus = { workspace = true, optional = true, features = ["blocking-api"] }
 
 [features]

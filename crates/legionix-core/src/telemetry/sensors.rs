@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::{LazyLock, Mutex};
 use std::time::Instant;
 
-use legionix_gpu_facade::GpuKind;
+use legionix_hal::gpu::GpuKind;
 use libmedium::hwmon::sync_hwmon::Hwmon;
 use libmedium::parse_hwmons;
 use libmedium::sensors::sync_sensors::fan::FanSensor;
@@ -182,11 +182,8 @@ fn sample_cpu_power_w() -> Option<f32> {
     }
 }
 
-/// Snapshot every GPU via the vendor-neutral facade. Legacy `gpu_*` fields
-/// on the top-level Snapshot mirror the first (usually iGPU) entry so the
-/// current UI keeps working; new consumers can iterate `snap.gpus`.
 fn sample_gpus() -> Vec<GpuSnapshot> {
-    legionix_gpu_facade::discover()
+    legionix_hal::gpu::discover()
         .into_iter()
         .map(|g| GpuSnapshot {
             id: g.id(),
@@ -227,7 +224,7 @@ fn sample_temps(hwmons: &[&Hwmon], snap: &mut Snapshot) {
 ///   3. Any other hwmon chip that exposes `fan*_input` — future drivers,
 ///      third-party modules, etc.
 fn sample_fans(hwmons: &[&Hwmon]) -> Vec<i64> {
-    if let Some((f1, f2)) = legionix_ec_facade::fan_rpm() {
+    if let Some((f1, f2)) = legionix_hal::ec::fan_rpm() {
         return vec![f1, f2];
     }
     if let Some(h) = hwmon_by_name(hwmons, "yogafan") {

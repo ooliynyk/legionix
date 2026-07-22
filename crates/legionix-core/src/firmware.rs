@@ -1,4 +1,5 @@
-pub use legionix_firmware_facade as attributes;
-pub use legionix_ideapad_facade as battery;
-pub use legionix_ideapad_facade as ideapad;
+pub use legionix_hal::attributes;
+pub use legionix_hal::ideapad;
+pub use legionix_hal::ideapad as battery;
+
 pub mod profile;

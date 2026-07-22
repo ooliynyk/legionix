@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use legionix_sysfs::{Error, Result, read_i64, write_str};
+use crate::error::{Error, Result, read_i64, write_str};
 
 const VPC: &str = "/sys/bus/platform/devices/VPC2004:00";
 

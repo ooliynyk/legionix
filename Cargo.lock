@@ -3103,11 +3103,7 @@ dependencies = [
 name = "legionix-core"
 version = "0.2.34"
 dependencies = [
- "legionix-ec-facade",
- "legionix-firmware-facade",
- "legionix-gpu-facade",
- "legionix-ideapad-facade",
- "legionix-sysfs",
+ "legionix-hal",
  "libmedium",
  "log",
  "procfs",
@@ -3118,30 +3114,6 @@ dependencies = [
  "sysinfo",
  "thiserror 2.0.19",
  "zbus",
-]
-
-[[package]]
-name = "legionix-ec-facade"
-version = "0.2.34"
-dependencies = [
- "legionix-sysfs",
- "log",
-]
-
-[[package]]
-name = "legionix-firmware-facade"
-version = "0.2.34"
-dependencies = [
- "legionix-sysfs",
- "serde",
-]
-
-[[package]]
-name = "legionix-gpu-facade"
-version = "0.2.34"
-dependencies = [
- "amdgpu-sysfs",
- "log",
 ]
 
 [[package]]
@@ -3170,16 +3142,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "legionix-ideapad-facade"
+name = "legionix-hal"
 version = "0.2.34"
 dependencies = [
- "legionix-sysfs",
-]
-
-[[package]]
-name = "legionix-sysfs"
-version = "0.2.34"
-dependencies = [
+ "amdgpu-sysfs",
+ "log",
+ "serde",
  "thiserror 2.0.19",
 ]
 

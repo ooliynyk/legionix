@@ -1,12 +1,14 @@
 [package]
-name = "legionix-firmware-facade"
+name = "legionix-hal"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-legionix-sysfs = { path = "../legionix-sysfs" }
+thiserror.workspace = true
 serde.workspace = true
+log.workspace = true
+amdgpu-sysfs.workspace = true
 
 [lints]
 workspace = true
