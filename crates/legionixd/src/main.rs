@@ -121,11 +121,7 @@ impl Service {
     /// legionix-wmi-bridge kernel module — returns an error when the
     /// module isn't loaded (e.g. kernel ≥ 7.2 where upstream drives this
     /// path directly and we haven't wired that side yet).
-    async fn set_gpu_mode(
-        &self,
-        #[zbus(header)] header: Header<'_>,
-        mode: u32,
-    ) -> fdo::Result<()> {
+    async fn set_gpu_mode(&self, #[zbus(header)] header: Header<'_>, mode: u32) -> fdo::Result<()> {
         self.authorize(&header).await?;
         let m = legionix_core::wmi_bridge::GpuMode::from_raw(mode)
             .ok_or_else(|| fdo::Error::InvalidArgs(format!("bad gpu_mode {mode}")))?;
