@@ -91,29 +91,18 @@ if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database -q /usr/share/applications 2>/dev/null || true
 fi
 
-# Restart legionix-tray so the just-installed binary owns the SNI icon.
-# On a fresh install we spawn one so users don't have to log out; on
-# update we kill+respawn.
-restart_tray() {
-    uid="${PKEXEC_UID:-${SUDO_UID:-}}"
-    [ -n "$uid" ] || return 0
-    uname=$(getent passwd "$uid" | cut -d: -f1)
-    pkill -u "$uid" -x legionix-tray 2>/dev/null || true
-    sleep 1
-    echo "-> starting legionix-tray as $uname"
-    su - "$uname" -c "setsid /usr/local/bin/legionix-tray </dev/null >/dev/null 2>&1 &" || true
-}
-restart_tray
-
-# Offer to restart (if running) or start (if not) legionix-gui as the
-# invoking user. `SKIP_GUI_RESTART=1` skips both — used by the GUI update
-# button so it can show its own confirmation dialog instead.
-restart_gui() {
+# Restart/start user-facing processes (tray + GUI) after install. Single
+# prompt covers both — restarting only the tray while a stale GUI keeps
+# running (or vice versa) leaves half the app on the old binary.
+# `SKIP_GUI_RESTART=1` skips this entirely (used by the GUI update button
+# which manages its own restart via a Slint dialog).
+restart_processes() {
     [ "${SKIP_GUI_RESTART:-}" != "1" ] || return 0
     uid="${PKEXEC_UID:-${SUDO_UID:-}}"
     [ -n "$uid" ] || return 0
     uname=$(getent passwd "$uid" | cut -d: -f1)
-    pid=$(pgrep -u "$uid" -x legionix-gui | head -n1 || true)
+    gui_pid=$(pgrep -u "$uid" -x legionix-gui | head -n1 || true)
+    tray_pid=$(pgrep -u "$uid" -x legionix-tray | head -n1 || true)
 
     # `[ -c /dev/tty ]` isn't enough — the device file always exists, but under
     # pkexec the process has no controlling terminal and open() fails. Probe by
@@ -122,42 +111,56 @@ restart_gui() {
     if : > /dev/tty 2>/dev/null; then
         have_tty=1
     fi
-
-    if [ -z "$pid" ]; then
-        # Fresh install path — nothing running to inherit env from. Ask
-        # before spawning; the su login shell picks up DISPLAY/WAYLAND from
-        # the user's systemd session on modern distros.
-        if [ "$have_tty" = "1" ]; then
-            printf "%s" "-> legionix-gui is not running. Start it? [Y/n] " > /dev/tty
-            read -r answer < /dev/tty || answer=y
-            case "$answer" in
-                n|N|no|No) echo "-> not starting legionix-gui"; return 0 ;;
-            esac
-        else
-            # Non-interactive install (e.g. system provisioning script) —
-            # don't spawn a GUI window uninvited.
-            return 0
-        fi
-        echo "-> starting legionix-gui as $uname"
-        su - "$uname" -c "setsid /usr/local/bin/legionix-gui </dev/null >/dev/null 2>&1 &" || true
+    if [ "$have_tty" != "1" ]; then
+        # Non-interactive install (e.g. system provisioning script) — leave
+        # the user's session alone. On next login autostart picks up tray;
+        # GUI stays unspawned until the user opens it.
         return 0
     fi
 
-    if [ "$have_tty" = "1" ]; then
-        printf "%s" "-> legionix-gui is running (pid $pid). Restart it? [Y/n] " > /dev/tty
+    if [ -z "$gui_pid" ] && [ -z "$tray_pid" ]; then
+        printf "%s" "-> legionix is not running. Start it? [Y/n] " > /dev/tty
         read -r answer < /dev/tty || answer=y
         case "$answer" in
-            n|N|no|No) echo "-> leaving legionix-gui running (old binary until you relaunch it)"; return 0 ;;
+            n|N|no|No) echo "-> not starting legionix"; return 0 ;;
         esac
+        echo "-> starting legionix-tray as $uname"
+        su - "$uname" -c "setsid /usr/local/bin/legionix-tray </dev/null >/dev/null 2>&1 &" || true
+        return 0
     fi
-    env_str=$(tr '\0' '\n' < "/proc/$pid/environ" \
-        | grep -E '^(DISPLAY|WAYLAND_DISPLAY|DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR)=' \
-        | tr '\n' ' ' || true)
-    echo "-> restarting legionix-gui (pid $pid) as $uname"
-    kill "$pid" 2>/dev/null || true
+
+    running_bits=""
+    [ -n "$gui_pid" ] && running_bits="GUI (pid $gui_pid)"
+    if [ -n "$tray_pid" ]; then
+        [ -n "$running_bits" ] && running_bits="$running_bits + "
+        running_bits="${running_bits}tray (pid $tray_pid)"
+    fi
+    printf "%s" "-> legionix is running: $running_bits. Restart? [Y/n] " > /dev/tty
+    read -r answer < /dev/tty || answer=y
+    case "$answer" in
+        n|N|no|No) echo "-> leaving legionix running on the old binaries"; return 0 ;;
+    esac
+
+    if [ -n "$tray_pid" ]; then
+        pkill -u "$uid" -x legionix-tray 2>/dev/null || true
+    fi
     sleep 1
-    su - "$uname" -c "$env_str setsid /usr/local/bin/legionix-gui </dev/null >/dev/null 2>&1 &" || true
+    echo "-> starting legionix-tray as $uname"
+    su - "$uname" -c "setsid /usr/local/bin/legionix-tray </dev/null >/dev/null 2>&1 &" || true
+
+    if [ -n "$gui_pid" ]; then
+        # Snapshot the GUI's env so the relaunched process finds the same
+        # Wayland/X11/DBus session — pkexec strips these when it re-execs
+        # us as root, so we can't read them from our own environment.
+        env_str=$(tr '\0' '\n' < "/proc/$gui_pid/environ" \
+            | grep -E '^(DISPLAY|WAYLAND_DISPLAY|DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR)=' \
+            | tr '\n' ' ' || true)
+        echo "-> restarting legionix-gui (pid $gui_pid) as $uname"
+        kill "$gui_pid" 2>/dev/null || true
+        sleep 1
+        su - "$uname" -c "$env_str setsid /usr/local/bin/legionix-gui </dev/null >/dev/null 2>&1 &" || true
+    fi
 }
-restart_gui
+restart_processes
 
 echo "-> done"
