@@ -132,6 +132,32 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     log::info!("legionix-gui v{} starting", env!("CARGO_PKG_VERSION"));
 
+    // Winit picks Wayland whenever WAYLAND_DISPLAY is set, but that env
+    // var can survive a Wayland → X11 fallback login (SDDM doesn't clean
+    // it), which then crashes us at BackendSelector::select() with
+    // "Could not find wayland compositor". Probe the socket first — if
+    // nothing answers, drop the stale value so winit takes the X11 path.
+    if let Ok(display) = std::env::var("WAYLAND_DISPLAY")
+        && !display.is_empty()
+    {
+        let sock = if display.starts_with('/') {
+            std::path::PathBuf::from(&display)
+        } else {
+            std::path::PathBuf::from(
+                std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_else(|| "/tmp".into()),
+            )
+            .join(&display)
+        };
+        if std::os::unix::net::UnixStream::connect(&sock).is_err() {
+            log::info!(
+                "WAYLAND_DISPLAY={display} but socket {sock:?} is dead — unsetting so winit uses X11"
+            );
+            // SAFETY: single-threaded here (main hasn't started worker
+            // threads yet), so remove_var is race-free.
+            unsafe { std::env::remove_var("WAYLAND_DISPLAY") };
+        }
+    }
+
     // Pick the default Slint backend first so `set_xdg_app_id` finds an
     // initialised platform (it stores into thread-local platform state).
     // Then set the Wayland xdg-toplevel app_id / X11 WM_CLASS so the
