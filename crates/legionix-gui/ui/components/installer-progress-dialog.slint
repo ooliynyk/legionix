@@ -122,10 +122,10 @@ export component InstallerProgressDialog inherits Rectangle {
                 border-radius: 6px;
                 border-width: 1px;
                 border-color: Theme.border;
-                // A real initial height, not merely a minimum: the empty
-                // journal must be as useful at step 1 as at completion.
-                height: 360px;
-                vertical-stretch: 1;
+                // Consume the remaining dialog space from the first frame.
+                // `vertical-stretch` alone lets this collapse to its short
+                // content height until the installer emits enough output.
+                height: parent.height - 220px;
                 ScrollView {
                     vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
                     horizontal-scrollbar-policy: ScrollBarPolicy.as-needed;
