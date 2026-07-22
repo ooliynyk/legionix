@@ -243,6 +243,26 @@ export component AppWindow inherits Window {
                                 font-size: Theme.font-caption;
                             }
                         }
+                        // Logs icon lives on the LEFT next to the version
+                        // string — logs are a metadata / diagnostic control
+                        // like the version tag, not a live-status one like
+                        // the profile badge on the right.
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 0;
+                            padding-left: 4px;
+                            TouchArea {
+                                width: 20px;
+                                height: 20px;
+                                mouse-cursor: pointer;
+                                clicked => { root.open-logs(); }
+                                Icon {
+                                    source: @image-url("../assets/icons/file-text.svg");
+                                    tint: Theme.text-muted;
+                                    size: 14px;
+                                }
+                            }
+                        }
                     }
                 }
                 Rectangle { horizontal-stretch: 1; }
@@ -263,19 +283,6 @@ export component AppWindow inherits Window {
                             Icon {
                                 source: @image-url("../assets/icons/download.svg");
                                 tint: Theme.accent;
-                                size: 18px;
-                            }
-                        }
-                    }
-                    VerticalLayout { alignment: center; horizontal-stretch: 0;
-                        TouchArea {
-                            width: 24px;
-                            height: 24px;
-                            mouse-cursor: pointer;
-                            clicked => { root.open-logs(); }
-                            Icon {
-                                source: @image-url("../assets/icons/scroll-text.svg");
-                                tint: Theme.text-secondary;
                                 size: 18px;
                             }
                         }
