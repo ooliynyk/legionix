@@ -6,7 +6,11 @@
 //! `/sys/devices/platform/legionix-wmi-bridge/`. All operations are cheap
 //! sysfs reads / writes; the kernel side owns the actual WMI evaluation.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    thread,
+    time::Duration,
+};
 
 use crate::{Error, Result, read_trimmed, write_str};
 
@@ -110,29 +114,46 @@ pub fn set_gpu_mode(mode: GpuMode) -> Result<()> {
         "legionix-wmi-bridge: GPU working-mode request={mode:?}; before={before:?}; supported={supported:?}"
     );
     write_str(&path("gpu_working_mode"), &(mode as u32).to_string())?;
-    let after = get_gpu_mode();
+
+    // Some firmware accepts the WMI write synchronously but updates the
+    // readable working-mode field a little later. A single immediate read
+    // made a valid queued transition look like a failure in the UI. Poll a
+    // short, bounded window and report the final observed value — never
+    // claim success merely because the write itself returned OK.
+    const READBACK_ATTEMPTS: u8 = 8;
+    const READBACK_DELAY: Duration = Duration::from_millis(125);
+    let mut after = get_gpu_mode();
+    for attempt in 1..=READBACK_ATTEMPTS {
+        if after.as_ref().is_ok_and(|got| *got == mode) {
+            log::info!(
+                "legionix-wmi-bridge: gpu_mode read-back confirmed={mode:?}; attempt={attempt}/{READBACK_ATTEMPTS}"
+            );
+            return Ok(());
+        }
+        if attempt < READBACK_ATTEMPTS {
+            log::debug!(
+                "legionix-wmi-bridge: GPU mode read-back pending; requested={mode:?}; attempt={attempt}/{READBACK_ATTEMPTS}; observed={after:?}"
+            );
+            thread::sleep(READBACK_DELAY);
+            after = get_gpu_mode();
+        }
+    }
     // `gpu_mode_status` is not a portable completion signal: on some
     // firmware it remains 0 even after a mode read-back has changed (for
     // example Auto on the 14APH8). The only cross-generation confirmation
     // is the value we can read back from the mode endpoint itself.
-    match &after {
-        Ok(got) if *got == mode => {
-            log::info!("legionix-wmi-bridge: gpu_mode read-back confirmed={got:?}");
-            Ok(())
-        }
-        _ => {
-            let consumers = crate::gpu::dgpu_consumers()
-                .into_iter()
-                .map(|c| format!("{}:{}", c.pid, c.name))
-                .collect::<Vec<_>>();
-            let detail =
-                format!("requested={mode:?}; read_back={after:?}; dGPU consumers={consumers:?}");
-            log::warn!(
-                "legionix-wmi-bridge: GPU working-mode write did not read back as requested; {detail}; firmware queue or a driver/display holder may block it. Legionix will not restart the compositor or kill session processes."
-            );
-            Err(Error::NotApplied(detail))
-        }
-    }
+    let consumers = crate::gpu::dgpu_consumers()
+        .into_iter()
+        .map(|c| format!("{}:{}", c.pid, c.name))
+        .collect::<Vec<_>>();
+    let legacy_status = get_gpu_mode_status();
+    let detail = format!(
+        "requested={mode:?}; read_back={after:?}; attempts={READBACK_ATTEMPTS}; legacy_status={legacy_status:?}; dGPU consumers={consumers:?}"
+    );
+    log::warn!(
+        "legionix-wmi-bridge: GPU working-mode write did not read back as requested; {detail}; firmware queue or a driver/display holder may block it. Legionix will not restart the compositor or kill session processes."
+    );
+    Err(Error::NotApplied(detail))
 }
 
 /// Raw legacy status bit exported by some firmware. It is diagnostic only:
