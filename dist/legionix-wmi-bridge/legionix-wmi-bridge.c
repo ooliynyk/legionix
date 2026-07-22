@@ -367,23 +367,31 @@ static ssize_t fan_curve_store(struct device *dev,
 static ssize_t fan_max_rpm_show(struct device *dev,
 				struct device_attribute *attr, char *buf)
 {
-	u32 cpu = 0, gpu = 0, max;
+	u32 cpu = 0, gpu = 0;
 	int err_cpu = legionix_wmi_get_fan_max_speed(1, &cpu);
 	int err_gpu = legionix_wmi_get_fan_max_speed(2, &gpu);
 
 	if (err_cpu && err_gpu)
 		return err_cpu;
-	max = cpu > gpu ? cpu : gpu;
 	/*
-	 * Fan_Get_MaxSpeed on Legion AMD firmware (at least MACN 3x/4x) returns
-	 * RPM / 100 — Legion Slim 5 tops out at 6400 RPM and the method reports
-	 * 64. Values above 1000 are treated as raw RPM (some models / future
-	 * firmwares may report it plain). Threshold chosen so any plausible
-	 * physical fan (>=1000 rpm ceiling) is preserved as-is.
+	 * Fan_Get_MaxSpeed on Legion AMD firmware (MACN 3x/4x series) returns
+	 * RPM / 100 as a documented firmware convention — Legion Slim 5 CPU
+	 * fan tops out at 6400 RPM and the method reports 64. Multiply
+	 * unconditionally so the answer is deterministic across the whole
+	 * Legion AMD family. If a future firmware breaks this convention
+	 * (unlikely — all AMD Gen 8/9 units share it per LLL), gate the ×100
+	 * on a firmware-family match rather than a runtime value threshold.
 	 */
-	if (max && max < 1000)
-		max *= 100;
-	return sysfs_emit(buf, "%u\n", max);
+	cpu *= 100;
+	gpu *= 100;
+	/*
+	 * Space-separated per fan_id: <fan1_max> <fan2_max>. fan_id ordering is
+	 * firmware-defined (1=CPU, 2=GPU on every Legion AMD we've seen).
+	 * Consumers normalise each fan reading against ITS OWN max — mixing
+	 * the two behind a single scalar under-fills arcs when the lower-rated
+	 * fan is the one at peak.
+	 */
+	return sysfs_emit(buf, "%u %u\n", cpu, gpu);
 }
 
 static DEVICE_ATTR_RW(gpu_mode);

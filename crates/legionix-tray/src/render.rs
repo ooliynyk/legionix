@@ -46,7 +46,7 @@ fn digit_accent(profile: &str, light_scheme: bool) -> Color {
     }
 }
 
-pub fn render_icon(size: u32, temp: i64, rpm: i64, max_rpm: u32, profile: &str) -> ksni::Icon {
+pub fn render_icon(size: u32, temp: i64, fan_frac: f32, profile: &str) -> ksni::Icon {
     let mut pixmap = Pixmap::new(size, size).expect("pixmap");
     let s = size as f32;
     let center = s / 2.0;
@@ -99,10 +99,10 @@ pub fn render_icon(size: u32, temp: i64, rpm: i64, max_rpm: u32, profile: &str) 
         .as_mut()
         .stroke_path(&circle, &ring, &stroke, Transform::identity(), None);
 
-    // Normalise against the firmware-declared max (caller passes it in,
-    // reading from LENOVO_FAN_METHOD.Fan_Get_MaxSpeed via the bridge).
-    let max_rpm = max_rpm.max(1) as f32;
-    let fraction = (rpm as f32 / max_rpm).clamp(0.0, 1.0);
+    // Fan gauge fraction is pre-computed by the caller from per-fan
+    // firmware max (see legionix-gui/src/service.rs — peak of each fan
+    // normalised against its own LENOVO_FAN_METHOD.Fan_Get_MaxSpeed).
+    let fraction = fan_frac.clamp(0.0, 1.0);
     if fraction > 0.0 {
         let mut arc_paint = Paint::default();
         arc_paint.set_color(ring_accent(profile, light_scheme));

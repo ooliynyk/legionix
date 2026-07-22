@@ -110,12 +110,22 @@ pub fn get_fan_curve() -> Result<[u8; FAN_CURVE_POINTS]> {
     Ok(out)
 }
 
-/// Firmware-declared maximum fan RPM (max of CPU/GPU fans as reported by
-/// `LENOVO_FAN_METHOD.Fan_Get_MaxSpeed`). Present only when the bridge
-/// module is loaded and firmware answered — callers should fall back to a
-/// soft default when `None`.
-pub fn get_fan_max_rpm() -> Result<u32> {
-    read_u32("fan_max_rpm")
+/// Per-fan firmware-declared maximum RPM. Vec index maps to fan_id-1 —
+/// `[0]` = CPU fan (fan_id 1), `[1]` = GPU fan (fan_id 2). Read from the
+/// bridge sysfs `fan_max_rpm` endpoint which emits space-separated values
+/// in that fixed order. Consumers normalise EACH fan against its OWN max
+/// (a single scalar under-fills the arc when the lower-rated fan peaks).
+pub fn get_fan_max_rpm() -> Result<Vec<u32>> {
+    let p = path("fan_max_rpm");
+    let raw = read_trimmed(&p)?;
+    raw.split_ascii_whitespace()
+        .map(|s| {
+            s.parse::<u32>().map_err(|_| Error::Parse {
+                path: p.clone(),
+                value: s.to_string(),
+            })
+        })
+        .collect()
 }
 
 pub fn set_fan_curve(levels: &[u8; FAN_CURVE_POINTS]) -> Result<()> {

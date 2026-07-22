@@ -22,8 +22,11 @@ legionix_core::init!();
 
 struct LegionixTray {
     temp: i64,
-    rpm: i64,
-    max_rpm: u32,
+    /// CPU fan only (fan_id=1). The GPU fan is intentionally ignored in
+    /// the tray — the icon is a CPU-thermal-load summary, not a full
+    /// telemetry dashboard.
+    cpu_rpm: i64,
+    fan_frac: f32,
     cpu_freq_mhz: Option<i64>,
     cpu_power_w: Option<f32>,
     profile: String,
@@ -48,7 +51,7 @@ impl ksni::Tray for LegionixTray {
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
         render::SIZES
             .iter()
-            .map(|&s| render::render_icon(s, self.temp, self.rpm, self.max_rpm, &self.profile))
+            .map(|&s| render::render_icon(s, self.temp, self.fan_frac, &self.profile))
             .collect()
     }
 
@@ -78,7 +81,7 @@ impl ksni::Tray for LegionixTray {
         if let Some(pw) = self.cpu_power_w {
             cpu_bits.push(format!("{pw:.0} W"));
         }
-        let stats_line = format!("CPU {} · {} RPM", cpu_bits.join(" · "), self.rpm);
+        let stats_line = format!("CPU {} · {} RPM", cpu_bits.join(" · "), self.cpu_rpm);
         let description = format!("{profile_line}\nv{}", env!("CARGO_PKG_VERSION"));
         ksni::ToolTip {
             title: stats_line,
@@ -246,8 +249,8 @@ fn main() {
     async_io::block_on(async {
         let tray = LegionixTray {
             temp: 0,
-            rpm: 0,
-            max_rpm: render::FALLBACK_MAX_RPM,
+            cpu_rpm: 0,
+            fan_frac: 0.0,
             cpu_freq_mhz: None,
             cpu_power_w: None,
             profile: String::from("?"),
@@ -283,12 +286,17 @@ fn main() {
             let updated = handle
                 .update(move |tray| {
                     tray.temp = snap.cpu_temp_c.unwrap_or(0);
-                    tray.rpm = snap.fans.iter().copied().max().unwrap_or(0);
-                    tray.max_rpm = snap
+                    // Tray tracks CPU fan only (fans[0] = fan_id 1).
+                    // Normalised against its own firmware-declared max.
+                    tray.cpu_rpm = snap.fans.first().copied().unwrap_or(0);
+                    let cpu_max = snap
                         .fan_max_rpm
+                        .first()
+                        .copied()
                         .filter(|&v| v > 0)
-                        .map(|v| v as u32)
-                        .unwrap_or(render::FALLBACK_MAX_RPM);
+                        .unwrap_or(render::FALLBACK_MAX_RPM as i64)
+                        as f32;
+                    tray.fan_frac = (tray.cpu_rpm as f32 / cpu_max).clamp(0.0, 1.0);
                     tray.cpu_freq_mhz = snap.cpu_freq_mhz;
                     tray.cpu_power_w = snap.cpu_power_w;
                     tray.profile = profile.clone();
