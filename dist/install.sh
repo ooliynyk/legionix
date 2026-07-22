@@ -15,7 +15,11 @@ BASE="https://gist.githubusercontent.com/ooliynyk/${GIST_ID}/raw"
 # breaks the recursion after we've exec'd the freshly-downloaded copy.
 if [ "${LEGIONIX_INSTALLER_FRESH:-}" != "1" ]; then
     self=$(mktemp --suffix=.sh)
-    curl -fsSL "$BASE/install.sh" -o "$self"
+    # Bust Fastly's ~5-min CDN cache on the gist raw URL — unique query
+    # param + no-cache header force a fresh origin fetch. Same pattern
+    # as legionix-gui/src/update.rs for metadata.json.
+    curl -fsSL -H 'Cache-Control: no-cache' -H 'Pragma: no-cache' \
+        "$BASE/install.sh?t=$(date +%s)" -o "$self"
     chmod +x "$self"
     # Preserve every arg so --skip-gui-restart / --update reach the fresh
     # copy. When invoked non-root (`curl … | sh`), also delegate through
@@ -123,7 +127,8 @@ install_dkms_module() {
 
 step 1 step_download
 echo "-> downloading $ASSET"
-curl -fsSL "$BASE/$ASSET_B64" | base64 -d > "$TMP/$ASSET"
+curl -fsSL -H 'Cache-Control: no-cache' -H 'Pragma: no-cache' \
+    "$BASE/$ASSET_B64?t=$(date +%s)" | base64 -d > "$TMP/$ASSET"
 
 step 2 step_extract
 echo "-> extracting"
