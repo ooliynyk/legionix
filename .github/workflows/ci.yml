@@ -121,5 +121,6 @@ jobs:
               done
               return 1
           }
+          retry gh gist edit "$GIST_ID" --add legionix-latest-x86_64/dist/install.sh
           retry gh gist edit "$GIST_ID" --add legionix-latest-x86_64.tar.zst.b64
           retry gh gist edit "$GIST_ID" --add metadata.json
