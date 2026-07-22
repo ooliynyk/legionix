@@ -678,6 +678,7 @@ pub fn apply_map(attrs: &BTreeMap<String, i64>) -> String {
         Ok(outcomes_json) => {
             let outcomes: Vec<serde_json::Value> =
                 serde_json::from_str(&outcomes_json).unwrap_or_default();
+            log::info!("apply_tunables outcome payload: {outcomes_json}");
             let total = outcomes.len();
             let failed: Vec<String> = outcomes
                 .iter()
@@ -689,7 +690,22 @@ pub fn apply_map(attrs: &BTreeMap<String, i64>) -> String {
                 crate::notify::notify("legionix", &msg);
                 msg
             } else {
-                t!("status.applied", total = total).into_owned()
+                let adjusted: Vec<String> = outcomes
+                    .iter()
+                    .filter(|o| matches!(o["status"].as_str(), Some("clamped") | Some("skipped")))
+                    .map(|o| format!("{}: {}", o["attr"].as_str().unwrap_or("?"), o["detail"]))
+                    .collect();
+                if adjusted.is_empty() {
+                    t!("status.applied", total = total).into_owned()
+                } else {
+                    log::warn!("apply_tunables completed with non-applied outcomes: {adjusted:?}");
+                    t!(
+                        "status.applied_partial",
+                        total = total,
+                        detail = adjusted.join("; ")
+                    )
+                    .into_owned()
+                }
             }
         }
         Err(e) => e.to_string(),

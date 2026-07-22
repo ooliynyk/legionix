@@ -12,6 +12,7 @@ import { ConflictDialog } from "components/conflict-dialog.slint";
 import { ClampDialog } from "components/clamp-dialog.slint";
 import { InstallUpdateDialog } from "components/install-update-dialog.slint";
 import { InstallerProgressDialog } from "components/installer-progress-dialog.slint";
+import { DgpuActionDialog } from "components/dgpu-action-dialog.slint";
 import { DashboardPage } from "pages/dashboard.slint";
 import { PerformancePage } from "pages/performance.slint";
 import { BatteryPage } from "pages/battery.slint";
@@ -211,10 +212,16 @@ export component AppWindow inherits Window {
     in property <[int]> fan-curve: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
     in property <string> dgpu-consumers-text: "";
     in property <bool> has-dgpu-consumers: false;
+    in-out property <bool> dgpu-action-shown: false;
+    in-out property <int> dgpu-action: 0;
+    in-out property <string> dgpu-action-consumers: "";
     callback set-gpu-mode(int);
     callback deactivate-dgpu();
     callback kill-dgpu-consumers();
     callback restart-dgpu-consumers-on-igpu();
+    callback request-dgpu-action(int);
+    callback confirm-dgpu-action();
+    callback cancel-dgpu-action();
     callback set-fan-curve([int]);
 
     // Mirror the global Tooltip.pending-text into a local property so the
@@ -594,6 +601,7 @@ export component AppWindow inherits Window {
                 deactivate-dgpu => { root.deactivate-dgpu(); }
                 kill-dgpu-consumers => { root.kill-dgpu-consumers(); }
                 restart-dgpu-consumers-on-igpu => { root.restart-dgpu-consumers-on-igpu(); }
+                request-dgpu-action(action) => { root.request-dgpu-action(action); }
                 set-igpu-primary(v) => { root.set-igpu-primary(v); }
                 set-nvidia-loaded(v) => { root.set-nvidia-loaded(v); }
                 set-nvidia-boot-blacklisted(v) => { root.set-nvidia-boot-blacklisted(v); }
@@ -711,6 +719,14 @@ export component AppWindow inherits Window {
         apply-only => { root.clamp-apply(); }
         apply-save => { root.clamp-apply-save(root.selected-preset-name); }
         cancel => { root.clamp-cancel(); }
+    }
+    DgpuActionDialog {
+        t: root.t;
+        shown: root.dgpu-action-shown;
+        action: root.dgpu-action;
+        consumers: root.dgpu-action-consumers;
+        confirm => { root.confirm-dgpu-action(); }
+        cancel => { root.cancel-dgpu-action(); }
     }
     InstallUpdateDialog {
         t: root.t;

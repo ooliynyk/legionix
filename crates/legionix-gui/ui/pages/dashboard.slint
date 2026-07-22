@@ -163,6 +163,7 @@ export component DashboardPage inherits VerticalLayout {
     callback deactivate-dgpu();
     callback kill-dgpu-consumers();
     callback restart-dgpu-consumers-on-igpu();
+    callback request-dgpu-action(int);
     callback set-igpu-primary(bool);
     callback set-nvidia-loaded(bool);
     callback set-nvidia-boot-blacklisted(bool);
@@ -689,12 +690,8 @@ export component DashboardPage inherits VerticalLayout {
                                         clicked => {
                                             if (opt.act == 0) {
                                                 root.deactivate-dgpu();
-                                            } else if (opt.act == 1) {
-                                                root.kill-dgpu-consumers();
-                                                root.deactivate-dgpu();
                                             } else {
-                                                root.restart-dgpu-consumers-on-igpu();
-                                                root.deactivate-dgpu();
+                                                root.request-dgpu-action(opt.act);
                                             }
                                             deactivate-menu.close();
                                         }

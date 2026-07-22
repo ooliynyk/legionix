@@ -219,10 +219,19 @@ impl AppState {
                 let profile = profile.to_string();
                 std::thread::spawn(move || {
                     use legionix_core::t;
+                    // Changing a platform profile can make Legion firmware
+                    // replace the active custom fan table. Capture the
+                    // firmware-visible curve on both sides so the UI never
+                    // silently leaves the user with a different curve.
+                    let curve_before = service::snapshot().fan_curve;
                     let result = match client::connect() {
                         Some(proxy) => proxy.set_profile(&profile).map_err(|e| e.to_string()),
                         None => Err(t!("status.daemon_not_running").into_owned()),
                     };
+                    let curve_after = result
+                        .as_ref()
+                        .ok()
+                        .and_then(|_| service::snapshot().fan_curve);
                     let _ = weak.upgrade_in_event_loop(move |app| {
                         match result {
                             Ok(()) => {
@@ -246,6 +255,18 @@ impl AppState {
                                     // actually receives the values.
                                     app.invoke_apply_preset(active.into());
                                     app.invoke_apply_tunables();
+                                }
+                                if curve_before.is_some()
+                                    && curve_after.is_some()
+                                    && curve_before != curve_after
+                                {
+                                    log::warn!(
+                                        "profile switch changed fan curve: profile={profile}; before={curve_before:?}; after={curve_after:?}"
+                                    );
+                                    service::status_line(
+                                        &app,
+                                        t!("status.fan_curve_changed_by_profile").into_owned(),
+                                    );
                                 }
                             }
                             Err(e) => service::status_line(
@@ -543,6 +564,52 @@ impl AppState {
         }
         {
             let weak = self.weak.clone();
+            app.on_request_dgpu_action(move |action| {
+                let Some(app) = weak.upgrade() else { return };
+                // Action 0 is the non-destructive firmware hint. Actions 1
+                // and 2 terminate user applications, so a compact popup item
+                // is deliberately not enough consent.
+                if action == 0 {
+                    app.invoke_deactivate_dgpu();
+                    return;
+                }
+                log::info!(
+                    "UI dGPU destructive action confirmation requested: action={action}; consumers={}",
+                    app.get_dgpu_consumers_text()
+                );
+                app.set_dgpu_action(action);
+                app.set_dgpu_action_consumers(app.get_dgpu_consumers_text());
+                app.set_dgpu_action_shown(true);
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_confirm_dgpu_action(move || {
+                let Some(app) = weak.upgrade() else { return };
+                let action = app.get_dgpu_action();
+                app.set_dgpu_action_shown(false);
+                log::warn!("UI dGPU destructive action confirmed: action={action}");
+                match action {
+                    1 => app.invoke_kill_dgpu_consumers(),
+                    2 => app.invoke_restart_dgpu_consumers_on_igpu(),
+                    _ => log::warn!("UI dGPU destructive confirmation has invalid action={action}"),
+                }
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_cancel_dgpu_action(move || {
+                if let Some(app) = weak.upgrade() {
+                    log::info!(
+                        "UI dGPU destructive action cancelled: action={}",
+                        app.get_dgpu_action()
+                    );
+                    app.set_dgpu_action_shown(false);
+                }
+            });
+        }
+        {
+            let weak = self.weak.clone();
             app.on_deactivate_dgpu(move || {
                 use legionix_core::t;
                 let weak = weak.clone();
@@ -567,12 +634,18 @@ impl AppState {
                 let weak = weak.clone();
                 std::thread::spawn(move || {
                     let result = match client::connect() {
-                        Some(proxy) => proxy.kill_dgpu_consumers().map_err(|e| e.to_string()),
+                        Some(proxy) => proxy
+                            .kill_dgpu_consumers()
+                            .and_then(|pids| proxy.deactivate_dgpu().map(|()| pids))
+                            .map_err(|e| e.to_string()),
                         None => Err(t!("status.daemon_not_running").into_owned()),
                     };
                     let _ = weak.upgrade_in_event_loop(move |app| {
                         match result {
-                            Ok(pids) => log::info!("dgpu kill: signalled {} pid(s)", pids.len()),
+                            Ok(pids) => log::info!(
+                                "UI close-apps + deactivate result: signalled {} pid(s); firmware hint delivered",
+                                pids.len()
+                            ),
                             Err(e) => service::status_line(
                                 &app,
                                 t!("status.error", detail = e).into_owned(),
@@ -592,13 +665,17 @@ impl AppState {
                     let result = match client::connect() {
                         Some(proxy) => proxy
                             .restart_dgpu_consumers_on_igpu()
+                            .and_then(|pids| proxy.deactivate_dgpu().map(|()| pids))
                             .map_err(|e| e.to_string()),
                         None => Err(t!("status.daemon_not_running").into_owned()),
                     };
                     let _ = weak.upgrade_in_event_loop(move |app| {
                         match result {
                             Ok(pids) => {
-                                log::info!("dgpu restart-on-igpu: signalled {} pid(s)", pids.len())
+                                log::info!(
+                                    "UI restart-on-iGPU + deactivate result: signalled {} pid(s); firmware hint delivered",
+                                    pids.len()
+                                )
                             }
                             Err(e) => service::status_line(
                                 &app,
@@ -1353,7 +1430,30 @@ fn startup_reapply_preset(preset_name: String) {
         return;
     };
     match proxy.apply_tunables(&json) {
-        Ok(_) => log::info!("startup: re-applied preset {:?} on {current}", preset.name),
+        Ok(outcomes) => {
+            let parsed: Vec<serde_json::Value> =
+                serde_json::from_str(&outcomes).unwrap_or_default();
+            let non_applied: Vec<&serde_json::Value> = parsed
+                .iter()
+                .filter(|o| {
+                    matches!(
+                        o["status"].as_str(),
+                        Some("failed") | Some("skipped") | Some("clamped")
+                    )
+                })
+                .collect();
+            if non_applied.is_empty() {
+                log::info!(
+                    "startup: re-applied preset {:?} on {current}; outcomes={outcomes}",
+                    preset.name
+                );
+            } else {
+                log::warn!(
+                    "startup: preset {:?} applied with non-applied outcomes on {current}: {outcomes}",
+                    preset.name
+                );
+            }
+        }
         Err(e) => log::warn!("startup: apply_tunables failed: {e}"),
     }
 }

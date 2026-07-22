@@ -147,6 +147,11 @@ system:
   dgpu_blacklist_needs_reboot: "Enabled — reboot to take effect."
   dgpu_no_igpu_warning: "No integrated GPU detected. Disabling the discrete GPU would leave no display device — controls are locked."
   dgpu_already_off: "Discrete GPU is already off — nothing to deactivate."
+  dgpu_confirm_title: "Close apps using the dGPU?"
+  dgpu_confirm_close_message: "This sends SIGTERM to the listed app roots, then asks BIOS to deactivate the dGPU. Unsaved work may be lost."
+  dgpu_confirm_restart_message: "This closes the listed app roots, attempts to relaunch them without NVIDIA PRIME variables, then asks BIOS to deactivate the dGPU. Unsaved work may be lost; relaunch is best-effort."
+  dgpu_confirm_close: "Close apps and deactivate"
+  dgpu_confirm_restart: "Restart on iGPU and deactivate"
 installer:
   title: Applying update
   step_of: "Step %{n} of %{total}"
@@ -203,6 +208,8 @@ notification:
   battery_low: "Battery low: %{pct}%"
 
 status:
+  fan_curve_changed_by_profile: "Firmware changed the fan curve with this profile. Review the curve before applying further changes."
+  applied_partial: "Applied %{total} setting(s), with adjustments: %{detail}"
   no_changes: no changes
   daemon_not_running: legionixd is not running
   profile: "profile: %{name}"
