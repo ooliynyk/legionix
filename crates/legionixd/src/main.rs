@@ -135,6 +135,20 @@ impl Service {
         legionix_core::wmi_bridge::deactivate_dgpu().map_err(to_fdo)
     }
 
+    /// Write / remove the system-wide Xorg OutputClass config that
+    /// pins X11 primary GPU to the iGPU and tells Xorg to skip Nvidia.
+    /// Wayland side of the same toggle lives in ~/.config/environment.d
+    /// and is written by the GUI directly (user's HOME, no polkit hop).
+    async fn set_xorg_igpu_primary(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        enabled: bool,
+    ) -> fdo::Result<()> {
+        self.authorize(&header).await?;
+        legionix_core::compositor::set_xorg_igpu_primary(enabled)
+            .map_err(|e| fdo::Error::Failed(e.to_string()))
+    }
+
     /// Send SIGTERM to every process holding an fd on `/dev/nvidia*`.
     /// Returns the PIDs actually signalled. Callers typically pair this
     /// with `deactivate_dgpu` — BIOS refuses to power the dGPU down while

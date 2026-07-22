@@ -14,6 +14,10 @@ use std::path::PathBuf;
 use crate::gpu::{GpuKind, discover};
 
 const ENV_FILE_NAME: &str = "50-legionix-igpu-primary.conf";
+/// Path Xorg reads at server start — writing here needs root so the
+/// daemon does it. Filename uses `20-` prefix to sort before typical
+/// nvidia autoconfig which lives at 30- or later.
+pub const XORG_CONF_PATH: &str = "/etc/X11/xorg.conf.d/20-legionix-igpu-primary.conf";
 
 /// Compositor families and whether our env-file approach lands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +100,53 @@ pub fn igpu_drm_path() -> Option<PathBuf> {
 /// Cheap enough to call every sensor refresh.
 pub fn igpu_primary_enabled() -> bool {
     env_file_path().is_some_and(|p| p.exists())
+}
+
+/// Body of the Xorg `OutputClass` config that tells Xorg to ignore the
+/// discrete GPU entirely (no probe, no fd held), and to prefer any
+/// AMD/Intel iGPU as primary. Matches by kernel driver name so we
+/// stay model-agnostic.
+pub fn xorg_conf_body() -> String {
+    "# legionix — X11 side of the iGPU-primary toggle.\n\
+     # Tells Xorg to skip Nvidia entirely so it never opens /dev/nvidia*,\n\
+     # letting the kernel PM sink the card into D3cold. iGPU (amdgpu /\n\
+     # i915 / xe / radeon / nouveau) is picked as primary automatically.\n\
+     # Delete this file (or flip the toggle off in Settings) to revert.\n\
+     Section \"OutputClass\"\n\
+     \tIdentifier \"legionix-dgpu-ignore\"\n\
+     \tMatchDriver \"nvidia-drm\"\n\
+     \tOption \"IgnoreDevice\" \"true\"\n\
+     EndSection\n\
+     \n\
+     Section \"OutputClass\"\n\
+     \tIdentifier \"legionix-igpu-primary\"\n\
+     \tMatchDriver \"amdgpu|i915|xe|radeon\"\n\
+     \tOption \"PrimaryGPU\" \"true\"\n\
+     EndSection\n"
+        .to_string()
+}
+
+/// True when the Xorg config file currently exists.
+pub fn xorg_igpu_primary_enabled() -> bool {
+    std::path::Path::new(XORG_CONF_PATH).exists()
+}
+
+/// Write / remove the Xorg config. Requires root — daemon calls it via
+/// a polkit-gated D-Bus method. GUI paths keep going through the user
+/// environment.d file for the Wayland side.
+pub fn set_xorg_igpu_primary(enabled: bool) -> std::io::Result<()> {
+    let path = std::path::Path::new(XORG_CONF_PATH);
+    if !enabled {
+        return match fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+        };
+    }
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    fs::write(path, xorg_conf_body())
 }
 
 /// Write / remove the env-file that pins the compositor to the iGPU on

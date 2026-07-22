@@ -1022,11 +1022,18 @@ impl AppState {
         {
             let weak = self.weak.clone();
             app.on_set_igpu_primary(move |enabled| {
-                // Runs in the GUI process (user's HOME context), so we
-                // don't need to go through the daemon — the env file
-                // lives in ~/.config/environment.d/ and is user-owned.
+                // Wayland side — user env file, GUI writes it directly
+                // (lives in ~/.config, no daemon needed).
                 if let Err(e) = legionix_core::compositor::set_igpu_primary(enabled) {
-                    log::warn!("set_igpu_primary({enabled}) failed: {e}");
+                    log::warn!("set_igpu_primary user env ({enabled}) failed: {e}");
+                }
+                // X11 side — /etc/X11/xorg.conf.d write, needs root, so
+                // goes through the polkit-gated daemon method. Non-fatal
+                // on failure: user still gets the Wayland fix.
+                if let Some(proxy) = client::connect()
+                    && let Err(e) = proxy.set_xorg_igpu_primary(enabled)
+                {
+                    log::warn!("set_xorg_igpu_primary({enabled}) via daemon failed: {e}");
                 }
                 if let Some(app) = weak.upgrade() {
                     app.set_igpu_primary(legionix_core::compositor::igpu_primary_enabled());

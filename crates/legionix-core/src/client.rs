@@ -21,6 +21,7 @@ pub trait Manager {
     fn set_camera_power(&self, enabled: bool) -> zbus::Result<()>;
     fn set_gpu_mode(&self, mode: u32) -> zbus::Result<()>;
     fn deactivate_dgpu(&self) -> zbus::Result<()>;
+    fn set_xorg_igpu_primary(&self, enabled: bool) -> zbus::Result<()>;
     fn kill_dgpu_consumers(&self) -> zbus::Result<Vec<u32>>;
     fn restart_dgpu_consumers_on_igpu(&self) -> zbus::Result<Vec<u32>>;
     fn set_fan_curve(&self, levels: Vec<u8>) -> zbus::Result<()>;
