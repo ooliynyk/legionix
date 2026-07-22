@@ -172,37 +172,6 @@ export component AppWindow inherits Window {
     callback apply-update();
     callback open-tray-extension-page();
 
-    ConflictDialog {
-        t: root.t;
-        message: root.conflict-message;
-        shown: root.conflict-shown;
-        overwrite => { root.conflict-overwrite(); }
-        rename => { root.conflict-rename(); }
-        skip => { root.conflict-skip(); }
-    }
-    ClampDialog {
-        t: root.t;
-        shown: root.clamp-shown;
-        preset-name: root.selected-preset-name;
-        apply-only => { root.clamp-apply(); }
-        apply-save => { root.clamp-apply-save(root.selected-preset-name); }
-        cancel => { root.clamp-cancel(); }
-    }
-    RestartDialog {
-        t: root.t;
-        shown: root.restart-shown;
-        restart-now => { root.restart-now(); }
-        restart-later => { root.restart-later(); }
-    }
-    InstallUpdateDialog {
-        t: root.t;
-        shown: root.install-update-shown;
-        version: root.update-version;
-        published: root.update-published;
-        install-now => { root.install-update-now(); }
-        install-later => { root.install-update-later(); }
-    }
-
     // Mirror the global Tooltip.pending-text into a local property so the
     // `changed` handler fires whenever any element sets the pending hint.
     // Slint's `changed` can only observe properties in the current scope.
@@ -283,6 +252,21 @@ export component AppWindow inherits Window {
                     spacing: 8px;
                     alignment: end;
                     horizontal-stretch: 0;
+                    if root.update-available : VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 0;
+                        TouchArea {
+                            width: 24px;
+                            height: 24px;
+                            mouse-cursor: pointer;
+                            clicked => { root.install-update-shown = true; }
+                            Icon {
+                                source: @image-url("../assets/icons/download.svg");
+                                tint: Theme.accent;
+                                size: 18px;
+                            }
+                        }
+                    }
                     VerticalLayout { alignment: center; horizontal-stretch: 0;
                         TouchArea {
                             width: 24px;
@@ -549,25 +533,62 @@ export component AppWindow inherits Window {
     }
     }
 
+    // Modal dialogs — declared AFTER the main VerticalLayout so Slint's
+    // declaration-order z-stacking puts them ABOVE the nav rail and page
+    // content. Placed before the tooltip overlay so the tooltip still
+    // outranks a modal (rare, but correct).
+    ConflictDialog {
+        t: root.t;
+        message: root.conflict-message;
+        shown: root.conflict-shown;
+        overwrite => { root.conflict-overwrite(); }
+        rename => { root.conflict-rename(); }
+        skip => { root.conflict-skip(); }
+    }
+    ClampDialog {
+        t: root.t;
+        shown: root.clamp-shown;
+        preset-name: root.selected-preset-name;
+        apply-only => { root.clamp-apply(); }
+        apply-save => { root.clamp-apply-save(root.selected-preset-name); }
+        cancel => { root.clamp-cancel(); }
+    }
+    RestartDialog {
+        t: root.t;
+        shown: root.restart-shown;
+        restart-now => { root.restart-now(); }
+        restart-later => { root.restart-later(); }
+    }
+    InstallUpdateDialog {
+        t: root.t;
+        shown: root.install-update-shown;
+        version: root.update-version;
+        published: root.update-published;
+        install-now => { root.install-update-now(); }
+        install-later => { root.install-update-later(); }
+    }
+
     // ── Global hover-tooltip overlay ──────────────────────────────────
     // Rendered as the LAST child of AppWindow so it draws on top of every
     // page, nav rail, and scroll region. Position is derived from the
     // hovered element's `absolute-position`.
     if Tooltip.text != "" : Rectangle {
         property <length> ideal-x: Tooltip.anchor-x + Tooltip.anchor-w / 2 - self.width / 2;
-        // Text drives width up to 320 px, then wraps; the wrapper Rectangle
-        // auto-sizes to fit both height and width around the text +
-        // padding, so a one-liner shows as a small pill instead of the
-        // fixed 340 × 84 slab we used to draw regardless of content.
+        // Rectangle at AppWindow root with only x/y set defaults to filling
+        // the parent — that painted a full-window slab over the UI on every
+        // slider hover. Bind size to the inner layout's preferred dimensions
+        // so it becomes a self-sized pill.
         x: clamp(self.ideal-x, 8px, root.width - self.width - 8px);
         y: min(Tooltip.anchor-y + Tooltip.anchor-h + 6px, root.height - self.height - 8px);
+        width: content.preferred-width;
+        height: content.preferred-height;
         background: Theme.bg-card;
         border-radius: 8px;
         border-width: 1px;
         border-color: Tooltip.danger ? Theme.text-error : Theme.border;
         drop-shadow-blur: 14px;
         drop-shadow-color: #000000a0;
-        HorizontalLayout {
+        content := HorizontalLayout {
             padding: 12px;
             spacing: 10px;
             if Tooltip.danger : VerticalLayout {

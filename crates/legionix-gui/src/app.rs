@@ -916,6 +916,7 @@ impl AppState {
         {
             let weak = self.weak.clone();
             app.on_apply_update(move || {
+                log::info!("apply-update: user confirmed, spawning installer");
                 let weak = weak.clone();
                 std::thread::spawn(move || {
                     let out = std::process::Command::new("pkexec")
@@ -929,6 +930,11 @@ impl AppState {
                         use legionix_core::t;
                         match out {
                             Ok(o) if o.status.success() => {
+                                let stdout = String::from_utf8_lossy(&o.stdout);
+                                log::info!(
+                                    "apply-update: installer succeeded — showing restart dialog. stdout={:?}",
+                                    stdout
+                                );
                                 service::status_line(
                                     &app,
                                     t!("settings.update_success").into_owned(),

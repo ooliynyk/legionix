@@ -37,9 +37,20 @@ pub fn current_commit() -> &'static str {
 /// network/parse error; each failure path is logged so `RUST_LOG=debug`
 /// reveals the cause.
 pub fn check_latest() -> Option<UpdateInfo> {
-    log::debug!("GET {METADATA_URL}");
-    let mut response = match ureq::get(METADATA_URL)
+    // Bust Fastly's ~5-min CDN cache on the gist raw URL — unique query
+    // param forces a fresh origin fetch. Otherwise a newly-published
+    // metadata.json is invisible to clients until the cache expires,
+    // which for a 15-min auto-check timer means users could miss two
+    // consecutive checks after a push.
+    let epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let url = format!("{METADATA_URL}?t={epoch}");
+    log::debug!("GET {url}");
+    let mut response = match ureq::get(&url)
         .header("User-Agent", "legionix-gui")
+        .header("Cache-Control", "no-cache")
         .call()
     {
         Ok(r) => r,
