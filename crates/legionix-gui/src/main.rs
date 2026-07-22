@@ -64,8 +64,11 @@ fn ensure_tray_running() {
         .filter(|p| p.exists())
         .map(|p| p.into_os_string())
         .unwrap_or_else(|| "legionix-tray".into());
-    match std::process::Command::new(&bin).spawn() {
-        Ok(_) => log::info!("spawned {}", bin.to_string_lossy()),
+    // `setsid` puts the child in its own session so SIGHUP from our
+    // eventual exit doesn't reach it — otherwise closing the GUI would
+    // take the tray down with it via process-group signalling.
+    match std::process::Command::new("setsid").arg(&bin).spawn() {
+        Ok(_) => log::info!("spawned {} via setsid", bin.to_string_lossy()),
         Err(e) => log::warn!("spawn {}: {e}", bin.to_string_lossy()),
     }
 }

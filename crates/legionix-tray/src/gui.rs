@@ -39,8 +39,10 @@ pub fn open_window() {
         return;
     }
     let bin = gui_bin();
-    match Command::new(&bin).spawn() {
-        Ok(_) => log::info!("spawned {}", bin.to_string_lossy()),
+    // `setsid` detaches the GUI so it survives us — a tray-Quit or crash
+    // wouldn't take the user's open window down through SIGHUP.
+    match Command::new("setsid").arg(&bin).spawn() {
+        Ok(_) => log::info!("spawned {} via setsid", bin.to_string_lossy()),
         Err(e) => log::warn!("spawn {}: {e}", bin.to_string_lossy()),
     }
 }
