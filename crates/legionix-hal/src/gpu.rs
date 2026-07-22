@@ -233,11 +233,35 @@ pub fn nvidia_modules_loaded() -> bool {
 /// EBUSY if anything still holds an fd; a small wait lets those close
 /// their handles between kill and rmmod.
 ///
-/// Returns Ok(()) on success. Ok if a module was already unloaded.
-/// Err if rmmod itself failed (usually EBUSY from a hidden consumer).
+/// Returns Err(...) with a *useful* message when a compositor (kwin,
+/// Xorg, ...) still holds the device — that means the session was
+/// started with the dGPU as primary, and no amount of user-app kill
+/// can free it. The user has to enable iGPU-primary and re-login
+/// first.
 pub fn unload_nvidia_modules() -> std::io::Result<()> {
-    // Best-effort consumer cleanup first — worst case we still see
-    // EBUSY on rmmod below and the user sees the error.
+    // Pre-flight: if any compositor / DM is holding /dev/nvidia* we're
+    // going to fail no matter how many user apps we terminate. Report
+    // the actual blocker instead of an opaque "Module in use".
+    let blockers: Vec<String> = dgpu_consumers()
+        .into_iter()
+        .filter(|c| is_essential_dgpu_holder(&c.name))
+        // nvidia-powerd is a driver-owned daemon that goes away
+        // *automatically* when the module unloads — it's not a blocker.
+        .filter(|c| c.name != "nvidia-powerd")
+        .map(|c| c.name)
+        .collect();
+    if !blockers.is_empty() {
+        let mut uniq = blockers.clone();
+        uniq.sort();
+        uniq.dedup();
+        return Err(std::io::Error::other(format!(
+            "compositor / DM still holds the dGPU ({}) — enable iGPU-primary session and re-login first",
+            uniq.join(", ")
+        )));
+    }
+
+    // Best-effort consumer cleanup first — kills the user apps that
+    // actually respond to SIGTERM.
     let _ = kill_dgpu_consumers();
     std::thread::sleep(std::time::Duration::from_millis(600));
 
