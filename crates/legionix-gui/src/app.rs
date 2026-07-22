@@ -193,6 +193,7 @@ impl AppState {
         app.set_text_scale(cfg.font_scale);
         app.set_auto_update(cfg.auto_update_check);
         app.set_auto_apply_preset_on_custom(cfg.auto_apply_preset_on_custom);
+        app.set_igpu_primary(legionix_core::compositor::igpu_primary_enabled());
 
         if cfg.auto_update_check {
             run_update_check(self.weak.clone(), false);
@@ -1012,6 +1013,20 @@ impl AppState {
                 cfg.save();
                 if let Some(app) = weak.upgrade() {
                     app.set_auto_apply_preset_on_custom(enabled);
+                }
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_set_igpu_primary(move |enabled| {
+                // Runs in the GUI process (user's HOME context), so we
+                // don't need to go through the daemon — the env file
+                // lives in ~/.config/environment.d/ and is user-owned.
+                if let Err(e) = legionix_core::compositor::set_igpu_primary(enabled) {
+                    log::warn!("set_igpu_primary({enabled}) failed: {e}");
+                }
+                if let Some(app) = weak.upgrade() {
+                    app.set_igpu_primary(legionix_core::compositor::igpu_primary_enabled());
                 }
             });
         }

@@ -163,6 +163,8 @@ export component AppWindow inherits Window {
     in property <int> update-check-interval-min: 30;
     in property <bool> auto-apply-preset-on-custom: false;
     callback set-auto-apply-preset-on-custom(bool);
+    in property <bool> igpu-primary: false;
+    callback set-igpu-primary(bool);
     in property <bool> update-available: false;
     in property <string> update-info-text: "";
     in property <string> update-version: "";
@@ -557,6 +559,8 @@ export component AppWindow inherits Window {
                 update-check-interval-min: root.update-check-interval-min;
                 auto-apply-preset-on-custom: root.auto-apply-preset-on-custom;
                 set-auto-apply-preset-on-custom(v) => { root.set-auto-apply-preset-on-custom(v); }
+                igpu-primary: root.igpu-primary;
+                set-igpu-primary(v) => { root.set-igpu-primary(v); }
                 update-available: root.update-available;
                 update-info-text: root.update-info-text;
                 update-version: root.update-version;

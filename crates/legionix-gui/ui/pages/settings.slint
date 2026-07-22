@@ -17,6 +17,8 @@ export component SettingsPage inherits VerticalLayout {
     in property <int> update-check-interval-min: 30;
     in property <bool> auto-apply-preset-on-custom: false;
     callback set-auto-apply-preset-on-custom(bool);
+    in property <bool> igpu-primary: false;
+    callback set-igpu-primary(bool);
     in property <bool> update-available: false;
     in property <string> update-info-text: "";
     in property <string> update-version: "";
@@ -252,6 +254,47 @@ export component SettingsPage inherits VerticalLayout {
             Switch {
                 checked: root.auto-apply-preset-on-custom;
                 toggled => { root.set-auto-apply-preset-on-custom(self.checked); }
+            }
+        }
+    }
+
+    // iGPU-primary session — pins the compositor to the integrated GPU
+    // on next login so the dGPU can go to D3cold. Writes a systemd
+    // user-env file; takes effect after logout + login.
+    Rectangle {
+        background: Theme.bg-card;
+        border-radius: 12px;
+        min-height: 72px;
+        VerticalLayout {
+            padding: 18px;
+            spacing: 6px;
+            HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    spacing: 2px;
+                    alignment: center;
+                    Text {
+                        text: root.t.igpu-primary;
+                        color: Theme.text-primary;
+                        font-size: Theme.font-nav;
+                    }
+                    Text {
+                        text: root.t.igpu-primary-desc;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-small;
+                        wrap: word-wrap;
+                    }
+                }
+                Switch {
+                    checked: root.igpu-primary;
+                    toggled => { root.set-igpu-primary(self.checked); }
+                }
+            }
+            if root.igpu-primary : Text {
+                text: root.t.igpu-primary-needs-relogin;
+                color: Theme.accent;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
             }
         }
     }
