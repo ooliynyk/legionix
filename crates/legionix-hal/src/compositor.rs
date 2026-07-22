@@ -109,11 +109,23 @@ pub fn set_igpu_primary(enabled: bool) -> std::io::Result<()> {
         ));
     };
     if !enabled {
-        match fs::remove_file(&path) {
+        let file_res = match fs::remove_file(&path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(e),
-        }
+        };
+        // Also unset from the live `systemd --user` env so next login
+        // starts clean without needing a reboot. Best-effort: failure
+        // is non-fatal (worst case user reboots to clear it).
+        let _ = std::process::Command::new("systemctl")
+            .args([
+                "--user",
+                "unset-environment",
+                "KWIN_DRM_DEVICES",
+                "WLR_DRM_DEVICES",
+            ])
+            .status();
+        file_res
     } else {
         let Some(drm) = igpu_drm_path() else {
             return Err(std::io::Error::new(
@@ -136,6 +148,18 @@ pub fn set_igpu_primary(enabled: bool) -> std::io::Result<()> {
              WLR_DRM_DEVICES={drm}\n",
             drm = drm.display()
         );
-        fs::write(&path, body)
+        let write_res = fs::write(&path, body);
+        // Push into the live systemd-user env too so the next login
+        // (without a reboot) picks up the fresh path.
+        let drm_str = drm.to_string_lossy().into_owned();
+        let _ = std::process::Command::new("systemctl")
+            .args([
+                "--user",
+                "set-environment",
+                &format!("KWIN_DRM_DEVICES={drm_str}"),
+                &format!("WLR_DRM_DEVICES={drm_str}"),
+            ])
+            .status();
+        write_res
     }
 }
