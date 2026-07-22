@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * legionix-wmi-bridge — Lenovo Legion Gaming AMD WMI → sysfs bridge for
- * kernels older than 7.2, where the in-tree `lenovo-wmi-other` driver
- * claims the WMI device but doesn't yet expose fan hwmon, GPU-mode
+ * kernels where the in-tree `lenovo-wmi-other` driver
+ * claims the WMI device but doesn't expose every WMI feature needed by
+ * Legionix (fan hwmon, GPU working-mode
  * toggle, or fan-curve set. We use the driver-less `wmi_evaluate_method`
  * API so we coexist with the claiming driver.
  *
@@ -12,6 +13,8 @@
  *   /sys/class/hwmon/hwmonN/fan2_input           (GPU fan RPM, read)
  *   /sys/devices/platform/legionix-wmi-bridge/gpu_mode         (0/1/2 r/w)
  *   /sys/devices/platform/legionix-wmi-bridge/gpu_mode_status  (0/1 read)
+ *   /sys/devices/platform/legionix-wmi-bridge/gpu_working_modes (runtime capability list)
+ *   /sys/devices/platform/legionix-wmi-bridge/gpu_working_mode  (0..3 r/w)
  *   /sys/devices/platform/legionix-wmi-bridge/fan_curve        (10 r/w)
  *   /sys/devices/platform/legionix-wmi-bridge/fan_max_rpm      (RPM, read)
  *
@@ -31,7 +34,6 @@
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/unaligned.h>
-#include <linux/version.h>
 #include <linux/wmi.h>
 
 #define LEGIONIX_OTHER_GUID "DC2A8805-3A8C-41BA-A6F7-092E0089CD3B"
@@ -53,7 +55,13 @@
  */
 #define LEGIONIX_ATTR_GPU_MODE           0x00010000u
 #define LEGIONIX_ATTR_GPU_MODE_STATUS    0x000F0000u
+#define LEGIONIX_ATTR_DYNAMIC_DISPLAY    0x00040000u
 #define LEGIONIX_ATTR_DGPU_NOTIFY        0x02070000u
+
+#define LEGIONIX_GPU_WORKING_HYBRID      0u
+#define LEGIONIX_GPU_WORKING_IGPU_ONLY   1u
+#define LEGIONIX_GPU_WORKING_AUTO        2u
+#define LEGIONIX_GPU_WORKING_DGPU_ONLY   3u
 
 static inline u32 legionix_attr_id(u8 dev, u8 feature, u8 mode, u8 type)
 {
@@ -299,6 +307,116 @@ static ssize_t gpu_mode_status_show(struct device *dev,
 }
 
 /*
+ * Lenovo calls 0x00010000 "IGPU mode" and 0x00040000 "dynamic display
+ * switching".  Together these two independently probed firmware features
+ * form the user-visible GPU working modes.  There is deliberately no DMI
+ * table here: a mode is shown only when its WMI endpoint answers on this
+ * particular boot.  The four values are a stable Legion protocol contract:
+ *   hybrid    = iGPU default + dynamic display off
+ *   iGPU-only = iGPU-only     + dynamic display off
+ *   auto      = iGPU auto     + dynamic display off
+ *   dGPU-only = iGPU default + dynamic display on
+ */
+static int legionix_get_gpu_working_mode(u32 *mode)
+{
+	u32 igpu, dynamic;
+	int err;
+
+	err = legionix_wmi_get_feature(LEGIONIX_ATTR_GPU_MODE, &igpu);
+	if (err)
+		return err;
+	if (igpu == LEGIONIX_GPU_WORKING_IGPU_ONLY ||
+	    igpu == LEGIONIX_GPU_WORKING_AUTO) {
+		*mode = igpu;
+		return 0;
+	}
+	if (igpu != LEGIONIX_GPU_WORKING_HYBRID)
+		return -EPROTO;
+
+	err = legionix_wmi_get_feature(LEGIONIX_ATTR_DYNAMIC_DISPLAY, &dynamic);
+	if (err) {
+		/* Old firmware without dynamic-display support still has Hybrid. */
+		*mode = LEGIONIX_GPU_WORKING_HYBRID;
+		return 0;
+	}
+	if (dynamic > 1)
+		return -EPROTO;
+	*mode = dynamic ? LEGIONIX_GPU_WORKING_DGPU_ONLY :
+		LEGIONIX_GPU_WORKING_HYBRID;
+	return 0;
+}
+
+static ssize_t gpu_working_modes_show(struct device *dev,
+				      struct device_attribute *attr, char *buf)
+{
+	u32 value;
+	int igpu_err, dynamic_err;
+
+	igpu_err = legionix_wmi_get_feature(LEGIONIX_ATTR_GPU_MODE, &value);
+	if (igpu_err)
+		return igpu_err;
+	dynamic_err = legionix_wmi_get_feature(LEGIONIX_ATTR_DYNAMIC_DISPLAY,
+						      &value);
+	return sysfs_emit(buf, dynamic_err ? "0 1 2\\n" : "0 1 2 3\\n");
+}
+
+static ssize_t gpu_working_mode_show(struct device *dev,
+				     struct device_attribute *attr, char *buf)
+{
+	u32 mode;
+	int err = legionix_get_gpu_working_mode(&mode);
+
+	if (err)
+		return err;
+	return sysfs_emit(buf, "%u\\n", mode);
+}
+
+static ssize_t gpu_working_mode_store(struct device *dev,
+				      struct device_attribute *attr,
+				      const char *buf, size_t count)
+{
+	u32 target, ignored;
+	bool dynamic_supported;
+	int err;
+
+	err = kstrtou32(buf, 10, &target);
+	if (err)
+		return err;
+	if (target > LEGIONIX_GPU_WORKING_DGPU_ONLY)
+		return -EINVAL;
+
+	/* A read probe is non-mutating and makes the capability decision per
+	 * firmware, rather than by kernel version or laptop model. */
+	dynamic_supported = !legionix_wmi_get_feature(LEGIONIX_ATTR_DYNAMIC_DISPLAY,
+							       &ignored);
+	if (target == LEGIONIX_GPU_WORKING_DGPU_ONLY && !dynamic_supported)
+		return -EOPNOTSUPP;
+
+	/* Disable the dGPU-only display route before selecting an iGPU policy.
+	 * This avoids a transient impossible combination on firmware that applies
+	 * each WMI write eagerly. */
+	if (target != LEGIONIX_GPU_WORKING_DGPU_ONLY && dynamic_supported) {
+		err = legionix_wmi_set_feature(LEGIONIX_ATTR_DYNAMIC_DISPLAY, 0);
+		if (err)
+			return err;
+	}
+
+	err = legionix_wmi_set_feature(LEGIONIX_ATTR_GPU_MODE,
+		target == LEGIONIX_GPU_WORKING_DGPU_ONLY ?
+		LEGIONIX_GPU_WORKING_HYBRID : target);
+	if (err)
+		return err;
+
+	if (target == LEGIONIX_GPU_WORKING_DGPU_ONLY) {
+		err = legionix_wmi_set_feature(LEGIONIX_ATTR_DYNAMIC_DISPLAY, 1);
+		if (err)
+			return err;
+	}
+
+	return count;
+}
+
+/*
  * Write-only trigger: echo 1 > deactivate_dgpu hints the firmware to power
  * down the discrete GPU if nothing is currently using it. Same WMI path
  * LenovoLegionToolkit uses for its "Deactivate discrete GPU" button. No
@@ -396,6 +514,8 @@ static ssize_t fan_max_rpm_show(struct device *dev,
 
 static DEVICE_ATTR_RW(gpu_mode);
 static DEVICE_ATTR_RO(gpu_mode_status);
+static DEVICE_ATTR_RO(gpu_working_modes);
+static DEVICE_ATTR_RW(gpu_working_mode);
 static DEVICE_ATTR_WO(deactivate_dgpu);
 static DEVICE_ATTR_RW(fan_curve);
 static DEVICE_ATTR_RO(fan_max_rpm);
@@ -403,6 +523,8 @@ static DEVICE_ATTR_RO(fan_max_rpm);
 static struct attribute *legionix_sysfs_attrs[] = {
 	&dev_attr_gpu_mode.attr,
 	&dev_attr_gpu_mode_status.attr,
+	&dev_attr_gpu_working_modes.attr,
+	&dev_attr_gpu_working_mode.attr,
 	&dev_attr_deactivate_dgpu.attr,
 	&dev_attr_fan_curve.attr,
 	&dev_attr_fan_max_rpm.attr,
@@ -422,15 +544,6 @@ static int __init legionix_init(void)
 	struct device *hwmon;
 	u32 rpm;
 	int err;
-
-	/*
-	 * Kernel ≥ 7.2 ships native fan hwmon + GPU-mode + fan_target via
-	 * lenovo-wmi-other; both would race for the same sysfs entries.
-	 */
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 2, 0)
-	pr_info("legionix-wmi-bridge: kernel ≥ 7.2 has native fan+gpu-mode, skipping\n");
-	return -ENODEV;
-#endif
 
 	/*
 	 * Firmware sanity-check on the RPM path before publishing anything —

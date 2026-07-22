@@ -203,11 +203,12 @@ export component AppWindow inherits Window {
     callback installer-restart-now();
     callback installer-copy-log();
 
-    // GPU mode + fan curve — backed by the legionix-wmi-bridge module.
-    // `bridge-available` gates the UI: if the module isn't loaded we hide
-    // the controls entirely rather than showing dead widgets.
+    // GPU working modes are populated from firmware capability probes.
     in property <bool> bridge-available: false;
-    in property <int> gpu-mode: 0;              // 0=Hybrid, 1=iGPU, 2=Auto
+    in property <int> gpu-mode: 0;
+    in property <int> gpu-mode-index: 0;
+    in property <[int]> gpu-mode-options: [];
+    in property <[string]> gpu-mode-option-labels: [];
     in property <bool> gpu-mode-applied: true;  // false → dGPU busy, retry
     in property <[int]> fan-curve: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
     in property <string> dgpu-consumers-text: "";
@@ -589,6 +590,9 @@ export component AppWindow inherits Window {
                 set-camera-privacy(v) => { root.set-camera-privacy(v); }
                 bridge-available: root.bridge-available;
                 gpu-mode: root.gpu-mode;
+                gpu-mode-index: root.gpu-mode-index;
+                gpu-mode-options: root.gpu-mode-options;
+                gpu-mode-option-labels: root.gpu-mode-option-labels;
                 gpu-mode-applied: root.gpu-mode-applied;
                 dgpu-consumers-text: root.dgpu-consumers-text;
                 has-dgpu-consumers: root.has-dgpu-consumers;

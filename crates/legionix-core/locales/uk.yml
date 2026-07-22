@@ -43,7 +43,7 @@ perf:
   apply_changes: Застосувати зміни
   reset_changes: Скинути зміни
   fan_curve: Крива кулерів
-  fan_curve_desc: "10 рівнів кулерів (1–10) — firmware мапить кожен на температурний діапазон та обирає відповідну швидкість. Той самий WMI-шлях, який юзає Windows Vantage. Потрібен kernel-модуль legionix-wmi-bridge (для ядер < 7.2)."
+  fan_curve_desc: "10 рівнів кулерів (1–10) — firmware мапить кожен на температурний діапазон та обирає відповідну швидкість. Той самий WMI-шлях, який юзає Windows Vantage. Потрібен kernel-модуль legionix-wmi-bridge, якщо нативний драйвер не експортує це керування."
   fan_curve_apply: Застосувати криву
   fan_curve_reset: За замовчуванням
   fan_curve_y_label: Швидкість кулерів
@@ -123,10 +123,11 @@ system:
   about_desc: Керування ноутбуками Lenovo Legion через штатні драйвери lenovo-wmi.
   daemon_desc: "Демон: dev.legionix (системний D-Bus, polkit)."
   gpu_mode: Режим GPU
-  gpu_mode_desc: "Керує тим, як використовується дискретна відеокарта. Застосовується наживо — без перезавантаження. iGPU-only повністю вимикає dGPU для максимальної автономності."
+  gpu_mode_desc: "Реально доступні для цього ноутбука GPU-режими, оголошені firmware. Зміна вважається успішною лише після перевірки; перемаршрутизація дисплея може вимагати перезавантаження."
   gpu_mode_hybrid: Гібридний
   gpu_mode_igpu_only: Тільки iGPU
   gpu_mode_auto: Авто
+  gpu_mode_dgpu_only: Тільки dGPU
   gpu_mode_pending: "dGPU зайнятий — зміна відкладена; закрий програми які його використовують, потім повтори."
   deactivate_dgpu: Вимкнути дискретну GPU
   deactivate_dgpu_desc: "Попросити BIOS вимкнути дискретну GPU якщо зараз ніхто її не використовує."

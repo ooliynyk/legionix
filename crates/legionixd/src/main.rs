@@ -167,10 +167,9 @@ impl Service {
         result
     }
 
-    /// iGPU-mode switch (0=Hybrid, 1=iGPU-only, 2=Auto). Backed by the
-    /// legionix-wmi-bridge kernel module — returns an error when the
-    /// module isn't loaded (e.g. kernel ≥ 7.2 where upstream drives this
-    /// path directly and we haven't wired that side yet).
+    /// Firmware-probed GPU working-mode switch (0=Hybrid, 1=iGPU-only,
+    /// 2=Auto, 3=dGPU-only). The HAL rejects values not advertised by the
+    /// current firmware; this is intentionally not a model-specific list.
     async fn set_gpu_mode(&self, #[zbus(header)] header: Header<'_>, mode: u32) -> fdo::Result<()> {
         self.authorize(&header).await?;
         let m = legionix_core::wmi_bridge::GpuMode::from_raw(mode)

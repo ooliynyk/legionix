@@ -1,8 +1,8 @@
 //! Sysfs client for the out-of-tree `legionix-wmi-bridge` kernel module
 //! (see `dist/legionix-wmi-bridge/legionix-wmi-bridge.c`).
 //!
-//! On kernels 6.15-7.1 the module publishes fan RPM through hwmon and
-//! GPU-mode + fan-curve endpoints under
+//! The module publishes fan RPM through hwmon and firmware-probed GPU
+//! working-mode + fan-curve endpoints under
 //! `/sys/devices/platform/legionix-wmi-bridge/`. All operations are cheap
 //! sysfs reads / writes; the kernel side owns the actual WMI evaluation.
 
@@ -12,11 +12,11 @@ use crate::{Error, Result, read_trimmed, write_str};
 
 const SYSFS_ROOT: &str = "/sys/devices/platform/legionix-wmi-bridge";
 
-/// Discrete iGPU/dGPU switching state exposed by LENOVO_OTHER_METHOD.
+/// A GPU working mode assembled from the firmware's independently advertised
+/// iGPU-policy and dynamic-display-switching capabilities.
 ///
-/// Mirrors the LenovoLegionToolkit `IGPUModeState` enum so upstream docs
-/// and behaviour translate 1:1. Live-applicable on Legion Gaming AMD 2023+
-/// generations (no reboot needed).
+/// These are protocol meanings, not a per-model list. [`supported_gpu_modes`]
+/// is the source of truth for which entries may be offered on this machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GpuMode {
     /// Hybrid — dGPU is available to apps that request it; iGPU handles the rest.
@@ -25,6 +25,9 @@ pub enum GpuMode {
     IGpuOnly = 1,
     /// Auto — firmware picks based on load; often the vendor default.
     Auto = 2,
+    /// dGPU-only — internal display is routed to the dGPU. This is exposed
+    /// only when firmware implements dynamic display switching.
+    DGpuOnly = 3,
 }
 
 impl GpuMode {
@@ -33,6 +36,7 @@ impl GpuMode {
             0 => Some(Self::Hybrid),
             1 => Some(Self::IGpuOnly),
             2 => Some(Self::Auto),
+            3 => Some(Self::DGpuOnly),
             _ => None,
         }
     }
@@ -65,9 +69,29 @@ fn read_u32(name: &str) -> Result<u32> {
     })
 }
 
+/// Returns exactly the working modes accepted by this boot's firmware.
+/// An absent `gpu_working_modes` file means an older bridge; it is treated as
+/// unsupported instead of guessing a model-specific list.
+pub fn supported_gpu_modes() -> Result<Vec<GpuMode>> {
+    let p = path("gpu_working_modes");
+    let raw = read_trimmed(&p)?;
+    raw.split_ascii_whitespace()
+        .map(|part| {
+            let value = part.parse::<u32>().map_err(|_| Error::Parse {
+                path: p.clone(),
+                value: part.to_owned(),
+            })?;
+            GpuMode::from_raw(value).ok_or_else(|| Error::Parse {
+                path: p.clone(),
+                value: value.to_string(),
+            })
+        })
+        .collect()
+}
+
 pub fn get_gpu_mode() -> Result<GpuMode> {
-    let p = path("gpu_mode");
-    let v = read_u32("gpu_mode")?;
+    let p = path("gpu_working_mode");
+    let v = read_u32("gpu_working_mode")?;
     GpuMode::from_raw(v).ok_or(Error::Parse {
         path: p,
         value: v.to_string(),
@@ -75,9 +99,17 @@ pub fn get_gpu_mode() -> Result<GpuMode> {
 }
 
 pub fn set_gpu_mode(mode: GpuMode) -> Result<()> {
+    let supported = supported_gpu_modes()?;
+    if !supported.contains(&mode) {
+        return Err(Error::NotSupported(format!(
+            "GPU working mode {mode:?} is not advertised by this firmware; supported={supported:?}"
+        )));
+    }
     let before = get_gpu_mode();
-    log::info!("legionix-wmi-bridge: gpu_mode request={mode:?}; before={before:?}");
-    write_str(&path("gpu_mode"), &(mode as u32).to_string())?;
+    log::info!(
+        "legionix-wmi-bridge: GPU working-mode request={mode:?}; before={before:?}; supported={supported:?}"
+    );
+    write_str(&path("gpu_working_mode"), &(mode as u32).to_string())?;
     let after = get_gpu_mode();
     let applied = get_gpu_mode_status();
     match (&after, &applied) {
@@ -94,7 +126,7 @@ pub fn set_gpu_mode(mode: GpuMode) -> Result<()> {
                 "requested={mode:?}; read_back={after:?}; applied={applied:?}; dGPU consumers={consumers:?}"
             );
             log::warn!(
-                "legionix-wmi-bridge: gpu_mode write accepted but not applied yet; {detail}; firmware queue or a hidden driver holder likely blocks it"
+                "legionix-wmi-bridge: GPU working-mode write accepted but not applied yet; {detail}; firmware queue or a driver/display holder may block it. Legionix will not restart the compositor or kill session processes."
             );
             Err(Error::NotApplied(detail))
         }

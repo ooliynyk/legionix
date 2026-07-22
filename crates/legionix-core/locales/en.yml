@@ -43,7 +43,7 @@ perf:
   apply_changes: Apply changes
   reset_changes: Discard changes
   fan_curve: Fan curve
-  fan_curve_desc: "10 fan-level points (1–10) — the firmware maps each to a temperature band and picks the corresponding fan speed. Same WMI path Windows Vantage uses. Requires the legionix-wmi-bridge kernel module (kernels < 7.2)."
+  fan_curve_desc: "10 fan-level points (1–10) — the firmware maps each to a temperature band and picks the corresponding fan speed. Same WMI path Windows Vantage uses. Requires the legionix-wmi-bridge kernel module when the native driver does not expose this control."
   fan_curve_apply: Apply fan curve
   fan_curve_reset: Reset to default
   fan_curve_y_label: Fan speed
@@ -123,10 +123,11 @@ system:
   about_desc: Control Lenovo Legion laptops through the in-tree lenovo-wmi drivers.
   daemon_desc: "Daemon: dev.legionix (system D-Bus, polkit)."
   gpu_mode: GPU mode
-  gpu_mode_desc: "Switch how the discrete GPU is used. Live-applied — restart isn't required. iGPU-only powers the dGPU down entirely for best battery life."
+  gpu_mode_desc: "Firmware-advertised GPU working modes for this laptop. A change is verified after the firmware applies it; display routing may require a reboot."
   gpu_mode_hybrid: Hybrid
   gpu_mode_igpu_only: iGPU-only
   gpu_mode_auto: Auto
+  gpu_mode_dgpu_only: dGPU-only
   gpu_mode_pending: "dGPU is busy — switch queued; close apps using it, then retry."
   deactivate_dgpu: Deactivate discrete GPU
   deactivate_dgpu_desc: "Ask BIOS to power down the discrete GPU if nothing is using it right now."

@@ -129,7 +129,10 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
     app.set_camera_privacy(snap.camera_power.map(|v| !v).unwrap_or(false));
 
     // ── legionix-wmi-bridge fields ──────────────────────────────────
-    let bridge = snap.gpu_mode.is_some() || snap.fan_curve.is_some();
+    // A GPU selector exists only when the firmware itself returned a
+    // non-empty capability list. Fan controls may still use the bridge on a
+    // machine that has no GPU-mode endpoint.
+    let bridge = !snap.gpu_modes.is_empty() || snap.fan_curve.is_some();
     app.set_bridge_available(bridge);
     // dGPU consumers: unique process names, comma-joined. Compositors,
     // display managers, and nvidia-powerd hold /dev/nvidia* by design —
@@ -174,6 +177,36 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
     if let Some(m) = snap.gpu_mode {
         app.set_gpu_mode(m as i32);
     }
+    app.set_gpu_mode_index(
+        snap.gpu_mode
+            .and_then(|current| snap.gpu_modes.iter().position(|mode| *mode == current))
+            .unwrap_or(0) as i32,
+    );
+    let lang = crate::i18n::effective_lang();
+    let labels: Vec<SharedString> = snap
+        .gpu_modes
+        .iter()
+        .map(|mode| {
+            match mode {
+                0 => t!("system.gpu_mode_hybrid", locale = lang.code()),
+                1 => t!("system.gpu_mode_igpu_only", locale = lang.code()),
+                2 => t!("system.gpu_mode_auto", locale = lang.code()),
+                3 => t!("system.gpu_mode_dgpu_only", locale = lang.code()),
+                // Defensive: unknown modes never reach the bridge contract, but
+                // keeping a label makes a future daemon/client mismatch visible.
+                other => format!("Unknown ({other})").into(),
+            }
+            .as_ref()
+            .into()
+        })
+        .collect();
+    app.set_gpu_mode_options(ModelRc::new(VecModel::from(
+        snap.gpu_modes
+            .iter()
+            .map(|mode| *mode as i32)
+            .collect::<Vec<_>>(),
+    )));
+    app.set_gpu_mode_option_labels(ModelRc::new(VecModel::from(labels)));
     app.set_gpu_mode_applied(snap.gpu_mode_applied.unwrap_or(true));
     app.set_nvidia_loaded(snap.nvidia_loaded);
     app.set_nvidia_boot_blacklisted(snap.nvidia_boot_blacklisted);

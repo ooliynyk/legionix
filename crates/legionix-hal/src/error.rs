@@ -45,6 +45,9 @@ pub enum Error {
     #[error("unknown attribute '{0}'")]
     UnknownAttribute(String),
 
+    #[error("operation is not supported by this firmware: {0}")]
+    NotSupported(String),
+
     /// A firmware command was accepted by sysfs but the controller reported
     /// that it has not taken effect.  This must not be surfaced as success:
     /// callers need the detail to tell the user what is still blocking it.

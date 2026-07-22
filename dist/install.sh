@@ -63,25 +63,16 @@ require curl tar install base64 zstd
 
 # Build + install the optional legionix-wmi-bridge kernel module via DKMS.
 # The module publishes /sys/class/hwmon/hwmonN/fan{1,2}_input for Legion
-# Gaming AMD firmware — a stopgap until kernels ship the mainline v7.2
-# `lenovo-wmi-other` fan-hwmon patch. Skipped on kernels ≥ 7.2 (upstream
-# does it natively) and on systems without dkms/headers (users get all
-# other legionix features minus fan RPM).
+# Gaming AMD firmware. Mainline support evolves per endpoint, not per kernel
+# version: native v7.2+ attributes do not replace the legacy GPU working-mode
+# protocol. Install it whenever the firmware probe accepts it; systems without
+# dkms/headers simply keep all other Legionix features minus bridge controls.
 #
 # Declared BEFORE the main install/update branches call it — bash resolves
 # function names at call time, not parse time, so a call at line 83 would
 # fail with `command not found` if the definition lived at line 122.
 install_dkms_module() {
     KVER=$(uname -r)
-    K_MAJ=${KVER%%.*}
-    K_REST=${KVER#*.}
-    K_MIN=${K_REST%%.*}
-    if [ "${K_MAJ:-0}" -gt 7 ] \
-        || { [ "${K_MAJ:-0}" -eq 7 ] && [ "${K_MIN:-0}" -ge 2 ]; }; then
-        step 6 step_dkms_skip
-        echo "-> kernel $KVER has native fan hwmon (lenovo-wmi-other v7.2+); skipping DKMS bridge"
-        return 0
-    fi
     if ! command -v dkms >/dev/null 2>&1; then
         step 6 step_dkms_skip
         echo "-> dkms not installed; skipping fan-RPM bridge (install 'dkms' + kernel headers to enable)"

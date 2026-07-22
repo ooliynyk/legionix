@@ -148,11 +148,15 @@ pub struct Snapshot {
     pub fn_lock: Option<bool>,
     #[serde(default)]
     pub camera_power: Option<bool>,
-    /// Legion GPU-mode from the wmi-bridge (0=Hybrid, 1=iGPU-only, 2=Auto).
-    /// `None` when the bridge module isn't loaded (kernel ≥ 7.2 native
-    /// path not yet wired, or older kernel without dkms build).
+    /// Current firmware GPU working mode (0=Hybrid, 1=iGPU-only, 2=Auto,
+    /// 3=dGPU-only). `None` when the bridge is absent or firmware does not
+    /// implement this protocol.
     #[serde(default)]
     pub gpu_mode: Option<u32>,
+    /// Firmware-advertised GPU working modes for this exact machine and boot.
+    /// Empty means "do not render a selector", never "assume three modes".
+    #[serde(default)]
+    pub gpu_modes: Vec<u32>,
     /// True after `set_gpu_mode` has been applied; false while the dGPU
     /// is still busy and firmware is queueing the change. `None` when
     /// the bridge isn't loaded.
@@ -571,6 +575,14 @@ pub fn snapshot() -> Result<Snapshot> {
     snap.nvidia_boot_blacklisted = legionix_hal::gpu::nvidia_boot_blacklisted();
 
     if crate::firmware::wmi_bridge::available() {
+        snap.gpu_modes = crate::firmware::wmi_bridge::supported_gpu_modes()
+            .map(|modes| modes.into_iter().map(|mode| mode as u32).collect())
+            .unwrap_or_else(|error| {
+                log::info!(
+                    "telemetry: GPU working-mode capability endpoint unavailable; selector hidden: {error}"
+                );
+                Vec::new()
+            });
         snap.gpu_mode = crate::firmware::wmi_bridge::get_gpu_mode()
             .ok()
             .map(|m| m as u32);

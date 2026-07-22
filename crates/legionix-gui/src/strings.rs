@@ -70,6 +70,7 @@ pub fn ui_text(lang: Lang) -> UiText {
         gpu_mode_hybrid: s("system.gpu_mode_hybrid", lang),
         gpu_mode_igpu_only: s("system.gpu_mode_igpu_only", lang),
         gpu_mode_auto: s("system.gpu_mode_auto", lang),
+        gpu_mode_dgpu_only: s("system.gpu_mode_dgpu_only", lang),
         gpu_active: s("card.gpu_active", lang),
         gpu_suspended: s("card.gpu_suspended", lang),
         gpu_mode_pending: s("system.gpu_mode_pending", lang),

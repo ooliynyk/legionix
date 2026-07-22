@@ -141,9 +141,12 @@ export component DashboardPage inherits VerticalLayout {
     in property <bool> has-camera-privacy;
     in property <bool> camera-privacy;
     in property <bool> camera-privacy-enabled: true;
-    // GPU-mode controls (surface only when the wmi-bridge module is loaded).
+    // GPU working modes are listed only when firmware advertises them.
     in property <bool> bridge-available: false;
     in property <int> gpu-mode: 0;
+    in property <int> gpu-mode-index: 0;
+    in property <[int]> gpu-mode-options: [];
+    in property <[string]> gpu-mode-option-labels: [];
     in property <bool> gpu-mode-applied: true;
     in property <string> dgpu-consumers-text: "";
     in property <bool> has-dgpu-consumers: false;
@@ -451,7 +454,7 @@ export component DashboardPage inherits VerticalLayout {
     // to toggle). The card is split into three visual rows: mode selector
     // on top, consumer summary in the middle, action buttons at the
     // bottom. Kill / Restart are disabled when no process holds the dGPU.
-    if root.bridge-available : QuickActionCard {
+    if root.bridge-available && root.gpu-mode-options.length > 0 : QuickActionCard {
         VerticalLayout {
             padding: 14px;
             spacing: 10px;
@@ -470,14 +473,10 @@ export component DashboardPage inherits VerticalLayout {
                     horizontal-stretch: 0;
                     ComboBox {
                         width: 160px;
-                        enabled: root.has-igpu;
-                        model: [
-                            root.t.gpu-mode-hybrid,
-                            root.t.gpu-mode-igpu-only,
-                            root.t.gpu-mode-auto,
-                        ];
-                        current-index: root.gpu-mode;
-                        selected(v) => { root.set-gpu-mode(self.current-index); }
+                        enabled: root.has-igpu && root.gpu-mode-options.length > 0;
+                        model: root.gpu-mode-option-labels;
+                        current-index: root.gpu-mode-index;
+                        selected(v) => { root.set-gpu-mode(root.gpu-mode-options[self.current-index]); }
                     }
                 }
             }

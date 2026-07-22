@@ -164,7 +164,16 @@ pub fn log_startup_inventory(process: &str) {
         }
     );
     if wmi_bridge::available() {
-        let _ = writeln!(out, "wmi_bridge.gpu_mode={:?}", wmi_bridge::get_gpu_mode());
+        let _ = writeln!(
+            out,
+            "wmi_bridge.gpu_working_modes={:?}",
+            wmi_bridge::supported_gpu_modes()
+        );
+        let _ = writeln!(
+            out,
+            "wmi_bridge.gpu_working_mode={:?}",
+            wmi_bridge::get_gpu_mode()
+        );
         let _ = writeln!(
             out,
             "wmi_bridge.gpu_mode_status={:?}",
