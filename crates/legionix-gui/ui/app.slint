@@ -172,6 +172,17 @@ export component AppWindow inherits Window {
     callback apply-update();
     callback open-tray-extension-page();
 
+    // GPU mode + fan curve — backed by the legionix-wmi-bridge module.
+    // `bridge-available` gates the UI: if the module isn't loaded we hide
+    // the controls entirely rather than showing dead widgets.
+    in property <bool> bridge-available: false;
+    in property <int> gpu-mode: 0;              // 0=Hybrid, 1=iGPU, 2=Auto
+    in property <bool> gpu-mode-applied: true;  // false → dGPU busy, retry
+    in property <[int]> fan-curve: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    callback set-gpu-mode(int);
+    callback deactivate-dgpu();
+    callback set-fan-curve([int]);
+
     // Mirror the global Tooltip.pending-text into a local property so the
     // `changed` handler fires whenever any element sets the pending hint.
     // Slint's `changed` can only observe properties in the current scope.
@@ -477,6 +488,9 @@ export component AppWindow inherits Window {
                 combo-changed(n) => { root.selected-preset-name = n; }
                 import-file => { root.import-file(); }
                 import-llt => { root.import-llt(); }
+                bridge-available: root.bridge-available;
+                fan-curve: root.fan-curve;
+                set-fan-curve(c) => { root.set-fan-curve(c); }
             }
 
             // Battery
@@ -508,6 +522,11 @@ export component AppWindow inherits Window {
             if root.page == 3 : SystemPage {
                 t: root.t;
                 sysinfo: root.sysinfo;
+                bridge-available: root.bridge-available;
+                gpu-mode: root.gpu-mode;
+                gpu-mode-applied: root.gpu-mode-applied;
+                set-gpu-mode(v) => { root.set-gpu-mode(v); }
+                deactivate-dgpu => { root.deactivate-dgpu(); }
             }
 
             // Settings

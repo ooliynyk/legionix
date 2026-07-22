@@ -69,6 +69,13 @@ export component PerformancePage inherits VerticalLayout {
     callback import-file();
     callback import-llt();
 
+    // Fan curve — 10 fan-level points (1..10) applied via the
+    // legionix-wmi-bridge kernel module. `bridge-available` gates the
+    // whole section (module not loaded on kernel ≥ 7.2 native path).
+    in property <bool> bridge-available: false;
+    in-out property <[int]> fan-curve: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    callback set-fan-curve([int]);
+
     padding: 24px;
     spacing: 14px;
 
@@ -309,6 +316,99 @@ export component PerformancePage inherits VerticalLayout {
                 applied-label: root.t.applied;
                 applied-tick-hint: root.t.applied-tick-hint;
                 edited(name, v) => { root.attr-edited(name, v); }
+            }
+
+            // Fan-curve editor: 10 sliders (values 1-10). One-shot Apply
+            // pushes the whole array; Reset restores the linear ramp the
+            // firmware treats as its default.
+            if root.bridge-available : Rectangle { height: 6px; }
+            if root.bridge-available : Text {
+                text: root.t.fan-curve;
+                color: Theme.accent;
+                font-size: Theme.font-body;
+                font-weight: 700;
+            }
+            if root.bridge-available : Text {
+                text: root.t.fan-curve-desc;
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+            if root.bridge-available : Rectangle {
+                background: Theme.bg-card;
+                border-radius: 10px;
+                min-height: 160px;
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 10px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: space-between;
+                        for level[i] in root.fan-curve : VerticalLayout {
+                            spacing: 4px;
+                            alignment: end;
+                            width: 44px;
+                            // Vertical bar-visual + label. Slint std-widgets
+                            // Slider is horizontal-only, so we drive a
+                            // TouchArea + rectangle proportional to level.
+                            Rectangle {
+                                width: 20px;
+                                height: 90px;
+                                background: Theme.bg-nav;
+                                border-radius: 4px;
+                                x: (parent.width - self.width) / 2;
+                                Rectangle {
+                                    background: Theme.accent;
+                                    width: parent.width;
+                                    height: parent.height * (level / 10);
+                                    y: parent.height - self.height;
+                                    border-radius: 4px;
+                                }
+                                TouchArea {
+                                    moved => {
+                                        if (self.pressed) {
+                                            // Cursor within bar → level 1..10.
+                                            // Bar y grows downward; invert.
+                                            let frac = 1.0 - (self.mouse-y / parent.height);
+                                            let raw = 1 + Math.round(frac * 9);
+                                            let clamped = max(1, min(10, raw));
+                                            root.fan-curve[i] = clamped;
+                                        }
+                                    }
+                                    clicked => {
+                                        let frac = 1.0 - (self.mouse-y / parent.height);
+                                        let raw = 1 + Math.round(frac * 9);
+                                        let clamped = max(1, min(10, raw));
+                                        root.fan-curve[i] = clamped;
+                                    }
+                                }
+                            }
+                            Text {
+                                text: level;
+                                color: Theme.text-primary;
+                                font-size: Theme.font-small;
+                                horizontal-alignment: center;
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+                        ActionButton {
+                            width: 200px;
+                            label: root.t.fan-curve-reset;
+                            clicked => {
+                                root.fan-curve = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+                                root.set-fan-curve(root.fan-curve);
+                            }
+                        }
+                        ActionButton {
+                            width: 200px;
+                            label: root.t.fan-curve-apply;
+                            clicked => { root.set-fan-curve(root.fan-curve); }
+                        }
+                    }
+                }
             }
         }
     }

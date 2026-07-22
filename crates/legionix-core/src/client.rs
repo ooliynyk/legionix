@@ -19,6 +19,9 @@ pub trait Manager {
     fn set_rapid_charge(&self, enabled: bool) -> zbus::Result<()>;
     fn set_fn_lock(&self, enabled: bool) -> zbus::Result<()>;
     fn set_camera_power(&self, enabled: bool) -> zbus::Result<()>;
+    fn set_gpu_mode(&self, mode: u32) -> zbus::Result<()>;
+    fn deactivate_dgpu(&self) -> zbus::Result<()>;
+    fn set_fan_curve(&self, levels: Vec<u8>) -> zbus::Result<()>;
 }
 
 /// Connect to legionixd if it is up; `None` means "fall back to sysfs".

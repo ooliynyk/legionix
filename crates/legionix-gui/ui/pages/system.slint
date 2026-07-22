@@ -1,4 +1,4 @@
-import { ScrollView } from "std-widgets.slint";
+import { Button, ComboBox, ScrollView } from "std-widgets.slint";
 import { InfoRow, UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
 
@@ -6,13 +6,93 @@ export component SystemPage inherits VerticalLayout {
     in property <UiText> t;
     in property <[InfoRow]> sysinfo;
 
+    // GPU controls — visible only when the legionix-wmi-bridge kernel
+    // module is loaded (otherwise we'd show dead widgets that no-op on
+    // every click).
+    in property <bool> bridge-available: false;
+    in property <int> gpu-mode: 0;               // 0=Hybrid, 1=iGPU-only, 2=Auto
+    in property <bool> gpu-mode-applied: true;   // false = dGPU busy, change pending
+    callback set-gpu-mode(int);
+    callback deactivate-dgpu();
+
     padding: 24px;
     spacing: 14px;
 
     Text { text: root.t.system; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 700; }
+
     ScrollView {
         VerticalLayout {
-            spacing: 8px;
+            spacing: 12px;
+
+            // ── GPU mode toggle (only when bridge is loaded) ──────────
+            if root.bridge-available : Rectangle {
+                background: Theme.bg-card;
+                border-radius: 12px;
+                min-height: 96px;
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 12px;
+                        alignment: space-between;
+                        VerticalLayout {
+                            spacing: 2px;
+                            alignment: center;
+                            Text { text: root.t.gpu-mode; color: Theme.text-primary; font-size: Theme.font-nav; }
+                            Text { text: root.t.gpu-mode-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; max-width: 520px; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 0;
+                            ComboBox {
+                                width: 180px;
+                                model: [
+                                    root.t.gpu-mode-hybrid,
+                                    root.t.gpu-mode-igpu-only,
+                                    root.t.gpu-mode-auto,
+                                ];
+                                current-index: root.gpu-mode;
+                                selected(v) => {
+                                    root.set-gpu-mode(self.current-index);
+                                }
+                            }
+                        }
+                    }
+                    if !root.gpu-mode-applied : Text {
+                        text: root.t.gpu-mode-pending;
+                        color: Theme.text-error;
+                        font-size: Theme.font-small;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            // ── Deactivate discrete GPU one-shot button ───────────────
+            if root.bridge-available : Rectangle {
+                background: Theme.bg-card;
+                border-radius: 12px;
+                min-height: 72px;
+                HorizontalLayout {
+                    padding: 18px;
+                    spacing: 12px;
+                    VerticalLayout {
+                        spacing: 2px;
+                        alignment: center;
+                        Text { text: root.t.deactivate-dgpu; color: Theme.text-primary; font-size: Theme.font-nav; }
+                        Text { text: root.t.deactivate-dgpu-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; max-width: 520px; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 0;
+                        Button {
+                            text: root.t.deactivate-dgpu-action;
+                            clicked => { root.deactivate-dgpu(); }
+                        }
+                    }
+                }
+            }
+
+            // ── Existing sysinfo rows ────────────────────────────────
             for r[i] in root.sysinfo : Rectangle {
                 background: Theme.bg-card;
                 border-radius: 8px;

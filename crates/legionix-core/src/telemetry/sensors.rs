@@ -111,6 +111,21 @@ pub struct Snapshot {
     pub fn_lock: Option<bool>,
     #[serde(default)]
     pub camera_power: Option<bool>,
+    /// Legion GPU-mode from the wmi-bridge (0=Hybrid, 1=iGPU-only, 2=Auto).
+    /// `None` when the bridge module isn't loaded (kernel ≥ 7.2 native
+    /// path not yet wired, or older kernel without dkms build).
+    #[serde(default)]
+    pub gpu_mode: Option<u32>,
+    /// True after `set_gpu_mode` has been applied; false while the dGPU
+    /// is still busy and firmware is queueing the change. `None` when
+    /// the bridge isn't loaded.
+    #[serde(default)]
+    pub gpu_mode_applied: Option<bool>,
+    /// 10 fan levels (1..10) forming the active fan curve. Read from the
+    /// same firmware WMI method Vantage uses; None when the bridge isn't
+    /// loaded.
+    #[serde(default)]
+    pub fan_curve: Option<Vec<u8>>,
 }
 
 /// Return the first hwmon chip whose kernel name matches. `libmedium` handles
@@ -382,6 +397,16 @@ pub fn snapshot() -> Result<Snapshot> {
     snap.rapid_charge = crate::firmware::ideapad::rapid_charge();
     snap.fn_lock = crate::firmware::ideapad::fn_lock();
     snap.camera_power = crate::firmware::ideapad::camera_power();
+
+    if crate::firmware::wmi_bridge::available() {
+        snap.gpu_mode = crate::firmware::wmi_bridge::get_gpu_mode()
+            .ok()
+            .map(|m| m as u32);
+        snap.gpu_mode_applied = crate::firmware::wmi_bridge::get_gpu_mode_status().ok();
+        snap.fan_curve = crate::firmware::wmi_bridge::get_fan_curve()
+            .ok()
+            .map(|arr| arr.to_vec());
+    }
 
     Ok(snap)
 }

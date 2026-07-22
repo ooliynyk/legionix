@@ -117,6 +117,50 @@ impl Service {
         legionix_core::ideapad::set_camera_power(enabled).map_err(to_fdo)
     }
 
+    /// iGPU-mode switch (0=Hybrid, 1=iGPU-only, 2=Auto). Backed by the
+    /// legionix-wmi-bridge kernel module — returns an error when the
+    /// module isn't loaded (e.g. kernel ≥ 7.2 where upstream drives this
+    /// path directly and we haven't wired that side yet).
+    async fn set_gpu_mode(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        mode: u32,
+    ) -> fdo::Result<()> {
+        self.authorize(&header).await?;
+        let m = legionix_core::wmi_bridge::GpuMode::from_raw(mode)
+            .ok_or_else(|| fdo::Error::InvalidArgs(format!("bad gpu_mode {mode}")))?;
+        legionix_core::wmi_bridge::set_gpu_mode(m).map_err(to_fdo)
+    }
+
+    /// Fire the firmware "deactivate discrete GPU" hint — BIOS suspends
+    /// the dGPU if nothing is using it right now. Idempotent.
+    async fn deactivate_dgpu(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
+        self.authorize(&header).await?;
+        legionix_core::wmi_bridge::deactivate_dgpu().map_err(to_fdo)
+    }
+
+    /// Write the 10-point fan curve (levels 1..10). Persists in EC across
+    /// profile switches (this is the same WMI path Windows Vantage uses
+    /// for its Custom preset fan-curve). Read-only endpoint sits on
+    /// `sensors::snapshot()->fan_curve` for symmetry.
+    async fn set_fan_curve(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        levels: Vec<u8>,
+    ) -> fdo::Result<()> {
+        self.authorize(&header).await?;
+        if levels.len() != legionix_core::wmi_bridge::FAN_CURVE_POINTS {
+            return Err(fdo::Error::InvalidArgs(format!(
+                "fan_curve needs {} points, got {}",
+                legionix_core::wmi_bridge::FAN_CURVE_POINTS,
+                levels.len()
+            )));
+        }
+        let mut arr = [0u8; legionix_core::wmi_bridge::FAN_CURVE_POINTS];
+        arr.copy_from_slice(&levels);
+        legionix_core::wmi_bridge::set_fan_curve(&arr).map_err(to_fdo)
+    }
+
     /// Apply a map of tunables (JSON object: attribute -> value). Requires
     /// the platform profile to already be `custom`/`max-power` — caller
     /// switches first if needed. We deliberately do NOT auto-switch here,

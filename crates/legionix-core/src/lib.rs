@@ -29,6 +29,7 @@ pub use firmware::attributes;
 pub use firmware::battery;
 pub use firmware::ideapad;
 pub use firmware::profile;
+pub use firmware::wmi_bridge;
 pub use presets::llt;
 pub use presets::preset;
 pub use telemetry::sensors;

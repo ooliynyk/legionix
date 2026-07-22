@@ -101,6 +101,19 @@ pub fn refresh_sensors(app: &AppWindow) {
     app.set_has_camera_privacy(snap.camera_power.is_some());
     // UI: "Camera Privacy" = camera OFF, so we invert the raw camera_power state.
     app.set_camera_privacy(snap.camera_power.map(|v| !v).unwrap_or(false));
+
+    // ── legionix-wmi-bridge fields ──────────────────────────────────
+    let bridge = snap.gpu_mode.is_some() || snap.fan_curve.is_some();
+    app.set_bridge_available(bridge);
+    if let Some(m) = snap.gpu_mode {
+        app.set_gpu_mode(m as i32);
+    }
+    app.set_gpu_mode_applied(snap.gpu_mode_applied.unwrap_or(true));
+    if let Some(curve) = &snap.fan_curve {
+        let model: Vec<i32> = curve.iter().map(|&v| v as i32).collect();
+        app.set_fan_curve(ModelRc::new(VecModel::from(model)));
+    }
+
     app.set_cpu_freq(fmt(snap.cpu_freq_mhz));
     app.set_cpu_util(fmt_f(snap.cpu_util_pct));
     app.set_cpu_power(fmt_f(snap.cpu_power_w));

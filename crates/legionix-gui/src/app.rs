@@ -512,6 +512,64 @@ impl AppState {
         }
         {
             let weak = self.weak.clone();
+            app.on_set_gpu_mode(move |mode| {
+                use legionix_core::t;
+                let weak = weak.clone();
+                std::thread::spawn(move || {
+                    let result = match client::connect() {
+                        Some(proxy) => proxy.set_gpu_mode(mode as u32).map_err(|e| e.to_string()),
+                        None => Err(t!("status.daemon_not_running").into_owned()),
+                    };
+                    let _ = weak.upgrade_in_event_loop(move |app| {
+                        if let Err(e) = result {
+                            service::status_line(&app, t!("status.error", detail = e).into_owned());
+                        }
+                        service::refresh_sensors(&app);
+                    });
+                });
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_deactivate_dgpu(move || {
+                use legionix_core::t;
+                let weak = weak.clone();
+                std::thread::spawn(move || {
+                    let result = match client::connect() {
+                        Some(proxy) => proxy.deactivate_dgpu().map_err(|e| e.to_string()),
+                        None => Err(t!("status.daemon_not_running").into_owned()),
+                    };
+                    let _ = weak.upgrade_in_event_loop(move |app| {
+                        if let Err(e) = result {
+                            service::status_line(&app, t!("status.error", detail = e).into_owned());
+                        }
+                        service::refresh_sensors(&app);
+                    });
+                });
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_set_fan_curve(move |levels| {
+                use legionix_core::t;
+                let weak = weak.clone();
+                let levels_vec: Vec<u8> = levels.iter().map(|v| v as u8).collect();
+                std::thread::spawn(move || {
+                    let result = match client::connect() {
+                        Some(proxy) => proxy.set_fan_curve(levels_vec).map_err(|e| e.to_string()),
+                        None => Err(t!("status.daemon_not_running").into_owned()),
+                    };
+                    let _ = weak.upgrade_in_event_loop(move |app| {
+                        if let Err(e) = result {
+                            service::status_line(&app, t!("status.error", detail = e).into_owned());
+                        }
+                        service::refresh_sensors(&app);
+                    });
+                });
+            });
+        }
+        {
+            let weak = self.weak.clone();
             app.on_set_camera_privacy(move |enabled| {
                 use legionix_core::t;
                 let weak = weak.clone();
