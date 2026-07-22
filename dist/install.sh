@@ -31,6 +31,12 @@ MODE=${1:-install}
 # dialog and self-relaunch on the user's terms.
 [ "${2:-}" = "--skip-gui-restart" ] && SKIP_GUI_RESTART=1
 
+# Machine-readable progress markers. The GUI installer dialog parses lines
+# of the form `##STEP:N/T:key` to advance a progress bar and translate the
+# step label; other stdout still shows in the log tail.
+STEP_TOTAL=8
+step() { printf '##STEP:%s/%s:%s\n' "$1" "$STEP_TOTAL" "$2"; }
+
 # Version stamped into the DKMS package name so upgrades don't collide
 # with older builds still registered in /var/lib/dkms.
 DKMS_MODULE="legionix-wmi-bridge"
@@ -68,17 +74,21 @@ install_dkms_module() {
     K_MIN=${K_REST%%.*}
     if [ "${K_MAJ:-0}" -gt 7 ] \
         || { [ "${K_MAJ:-0}" -eq 7 ] && [ "${K_MIN:-0}" -ge 2 ]; }; then
+        step 6 step_dkms_skip
         echo "-> kernel $KVER has native fan hwmon (lenovo-wmi-other v7.2+); skipping DKMS bridge"
         return 0
     fi
     if ! command -v dkms >/dev/null 2>&1; then
+        step 6 step_dkms_skip
         echo "-> dkms not installed; skipping fan-RPM bridge (install 'dkms' + kernel headers to enable)"
         return 0
     fi
     if [ ! -d "/lib/modules/$KVER/build" ]; then
+        step 6 step_dkms_skip
         echo "-> kernel headers for $KVER not installed; skipping fan-RPM bridge"
         return 0
     fi
+    step 6 step_dkms
 
     src="/usr/src/${DKMS_MODULE}-${DKMS_VERSION}"
     echo "-> installing DKMS source tree at $src"
@@ -111,14 +121,17 @@ install_dkms_module() {
     fi
 }
 
+step 1 step_download
 echo "-> downloading $ASSET"
 curl -fsSL "$BASE/$ASSET_B64" | base64 -d > "$TMP/$ASSET"
 
+step 2 step_extract
 echo "-> extracting"
 tar --zstd -xf "$TMP/$ASSET" -C "$TMP"
 PKG="$TMP/legionix-latest-x86_64"
 [ -d "$PKG" ] || { echo >&2 "unexpected archive layout"; exit 1; }
 
+step 3 step_binaries
 echo "-> installing binaries into /usr/local/bin"
 install -m755 "$PKG/bin/legionix"      /usr/local/bin/
 install -m755 "$PKG/bin/legionixd"     /usr/local/bin/
@@ -126,6 +139,7 @@ install -m755 "$PKG/bin/legionix-gui"  /usr/local/bin/
 install -m755 "$PKG/bin/legionix-tray" /usr/local/bin/
 
 if [ "$MODE" = "install" ]; then
+    step 4 step_dist
     echo "-> installing dist files"
     install -m644 "$PKG/dist/dev.legionix.conf"      /usr/share/dbus-1/system.d/
     install -m644 "$PKG/dist/dev.legionix.policy"    /usr/share/polkit-1/actions/
@@ -137,11 +151,13 @@ if [ "$MODE" = "install" ]; then
     install -m644 "$PKG/dist/legionix-mark.svg"      /usr/share/icons/hicolor/scalable/apps/legionix.svg
     install -m755 "$PKG/dist/install.sh"             /usr/local/bin/legionix-installer
 
+    step 5 step_daemon
     echo "-> daemon-reload + enable+start legionixd"
     systemctl daemon-reload
     systemctl enable --now legionixd
     install_dkms_module
 else
+    step 4 step_dist
     if ! cmp -s "$PKG/dist/dev.legionix.policy" /usr/share/polkit-1/actions/dev.legionix.policy 2>/dev/null; then
         install -m644 "$PKG/dist/dev.legionix.policy"    /usr/share/polkit-1/actions/
     fi
@@ -153,11 +169,13 @@ else
         install -m644 "$PKG/dist/legionix-tray.desktop"  /etc/xdg/autostart/
     fi
     install -m755 "$PKG/dist/install.sh"             /usr/local/bin/legionix-installer
+    step 5 step_daemon
     echo "-> restarting legionixd"
     systemctl restart legionixd
     install_dkms_module
 fi
 
+step 7 step_caches
 # GNOME (and some other DEs) cache the hicolor icon set and the .desktop
 # database; skip these on systems that don't provide the tools.
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
@@ -218,4 +236,5 @@ restart_processes() {
 }
 restart_processes
 
+step 8 step_done
 echo "-> done"

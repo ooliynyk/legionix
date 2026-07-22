@@ -110,6 +110,14 @@ pub fn get_fan_curve() -> Result<[u8; FAN_CURVE_POINTS]> {
     Ok(out)
 }
 
+/// Firmware-declared maximum fan RPM (max of CPU/GPU fans as reported by
+/// `LENOVO_FAN_METHOD.Fan_Get_MaxSpeed`). Present only when the bridge
+/// module is loaded and firmware answered — callers should fall back to a
+/// soft default when `None`.
+pub fn get_fan_max_rpm() -> Result<u32> {
+    read_u32("fan_max_rpm")
+}
+
 pub fn set_fan_curve(levels: &[u8; FAN_CURVE_POINTS]) -> Result<()> {
     for (i, &v) in levels.iter().enumerate() {
         if !(FAN_CURVE_MIN_LEVEL..=FAN_CURVE_MAX_LEVEL).contains(&v) {

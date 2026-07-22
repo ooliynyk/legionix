@@ -1,0 +1,157 @@
+import { Button, ScrollView } from "std-widgets.slint";
+import { UiText } from "../types.slint";
+import { Theme } from "../theme.slint";
+
+export component InstallerProgressDialog inherits Rectangle {
+    in property <UiText> t;
+    in property <bool> shown: false;
+    in property <int> step: 0;
+    in property <int> step-total: 8;
+    in property <string> step-label: "";
+    in property <string> log-tail: "";
+    in property <bool> finished: false;
+    in property <bool> ok: false;
+    callback close();
+    callback restart-now();
+
+    visible: root.shown;
+    background: #00000090;
+
+    // A tiny pulsing indicator to make it obvious the process is alive even
+    // when a phase takes a while (e.g. DKMS build). Slint's `animate` on
+    // opacity + a bouncing width feels less mechanical than a spinner.
+    property <float> pulse: 0.0;
+    Timer {
+        interval: 60ms;
+        running: root.shown && !root.finished;
+        triggered => { root.pulse = mod(root.pulse + 0.05, 1.0); }
+    }
+
+    Rectangle {
+        width: 560px;
+        height: 460px;
+        border-radius: 12px;
+        background: Theme.bg-card;
+        border-width: 1px;
+        border-color: Theme.border;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        drop-shadow-blur: 20px;
+        drop-shadow-color: #000000a0;
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+
+            // Title row with a live status dot on the left.
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                Rectangle {
+                    width: 12px;
+                    height: 12px;
+                    border-radius: 6px;
+                    y: (parent.height - self.height) / 2;
+                    background: root.finished
+                        ? (root.ok ? Theme.text-success : Theme.text-error)
+                        : Theme.accent;
+                    opacity: root.finished ? 1.0 : (0.35 + 0.65 * abs(root.pulse - 0.5) * 2);
+                }
+                Text {
+                    text: root.t.installer-title;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-heading;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Step counter + current-step label.
+            HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: "\{root.step}/\{root.step-total} ·";
+                    color: Theme.text-muted;
+                    font-size: Theme.font-body;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.step-label != "" ? root.step-label : root.t.installer-running;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-body;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Progress bar. Fill width proportional to step/total. When
+            // finished OK, snap to full and switch color to success.
+            Rectangle {
+                height: 8px;
+                border-radius: 4px;
+                background: Theme.border;
+                Rectangle {
+                    x: 0;
+                    y: 0;
+                    height: parent.height;
+                    width: parent.width * (root.step-total > 0
+                        ? root.step / root.step-total
+                        : 0);
+                    border-radius: 4px;
+                    background: root.finished
+                        ? (root.ok ? Theme.text-success : Theme.text-error)
+                        : Theme.accent;
+                    animate width { duration: 260ms; easing: ease-in-out; }
+                    animate background { duration: 260ms; easing: ease-in-out; }
+                }
+            }
+
+            // Log tail. Dark inset box with monospace-y text; ScrollView so
+            // the user can inspect what actually ran if a step feels stuck.
+            Text {
+                text: root.t.installer-log-tail;
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+            }
+            Rectangle {
+                background: #0a0d12;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: Theme.border;
+                vertical-stretch: 1;
+                ScrollView {
+                    Text {
+                        text: root.log-tail;
+                        color: #c9d3e0;
+                        font-size: Theme.font-caption;
+                        font-family: "monospace";
+                        wrap: word-wrap;
+                        horizontal-alignment: left;
+                        vertical-alignment: top;
+                        x: 8px;
+                        y: 6px;
+                        width: parent.width - 16px;
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                if root.finished && root.ok : Button {
+                    text: root.t.installer-restart-later;
+                    clicked => { root.close(); }
+                }
+                if root.finished && root.ok : Button {
+                    text: root.t.installer-restart-now;
+                    primary: true;
+                    clicked => { root.restart-now(); }
+                }
+                if root.finished && !root.ok : Button {
+                    text: root.t.installer-close;
+                    clicked => { root.close(); }
+                }
+            }
+        }
+    }
+}

@@ -230,8 +230,11 @@ pub fn refresh_sensors(app: &AppWindow) {
     }
 
     // Fractions for Dashboard progress bars. Utility values already in [0..100];
-    // temps normalized to 0..100°C; fans normalized against MAX_FAN_RPM.
-    const MAX_FAN_RPM: f32 = 7000.0;
+    // temps normalized to 0..100°C; fans normalized against the firmware-
+    // declared ceiling from LENOVO_FAN_METHOD.Fan_Get_MaxSpeed (surfaced
+    // via snap.fan_max_rpm). Soft fallback of 7000 only when the bridge
+    // module isn't loaded or firmware refused the query.
+    let max_fan_rpm = snap.fan_max_rpm.filter(|&v| v > 0).unwrap_or(7000) as f32;
     let frac_pct = |v: Option<f32>| v.map(|x| (x / 100.0).clamp(0.0, 1.0)).unwrap_or(0.0);
     let frac_temp = |v: Option<i64>| v.map(|x| (x as f32 / 100.0).clamp(0.0, 1.0)).unwrap_or(0.0);
     // Rough max clocks for progress-bar normalization — good enough for a
@@ -250,7 +253,7 @@ pub fn refresh_sensors(app: &AppWindow) {
     };
     app.set_mem_frac(mem_frac);
     let fan_max = snap.fans.iter().copied().max().unwrap_or(0) as f32;
-    app.set_fan_frac((fan_max / MAX_FAN_RPM).clamp(0.0, 1.0));
+    app.set_fan_frac((fan_max / max_fan_rpm).clamp(0.0, 1.0));
 
     // Build a per-fan model so the UI can render arbitrarily many fans.
     let fan_entries: Vec<FanEntry> = snap
@@ -260,7 +263,7 @@ pub fn refresh_sensors(app: &AppWindow) {
         .map(|(i, &rpm)| FanEntry {
             label: t!("card.fan_n", n = i + 1).into_owned().into(),
             rpm: rpm.to_string().into(),
-            fraction: (rpm as f32 / MAX_FAN_RPM).clamp(0.0, 1.0),
+            fraction: (rpm as f32 / max_fan_rpm).clamp(0.0, 1.0),
         })
         .collect();
     app.set_fans(ModelRc::new(VecModel::from(fan_entries)));

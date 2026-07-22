@@ -12,6 +12,7 @@ import { ConflictDialog } from "components/conflict-dialog.slint";
 import { ClampDialog } from "components/clamp-dialog.slint";
 import { RestartDialog } from "components/restart-dialog.slint";
 import { InstallUpdateDialog } from "components/install-update-dialog.slint";
+import { InstallerProgressDialog } from "components/installer-progress-dialog.slint";
 import { DashboardPage } from "pages/dashboard.slint";
 import { PerformancePage } from "pages/performance.slint";
 import { BatteryPage } from "pages/battery.slint";
@@ -190,6 +191,19 @@ export component AppWindow inherits Window {
     callback check-updates();
     callback apply-update();
     callback open-tray-extension-page();
+
+    // Live installer progress — populated from install.sh stdout while the
+    // pkexec child is running. `installer-shown` gates the modal; the rest
+    // drive the progress bar / step label / rolling log tail.
+    in property <bool> installer-shown: false;
+    in property <int> installer-step: 0;
+    in property <int> installer-step-total: 8;
+    in property <string> installer-step-label: "";
+    in property <string> installer-log: "";
+    in property <bool> installer-finished: false;
+    in property <bool> installer-ok: false;
+    callback installer-close();
+    callback installer-restart-now();
 
     // GPU mode + fan curve — backed by the legionix-wmi-bridge module.
     // `bridge-available` gates the UI: if the module isn't loaded we hide
@@ -714,6 +728,18 @@ export component AppWindow inherits Window {
         published: root.update-published;
         install-now => { root.install-update-now(); }
         install-later => { root.install-update-later(); }
+    }
+    InstallerProgressDialog {
+        t: root.t;
+        shown: root.installer-shown;
+        step: root.installer-step;
+        step-total: root.installer-step-total;
+        step-label: root.installer-step-label;
+        log-tail: root.installer-log;
+        finished: root.installer-finished;
+        ok: root.installer-ok;
+        close => { root.installer-close(); }
+        restart-now => { root.installer-restart-now(); }
     }
 
     // ── Global hover-tooltip overlay ──────────────────────────────────

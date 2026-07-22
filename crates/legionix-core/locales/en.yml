@@ -146,6 +146,28 @@ system:
   dgpu_blacklist_desc: "Persistent, DE-agnostic: writes an /etc/modprobe.d blacklist so Nvidia doesn't load at boot. Works everywhere (Wayland GNOME included) — but takes effect only after a reboot."
   dgpu_blacklist_needs_reboot: "Enabled — reboot to take effect."
   dgpu_no_igpu_warning: "No integrated GPU detected. Disabling the discrete GPU would leave no display device — controls are locked."
+  dgpu_already_off: "Discrete GPU is already off — nothing to deactivate."
+installer:
+  title: Applying update
+  step_of: "Step %{n} of %{total}"
+  running: Working
+  current_cmd: "Current:"
+  log_tail: Log
+  finished_ok: "Update installed."
+  failed: "Installer exited with an error."
+  close: Close
+  show_log: Show full log
+  restart_now: Restart legionix now
+  restart_later: Restart later
+  step_download: "Downloading update"
+  step_extract: "Unpacking"
+  step_binaries: "Installing binaries"
+  step_dist: "Installing system files"
+  step_daemon: "Reloading legionixd"
+  step_dkms: "Building kernel bridge (DKMS)"
+  step_dkms_skip: "Skipping kernel bridge"
+  step_caches: "Refreshing desktop caches"
+  step_done: "Done"
 
 tray:
   open: Open legionix

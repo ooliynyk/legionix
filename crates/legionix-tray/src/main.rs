@@ -23,6 +23,7 @@ legionix_core::init!();
 struct LegionixTray {
     temp: i64,
     rpm: i64,
+    max_rpm: u32,
     cpu_freq_mhz: Option<i64>,
     cpu_power_w: Option<f32>,
     profile: String,
@@ -47,7 +48,7 @@ impl ksni::Tray for LegionixTray {
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
         render::SIZES
             .iter()
-            .map(|&s| render::render_icon(s, self.temp, self.rpm, &self.profile))
+            .map(|&s| render::render_icon(s, self.temp, self.rpm, self.max_rpm, &self.profile))
             .collect()
     }
 
@@ -246,6 +247,7 @@ fn main() {
         let tray = LegionixTray {
             temp: 0,
             rpm: 0,
+            max_rpm: render::FALLBACK_MAX_RPM,
             cpu_freq_mhz: None,
             cpu_power_w: None,
             profile: String::from("?"),
@@ -282,6 +284,11 @@ fn main() {
                 .update(move |tray| {
                     tray.temp = snap.cpu_temp_c.unwrap_or(0);
                     tray.rpm = snap.fans.iter().copied().max().unwrap_or(0);
+                    tray.max_rpm = snap
+                        .fan_max_rpm
+                        .filter(|&v| v > 0)
+                        .map(|v| v as u32)
+                        .unwrap_or(render::FALLBACK_MAX_RPM);
                     tray.cpu_freq_mhz = snap.cpu_freq_mhz;
                     tray.cpu_power_w = snap.cpu_power_w;
                     tray.profile = profile.clone();

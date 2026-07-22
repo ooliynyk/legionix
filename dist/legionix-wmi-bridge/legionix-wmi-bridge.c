@@ -13,6 +13,7 @@
  *   /sys/devices/platform/legionix-wmi-bridge/gpu_mode         (0/1/2 r/w)
  *   /sys/devices/platform/legionix-wmi-bridge/gpu_mode_status  (0/1 read)
  *   /sys/devices/platform/legionix-wmi-bridge/fan_curve        (10 r/w)
+ *   /sys/devices/platform/legionix-wmi-bridge/fan_max_rpm      (RPM, read)
  *
  * Two WMI GUIDs are used:
  *   LENOVO_OTHER_METHOD  DC2A8805-…   methods 17 (Get) / 18 (Set)
@@ -38,6 +39,7 @@
 
 #define LEGIONIX_METHOD_GET_FEATURE_VALUE 17
 #define LEGIONIX_METHOD_SET_FEATURE_VALUE 18
+#define LEGIONIX_METHOD_FAN_GET_MAX_SPEED  3
 #define LEGIONIX_METHOD_FAN_GET_TABLE      5
 #define LEGIONIX_METHOD_FAN_SET_TABLE      6
 
@@ -124,6 +126,34 @@ static int legionix_wmi_get_fan_rpm(u32 channel, u32 *rpm)
 				    LEGIONIX_ATTR_MODE_NONE,
 				    (u8)(channel + 1));
 	return legionix_wmi_get_feature(attr, rpm);
+}
+
+static int legionix_wmi_get_fan_max_speed(u8 fan_id, u32 *rpm)
+{
+	u8 in_arg = fan_id;
+	struct acpi_buffer input = { sizeof(in_arg), &in_arg };
+	struct acpi_buffer output = { ACPI_ALLOCATE_BUFFER, NULL };
+	union acpi_object *obj;
+	acpi_status status;
+	int ret = 0;
+
+	status = wmi_evaluate_method(LEGIONIX_FAN_GUID, 0,
+				     LEGIONIX_METHOD_FAN_GET_MAX_SPEED,
+				     &input, &output);
+	if (ACPI_FAILURE(status))
+		return -EIO;
+
+	obj = output.pointer;
+	if (!obj)
+		return -ENODATA;
+	if (obj->type == ACPI_TYPE_INTEGER)
+		*rpm = (u32)obj->integer.value;
+	else if (obj->type == ACPI_TYPE_BUFFER && obj->buffer.length >= 4)
+		*rpm = get_unaligned_le32(obj->buffer.pointer);
+	else
+		ret = -EPROTO;
+	kfree(obj);
+	return ret;
 }
 
 static int legionix_wmi_set_fan_curve(const u8 levels[LEGIONIX_FAN_CURVE_POINTS])
@@ -327,16 +357,47 @@ static ssize_t fan_curve_store(struct device *dev,
 	return count;
 }
 
+/*
+ * Firmware-declared max fan RPM — takes the larger of CPU (fan_id=1) and
+ * GPU (fan_id=2) so consumers get "the ceiling this chassis physically
+ * hits" without hardcoding per-model numbers. Callers use this to
+ * normalise fan-progress bars / tray-icon gauges so the arc actually
+ * saturates at the real hardware max, not a made-up 7000.
+ */
+static ssize_t fan_max_rpm_show(struct device *dev,
+				struct device_attribute *attr, char *buf)
+{
+	u32 cpu = 0, gpu = 0, max;
+	int err_cpu = legionix_wmi_get_fan_max_speed(1, &cpu);
+	int err_gpu = legionix_wmi_get_fan_max_speed(2, &gpu);
+
+	if (err_cpu && err_gpu)
+		return err_cpu;
+	max = cpu > gpu ? cpu : gpu;
+	/*
+	 * Fan_Get_MaxSpeed on Legion AMD firmware (at least MACN 3x/4x) returns
+	 * RPM / 100 — Legion Slim 5 tops out at 6400 RPM and the method reports
+	 * 64. Values above 1000 are treated as raw RPM (some models / future
+	 * firmwares may report it plain). Threshold chosen so any plausible
+	 * physical fan (>=1000 rpm ceiling) is preserved as-is.
+	 */
+	if (max && max < 1000)
+		max *= 100;
+	return sysfs_emit(buf, "%u\n", max);
+}
+
 static DEVICE_ATTR_RW(gpu_mode);
 static DEVICE_ATTR_RO(gpu_mode_status);
 static DEVICE_ATTR_WO(deactivate_dgpu);
 static DEVICE_ATTR_RW(fan_curve);
+static DEVICE_ATTR_RO(fan_max_rpm);
 
 static struct attribute *legionix_sysfs_attrs[] = {
 	&dev_attr_gpu_mode.attr,
 	&dev_attr_gpu_mode_status.attr,
 	&dev_attr_deactivate_dgpu.attr,
 	&dev_attr_fan_curve.attr,
+	&dev_attr_fan_max_rpm.attr,
 	NULL,
 };
 

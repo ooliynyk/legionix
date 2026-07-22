@@ -146,6 +146,28 @@ system:
   dgpu_blacklist_desc: "Persistent, для будь-якого DE: пише blacklist у /etc/modprobe.d щоб Nvidia не завантажувалась при boot-і. Працює всюди (в тому числі Wayland GNOME) — але діє лише після reboot-у."
   dgpu_blacklist_needs_reboot: "Увімкнено — перезавантажся щоб застосувати."
   dgpu_no_igpu_warning: "Інтегрованої GPU не виявлено. Вимкнення дискретної залишило б систему без відображення — контроли заблоковано."
+  dgpu_already_off: "Дискретна GPU вже вимкнена — нічого деактивовувати."
+installer:
+  title: Застосовуємо оновлення
+  step_of: "Крок %{n} з %{total}"
+  running: Виконуємо
+  current_cmd: "Зараз:"
+  log_tail: Журнал
+  finished_ok: "Оновлення встановлено."
+  failed: "Інсталятор завершився з помилкою."
+  close: Закрити
+  show_log: Показати повний журнал
+  restart_now: Перезапустити legionix зараз
+  restart_later: Пізніше
+  step_download: "Завантаження оновлення"
+  step_extract: "Розпакування"
+  step_binaries: "Установка бінарників"
+  step_dist: "Установка системних файлів"
+  step_daemon: "Перезавантаження legionixd"
+  step_dkms: "Збірка kernel-мосту (DKMS)"
+  step_dkms_skip: "Kernel-міст пропущено"
+  step_caches: "Оновлення кешів робочого столу"
+  step_done: "Готово"
 
 tray:
   open: Відкрити legionix

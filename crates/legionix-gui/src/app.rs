@@ -1093,54 +1093,34 @@ impl AppState {
             let weak = self.weak.clone();
             app.on_apply_update(move || {
                 log::info!("apply-update: user confirmed, spawning installer");
-                let weak = weak.clone();
-                std::thread::spawn(move || {
-                    let out = std::process::Command::new("pkexec")
-                        .args([
-                            "/usr/local/bin/legionix-installer",
-                            "--update",
-                            "--skip-gui-restart",
-                        ])
-                        .output();
-                    let _ = weak.upgrade_in_event_loop(move |app| {
-                        use legionix_core::t;
-                        match out {
-                            Ok(o) if o.status.success() => {
-                                let stdout = String::from_utf8_lossy(&o.stdout);
-                                log::info!(
-                                    "apply-update: installer succeeded — showing restart dialog. stdout={:?}",
-                                    stdout
-                                );
-                                service::status_line(
-                                    &app,
-                                    t!("settings.update_success").into_owned(),
-                                );
-                                app.set_restart_shown(true);
-                            }
-                            Ok(o) => {
-                                let stdout = String::from_utf8_lossy(&o.stdout);
-                                let stderr = String::from_utf8_lossy(&o.stderr);
-                                log::warn!(
-                                    "apply-update: installer exited {} — stdout={:?} stderr={:?}",
-                                    o.status,
-                                    stdout,
-                                    stderr
-                                );
-                                service::status_line(
-                                    &app,
-                                    t!("status.error", detail = stderr.into_owned()).into_owned(),
-                                );
-                            }
-                            Err(e) => {
-                                log::warn!("apply-update: spawn failed: {e}");
-                                service::status_line(
-                                    &app,
-                                    t!("status.error", detail = e.to_string()).into_owned(),
-                                );
-                            }
-                        }
-                    });
-                });
+                if let Some(app) = weak.upgrade() {
+                    app.set_install_update_shown(false);
+                    app.set_installer_step(0);
+                    app.set_installer_step_total(8);
+                    app.set_installer_step_label(slint::SharedString::from(""));
+                    app.set_installer_log(slint::SharedString::from(""));
+                    app.set_installer_finished(false);
+                    app.set_installer_ok(false);
+                    app.set_installer_shown(true);
+                }
+                spawn_installer(weak.clone());
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_installer_close(move || {
+                if let Some(app) = weak.upgrade() {
+                    app.set_installer_shown(false);
+                }
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_installer_restart_now(move || {
+                if let Some(app) = weak.upgrade() {
+                    app.set_installer_shown(false);
+                    app.set_restart_shown(true);
+                }
             });
         }
         {
@@ -1469,5 +1449,106 @@ pub fn show_window(weak: &Weak<AppWindow>) {
         w.set_minimized(false);
         let _ = app.hide();
         let _ = app.show();
+    });
+}
+
+/// Spawn the pkexec installer child and pump its stdout/stderr into the
+/// live-progress dialog. Stdout carries both human `-> ...` lines and the
+/// machine-readable `##STEP:N/T:key` markers emitted by install.sh; both
+/// are surfaced (marker → progress state, everything else → log tail).
+fn spawn_installer(weak: Weak<AppWindow>) {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+
+    std::thread::spawn(move || {
+        let mut child = match Command::new("pkexec")
+            .args([
+                "/usr/local/bin/legionix-installer",
+                "--update",
+                "--skip-gui-restart",
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(c) => c,
+            Err(e) => {
+                log::warn!("apply-update: spawn failed: {e}");
+                installer_finish(weak, false, &format!("spawn failed: {e}"));
+                return;
+            }
+        };
+
+        let stdout = child.stdout.take().expect("stdout piped");
+        let stderr = child.stderr.take().expect("stderr piped");
+
+        let w1 = weak.clone();
+        let t1 = std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                installer_ingest(w1.clone(), line);
+            }
+        });
+        let w2 = weak.clone();
+        let t2 = std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                installer_ingest(w2.clone(), line);
+            }
+        });
+
+        let _ = t1.join();
+        let _ = t2.join();
+        let status = child.wait();
+        let ok = matches!(&status, Ok(s) if s.success());
+        let detail = match status {
+            Ok(s) => format!("exit {s}"),
+            Err(e) => format!("wait err: {e}"),
+        };
+        installer_finish(weak, ok, &detail);
+    });
+}
+
+fn installer_ingest(weak: Weak<AppWindow>, line: String) {
+    if let Some(rest) = line.strip_prefix("##STEP:")
+        && let Some((counter, key)) = rest.split_once(':')
+        && let Some((n_s, t_s)) = counter.split_once('/')
+        && let (Ok(n), Ok(total)) = (n_s.parse::<i32>(), t_s.parse::<i32>())
+    {
+        let key = key.to_string();
+        let _ = weak.upgrade_in_event_loop(move |app| {
+            use legionix_core::t;
+            let label = t!(format!("installer.{key}")).into_owned();
+            app.set_installer_step(n);
+            app.set_installer_step_total(total);
+            app.set_installer_step_label(label.into());
+        });
+        return;
+    }
+    let _ = weak.upgrade_in_event_loop(move |app| {
+        const MAX_LINES: usize = 200;
+        let mut buf: String = app.get_installer_log().to_string();
+        buf.push_str(&line);
+        buf.push('\n');
+        let lines: Vec<&str> = buf.lines().collect();
+        let start = lines.len().saturating_sub(MAX_LINES);
+        app.set_installer_log(lines[start..].join("\n").into());
+    });
+}
+
+fn installer_finish(weak: Weak<AppWindow>, ok: bool, detail: &str) {
+    let detail_owned = detail.to_string();
+    let _ = weak.upgrade_in_event_loop(move |app| {
+        use legionix_core::t;
+        app.set_installer_finished(true);
+        app.set_installer_ok(ok);
+        if ok {
+            let total = app.get_installer_step_total();
+            app.set_installer_step(total);
+            app.set_installer_step_label(t!("installer.finished_ok").into_owned().into());
+            service::status_line(&app, t!("settings.update_success").into_owned());
+        } else {
+            let msg = format!("{}: {}", t!("installer.failed"), detail_owned);
+            app.set_installer_step_label(msg.into());
+            service::status_line(&app, t!("status.error", detail = detail_owned).into_owned());
+        }
     });
 }

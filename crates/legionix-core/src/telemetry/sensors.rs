@@ -143,6 +143,13 @@ pub struct Snapshot {
     /// loaded.
     #[serde(default)]
     pub fan_curve: Option<Vec<u8>>,
+    /// Firmware-declared max fan RPM (max of CPU/GPU fans reported by
+    /// `LENOVO_FAN_METHOD.Fan_Get_MaxSpeed`). Consumers normalise
+    /// fan-progress / gauge arcs against this. `None` when the bridge
+    /// isn't loaded or the firmware refuses the query — callers fall back
+    /// to a soft default.
+    #[serde(default)]
+    pub fan_max_rpm: Option<i64>,
     /// Userspace processes currently holding the dGPU open — the reason
     /// BIOS may refuse a deactivate-dGPU / iGPU-only switch.
     #[serde(default)]
@@ -541,6 +548,9 @@ pub fn snapshot() -> Result<Snapshot> {
         snap.fan_curve = crate::firmware::wmi_bridge::get_fan_curve()
             .ok()
             .map(|arr| arr.to_vec());
+        snap.fan_max_rpm = crate::firmware::wmi_bridge::get_fan_max_rpm()
+            .ok()
+            .map(|v| v as i64);
     }
 
     Ok(snap)
