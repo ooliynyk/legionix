@@ -5,23 +5,31 @@
 
 set -eu
 
+GIST_ID="a5ee12fa3dec39b36de616b653c109aa"
+BASE="https://gist.githubusercontent.com/ooliynyk/${GIST_ID}/raw"
+
+# Always re-fetch the installer from the gist and delegate to it. Whatever
+# copy sits on disk at /usr/local/bin/legionix-installer is often stale
+# (users update infrequently), so bugs fixed in the gist would otherwise
+# stay live until the next full reinstall. `LEGIONIX_INSTALLER_FRESH=1`
+# breaks the recursion after we've exec'd the freshly-downloaded copy.
+if [ "${LEGIONIX_INSTALLER_FRESH:-}" != "1" ]; then
+    self=$(mktemp --suffix=.sh)
+    curl -fsSL "$BASE/install.sh" -o "$self"
+    chmod +x "$self"
+    # Preserve every arg so --skip-gui-restart / --update reach the fresh
+    # copy. When invoked non-root (`curl … | sh`), also delegate through
+    # pkexec so the fresh script runs as root.
+    if [ "$(id -u)" -ne 0 ]; then
+        exec pkexec env LEGIONIX_INSTALLER_FRESH=1 "$self" "$@"
+    fi
+    exec env LEGIONIX_INSTALLER_FRESH=1 "$self" "$@"
+fi
+
 MODE=${1:-install}
 # The GUI passes --skip-gui-restart so it can show its own confirmation
 # dialog and self-relaunch on the user's terms.
 [ "${2:-}" = "--skip-gui-restart" ] && SKIP_GUI_RESTART=1
-GIST_ID="a5ee12fa3dec39b36de616b653c109aa"
-BASE="https://gist.githubusercontent.com/ooliynyk/${GIST_ID}/raw"
-
-# When invoked as `curl … | sh`, `$0` is not a real file — `pkexec "$0"` then
-# resolves to `/usr/sbin/install` off PATH and dies with "cannot execute
-# binary file". Re-download self into a temp file first, then hand THAT to
-# pkexec so the root run has a real script path to work with.
-if [ "$(id -u)" -ne 0 ]; then
-    self=$(mktemp --suffix=.sh)
-    curl -fsSL "$BASE/install.sh" -o "$self"
-    chmod +x "$self"
-    exec pkexec "$self" "$MODE"
-fi
 
 # Gist API refuses binary uploads, so the tarball is stored base64-encoded.
 # Compression is zstd (better ratio than gzip + fast decode); `tar --zstd`
@@ -92,75 +100,54 @@ if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database -q /usr/share/applications 2>/dev/null || true
 fi
 
-# Restart/start user-facing processes (tray + GUI) after install. Single
-# prompt covers both — restarting only the tray while a stale GUI keeps
-# running (or vice versa) leaves half the app on the old binary.
-# `SKIP_GUI_RESTART=1` skips this entirely (used by the GUI update button
-# which manages its own restart via a Slint dialog).
+# Restart / start legionix-gui after install. The GUI owns tray lifecycle
+# (spawns it on startup, kills+respawns on its own "Restart now" flow), so
+# the installer never touches the tray directly — restarting the GUI is
+# enough to bring the whole app onto the new binary.
+# `SKIP_GUI_RESTART=1` skips this entirely (GUI update button sets it
+# because it drives its own Slint restart dialog).
 restart_processes() {
     [ "${SKIP_GUI_RESTART:-}" != "1" ] || return 0
     uid="${PKEXEC_UID:-${SUDO_UID:-}}"
     [ -n "$uid" ] || return 0
     uname=$(getent passwd "$uid" | cut -d: -f1)
     gui_pid=$(pgrep -u "$uid" -x legionix-gui | head -n1 || true)
-    tray_pid=$(pgrep -u "$uid" -x legionix-tray | head -n1 || true)
 
-    # `[ -c /dev/tty ]` isn't enough — the device file always exists, but under
-    # pkexec the process has no controlling terminal and open() fails. Probe by
-    # trying to write; only prompt when the terminal is actually attached.
     have_tty=0
     if : > /dev/tty 2>/dev/null; then
         have_tty=1
     fi
     if [ "$have_tty" != "1" ]; then
-        # Non-interactive install (e.g. system provisioning script) — leave
-        # the user's session alone. On next login autostart picks up tray;
-        # GUI stays unspawned until the user opens it.
         return 0
     fi
 
-    if [ -z "$gui_pid" ] && [ -z "$tray_pid" ]; then
-        printf "%s" "-> legionix is not running. Start it? [Y/n] " > /dev/tty
+    if [ -z "$gui_pid" ]; then
+        printf "%s" "-> legionix-gui is not running. Start it? [Y/n] " > /dev/tty
         read -r answer < /dev/tty || answer=y
         case "$answer" in
-            n|N|no|No) echo "-> not starting legionix"; return 0 ;;
+            n|N|no|No) echo "-> not starting legionix-gui"; return 0 ;;
         esac
-        echo "-> starting legionix-tray as $uname"
-        su - "$uname" -c "setsid /usr/local/bin/legionix-tray </dev/null >/dev/null 2>&1 &" || true
+        echo "-> starting legionix-gui as $uname"
+        su - "$uname" -c "setsid /usr/local/bin/legionix-gui </dev/null >/dev/null 2>&1 &" || true
         return 0
     fi
 
-    running_bits=""
-    [ -n "$gui_pid" ] && running_bits="GUI (pid $gui_pid)"
-    if [ -n "$tray_pid" ]; then
-        [ -n "$running_bits" ] && running_bits="$running_bits + "
-        running_bits="${running_bits}tray (pid $tray_pid)"
-    fi
-    printf "%s" "-> legionix is running: $running_bits. Restart? [Y/n] " > /dev/tty
+    printf "%s" "-> legionix-gui is running (pid $gui_pid). Restart? [Y/n] " > /dev/tty
     read -r answer < /dev/tty || answer=y
     case "$answer" in
-        n|N|no|No) echo "-> leaving legionix running on the old binaries"; return 0 ;;
+        n|N|no|No) echo "-> leaving legionix-gui running on the old binary"; return 0 ;;
     esac
 
-    if [ -n "$tray_pid" ]; then
-        pkill -u "$uid" -x legionix-tray 2>/dev/null || true
-    fi
+    # Snapshot the GUI's env so the relaunched process finds the same
+    # Wayland/X11/DBus session — pkexec strips these when it re-execs us
+    # as root, so we can't read them from our own environment.
+    env_str=$(tr '\0' '\n' < "/proc/$gui_pid/environ" \
+        | grep -E '^(DISPLAY|WAYLAND_DISPLAY|DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR)=' \
+        | tr '\n' ' ' || true)
+    echo "-> restarting legionix-gui (pid $gui_pid) as $uname"
+    kill "$gui_pid" 2>/dev/null || true
     sleep 1
-    echo "-> starting legionix-tray as $uname"
-    su - "$uname" -c "setsid /usr/local/bin/legionix-tray </dev/null >/dev/null 2>&1 &" || true
-
-    if [ -n "$gui_pid" ]; then
-        # Snapshot the GUI's env so the relaunched process finds the same
-        # Wayland/X11/DBus session — pkexec strips these when it re-execs
-        # us as root, so we can't read them from our own environment.
-        env_str=$(tr '\0' '\n' < "/proc/$gui_pid/environ" \
-            | grep -E '^(DISPLAY|WAYLAND_DISPLAY|DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR)=' \
-            | tr '\n' ' ' || true)
-        echo "-> restarting legionix-gui (pid $gui_pid) as $uname"
-        kill "$gui_pid" 2>/dev/null || true
-        sleep 1
-        su - "$uname" -c "$env_str setsid /usr/local/bin/legionix-gui </dev/null >/dev/null 2>&1 &" || true
-    fi
+    su - "$uname" -c "$env_str setsid /usr/local/bin/legionix-gui </dev/null >/dev/null 2>&1 &" || true
 }
 restart_processes
 
