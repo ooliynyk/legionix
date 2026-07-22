@@ -95,6 +95,7 @@ pub fn ui_text(lang: Lang) -> UiText {
         installer_title: s("installer.title", lang),
         installer_running: s("installer.running", lang),
         installer_log_tail: s("installer.log_tail", lang),
+        installer_copy_log: s("installer.copy_log", lang),
         installer_restart_now: s("installer.restart_now", lang),
         installer_restart_later: s("installer.restart_later", lang),
         installer_close: s("installer.close", lang),

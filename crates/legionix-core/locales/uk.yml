@@ -153,6 +153,7 @@ installer:
   running: Виконуємо
   current_cmd: "Зараз:"
   log_tail: Журнал
+  copy_log: Копіювати журнал
   finished_ok: "Оновлення встановлено."
   failed: "Інсталятор завершився з помилкою."
   close: Закрити

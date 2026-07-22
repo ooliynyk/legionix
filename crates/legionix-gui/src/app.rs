@@ -1124,6 +1124,20 @@ impl AppState {
             });
         }
         {
+            let weak = self.weak.clone();
+            app.on_installer_copy_log(move || {
+                let Some(app) = weak.upgrade() else { return };
+                let text = app.get_installer_log().to_string();
+                match arboard::Clipboard::new().and_then(|mut c| c.set_text(text.clone())) {
+                    Ok(()) => log::info!(
+                        "copied installer output to clipboard ({} chars)",
+                        text.len()
+                    ),
+                    Err(e) => log::warn!("installer log clipboard write failed: {e}"),
+                }
+            });
+        }
+        {
             app.on_open_tray_extension_page(|| {
                 let url = "https://extensions.gnome.org/extension/615/appindicator-support/";
                 if let Err(e) = std::process::Command::new("xdg-open").arg(url).status() {
@@ -1519,15 +1533,14 @@ fn installer_ingest(weak: Weak<AppWindow>, line: String) {
     });
 }
 
-/// Append a line to the rolling installer log, capped at MAX_LINES tail.
+/// Append the complete installer output. The dialog scrolls it instead of
+/// truncating it, and its Copy button must be able to preserve the failure
+/// context that often appears before the last 200 lines.
 fn append_log(app: &AppWindow, line: &str) {
-    const MAX_LINES: usize = 200;
     let mut buf: String = app.get_installer_log().to_string();
     buf.push_str(line);
     buf.push('\n');
-    let lines: Vec<&str> = buf.lines().collect();
-    let start = lines.len().saturating_sub(MAX_LINES);
-    app.set_installer_log(lines[start..].join("\n").into());
+    app.set_installer_log(buf.into());
 }
 
 fn installer_finish(weak: Weak<AppWindow>, ok: bool, detail: &str) {

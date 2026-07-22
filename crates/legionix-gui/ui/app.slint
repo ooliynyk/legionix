@@ -200,6 +200,7 @@ export component AppWindow inherits Window {
     in property <bool> installer-ok: false;
     callback installer-close();
     callback installer-restart-now();
+    callback installer-copy-log();
 
     // GPU mode + fan curve — backed by the legionix-wmi-bridge module.
     // `bridge-available` gates the UI: if the module isn't loaded we hide
@@ -720,6 +721,8 @@ export component AppWindow inherits Window {
         install-later => { root.install-update-later(); }
     }
     InstallerProgressDialog {
+        width: root.width;
+        height: root.height;
         t: root.t;
         shown: root.installer-shown;
         step: root.installer-step;
@@ -730,6 +733,7 @@ export component AppWindow inherits Window {
         ok: root.installer-ok;
         close => { root.installer-close(); }
         restart-now => { root.installer-restart-now(); }
+        copy-log => { root.installer-copy-log(); }
     }
 
     // ── Global hover-tooltip overlay ──────────────────────────────────

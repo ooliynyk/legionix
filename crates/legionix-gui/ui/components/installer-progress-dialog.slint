@@ -13,6 +13,7 @@ export component InstallerProgressDialog inherits Rectangle {
     in property <bool> ok: false;
     callback close();
     callback restart-now();
+    callback copy-log();
 
     visible: root.shown;
     background: #00000090;
@@ -121,8 +122,13 @@ export component InstallerProgressDialog inherits Rectangle {
                 border-radius: 6px;
                 border-width: 1px;
                 border-color: Theme.border;
+                // A real initial height, not merely a minimum: the empty
+                // journal must be as useful at step 1 as at completion.
+                height: 360px;
                 vertical-stretch: 1;
                 ScrollView {
+                    vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+                    horizontal-scrollbar-policy: ScrollBarPolicy.as-needed;
                     Text {
                         text: root.log-tail;
                         color: #c9d3e0;
@@ -141,6 +147,11 @@ export component InstallerProgressDialog inherits Rectangle {
             HorizontalLayout {
                 spacing: 8px;
                 alignment: end;
+                Button {
+                    text: root.t.installer-copy-log;
+                    enabled: root.log-tail != "";
+                    clicked => { root.copy-log(); }
+                }
                 if root.finished && root.ok : Button {
                     text: root.t.installer-restart-later;
                     clicked => { root.close(); }

@@ -153,6 +153,7 @@ installer:
   running: Working
   current_cmd: "Current:"
   log_tail: Log
+  copy_log: Copy log
   finished_ok: "Update installed."
   failed: "Installer exited with an error."
   close: Close
