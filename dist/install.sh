@@ -109,6 +109,11 @@ install_dkms_module() {
         && dkms build   "${DKMS_MODULE}/${DKMS_VERSION}" \
         && dkms install "${DKMS_MODULE}/${DKMS_VERSION}"; then
         echo "-> fan-RPM bridge built + installed"
+        # This is a platform module, so it has no hardware modalias that
+        # would make kmod load it again after the next boot.
+        install -d /etc/modules-load.d
+        install -m644 "$PKG/dist/legionix-wmi-bridge/modules-load.conf" \
+            /etc/modules-load.d/legionix-wmi-bridge.conf
         modprobe -r legionix-wmi-bridge 2>/dev/null || true
         modprobe legionix-wmi-bridge   2>/dev/null || true
     else
