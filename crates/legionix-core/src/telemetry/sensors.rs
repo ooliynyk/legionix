@@ -278,6 +278,25 @@ fn sample_battery(snap: &mut Snapshot) {
         None => return,
     };
     snap.battery_percent = Some((bat.state_of_charge().value * 100.0).round() as i64);
+    // Prefer the authoritative Linux sysfs status string (Charging /
+    // Discharging / Full / Not charging / Unknown) over
+    // starship-battery's coarser enum — the crate collapses "Not charging"
+    // (conservation-mode capped, plugged, idle) to `Unknown`, which the
+    // UI then paints as "unknown" instead of the actual "idle" state.
+    let sysfs_status = std::fs::read_dir("/sys/class/power_supply/")
+        .ok()
+        .and_then(|mut entries| {
+            entries.find_map(|entry| {
+                let entry = entry.ok()?;
+                let path = entry.path();
+                let ty = std::fs::read_to_string(path.join("type")).ok()?;
+                if ty.trim() != "Battery" {
+                    return None;
+                }
+                std::fs::read_to_string(path.join("status")).ok()
+            })
+        })
+        .map(|s| s.trim().to_string());
     let (status, sign) = match bat.state() {
         BatteryState::Charging => ("Charging", 1.0f32),
         BatteryState::Discharging => ("Discharging", -1.0),
@@ -285,7 +304,7 @@ fn sample_battery(snap: &mut Snapshot) {
         BatteryState::Empty => ("Empty", -1.0),
         _ => ("Unknown", 1.0),
     };
-    snap.battery_status = Some(status.into());
+    snap.battery_status = Some(sysfs_status.unwrap_or_else(|| status.into()));
     snap.battery_energy_now_wh = Some(bat.energy().get::<watt_hour>());
     snap.battery_energy_full_wh = Some(bat.energy_full().get::<watt_hour>());
     snap.battery_energy_full_design_wh = Some(bat.energy_full_design().get::<watt_hour>());
@@ -300,17 +319,33 @@ fn sample_battery(snap: &mut Snapshot) {
     snap.battery_technology = Some(bat.technology().to_string());
 }
 
-/// True when the AC adapter is plugged in. `starship-battery` doesn't expose
-/// the mains directly, but `battery.state()` on the first battery reflects it
-/// (Charging or Full → plugged, Discharging → unplugged, Empty/Unknown → n/a).
+/// True when the AC adapter is plugged in. Reads
+/// `/sys/class/power_supply/*/online` for any `type=Mains` entry — this is
+/// reliable even when battery state is Idle / Not charging (which happens
+/// when conservation-mode caps the charge and starship-battery infers
+/// `Unknown`, making the earlier state-based heuristic return None).
 fn sample_ac_online() -> Option<bool> {
-    let manager = starship_battery::Manager::new().ok()?;
-    let bat = manager.batteries().ok()?.next()?.ok()?;
-    match bat.state() {
-        BatteryState::Charging | BatteryState::Full => Some(true),
-        BatteryState::Discharging => Some(false),
-        _ => None,
+    let entries = std::fs::read_dir("/sys/class/power_supply/").ok()?;
+    let mut saw_mains = false;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let ty = std::fs::read_to_string(path.join("type"))
+            .ok()
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        if ty != "Mains" {
+            continue;
+        }
+        saw_mains = true;
+        let online = std::fs::read_to_string(path.join("online"))
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .unwrap_or(0);
+        if online == 1 {
+            return Some(true);
+        }
     }
+    if saw_mains { Some(false) } else { None }
 }
 
 pub fn snapshot() -> Result<Snapshot> {
