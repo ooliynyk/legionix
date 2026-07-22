@@ -228,12 +228,50 @@ fn effective_lang() -> Lang {
     lang
 }
 
+/// Tray actions can mutate profiles and presets even while the main GUI is
+/// closed. Keep their outcomes in a separate user-readable file rather than
+/// mixing multiple processes into the GUI log (which makes rotation unsafe).
+fn init_logging() {
+    use flexi_logger::{Cleanup, Criterion, Duplicate, FileSpec, Logger, Naming, WriteMode};
+
+    let dir = std::env::var_os("XDG_STATE_HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+                .join(".local/state")
+        })
+        .join("legionix");
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        eprintln!("legionix-tray: cannot create {}: {e}", dir.display());
+    }
+
+    let spec = std::env::var("RUST_LOG").unwrap_or_else(|_| "info,zbus=warn,tracing=warn".into());
+    let logger = Logger::try_with_str(&spec).and_then(|logger| {
+        logger
+            .log_to_file(
+                FileSpec::default()
+                    .directory(&dir)
+                    .basename("legionix-tray")
+                    .suppress_timestamp(),
+            )
+            .rotate(
+                Criterion::Size(2 * 1024 * 1024),
+                Naming::NumbersDirect,
+                Cleanup::KeepLogFiles(5),
+            )
+            .duplicate_to_stderr(Duplicate::Warn)
+            .write_mode(WriteMode::Direct)
+            .format(flexi_logger::detailed_format)
+            .start()
+    });
+    match logger {
+        Ok(_) => log::info!("logging to {}", dir.display()),
+        Err(e) => eprintln!("legionix-tray: file logger unavailable ({e}); using stderr/journal"),
+    }
+}
+
 fn main() {
-    env_logger::Builder::from_env(
-        env_logger::Env::default().default_filter_or("info,zbus=warn,tracing=warn"),
-    )
-    .format_timestamp_secs()
-    .init();
+    init_logging();
 
     // The D-Bus name covers every process connected to this desktop session,
     // including dev/nested sessions with their own XDG_RUNTIME_DIR. Without

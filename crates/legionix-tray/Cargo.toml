@@ -11,7 +11,7 @@ async-io = "2"
 tiny-skia = "0.12"
 zbus = { workspace = true, features = ["blocking-api"] }
 log.workspace = true
-env_logger.workspace = true
+flexi_logger.workspace = true
 rust-i18n.workspace = true
 serde_json.workspace = true
 
