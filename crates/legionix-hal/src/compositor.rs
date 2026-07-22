@@ -148,17 +148,31 @@ pub fn xorg_igpu_primary_enabled() -> bool {
 /// environment.d file for the Wayland side.
 pub fn set_xorg_igpu_primary(enabled: bool) -> std::io::Result<()> {
     let path = std::path::Path::new(XORG_CONF_PATH);
+    log::info!(
+        "xorg iGPU-primary request={enabled}; path={}",
+        path.display()
+    );
     if !enabled {
-        return match fs::remove_file(path) {
+        let result = match fs::remove_file(path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(e),
         };
+        log::info!(
+            "xorg iGPU-primary result={result:?}; enabled_after={}",
+            xorg_igpu_primary_enabled()
+        );
+        return result;
     }
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    fs::write(path, xorg_conf_body())
+    let result = fs::write(path, xorg_conf_body());
+    log::info!(
+        "xorg iGPU-primary result={result:?}; enabled_after={}",
+        xorg_igpu_primary_enabled()
+    );
+    result
 }
 
 /// Write / remove the env-file that pins the compositor to the iGPU on
@@ -171,6 +185,11 @@ pub fn set_igpu_primary(enabled: bool) -> std::io::Result<()> {
             "no XDG_CONFIG_HOME / HOME",
         ));
     };
+    log::info!(
+        "session iGPU-primary request={enabled}; compositor={:?}; path={}",
+        detect_compositor(),
+        path.display()
+    );
     if !enabled {
         let file_res = match fs::remove_file(&path) {
             Ok(()) => Ok(()),
@@ -188,6 +207,10 @@ pub fn set_igpu_primary(enabled: bool) -> std::io::Result<()> {
                 "WLR_DRM_DEVICES",
             ])
             .status();
+        log::info!(
+            "session iGPU-primary result={file_res:?}; enabled_after={}",
+            igpu_primary_enabled()
+        );
         file_res
     } else {
         let Some(drm) = igpu_drm_path() else {
@@ -223,6 +246,11 @@ pub fn set_igpu_primary(enabled: bool) -> std::io::Result<()> {
                 &format!("WLR_DRM_DEVICES={drm_str}"),
             ])
             .status();
+        log::info!(
+            "session iGPU-primary result={write_res:?}; enabled_after={}; drm={}",
+            igpu_primary_enabled(),
+            drm.display()
+        );
         write_res
     }
 }

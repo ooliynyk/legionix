@@ -75,8 +75,26 @@ pub fn get_gpu_mode() -> Result<GpuMode> {
 }
 
 pub fn set_gpu_mode(mode: GpuMode) -> Result<()> {
-    log::info!("legionix-wmi-bridge: set gpu_mode={mode:?}");
-    write_str(&path("gpu_mode"), &(mode as u32).to_string())
+    let before = get_gpu_mode();
+    log::info!("legionix-wmi-bridge: gpu_mode request={mode:?}; before={before:?}");
+    write_str(&path("gpu_mode"), &(mode as u32).to_string())?;
+    let after = get_gpu_mode();
+    let applied = get_gpu_mode_status();
+    match (&after, &applied) {
+        (Ok(got), Ok(true)) if *got == mode => {
+            log::info!("legionix-wmi-bridge: gpu_mode applied={got:?}")
+        }
+        _ => {
+            let consumers = crate::gpu::dgpu_consumers()
+                .into_iter()
+                .map(|c| format!("{}:{}", c.pid, c.name))
+                .collect::<Vec<_>>();
+            log::warn!(
+                "legionix-wmi-bridge: gpu_mode write accepted but not applied yet; requested={mode:?}; read_back={after:?}; status={applied:?}; dGPU consumers={consumers:?}; firmware queue or a hidden driver holder likely blocks it"
+            );
+        }
+    }
+    Ok(())
 }
 
 /// True when the last `set_gpu_mode` call has taken effect. Firmware
@@ -91,7 +109,11 @@ pub fn get_gpu_mode_status() -> Result<bool> {
 /// using it. Idempotent write; `1` is the only accepted value.
 pub fn deactivate_dgpu() -> Result<()> {
     log::info!("legionix-wmi-bridge: request dGPU deactivation");
-    write_str(&path("deactivate_dgpu"), "1")
+    write_str(&path("deactivate_dgpu"), "1")?;
+    log::info!(
+        "legionix-wmi-bridge: dGPU deactivation WMI request delivered; firmware does not expose a synchronous completion result"
+    );
+    Ok(())
 }
 
 pub const FAN_CURVE_POINTS: usize = 10;
@@ -153,5 +175,14 @@ pub fn set_fan_curve(levels: &[u8; FAN_CURVE_POINTS]) -> Result<()> {
         .collect::<Vec<_>>()
         .join(" ");
     log::info!("legionix-wmi-bridge: set fan curve={s}");
-    write_str(&path("fan_curve"), &s)
+    write_str(&path("fan_curve"), &s)?;
+    let read_back = get_fan_curve();
+    if read_back.as_ref().is_ok_and(|got| got == levels) {
+        log::info!("legionix-wmi-bridge: fan curve verified after write");
+    } else {
+        log::warn!(
+            "legionix-wmi-bridge: fan curve read-back differs or failed: requested={levels:?}; read_back={read_back:?}"
+        );
+    }
+    Ok(())
 }

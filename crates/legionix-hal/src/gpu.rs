@@ -239,6 +239,10 @@ pub fn nvidia_modules_loaded() -> bool {
 /// can free it. The user has to enable iGPU-primary and re-login
 /// first.
 pub fn unload_nvidia_modules() -> std::io::Result<()> {
+    log::info!(
+        "nvidia unload requested; loaded_before={}",
+        nvidia_modules_loaded()
+    );
     // Pre-flight: if any compositor / DM is holding /dev/nvidia* we're
     // going to fail no matter how many user apps we terminate. Report
     // the actual blocker instead of an opaque "Module in use".
@@ -254,10 +258,12 @@ pub fn unload_nvidia_modules() -> std::io::Result<()> {
         let mut uniq = blockers.clone();
         uniq.sort();
         uniq.dedup();
-        return Err(std::io::Error::other(format!(
+        let detail = format!(
             "compositor / DM still holds the dGPU ({}) — enable iGPU-primary session and re-login first",
             uniq.join(", ")
-        )));
+        );
+        log::warn!("nvidia unload blocked: {detail}");
+        return Err(std::io::Error::other(detail));
     }
 
     // Best-effort consumer cleanup first — kills the user apps that
@@ -266,6 +272,7 @@ pub fn unload_nvidia_modules() -> std::io::Result<()> {
     std::thread::sleep(std::time::Duration::from_millis(600));
 
     for m in ["nvidia_uvm", "nvidia_drm", "nvidia_modeset", "nvidia"] {
+        log::info!("nvidia unload: running rmmod {m}");
         let out = std::process::Command::new("rmmod").arg(m).output()?;
         if !out.status.success() {
             let stderr = String::from_utf8_lossy(&out.stderr);
@@ -278,6 +285,10 @@ pub fn unload_nvidia_modules() -> std::io::Result<()> {
             )));
         }
     }
+    log::info!(
+        "nvidia unload finished; loaded_after={}",
+        nvidia_modules_loaded()
+    );
     Ok(())
 }
 
@@ -309,21 +320,40 @@ pub fn nvidia_boot_blacklisted() -> bool {
 /// invokes via polkit. Takes effect on the next reboot.
 pub fn set_nvidia_boot_blacklisted(enabled: bool) -> std::io::Result<()> {
     let path = std::path::Path::new(NVIDIA_BLACKLIST_PATH);
+    log::info!(
+        "nvidia boot blacklist request={enabled}; path={}",
+        path.display()
+    );
     if !enabled {
-        return match std::fs::remove_file(path) {
+        let result = match std::fs::remove_file(path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(e),
         };
+        log::info!(
+            "nvidia boot blacklist result={result:?}; enabled_after={}",
+            nvidia_boot_blacklisted()
+        );
+        return result;
     }
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(path, nvidia_blacklist_body())
+    let result = std::fs::write(path, nvidia_blacklist_body());
+    log::info!(
+        "nvidia boot blacklist result={result:?}; enabled_after={}",
+        nvidia_boot_blacklisted()
+    );
+    result
 }
 
 pub fn load_nvidia_modules() -> std::io::Result<()> {
+    log::info!(
+        "nvidia load requested; loaded_before={}",
+        nvidia_modules_loaded()
+    );
     for args in [&["nvidia_drm", "modeset=1"][..], &["nvidia_uvm"][..]] {
+        log::info!("nvidia load: running modprobe {}", args.join(" "));
         let out = std::process::Command::new("modprobe").args(args).output()?;
         if !out.status.success() {
             return Err(std::io::Error::other(format!(
@@ -333,11 +363,22 @@ pub fn load_nvidia_modules() -> std::io::Result<()> {
             )));
         }
     }
+    log::info!(
+        "nvidia load finished; loaded_after={}",
+        nvidia_modules_loaded()
+    );
     Ok(())
 }
 
 pub fn kill_dgpu_consumers() -> Vec<u32> {
     let consumers = dgpu_consumers();
+    log::info!(
+        "dGPU consumer kill requested; discovered={:?}",
+        consumers
+            .iter()
+            .map(|c| format!("{}:{}", c.pid, c.name))
+            .collect::<Vec<_>>()
+    );
     let mut hit = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for c in consumers
@@ -359,6 +400,7 @@ pub fn kill_dgpu_consumers() -> Vec<u32> {
             hit.push(root_pid);
         }
     }
+    log::info!("dGPU consumer kill complete; signalled={hit:?}");
     hit
 }
 

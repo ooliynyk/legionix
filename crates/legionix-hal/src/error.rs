@@ -64,8 +64,25 @@ pub fn read_i64(path: &Path) -> Result<i64> {
 }
 
 pub fn write_str(path: &Path, value: &str) -> Result<()> {
-    std::fs::write(path, value).map_err(|source| Error::Write {
-        path: path.to_path_buf(),
-        source,
-    })
+    // Every hardware mutation goes through this primitive. Keep the audit
+    // trail here so a newly-added HAL endpoint cannot accidentally become a
+    // silent write. Values are firmware knobs, never credentials.
+    log::info!("sysfs write request: {} <- {:?}", path.display(), value);
+    match std::fs::write(path, value) {
+        Ok(()) => {
+            log::info!("sysfs write succeeded: {}", path.display());
+            Ok(())
+        }
+        Err(source) => {
+            log::warn!(
+                "sysfs write failed: {} <- {:?}: {source}",
+                path.display(),
+                value
+            );
+            Err(Error::Write {
+                path: path.to_path_buf(),
+                source,
+            })
+        }
+    }
 }

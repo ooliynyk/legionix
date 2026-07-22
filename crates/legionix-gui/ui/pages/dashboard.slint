@@ -480,6 +480,12 @@ export component DashboardPage inherits VerticalLayout {
                     }
                 }
             }
+            if !root.gpu-mode-applied : Text {
+                text: root.t.gpu-mode-pending;
+                color: Theme.text-error;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
             Rectangle { background: Theme.border; height: 1px; }
             // iGPU-primary session toggle — lives here (not in Settings)
             // so it's inline with the other dGPU controls the user

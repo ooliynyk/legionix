@@ -58,8 +58,26 @@ impl ProfileInterface {
     /// AC power — the firmware silently falls back on battery.
     pub fn set(&self, profile: &str) -> Result<()> {
         if !self.choices.iter().any(|c| c == profile) {
+            log::warn!(
+                "platform profile rejected before write: requested={profile}; choices={}",
+                self.choices.join(",")
+            );
             return Err(Error::UnknownProfile(profile.to_string()));
         }
-        write_str(&self.node, profile)
+        let before = self.current();
+        log::info!(
+            "platform profile request={profile}; before={before:?}; node={}",
+            self.node.display()
+        );
+        write_str(&self.node, profile)?;
+        let after = self.current();
+        if matches!(after.as_deref(), Ok(got) if got == profile) {
+            log::info!("platform profile verified={profile}");
+        } else {
+            log::warn!(
+                "platform profile write did not verify: requested={profile}; before={before:?}; after={after:?}"
+            );
+        }
+        Ok(())
     }
 }
