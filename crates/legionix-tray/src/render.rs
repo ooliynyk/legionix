@@ -68,8 +68,11 @@ pub fn render_icon(size: u32, temp: i64, rpm: i64, profile: &str) -> ksni::Icon 
         2 => 1.32,
         _ => 0.58,
     };
-    let available_w = s * 0.68 * 0.85;
-    let digit_size = (available_w / width_per_h).min(s * 0.55);
+    // 0.72 breathing factor (was 0.85) — the earlier margin left 2-digit
+    // labels visually touching the ring's anti-aliased edge at small
+    // icons (22 / 24), which read as "digits climb on the ring".
+    let available_w = s * 0.68 * 0.72;
+    let digit_size = (available_w / width_per_h).min(s * 0.5);
     let light_scheme = crate::theme::current_scheme() == 1;
 
     let mut ring = Paint::default();

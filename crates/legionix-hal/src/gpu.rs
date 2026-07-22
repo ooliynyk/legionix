@@ -792,8 +792,15 @@ impl GpuTelemetry for GenericGpu {
 /// Enumerate every GPU present. Vendor-specific implementations sit behind
 /// the `GpuTelemetry` trait so callers don't branch on hardware — the
 /// consumer just iterates the returned `Vec`.
+///
+/// After the DRM walk we also sweep `/sys/bus/pci/devices/` for Nvidia
+/// cards not bound to a driver — happens when firmware puts dGPU into
+/// iGPU-only mode or when the user unloaded modules. The card is still
+/// physically on the PCI bus; a stub `SuspendedNvidiaGpu` surfaces it
+/// as a "Suspended" entry so the widget doesn't blink out of existence.
 pub fn discover() -> Vec<Box<dyn GpuTelemetry>> {
     let mut out: Vec<Box<dyn GpuTelemetry>> = Vec::new();
+    let mut seen_pci = std::collections::HashSet::new();
     let entries = match std::fs::read_dir("/sys/class/drm") {
         Ok(e) => e,
         Err(e) => {
@@ -807,6 +814,11 @@ pub fn discover() -> Vec<Box<dyn GpuTelemetry>> {
             continue;
         }
         let dev = entry.path().join("device");
+        if let Ok(canon) = std::fs::canonicalize(&dev)
+            && let Some(pci) = canon.file_name().and_then(|s| s.to_str())
+        {
+            seen_pci.insert(pci.to_string());
+        }
         let driver = driver_of(&dev);
         match driver.as_deref() {
             Some("amdgpu") => {
@@ -831,7 +843,95 @@ pub fn discover() -> Vec<Box<dyn GpuTelemetry>> {
             None => log::debug!("gpu-bridge: skipping {name}: no driver bound"),
         }
     }
+
+    // PCI-only fallback for Nvidia — device is still on the PCIe bus
+    // but no DRM card was bound (firmware iGPU-only mode, modules
+    // unloaded, or a manual PCI unbind). We add a stub so the widget
+    // keeps showing the card with its power_state instead of blinking
+    // out entirely.
+    if let Ok(pci_entries) = std::fs::read_dir("/sys/bus/pci/devices") {
+        for entry in pci_entries.flatten() {
+            let pci_id = entry.file_name().to_string_lossy().into_owned();
+            if seen_pci.contains(&pci_id) {
+                continue;
+            }
+            let device_path = entry.path();
+            let vendor = std::fs::read_to_string(device_path.join("vendor"))
+                .ok()
+                .map(|s| s.trim().to_ascii_lowercase())
+                .unwrap_or_default();
+            if vendor != "0x10de" {
+                continue;
+            }
+            // 0x030000 = VGA controller, 0x030200 = 3D controller.
+            // Filters out the Nvidia HDA audio function that shares
+            // the PCIe endpoint.
+            let class = std::fs::read_to_string(device_path.join("class"))
+                .ok()
+                .map(|s| s.trim().to_ascii_lowercase())
+                .unwrap_or_default();
+            if !class.starts_with("0x0300") && !class.starts_with("0x0302") {
+                continue;
+            }
+            out.push(Box::new(SuspendedNvidiaGpu {
+                pci_id,
+                device_path,
+            }));
+        }
+    }
     out
+}
+
+/// Stub `GpuTelemetry` for an Nvidia PCI device that isn't bound to a
+/// driver — represents "the card is there but powered off". Metrics
+/// are `None`; `power_state` reflects whatever the PCI PM core reports.
+pub struct SuspendedNvidiaGpu {
+    pci_id: String,
+    device_path: PathBuf,
+}
+
+impl GpuTelemetry for SuspendedNvidiaGpu {
+    fn vendor(&self) -> &'static str {
+        "NVIDIA"
+    }
+    fn model(&self) -> Option<String> {
+        let info = format!("/proc/driver/nvidia/gpus/{}/information", self.pci_id);
+        if let Ok(raw) = std::fs::read_to_string(info) {
+            for line in raw.lines() {
+                if let Some(rest) = line.strip_prefix("Model:") {
+                    return Some(rest.trim().to_string());
+                }
+            }
+        }
+        None
+    }
+    fn kind(&self) -> GpuKind {
+        GpuKind::Discrete
+    }
+    fn id(&self) -> String {
+        self.pci_id.clone()
+    }
+    fn power_state(&self) -> Option<String> {
+        read_power_state(&self.device_path)
+    }
+    fn freq_mhz(&self) -> Option<i64> {
+        None
+    }
+    fn power_w(&self) -> Option<f32> {
+        None
+    }
+    fn util_pct(&self) -> Option<f32> {
+        None
+    }
+    fn temp_c(&self) -> Option<i64> {
+        None
+    }
+    fn vram_used_mb(&self) -> Option<u64> {
+        None
+    }
+    fn vram_total_mb(&self) -> Option<u64> {
+        None
+    }
 }
 
 fn driver_of(dev: &Path) -> Option<String> {
