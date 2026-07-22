@@ -24,8 +24,10 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 # Gist API refuses binary uploads, so the tarball is stored base64-encoded.
-ASSET_B64="legionix-latest-x86_64.tar.gz.b64"
-ASSET="legionix-latest-x86_64.tar.gz"
+# Compression is zstd (better ratio than gzip + fast decode); `tar --zstd`
+# is standard on util-linux ≥ 2.32 (all mainstream distros since 2020).
+ASSET_B64="legionix-latest-x86_64.tar.zst.b64"
+ASSET="legionix-latest-x86_64.tar.zst"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
@@ -34,13 +36,13 @@ require() {
         command -v "$c" >/dev/null 2>&1 || { echo >&2 "missing: $c"; exit 1; }
     done
 }
-require curl tar install base64
+require curl tar install base64 zstd
 
 echo "-> downloading $ASSET"
 curl -fsSL "$BASE/$ASSET_B64" | base64 -d > "$TMP/$ASSET"
 
 echo "-> extracting"
-tar -xf "$TMP/$ASSET" -C "$TMP"
+tar --zstd -xf "$TMP/$ASSET" -C "$TMP"
 PKG="$TMP/legionix-latest-x86_64"
 [ -d "$PKG" ] || { echo >&2 "unexpected archive layout"; exit 1; }
 

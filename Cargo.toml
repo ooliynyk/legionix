@@ -14,7 +14,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.28"
+version = "0.2.29"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/ooliynyk/legionix"
@@ -31,6 +31,11 @@ repository = "https://github.com/ooliynyk/legionix"
 [workspace.lints.clippy]
 correctness = { level = "deny", priority = -1 }
 suspicious  = { level = "warn", priority = -1 }
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1
 
 [workspace.dependencies]
 thiserror = "2"

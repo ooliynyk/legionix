@@ -88,8 +88,8 @@ jobs:
           cp target/release/legionix target/release/legionixd target/release/legionix-gui target/release/legionix-tray "$pkg/bin/"
           cp dist/* "$pkg/dist/"
           chmod +x "$pkg"/bin/* "$pkg/dist/install.sh"
-          tar czf "$pkg.tar.gz" "$pkg"
-          base64 -w 0 "$pkg.tar.gz" > "$pkg.tar.gz.b64"
+          tar --zstd -cf "$pkg.tar.zst" "$pkg"
+          base64 -w 0 "$pkg.tar.zst" > "$pkg.tar.zst.b64"
       - name: Write metadata.json
         run: |
           cat > metadata.json <<EOF
@@ -118,5 +118,5 @@ jobs:
               done
               return 1
           }
-          retry gh gist edit "$GIST_ID" --add legionix-latest-x86_64.tar.gz.b64
+          retry gh gist edit "$GIST_ID" --add legionix-latest-x86_64.tar.zst.b64
           retry gh gist edit "$GIST_ID" --add metadata.json
