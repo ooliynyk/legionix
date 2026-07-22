@@ -272,6 +272,21 @@ pub fn unload_nvidia_modules() -> std::io::Result<()> {
         "nvidia unload requested; loaded_before={}",
         nvidia_modules_loaded()
     );
+    // This is a hard daemon-side invariant, not merely a disabled GUI
+    // switch. If firmware routes the internal panel through the dGPU, rmmod
+    // can destroy the active graphical session. Callers can invoke the
+    // D-Bus method directly, so enforce it below the UI as well.
+    match crate::wmi_bridge::get_gpu_mode() {
+        Ok(crate::wmi_bridge::GpuMode::DGpuOnly) => {
+            let detail = "refusing NVIDIA unload: firmware reports dGPU-only display routing";
+            log::warn!("nvidia unload blocked: {detail}");
+            return Err(std::io::Error::other(detail));
+        }
+        Ok(mode) => log::info!("nvidia unload preflight: firmware GPU mode={mode:?}"),
+        Err(e) => log::info!(
+            "nvidia unload preflight: firmware GPU mode unavailable ({e}); continuing with holder checks"
+        ),
+    }
     // Pre-flight: if any compositor / DM is holding /dev/nvidia* we're
     // going to fail no matter how many user apps we terminate. Report
     // the actual blocker instead of an opaque "Module in use".
