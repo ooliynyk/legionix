@@ -30,6 +30,11 @@ pub struct GuiConfig {
     /// polkit-authorised write on every profile change.
     #[serde(default)]
     pub auto_apply_preset_on_custom: bool,
+    /// Last fan curve explicitly applied by the user and verified by the
+    /// firmware. Passive telemetry never populates this: a stock curve from
+    /// Balanced/Quiet must not become a custom override.
+    #[serde(default)]
+    pub verified_custom_fan_curve: Option<Vec<u8>>,
 }
 
 fn default_language() -> String {
@@ -72,6 +77,7 @@ impl Default for GuiConfig {
             auto_update_check: default_auto_update(),
             update_check_interval_min: default_update_interval_min(),
             auto_apply_preset_on_custom: false,
+            verified_custom_fan_curve: None,
         }
     }
 }
@@ -88,6 +94,27 @@ fn path() -> PathBuf {
 // The impl above already provided `effective_update_interval_min` — keep
 // the file I/O impl separate so the type stays easy to scan.
 impl GuiConfig {
+    /// A valid 10-point firmware fan curve, if the user explicitly applied
+    /// one before. Invalid hand-edited config is ignored safely.
+    pub fn verified_custom_fan_curve(&self) -> Option<[u8; 10]> {
+        let levels = self.verified_custom_fan_curve.as_ref()?;
+        let array: [u8; 10] = levels.clone().try_into().ok()?;
+        array
+            .iter()
+            .all(|level| (1..=10).contains(level))
+            .then_some(array)
+    }
+
+    /// Persist a curve only after daemon/HAL read-back has confirmed it.
+    pub fn remember_verified_custom_fan_curve(&mut self, levels: &[u8]) -> bool {
+        if levels.len() != 10 || !levels.iter().all(|level| (1..=10).contains(level)) {
+            log::warn!("gui_config: refusing invalid fan curve: {levels:?}");
+            return false;
+        }
+        self.verified_custom_fan_curve = Some(levels.to_vec());
+        true
+    }
+
     pub fn load() -> Self {
         let p = path();
         let raw = match std::fs::read_to_string(&p) {

@@ -224,13 +224,36 @@ impl AppState {
                     // firmware-visible curve on both sides so the UI never
                     // silently leaves the user with a different curve.
                     let curve_before = service::snapshot().fan_curve;
-                    let result = match client::connect() {
-                        Some(proxy) => proxy.set_profile(&profile).map_err(|e| e.to_string()),
-                        None => Err(t!("status.daemon_not_running").into_owned()),
+                    let custom_family = matches!(profile.as_str(), "custom" | "max-power");
+                    // Only an explicitly user-applied, read-back-verified
+                    // curve may be restored. Do not turn a stock profile's
+                    // passively observed table into an override.
+                    let curve_to_restore = custom_family
+                        .then(|| legionix_core::GuiConfig::load().verified_custom_fan_curve())
+                        .flatten();
+                    let (result, restore_result) = match client::connect() {
+                        Some(proxy) => {
+                            let result = proxy.set_profile(&profile).map_err(|e| e.to_string());
+                            let restore_result = if result.is_ok() {
+                                curve_to_restore.map(|curve| {
+                                    log::info!(
+                                        "profile switch: restoring verified custom fan curve after profile={profile}; levels={curve:?}"
+                                    );
+                                    proxy
+                                        .set_fan_curve(curve.to_vec())
+                                        .map_err(|e| e.to_string())
+                                })
+                            } else {
+                                None
+                            };
+                            (result, restore_result)
+                        }
+                        None => (Err(t!("status.daemon_not_running").into_owned()), None),
                     };
                     let curve_after = result
                         .as_ref()
                         .ok()
+                        .filter(|_| !matches!(restore_result.as_ref(), Some(Err(_))))
                         .and_then(|_| service::snapshot().fan_curve);
                     let _ = weak.upgrade_in_event_loop(move |app| {
                         match result {
@@ -244,7 +267,7 @@ impl AppState {
                                 // switching into Custom/Max-Power if the
                                 // user opted in.
                                 let cfg = legionix_core::GuiConfig::load();
-                                let is_custom = matches!(profile.as_str(), "custom" | "max-power");
+                                let is_custom = custom_family;
                                 let active = app.get_active_preset_name().to_string();
                                 if cfg.auto_apply_preset_on_custom
                                     && is_custom
@@ -266,6 +289,19 @@ impl AppState {
                                     service::status_line(
                                         &app,
                                         t!("status.fan_curve_changed_by_profile").into_owned(),
+                                    );
+                                }
+                                if let Some(Err(error)) = restore_result {
+                                    log::warn!(
+                                        "profile switch: verified fan curve restoration failed after profile={profile}: {error}"
+                                    );
+                                    service::status_line(
+                                        &app,
+                                        t!("status.error", detail = error).into_owned(),
+                                    );
+                                } else if curve_to_restore.is_some() {
+                                    log::info!(
+                                        "profile switch: verified custom fan curve restored after profile={profile}"
                                     );
                                 }
                             }
@@ -694,13 +730,23 @@ impl AppState {
                 let weak = weak.clone();
                 let levels_vec: Vec<u8> = levels.iter().map(|v| v as u8).collect();
                 std::thread::spawn(move || {
-                    let result = match client::connect() {
-                        Some(proxy) => proxy.set_fan_curve(levels_vec).map_err(|e| e.to_string()),
+                let result = match client::connect() {
+                    Some(proxy) => proxy
+                        .set_fan_curve(levels_vec.clone())
+                        .map_err(|e| e.to_string()),
                         None => Err(t!("status.daemon_not_running").into_owned()),
                     };
                     let _ = weak.upgrade_in_event_loop(move |app| {
                         if let Err(e) = result {
                             service::status_line(&app, t!("status.error", detail = e).into_owned());
+                        } else {
+                            let mut config = legionix_core::GuiConfig::load();
+                            if config.remember_verified_custom_fan_curve(&levels_vec) {
+                                config.save();
+                                log::info!(
+                                    "fan curve: stored verified user curve for future custom/max-power profile transitions; levels={levels_vec:?}"
+                                );
+                            }
                         }
                         service::refresh_sensors(&app);
                     });
