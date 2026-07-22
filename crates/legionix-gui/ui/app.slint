@@ -462,6 +462,11 @@ export component AppWindow inherits Window {
                 set-rapid-charge(v) => { root.set-rapid-charge(v); }
                 set-fn-lock(v) => { root.set-fn-lock(v); }
                 set-camera-privacy(v) => { root.set-camera-privacy(v); }
+                bridge-available: root.bridge-available;
+                gpu-mode: root.gpu-mode;
+                gpu-mode-applied: root.gpu-mode-applied;
+                set-gpu-mode(v) => { root.set-gpu-mode(v); }
+                deactivate-dgpu => { root.deactivate-dgpu(); }
             }
 
             // Performance
@@ -522,11 +527,6 @@ export component AppWindow inherits Window {
             if root.page == 3 : SystemPage {
                 t: root.t;
                 sysinfo: root.sysinfo;
-                bridge-available: root.bridge-available;
-                gpu-mode: root.gpu-mode;
-                gpu-mode-applied: root.gpu-mode-applied;
-                set-gpu-mode(v) => { root.set-gpu-mode(v); }
-                deactivate-dgpu => { root.deactivate-dgpu(); }
             }
 
             // Settings

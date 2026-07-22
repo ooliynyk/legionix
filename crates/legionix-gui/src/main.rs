@@ -50,25 +50,25 @@ fn is_gnome() -> bool {
 /// installs), fall back to plain PATH lookup for /usr/local/bin/, /usr/bin/
 /// or whatever the packaging chose.
 fn ensure_tray_running() {
-    let running = std::process::Command::new("pgrep")
-        .args(["-x", "legionix-tray"])
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    if running {
-        return;
-    }
     let bin = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.join("legionix-tray")))
         .filter(|p| p.exists())
         .map(|p| p.into_os_string())
         .unwrap_or_else(|| "legionix-tray".into());
-    // `setsid` puts the child in its own session so SIGHUP from our
-    // eventual exit doesn't reach it — otherwise closing the GUI would
-    // take the tray down with it via process-group signalling.
-    match std::process::Command::new("setsid").arg(&bin).spawn() {
-        Ok(_) => log::info!("spawned {} via setsid", bin.to_string_lossy()),
+    // Always spawn — the tray's own single-instance socket guard exits
+    // the duplicate cleanly if another is already alive. This avoids a
+    // race after in-app updates where `pgrep` briefly sees the old
+    // (dying) tray and we skip the respawn, leaving the user with none.
+    // `setsid --fork` gives the new tray a fresh session AND detaches
+    // it via a mid-fork so the GUI dying (SIGHUP / process-group signal)
+    // never reaches the tray.
+    match std::process::Command::new("setsid")
+        .args(["--fork", "--"])
+        .arg(&bin)
+        .spawn()
+    {
+        Ok(_) => log::info!("spawned {} via setsid --fork", bin.to_string_lossy()),
         Err(e) => log::warn!("spawn {}: {e}", bin.to_string_lossy()),
     }
 }
