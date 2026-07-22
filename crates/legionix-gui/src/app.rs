@@ -1021,6 +1021,30 @@ impl AppState {
         }
         {
             let weak = self.weak.clone();
+            app.on_set_nvidia_loaded(move |loaded| {
+                use legionix_core::t;
+                let weak = weak.clone();
+                std::thread::spawn(move || {
+                    let result = match client::connect() {
+                        Some(proxy) => if loaded {
+                            proxy.load_nvidia_modules()
+                        } else {
+                            proxy.unload_nvidia_modules()
+                        }
+                        .map_err(|e| e.to_string()),
+                        None => Err(t!("status.daemon_not_running").into_owned()),
+                    };
+                    let _ = weak.upgrade_in_event_loop(move |app| {
+                        if let Err(e) = result {
+                            service::status_line(&app, t!("status.error", detail = e).into_owned());
+                        }
+                        service::refresh_sensors(&app);
+                    });
+                });
+            });
+        }
+        {
+            let weak = self.weak.clone();
             app.on_set_igpu_primary(move |enabled| {
                 // Wayland side — user env file, GUI writes it directly
                 // (lives in ~/.config, no daemon needed).

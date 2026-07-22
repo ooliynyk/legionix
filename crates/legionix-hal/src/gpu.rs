@@ -218,6 +218,62 @@ pub fn dgpu_consumers() -> Vec<DGpuConsumer> {
 /// terminal-launched app whose group leader is the terminal itself).
 /// Well-behaved apps handle SIGTERM by shutting their own children
 /// down cleanly; the few that don't get their orphans reaped by init.
+/// True when the NVIDIA kernel modules are currently loaded — the
+/// "dGPU physically available" state. Checked via `/proc/modules` which
+/// every /proc-mounted system exposes for free.
+pub fn nvidia_modules_loaded() -> bool {
+    std::fs::read_to_string("/proc/modules")
+        .ok()
+        .is_some_and(|s| s.lines().any(|line| line.starts_with("nvidia ")))
+}
+
+/// Unload every NVIDIA kernel module in dependency-reverse order so
+/// `/dev/nvidia*` disappears entirely and PCIe PM can put the card in
+/// D3cold. Killing user consumers happens first because rmmod returns
+/// EBUSY if anything still holds an fd; a small wait lets those close
+/// their handles between kill and rmmod.
+///
+/// Returns Ok(()) on success. Ok if a module was already unloaded.
+/// Err if rmmod itself failed (usually EBUSY from a hidden consumer).
+pub fn unload_nvidia_modules() -> std::io::Result<()> {
+    // Best-effort consumer cleanup first — worst case we still see
+    // EBUSY on rmmod below and the user sees the error.
+    let _ = kill_dgpu_consumers();
+    std::thread::sleep(std::time::Duration::from_millis(600));
+
+    for m in ["nvidia_uvm", "nvidia_drm", "nvidia_modeset", "nvidia"] {
+        let out = std::process::Command::new("rmmod").arg(m).output()?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            if stderr.contains("Module") && stderr.contains("is not currently loaded") {
+                continue;
+            }
+            return Err(std::io::Error::other(format!(
+                "rmmod {m}: {}",
+                stderr.trim()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Reload NVIDIA kernel modules — `modprobe nvidia_drm modeset=1` pulls
+/// `nvidia` + `nvidia_modeset` in via depmod, then we bring in
+/// `nvidia_uvm` for CUDA-capable apps.
+pub fn load_nvidia_modules() -> std::io::Result<()> {
+    for args in [&["nvidia_drm", "modeset=1"][..], &["nvidia_uvm"][..]] {
+        let out = std::process::Command::new("modprobe").args(args).output()?;
+        if !out.status.success() {
+            return Err(std::io::Error::other(format!(
+                "modprobe {}: {}",
+                args.join(" "),
+                String::from_utf8_lossy(&out.stderr).trim()
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub fn kill_dgpu_consumers() -> Vec<u32> {
     let consumers = dgpu_consumers();
     let mut hit = Vec::new();

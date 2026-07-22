@@ -24,6 +24,8 @@ pub trait Manager {
     fn set_xorg_igpu_primary(&self, enabled: bool) -> zbus::Result<()>;
     fn kill_dgpu_consumers(&self) -> zbus::Result<Vec<u32>>;
     fn restart_dgpu_consumers_on_igpu(&self) -> zbus::Result<Vec<u32>>;
+    fn unload_nvidia_modules(&self) -> zbus::Result<()>;
+    fn load_nvidia_modules(&self) -> zbus::Result<()>;
     fn set_fan_curve(&self, levels: Vec<u8>) -> zbus::Result<()>;
 }
 

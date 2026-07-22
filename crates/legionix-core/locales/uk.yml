@@ -140,6 +140,8 @@ system:
   dgpu_deactivate_kill: Закрити додатки і вимкнути
   dgpu_deactivate_restart: Перезапустити на iGPU і вимкнути
   dgpu_deactivate_permanent: "Увімкнути сесію на iGPU (потрібен re-login)"
+  dgpu_power: Драйвер Nvidia
+  dgpu_power_desc: "Повністю вивантажити kernel-модулі Nvidia щоб /dev/nvidia* зникло і PCIe PM засинити карту в D3cold. Runtime — без reboot-у. Всі додатки що юзали Nvidia — закриються; тогл назад щоб знов завантажити."
 
 tray:
   open: Відкрити legionix

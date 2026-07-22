@@ -151,6 +151,7 @@ export component DashboardPage inherits VerticalLayout {
     // Deactivate menu can offer the permanent path in-flow.
     in property <bool> igpu-primary: false;
     in property <bool> igpu-primary-supported: false;
+    in property <bool> nvidia-loaded: true;
     callback set-profile(string);
     callback set-conservation(bool);
     callback set-rapid-charge(bool);
@@ -161,6 +162,7 @@ export component DashboardPage inherits VerticalLayout {
     callback kill-dgpu-consumers();
     callback restart-dgpu-consumers-on-igpu();
     callback set-igpu-primary(bool);
+    callback set-nvidia-loaded(bool);
 
     padding: 20px;
     spacing: 14px;
@@ -514,6 +516,38 @@ export component DashboardPage inherits VerticalLayout {
                 }
             }
             if root.igpu-primary-supported : Rectangle { background: Theme.border; height: 1px; }
+            // Nvidia driver toggle — nuclear "off" via kernel rmmod.
+            // On flip-off: daemon kills consumers, unloads modules,
+            // /dev/nvidia* disappears runtime. Flip-on: modprobe.
+            HorizontalLayout {
+                spacing: 8px;
+                VerticalLayout {
+                    spacing: 2px;
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: root.t.dgpu-power;
+                        color: Theme.text-primary;
+                        font-size: Theme.font-body;
+                        font-weight: 500;
+                    }
+                    Text {
+                        text: root.t.dgpu-power-desc;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-small;
+                        wrap: word-wrap;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+                    Switch {
+                        checked: root.nvidia-loaded;
+                        toggled => { root.set-nvidia-loaded(self.checked); }
+                    }
+                }
+            }
+            Rectangle { background: Theme.border; height: 1px; }
             HorizontalLayout {
                 spacing: 8px;
                 alignment: start;

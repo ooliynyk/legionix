@@ -169,6 +169,10 @@ export component AppWindow inherits Window {
     /// toggle is disabled with an explanatory warning.
     in property <bool> igpu-primary-supported: false;
     callback set-igpu-primary(bool);
+    /// True when the Nvidia kernel modules are loaded (dGPU present).
+    /// User can flip the Switch off to rmmod the driver.
+    in property <bool> nvidia-loaded: true;
+    callback set-nvidia-loaded(bool);
     in property <bool> update-available: false;
     in property <string> update-info-text: "";
     in property <string> update-version: "";
@@ -564,11 +568,13 @@ export component AppWindow inherits Window {
                 has-dgpu-consumers: root.has-dgpu-consumers;
                 igpu-primary: root.igpu-primary;
                 igpu-primary-supported: root.igpu-primary-supported;
+                nvidia-loaded: root.nvidia-loaded;
                 set-gpu-mode(v) => { root.set-gpu-mode(v); }
                 deactivate-dgpu => { root.deactivate-dgpu(); }
                 kill-dgpu-consumers => { root.kill-dgpu-consumers(); }
                 restart-dgpu-consumers-on-igpu => { root.restart-dgpu-consumers-on-igpu(); }
                 set-igpu-primary(v) => { root.set-igpu-primary(v); }
+                set-nvidia-loaded(v) => { root.set-nvidia-loaded(v); }
             }
 
             // Performance

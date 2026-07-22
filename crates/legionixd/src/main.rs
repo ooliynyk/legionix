@@ -161,6 +161,21 @@ impl Service {
         Ok(legionix_core::gpu::kill_dgpu_consumers())
     }
 
+    /// Physically remove the NVIDIA driver from the kernel — the
+    /// hardest form of "deactivate", makes /dev/nvidia* disappear so
+    /// no app can even open the device. Runtime, no reboot; reverse
+    /// via `load_nvidia_modules`. Refuses if rmmod hits EBUSY (a
+    /// consumer we couldn't kill still holds an fd).
+    async fn unload_nvidia_modules(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
+        self.authorize(&header).await?;
+        legionix_core::gpu::unload_nvidia_modules().map_err(|e| fdo::Error::Failed(e.to_string()))
+    }
+
+    async fn load_nvidia_modules(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
+        self.authorize(&header).await?;
+        legionix_core::gpu::load_nvidia_modules().map_err(|e| fdo::Error::Failed(e.to_string()))
+    }
+
     /// Respawn every dGPU consumer on the iGPU (SIGTERM + relaunch with
     /// NVIDIA PRIME env stripped). Less destructive than a raw kill —
     /// apps come back on the iGPU instead of just going away — but the

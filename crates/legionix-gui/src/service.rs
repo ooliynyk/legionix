@@ -149,6 +149,7 @@ pub fn refresh_sensors(app: &AppWindow) {
         app.set_gpu_mode(m as i32);
     }
     app.set_gpu_mode_applied(snap.gpu_mode_applied.unwrap_or(true));
+    app.set_nvidia_loaded(snap.nvidia_loaded);
     if let Some(curve) = &snap.fan_curve {
         let model: Vec<i32> = curve.iter().map(|&v| v as i32).collect();
         app.set_fan_curve(ModelRc::new(VecModel::from(model)));

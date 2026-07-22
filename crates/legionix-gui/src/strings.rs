@@ -85,6 +85,8 @@ pub fn ui_text(lang: Lang) -> UiText {
         dgpu_deactivate_kill: s("system.dgpu_deactivate_kill", lang),
         dgpu_deactivate_restart: s("system.dgpu_deactivate_restart", lang),
         dgpu_deactivate_permanent: s("system.dgpu_deactivate_permanent", lang),
+        dgpu_power: s("system.dgpu_power", lang),
+        dgpu_power_desc: s("system.dgpu_power_desc", lang),
         fan_curve: s("perf.fan_curve", lang),
         fan_curve_desc: s("perf.fan_curve_desc", lang),
         fan_curve_apply: s("perf.fan_curve_apply", lang),
