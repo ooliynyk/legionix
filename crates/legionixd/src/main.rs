@@ -125,7 +125,17 @@ impl Service {
         self.authorize(&header).await?;
         let m = legionix_core::wmi_bridge::GpuMode::from_raw(mode)
             .ok_or_else(|| fdo::Error::InvalidArgs(format!("bad gpu_mode {mode}")))?;
-        legionix_core::wmi_bridge::set_gpu_mode(m).map_err(to_fdo)
+        log::info!("D-Bus SetGpuMode request: raw={mode}; mode={m:?}");
+        match legionix_core::wmi_bridge::set_gpu_mode(m) {
+            Ok(()) => {
+                log::info!("D-Bus SetGpuMode result: mode={m:?}; applied=true");
+                Ok(())
+            }
+            Err(e) => {
+                log::warn!("D-Bus SetGpuMode result: mode={m:?}; applied=false; error={e}");
+                Err(to_fdo(e))
+            }
+        }
     }
 
     /// Fire the firmware "deactivate discrete GPU" hint — BIOS suspends

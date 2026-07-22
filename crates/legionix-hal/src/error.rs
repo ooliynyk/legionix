@@ -44,6 +44,12 @@ pub enum Error {
 
     #[error("unknown attribute '{0}'")]
     UnknownAttribute(String),
+
+    /// A firmware command was accepted by sysfs but the controller reported
+    /// that it has not taken effect.  This must not be surfaced as success:
+    /// callers need the detail to tell the user what is still blocking it.
+    #[error("firmware did not apply requested operation: {0}")]
+    NotApplied(String),
 }
 
 pub fn read_trimmed(path: &Path) -> Result<String> {

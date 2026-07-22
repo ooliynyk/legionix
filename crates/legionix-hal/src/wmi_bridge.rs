@@ -82,19 +82,23 @@ pub fn set_gpu_mode(mode: GpuMode) -> Result<()> {
     let applied = get_gpu_mode_status();
     match (&after, &applied) {
         (Ok(got), Ok(true)) if *got == mode => {
-            log::info!("legionix-wmi-bridge: gpu_mode applied={got:?}")
+            log::info!("legionix-wmi-bridge: gpu_mode applied={got:?}");
+            Ok(())
         }
         _ => {
             let consumers = crate::gpu::dgpu_consumers()
                 .into_iter()
                 .map(|c| format!("{}:{}", c.pid, c.name))
                 .collect::<Vec<_>>();
-            log::warn!(
-                "legionix-wmi-bridge: gpu_mode write accepted but not applied yet; requested={mode:?}; read_back={after:?}; status={applied:?}; dGPU consumers={consumers:?}; firmware queue or a hidden driver holder likely blocks it"
+            let detail = format!(
+                "requested={mode:?}; read_back={after:?}; applied={applied:?}; dGPU consumers={consumers:?}"
             );
+            log::warn!(
+                "legionix-wmi-bridge: gpu_mode write accepted but not applied yet; {detail}; firmware queue or a hidden driver holder likely blocks it"
+            );
+            Err(Error::NotApplied(detail))
         }
     }
-    Ok(())
 }
 
 /// True when the last `set_gpu_mode` call has taken effect. Firmware
