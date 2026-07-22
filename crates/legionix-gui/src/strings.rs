@@ -166,7 +166,6 @@ pub fn ui_text(lang: Lang) -> UiText {
         update_none: s("settings.update_none", lang),
         apply_update: s("settings.apply_update", lang),
         update_restart_prompt: s("settings.update_restart_prompt", lang),
-        restart_now: s("settings.restart_now", lang),
         restart_later: s("settings.restart_later", lang),
         update_available_label: s("settings.update_available_label", lang),
         tray_install_extension: s("tray.install_extension", lang),

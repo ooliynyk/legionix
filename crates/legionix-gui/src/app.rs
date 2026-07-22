@@ -1119,8 +1119,8 @@ impl AppState {
             app.on_installer_restart_now(move || {
                 if let Some(app) = weak.upgrade() {
                     app.set_installer_shown(false);
-                    app.set_restart_shown(true);
                 }
+                perform_restart();
             });
         }
         {
@@ -1129,54 +1129,6 @@ impl AppState {
                 if let Err(e) = std::process::Command::new("xdg-open").arg(url).status() {
                     log::warn!("xdg-open {url}: {e}");
                 }
-            });
-        }
-        {
-            let weak = self.weak.clone();
-            app.on_restart_now(move || {
-                if let Some(app) = weak.upgrade() {
-                    app.set_restart_shown(false);
-                }
-                // Kill the old tray so ensure_tray_running() in the
-                // just-relaunched GUI spawns the freshly-installed binary
-                // instead of skipping (existing process still alive with
-                // the OLD build sitting in RAM). Then wait for the process
-                // to actually exit — `pkill` returns immediately after
-                // sending SIGTERM, and if we exec'd right away the new
-                // GUI's `pgrep` would still see the dying tray and skip
-                // the respawn, leaving zero trays after the old one dies.
-                let _ = std::process::Command::new("pkill")
-                    .args(["-x", "legionix-tray"])
-                    .status();
-                for _ in 0..30 {
-                    let running = std::process::Command::new("pgrep")
-                        .args(["-x", "legionix-tray"])
-                        .status()
-                        .map(|s| s.success())
-                        .unwrap_or(false);
-                    if !running {
-                        break;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(100));
-                }
-                // `exec()` replaces the current process image so the
-                // single-instance socket is released (fd closes on exec)
-                // and the new build owns the PID cleanly. Never returns on
-                // success; if it fails, fall back to spawn+quit.
-                use std::os::unix::process::CommandExt;
-                let err = std::process::Command::new("/usr/local/bin/legionix-gui").exec();
-                log::warn!("restart: exec failed, falling back to spawn+quit: {err}");
-                let _ = std::process::Command::new("/usr/local/bin/legionix-gui").spawn();
-                let _ = slint::quit_event_loop();
-            });
-        }
-        {
-            let weak = self.weak.clone();
-            app.on_restart_later(move || {
-                if let Some(app) = weak.upgrade() {
-                    app.set_restart_shown(false);
-                }
-                run_update_check(weak.clone(), false);
             });
         }
         {
@@ -1452,6 +1404,40 @@ pub fn show_window(weak: &Weak<AppWindow>) {
     });
 }
 
+/// Kill the old tray, wait for it to actually exit, then exec the freshly-
+/// installed GUI. Used by the InstallerProgressDialog's "Restart now" button
+/// once an update finishes; also reachable if we ever want to re-execute
+/// after a manual build swap.
+fn perform_restart() {
+    // Kill the tray first — ensure_tray_running() in the relaunched GUI
+    // spawns the fresh binary only if no live legionix-tray is around,
+    // and `pkill` returns before the process actually exits, so poll for
+    // up to 3 s before we exec.
+    let _ = std::process::Command::new("pkill")
+        .args(["-x", "legionix-tray"])
+        .status();
+    for _ in 0..30 {
+        let running = std::process::Command::new("pgrep")
+            .args(["-x", "legionix-tray"])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !running {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    // `exec()` replaces this process image so the single-instance socket
+    // is released (fd closes on exec) and the new build owns the PID
+    // cleanly. Never returns on success; if it fails, fall back to
+    // spawn + quit-event-loop.
+    use std::os::unix::process::CommandExt;
+    let err = std::process::Command::new("/usr/local/bin/legionix-gui").exec();
+    log::warn!("restart: exec failed, falling back to spawn+quit: {err}");
+    let _ = std::process::Command::new("/usr/local/bin/legionix-gui").spawn();
+    let _ = slint::quit_event_loop();
+}
+
 /// Spawn the pkexec installer child and pump its stdout/stderr into the
 /// live-progress dialog. Stdout carries both human `-> ...` lines and the
 /// machine-readable `##STEP:N/T:key` markers emitted by install.sh; both
@@ -1519,19 +1505,29 @@ fn installer_ingest(weak: Weak<AppWindow>, line: String) {
             let label = t!(format!("installer.{key}")).into_owned();
             app.set_installer_step(n);
             app.set_installer_step_total(total);
-            app.set_installer_step_label(label.into());
+            app.set_installer_step_label(label.clone().into());
+            // Emit a visual divider into the log tail so the user can
+            // trace phase boundaries in the running output — each new
+            // command block lands under its own header row.
+            let divider = format!("\n── [{n}/{total}] {label} ──");
+            append_log(&app, &divider);
         });
         return;
     }
     let _ = weak.upgrade_in_event_loop(move |app| {
-        const MAX_LINES: usize = 200;
-        let mut buf: String = app.get_installer_log().to_string();
-        buf.push_str(&line);
-        buf.push('\n');
-        let lines: Vec<&str> = buf.lines().collect();
-        let start = lines.len().saturating_sub(MAX_LINES);
-        app.set_installer_log(lines[start..].join("\n").into());
+        append_log(&app, &line);
     });
+}
+
+/// Append a line to the rolling installer log, capped at MAX_LINES tail.
+fn append_log(app: &AppWindow, line: &str) {
+    const MAX_LINES: usize = 200;
+    let mut buf: String = app.get_installer_log().to_string();
+    buf.push_str(line);
+    buf.push('\n');
+    let lines: Vec<&str> = buf.lines().collect();
+    let start = lines.len().saturating_sub(MAX_LINES);
+    app.set_installer_log(lines[start..].join("\n").into());
 }
 
 fn installer_finish(weak: Weak<AppWindow>, ok: bool, detail: &str) {

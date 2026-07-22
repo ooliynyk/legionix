@@ -10,7 +10,6 @@ import { ActionButton } from "components/action-button.slint";
 import { AttrCard } from "components/attr-card.slint";
 import { ConflictDialog } from "components/conflict-dialog.slint";
 import { ClampDialog } from "components/clamp-dialog.slint";
-import { RestartDialog } from "components/restart-dialog.slint";
 import { InstallUpdateDialog } from "components/install-update-dialog.slint";
 import { InstallerProgressDialog } from "components/installer-progress-dialog.slint";
 import { DashboardPage } from "pages/dashboard.slint";
@@ -143,9 +142,6 @@ export component AppWindow inherits Window {
     in-out property <string> selected-preset-name;
     // Clamp confirmation shown when Apply is clicked with out-of-range values.
     in-out property <bool> clamp-shown: false;
-    in-out property <bool> restart-shown: false;
-    callback restart-now();
-    callback restart-later();
     in-out property <bool> install-update-shown: false;
     callback install-update-now();
     callback install-update-later();
@@ -714,12 +710,6 @@ export component AppWindow inherits Window {
         apply-only => { root.clamp-apply(); }
         apply-save => { root.clamp-apply-save(root.selected-preset-name); }
         cancel => { root.clamp-cancel(); }
-    }
-    RestartDialog {
-        t: root.t;
-        shown: root.restart-shown;
-        restart-now => { root.restart-now(); }
-        restart-later => { root.restart-later(); }
     }
     InstallUpdateDialog {
         t: root.t;
