@@ -1,10 +1,30 @@
-//! Unix-socket single-instance guard so multiple `legionix-tray` processes
-//! never coexist. Autostart, GUI-driven spawn, and manual launches all
-//! converge on the same socket path; the second attempt to bind fails
-//! and we exit quietly.
+//! Single-instance guards for `legionix-tray`.
+//!
+//! The session D-Bus name is the authoritative guard: a StatusNotifierItem
+//! is visible on that bus, so two processes using different `XDG_RUNTIME_DIR`
+//! values must still not register two icons. The Unix socket is retained as a
+//! fallback for sessions without a usable D-Bus connection.
 
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
+
+/// Private, stable ownership name used only to serialize Legionix tray
+/// instances. It deliberately is not an SNI name: ksni owns the latter.
+pub const SESSION_BUS_NAME: &str = "dev.legionix.Tray";
+
+/// Claim the session-wide tray guard.
+///
+/// Keeping the returned connection alive retains the name for the lifetime
+/// of the tray. `Ok(None)` means another Legionix tray is already alive on
+/// this session bus; callers should exit without attempting SNI registration.
+pub fn acquire_session_bus_name() -> Result<Option<zbus::blocking::Connection>, zbus::Error> {
+    let connection = zbus::blocking::Connection::session()?;
+    match connection.request_name(SESSION_BUS_NAME) {
+        Ok(()) => Ok(Some(connection)),
+        Err(zbus::Error::NameTaken) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
 
 fn socket_path() -> PathBuf {
     let base = std::env::var_os("XDG_RUNTIME_DIR")

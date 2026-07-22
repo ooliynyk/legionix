@@ -34,6 +34,25 @@ fn tray_daemon_running() -> bool {
     .unwrap_or(false)
 }
 
+/// True when the tray process owns its session-wide guard. This is separate
+/// from the StatusNotifierWatcher: the watcher is the panel host, whereas
+/// this name tells us that *our* tray already exists even if it was launched
+/// from a different runtime directory.
+fn tray_singleton_running() -> bool {
+    use zbus::blocking::{Connection, fdo::DBusProxy};
+    (|| -> zbus::Result<bool> {
+        let conn = Connection::session()?;
+        let dbus = DBusProxy::new(&conn)?;
+        Ok(dbus.name_has_owner(legionix_tray_bus_name().try_into()?)?)
+    })()
+    .unwrap_or(false)
+}
+
+// Kept here rather than importing the tray crate (which is a binary crate).
+const fn legionix_tray_bus_name() -> &'static str {
+    "dev.legionix.Tray"
+}
+
 fn is_gnome() -> bool {
     std::env::var("XDG_CURRENT_DESKTOP")
         .map(|d| d.to_uppercase().contains("GNOME"))
@@ -50,6 +69,11 @@ fn is_gnome() -> bool {
 /// installs), fall back to plain PATH lookup for /usr/local/bin/, /usr/bin/
 /// or whatever the packaging chose.
 fn ensure_tray_running() {
+    if tray_singleton_running() {
+        log::debug!("legionix-tray already owns the session D-Bus guard");
+        return;
+    }
+
     let bin = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.join("legionix-tray")))

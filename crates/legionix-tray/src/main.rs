@@ -236,10 +236,30 @@ fn main() {
     .format_timestamp_secs()
     .init();
 
+    // The D-Bus name covers every process connected to this desktop session,
+    // including dev/nested sessions with their own XDG_RUNTIME_DIR. Without
+    // it, each runtime directory could bind its own socket and create a
+    // duplicate StatusNotifierItem on the same panel.
+    let session_bus_guard = match single_instance::acquire_session_bus_name() {
+        Ok(Some(connection)) => Some(connection),
+        Ok(None) => {
+            log::info!("legionix-tray already owns the session D-Bus guard, exiting");
+            return;
+        }
+        Err(error) => {
+            // Keep the local socket guard for minimal/headless environments
+            // where a session bus is not available at all.
+            log::warn!(
+                "tray session D-Bus guard unavailable, using local socket fallback: {error}"
+            );
+            None
+        }
+    };
+
     let _listener = match single_instance::acquire() {
         Some(l) => l,
         None => {
-            log::info!("legionix-tray already running, exiting");
+            log::info!("legionix-tray already running in this runtime directory, exiting");
             return;
         }
     };
@@ -311,4 +331,9 @@ fn main() {
             async_io::Timer::after(Duration::from_secs(3)).await;
         }
     });
+
+    // Keep the connection alive until the SNI event loop has stopped. This
+    // explicit use is intentional: otherwise non-lexical lifetimes may drop
+    // an otherwise-unused guard immediately after acquisition.
+    drop(session_bus_guard);
 }
