@@ -161,6 +161,35 @@ fn is_essential_dgpu_holder(name: &str) -> bool {
     )
 }
 
+/// True when the running compositor process itself was started with the
+/// iGPU-pinning environment that Legionix writes. This deliberately reads the
+/// compositor's environment instead of `HOME/.config/environment.d`: the
+/// daemon runs as root, whose HOME says nothing about the active desktop user.
+fn compositor_has_igpu_pin(consumer: &DGpuConsumer) -> bool {
+    if !matches!(
+        consumer.name.as_str(),
+        "kwin_wayland" | "kwin_x11" | "kwin" | "sway" | "hyprland"
+    ) {
+        return false;
+    }
+    let Some(expected) = crate::compositor::igpu_drm_path() else {
+        return false;
+    };
+    let expected = expected.to_string_lossy();
+    let Ok(raw) = std::fs::read(format!("/proc/{}/environ", consumer.pid)) else {
+        return false;
+    };
+    raw.split(|&b| b == 0).any(|entry| {
+        let Ok(entry) = std::str::from_utf8(entry) else {
+            return false;
+        };
+        entry
+            .strip_prefix("KWIN_DRM_DEVICES=")
+            .or_else(|| entry.strip_prefix("WLR_DRM_DEVICES="))
+            .is_some_and(|value| value.split(':').any(|path| path == expected))
+    })
+}
+
 /// Enumerate every process with an open fd on any `/dev/nvidia*` device.
 /// Walks `/proc/<pid>/fd/` — symlink targets pointing into `/dev/nvidia`
 /// are the ones we care about. Other users' fds are only visible when
@@ -246,7 +275,9 @@ pub fn unload_nvidia_modules() -> std::io::Result<()> {
     // Pre-flight: if any compositor / DM is holding /dev/nvidia* we're
     // going to fail no matter how many user apps we terminate. Report
     // the actual blocker instead of an opaque "Module in use".
-    let blockers: Vec<String> = dgpu_consumers()
+    let consumers = dgpu_consumers();
+    let compositor_is_pinned = consumers.iter().any(compositor_has_igpu_pin);
+    let blockers: Vec<String> = consumers
         .into_iter()
         .filter(|c| is_essential_dgpu_holder(&c.name))
         // nvidia-powerd is a driver-owned daemon that goes away
@@ -258,8 +289,13 @@ pub fn unload_nvidia_modules() -> std::io::Result<()> {
         let mut uniq = blockers.clone();
         uniq.sort();
         uniq.dedup();
+        let remediation = if compositor_is_pinned {
+            "the running compositor is already pinned to the iGPU but still has NVIDIA file descriptors — fully log out and back in (or restart the compositor) before retrying"
+        } else {
+            "enable an iGPU-primary session and log out/in before retrying"
+        };
         let detail = format!(
-            "compositor / DM still holds the dGPU ({}) — enable iGPU-primary session and re-login first",
+            "compositor / DM still holds the dGPU ({}): {remediation}",
             uniq.join(", ")
         );
         log::warn!("nvidia unload blocked: {detail}");
