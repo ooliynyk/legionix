@@ -13,12 +13,6 @@ card:
   gpu_active: Active
   gpu_suspended: Suspended
   nvme: NVMe
-
-temp:
-  chassis: Chassis
-  wifi: Wi-Fi
-  nvme_n: "NVMe %{n}"
-  drive_n: "Drive %{n}"
   fan1: Fan 1
   fan2: Fan 2
   power: Power
@@ -36,6 +30,12 @@ temp:
   fan_n: "Fan %{n}"
   applied: applied
   fans_unavailable: Fan RPM not detectable on this model.
+
+temp:
+  chassis: Chassis
+  wifi: Wi-Fi
+  nvme_n: "NVMe %{n}"
+  drive_n: "Drive %{n}"
 
 perf:
   hint: "Pick a preset from the dropdown — its values load into the sliders. Limits apply in the Custom profile; AC power is required to write them."

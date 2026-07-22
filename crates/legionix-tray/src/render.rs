@@ -49,11 +49,17 @@ pub fn render_icon(size: u32, temp: i64, rpm: i64, profile: &str) -> ksni::Icon 
     let padding = (s * 0.12).max(2.0);
     let radius = center - padding;
     let stroke_w = (s * 0.08).max(1.2);
-    // Digit height scales linearly with the icon so a 192-icon shows a
-    // readable "72°" instead of a tiny pixel-crisp label lost in the
-    // middle of a huge ring. Was capped at 16px which made big trays
-    // look empty and stretched.
-    let digit_size = s * 0.42;
+    // Digit height: small icons want a bigger relative label (fraction
+    // ≈ 0.5 to stay readable), large icons need it dampened so the
+    // number doesn't fight the ring for attention. Piecewise linear
+    // gives 11px @ 22, 16px @ 32, 24px @ 64, 33px @ 128, 43px @ 192,
+    // 52px @ 256 — small enough for the gauge silhouette to still read
+    // as a gauge, big enough that a 4K panel doesn't feel sparse.
+    let digit_size = if s < 40.0 {
+        s * 0.5
+    } else {
+        20.0 + (s - 40.0) * 0.15
+    };
     let light_scheme = crate::theme::current_scheme() == 1;
 
     let mut ring = Paint::default();
