@@ -45,12 +45,10 @@ pub fn render_icon(size: u32, temp: i64, rpm: i64, profile: &str) -> ksni::Icon 
     let mut pixmap = Pixmap::new(size, size).expect("pixmap");
     let s = size as f32;
     let center = s / 2.0;
-    let padding = (s * 0.08).max(1.0);
+    let padding = (s * 0.12).max(2.0);
     let radius = center - padding;
-    let stroke_w = (s * 0.11).max(1.5);
-    // Digits fill roughly a third of the icon at every size; capped so a
-    // 48/64px pixmap doesn't turn into a wall of numerals.
-    let digit_size = (s * 0.42).min(20.0);
+    let stroke_w = (s * 0.08).max(1.2);
+    let digit_size = (s * 0.42).min(16.0);
     let light_scheme = crate::theme::current_scheme() == 1;
 
     let mut ring = Paint::default();

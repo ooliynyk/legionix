@@ -383,7 +383,7 @@ impl AppState {
                 use legionix_core::{preset, t};
                 let Some(app) = weak.upgrade() else { return };
                 let name = name.to_string();
-                let store = match preset::Store::load() {
+                let mut store = match preset::Store::load() {
                     Ok(s) => s,
                     Err(e) => {
                         service::status_line(
@@ -397,6 +397,17 @@ impl AppState {
                     service::status_line(&app, t!("status.no_preset", name = name).into_owned());
                     return;
                 };
+                // Persist the user's explicit choice as the source of truth
+                // for `find_active`. Without this, value-matching heuristics
+                // (which can match the wrong preset if firmware transiently
+                // sits at another preset's values) drove the auto-apply loop
+                // into applying a hot "Default" seed on every restart.
+                if store.active.as_deref() != Some(name.as_str()) {
+                    store.active = Some(name.clone());
+                    if let Err(e) = store.save() {
+                        log::warn!("save active preset failed: {e}");
+                    }
+                }
                 let lang = i18n::effective_lang();
                 for model in [app.get_cpu_attrs(), app.get_gpu_attrs()] {
                     for i in 0..model.row_count() {

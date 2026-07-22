@@ -113,8 +113,14 @@ impl GuiConfig {
         }
         match serde_json::to_string_pretty(self) {
             Ok(raw) => {
-                if let Err(e) = std::fs::write(&p, raw) {
-                    log::warn!("gui_config: write {p:?} failed: {e}");
+                // Atomic write: tmp file + rename. Concurrent readers (the
+                // tray polls this file for `auto_apply_preset_on_custom`)
+                // must not see a half-written blob.
+                let tmp = p.with_extension("json.tmp");
+                if let Err(e) = std::fs::write(&tmp, &raw) {
+                    log::warn!("gui_config: write {tmp:?} failed: {e}");
+                } else if let Err(e) = std::fs::rename(&tmp, &p) {
+                    log::warn!("gui_config: rename {tmp:?} -> {p:?} failed: {e}");
                 }
             }
             Err(e) => log::warn!("gui_config: serialize failed: {e}"),

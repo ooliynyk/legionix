@@ -121,7 +121,7 @@ fn hwmon_by_name<'a>(hwmons: &'a [&'a Hwmon], wanted: &str) -> Option<&'a Hwmon>
 
 /// First `temp1_input` value on the given hwmon, in whole degrees Celsius.
 fn temp1_c(hwmon: &Hwmon) -> Option<i64> {
-    let (_, sensor) = hwmon.temps().into_iter().next()?;
+    let (_, sensor) = hwmon.temps().iter().next()?;
     let temp = sensor.read_input().ok()?;
     Some(temp.as_degrees_celsius().round() as i64)
 }
@@ -210,11 +210,20 @@ fn sample_temps(hwmons: &[&Hwmon], snap: &mut Snapshot) {
 }
 
 fn sample_fans(hwmons: &[&Hwmon]) -> Vec<i64> {
+    // `yogafan` (in-tree driver used by many Legion models) misuses
+    // `fan*_input`: it reports the EC's fan level (0–10) instead of the
+    // RPM the hwmon spec demands. Upstream fix would delete this branch;
+    // until then, scale so the displayed number is comparable to other
+    // hwmon-fan sources that DO report true RPM.
     hwmons
         .iter()
-        .flat_map(|h| h.fans().into_iter())
-        .filter_map(|(_, s)| s.read_input().ok())
-        .map(|rpm| rpm.as_rpm() as i64)
+        .flat_map(|h| {
+            let scale = if h.name() == "yogafan" { 100 } else { 1 };
+            h.fans()
+                .into_iter()
+                .filter_map(|(_, s)| s.read_input().ok())
+                .map(move |rpm| rpm.as_rpm() as i64 * scale)
+        })
         .collect()
 }
 

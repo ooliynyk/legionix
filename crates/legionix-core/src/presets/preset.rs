@@ -94,26 +94,31 @@ fn restore_ownership(path: &std::path::Path) {
 impl Store {
     pub fn load() -> Result<Self> {
         let path = store_path();
-        if !path.exists() {
-            // First run: seed a "Performance" preset from each attribute's
-            // firmware-declared default_value so the UI never shows an empty
-            // list. `default_value` on Legion tracks the Performance profile.
-            // Best-effort: silently skip if firmware attrs aren't exposed.
-            let mut seeded = Self::default();
-            if let Ok(seed) = from_defaults("Performance") {
-                seeded.presets.push(seed);
-                let _ = seeded.save();
-            }
-            return Ok(seeded);
+        let mut store = if path.exists() {
+            let raw = std::fs::read_to_string(&path).map_err(|source| Error::Read {
+                path: path.clone(),
+                source,
+            })?;
+            serde_json::from_str::<Self>(&raw).map_err(|e| Error::Parse {
+                path: path.clone(),
+                value: e.to_string(),
+            })?
+        } else {
+            Self::default()
+        };
+        // Seed a Default preset whenever the list is empty (fresh install,
+        // or the user cleared everything). Safe fallback: snapshot the
+        // current firmware attrs so a subsequent auto-apply preserves
+        // whatever the user was already running instead of resetting to
+        // firmware defaults (which are the hottest per-attr on Legion —
+        // cpu_temp default = 100 °C on Slim 5).
+        if store.presets.is_empty()
+            && let Ok(seed) = from_current("Default")
+        {
+            store.presets.push(seed);
+            let _ = store.save();
         }
-        let raw = std::fs::read_to_string(&path).map_err(|source| Error::Read {
-            path: path.clone(),
-            source,
-        })?;
-        serde_json::from_str(&raw).map_err(|e| Error::Parse {
-            path,
-            value: e.to_string(),
-        })
+        Ok(store)
     }
 
     pub fn save(&self) -> Result<()> {
@@ -146,8 +151,18 @@ impl Store {
         }
     }
 
-    /// Find the preset whose attrs best match the live snapshot. Returns None
-    /// if no preset is within tolerance across the attrs it declares.
+    /// Explicit active preset — the one the user chose. Value-matching in
+    /// `find_active` is only a heuristic used when nothing is chosen yet;
+    /// this field is the source of truth otherwise.
+    pub fn active(&self) -> Option<&Preset> {
+        self.active
+            .as_deref()
+            .and_then(|name| self.presets.iter().find(|p| p.name == name))
+    }
+
+    /// Value-matching fallback: which preset does the current live snapshot
+    /// look most like? Used only when `active` is empty (e.g. fresh install
+    /// before any explicit Save).
     ///
     /// Each preset value is clamped to the attribute's firmware [min..max]
     /// before comparing to the live value — the same clamping we do on apply,
@@ -158,6 +173,9 @@ impl Store {
     /// (5%). Presets whose attrs are all within tolerance qualify; the one
     /// with the most matched attrs wins, with declaration order as tiebreaker.
     pub fn find_active(&self, live: &[Attribute]) -> Option<&Preset> {
+        if let Some(p) = self.active() {
+            return Some(p);
+        }
         let mut best: Option<(usize, &Preset)> = None;
         for p in &self.presets {
             let mut matched = 0usize;

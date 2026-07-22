@@ -9,6 +9,7 @@
 mod gui;
 mod render;
 mod segdigits;
+mod single_instance;
 mod theme;
 
 use std::time::Duration;
@@ -234,6 +235,13 @@ fn main() {
     .format_timestamp_secs()
     .init();
 
+    let _listener = match single_instance::acquire() {
+        Some(l) => l,
+        None => {
+            log::info!("legionix-tray already running, exiting");
+            return;
+        }
+    };
     log::info!("legionix-tray v{} starting", env!("CARGO_PKG_VERSION"));
 
     use ksni::TrayMethods;
