@@ -5,6 +5,7 @@
 
 use std::fmt::Write;
 use std::path::Path;
+use std::process::Command;
 
 use crate::{attributes, firmware::profile::ProfileInterface, wmi_bridge};
 
@@ -75,6 +76,112 @@ fn power_supply_inventory(out: &mut String) {
     }
 }
 
+fn driver_name(path: impl AsRef<Path>) -> String {
+    std::fs::read_link(path.as_ref())
+        .ok()
+        .and_then(|target| {
+            target
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| "<unbound>".into())
+}
+
+/// Report actual DRM bindings and runtime PM state. Product names and card
+/// numbering are not stable across Legion models or firmware GPU modes.
+fn drm_inventory(out: &mut String) {
+    let Ok(entries) = std::fs::read_dir("/sys/class/drm") else {
+        let _ = writeln!(out, "drm: <cannot enumerate>");
+        return;
+    };
+    let mut cards: Vec<_> = entries
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name.strip_prefix("card")
+                .is_some_and(|suffix| !suffix.is_empty() && suffix.chars().all(char::is_numeric))
+        })
+        .collect();
+    cards.sort_by_key(|entry| entry.file_name());
+    for card in cards {
+        let path = card.path();
+        let device = path.join("device");
+        let _ = writeln!(
+            out,
+            "drm {}: vendor={}; device={}; driver={}; runtime_status={}; power_control={}",
+            card.file_name().to_string_lossy(),
+            read(device.join("vendor")),
+            read(device.join("device")),
+            driver_name(device.join("driver")),
+            read(device.join("power/runtime_status")),
+            read(device.join("power/control")),
+        );
+    }
+}
+
+fn wmi_inventory(out: &mut String) {
+    let root = Path::new("/sys/bus/wmi/drivers");
+    let Ok(entries) = std::fs::read_dir(root) else {
+        let _ = writeln!(out, "wmi.drivers: <cannot enumerate>");
+        return;
+    };
+    let mut drivers: Vec<_> = entries.flatten().collect();
+    drivers.sort_by_key(|entry| entry.file_name());
+    for driver in drivers {
+        let path = driver.path();
+        let mut devices = Vec::new();
+        if let Ok(children) = std::fs::read_dir(&path) {
+            for child in children.flatten() {
+                let name = child.file_name().to_string_lossy().to_string();
+                if name != "module" && child.path().is_symlink() {
+                    devices.push(name);
+                }
+            }
+        }
+        devices.sort();
+        let listed = if devices.is_empty() {
+            "<none>".into()
+        } else {
+            devices.join(",")
+        };
+        let _ = writeln!(
+            out,
+            "wmi.driver.{}: module={}; devices={listed}",
+            driver.file_name().to_string_lossy(),
+            driver_name(path.join("module")),
+        );
+    }
+}
+
+fn dkms_inventory(out: &mut String) {
+    match Command::new("dkms").arg("status").output() {
+        Ok(output) if output.status.success() => {
+            let status = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            let _ = writeln!(
+                out,
+                "dkms.status={}",
+                if status.is_empty() {
+                    "<no modules>"
+                } else {
+                    &status
+                }
+            );
+        }
+        Ok(output) => {
+            let _ = writeln!(
+                out,
+                "dkms.status=<failed: {}; {}>",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
+        Err(e) => {
+            let _ = writeln!(out, "dkms.status=<unavailable: {e}>");
+        }
+    }
+}
+
 /// Emit one detailed inventory without flooding logs on periodic sampling.
 pub fn log_startup_inventory(process: &str) {
     let mut out = String::new();
@@ -98,9 +205,13 @@ pub fn log_startup_inventory(process: &str) {
     }
     for name in [
         "lenovo_wmi_gamezone",
+        "lenovo_wmi_capdata",
         "lenovo_wmi_other",
         "ideapad_laptop",
         "legionix_wmi_bridge",
+        "nvidia",
+        "nvidia_drm",
+        "amdgpu",
     ] {
         let _ = writeln!(
             out,
@@ -195,6 +306,9 @@ pub fn log_startup_inventory(process: &str) {
             wmi_bridge::get_fan_tables()
         );
     }
+    dkms_inventory(&mut out);
+    wmi_inventory(&mut out);
+    drm_inventory(&mut out);
     hwmon_inventory(&mut out);
     power_supply_inventory(&mut out);
     log::info!("{out}");
