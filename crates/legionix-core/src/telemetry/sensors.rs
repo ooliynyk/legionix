@@ -62,6 +62,18 @@ pub struct TempEntry {
     pub c: i64,
 }
 
+/// Firmware fan-table record used to render the actual temperature-to-RPM
+/// curve. IDs are raw firmware identifiers and intentionally not mapped to
+/// a laptop model.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FanTableSnapshot {
+    pub mode: u8,
+    pub fan_id: u8,
+    pub sensor_id: u8,
+    pub speeds_rpm: Vec<u32>,
+    pub temps_c: Vec<u32>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GpuSnapshot {
     pub id: String,
@@ -167,6 +179,10 @@ pub struct Snapshot {
     /// loaded.
     #[serde(default)]
     pub fan_curve: Option<Vec<u8>>,
+    /// Firmware temperature thresholds and RPM levels backing the curve.
+    /// Empty means no validated fan-table data block was exposed.
+    #[serde(default)]
+    pub fan_tables: Vec<FanTableSnapshot>,
     /// Per-fan firmware-declared max RPM (index maps to `fans[i]`). Empty
     /// when the bridge isn't loaded or firmware refuses the query.
     /// Consumers normalise each `fans[i]` against `fan_max_rpm[i]` (using
@@ -590,6 +606,20 @@ pub fn snapshot() -> Result<Snapshot> {
         snap.fan_curve = crate::firmware::wmi_bridge::get_fan_curve()
             .ok()
             .map(|arr| arr.to_vec());
+        snap.fan_tables = crate::firmware::wmi_bridge::get_fan_tables()
+            .map(|tables| {
+                tables
+                    .into_iter()
+                    .map(|table| FanTableSnapshot {
+                        mode: table.mode,
+                        fan_id: table.fan_id,
+                        sensor_id: table.sensor_id,
+                        speeds_rpm: table.speeds_rpm,
+                        temps_c: table.temps_c,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         snap.fan_max_rpm = crate::firmware::wmi_bridge::get_fan_max_rpm()
             .map(|v| v.into_iter().map(|x| x as i64).collect())
             .unwrap_or_default();

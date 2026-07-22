@@ -211,9 +211,41 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
     app.set_nvidia_loaded(snap.nvidia_loaded);
     app.set_nvidia_boot_blacklisted(snap.nvidia_boot_blacklisted);
     app.set_has_igpu(snap.has_igpu);
-    if let Some(curve) = &snap.fan_curve {
+    // Do not overwrite the model from a periodic telemetry snapshot while
+    // the user has pointer capture on the editor. That race made dots jump
+    // back to stale firmware values mid-drag.
+    if let Some(curve) = &snap.fan_curve
+        && !app.get_fan_curve_editing()
+    {
         let model: Vec<i32> = curve.iter().map(|&v| v as i32).collect();
         app.set_fan_curve(ModelRc::new(VecModel::from(model)));
+    }
+    // Pick only a complete table that describes the active curve. Raw IDs
+    // deliberately do not drive selection: their meaning differs by Lenovo
+    // generation, while matching point counts are a firmware-neutral fact.
+    if let Some(table) = snap.fan_tables.iter().find(|table| {
+        let points = snap.fan_curve.as_ref().map_or(0, Vec::len);
+        points > 0
+            && table.speeds_rpm.len() == points
+            && table.temps_c.len() == points
+            && table.speeds_rpm.iter().all(|rpm| *rpm > 0)
+    }) {
+        let max_rpm = table.speeds_rpm.iter().copied().max().unwrap_or(0);
+        app.set_fan_curve_temps(ModelRc::new(VecModel::from(
+            table.temps_c.iter().map(|&v| v as i32).collect::<Vec<_>>(),
+        )));
+        app.set_fan_curve_rpms(ModelRc::new(VecModel::from(
+            table
+                .speeds_rpm
+                .iter()
+                .map(|&v| v as i32)
+                .collect::<Vec<_>>(),
+        )));
+        app.set_fan_curve_max_rpm(max_rpm as i32);
+    } else {
+        app.set_fan_curve_temps(ModelRc::new(VecModel::default()));
+        app.set_fan_curve_rpms(ModelRc::new(VecModel::default()));
+        app.set_fan_curve_max_rpm(0);
     }
 
     app.set_cpu_freq(fmt(snap.cpu_freq_mhz));
@@ -288,17 +320,14 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
         }
     }
 
-    // Per-fan fraction: normalise each fan against ITS OWN firmware max
-    // from LENOVO_FAN_METHOD.Fan_Get_MaxSpeed (snap.fan_max_rpm[i]). A
-    // single scalar across both fans under-fills the arc/gauge when the
-    // lower-rated fan hits its own peak. Soft fallback of 7000 only when
-    // the bridge isn't loaded or firmware didn't answer for that fan.
-    let fan_max_for = |i: usize| -> f32 {
+    // A gauge is meaningful only with a firmware-declared ceiling. Never
+    // substitute a model-specific or guessed RPM value.
+    let fan_max_for = |i: usize| -> Option<f32> {
         snap.fan_max_rpm
             .get(i)
             .copied()
             .filter(|&v| v > 0)
-            .unwrap_or(7000) as f32
+            .map(|v| v as f32)
     };
     let frac_pct = |v: Option<f32>| v.map(|x| (x / 100.0).clamp(0.0, 1.0)).unwrap_or(0.0);
     let frac_temp = |v: Option<i64>| v.map(|x| (x as f32 / 100.0).clamp(0.0, 1.0)).unwrap_or(0.0);
@@ -324,7 +353,7 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
         .fans
         .iter()
         .enumerate()
-        .map(|(i, &rpm)| (rpm as f32 / fan_max_for(i)).clamp(0.0, 1.0))
+        .filter_map(|(i, &rpm)| fan_max_for(i).map(|max| (rpm as f32 / max).clamp(0.0, 1.0)))
         .fold(0.0_f32, f32::max);
     app.set_fan_frac(peak_frac);
 
@@ -336,7 +365,11 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
         .map(|(i, &rpm)| FanEntry {
             label: t!("card.fan_n", n = i + 1).into_owned().into(),
             rpm: rpm.to_string().into(),
-            fraction: (rpm as f32 / fan_max_for(i)).clamp(0.0, 1.0),
+            // Negative hides the progress bar in MetricRow instead of
+            // pretending an unverified ceiling is a percentage.
+            fraction: fan_max_for(i)
+                .map(|max| (rpm as f32 / max).clamp(0.0, 1.0))
+                .unwrap_or(-1.0),
         })
         .collect();
     app.set_fans(ModelRc::new(VecModel::from(fan_entries)));

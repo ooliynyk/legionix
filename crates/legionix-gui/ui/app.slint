@@ -211,6 +211,12 @@ export component AppWindow inherits Window {
     in property <[string]> gpu-mode-option-labels: [];
     in property <bool> gpu-mode-applied: true;  // false → dGPU busy, retry
     in property <[int]> fan-curve: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    // The firmware's own temperature/RPM table. Empty means this machine
+    // exposes editable levels but not a trustworthy physical scale.
+    in property <[int]> fan-curve-temps: [];
+    in property <[int]> fan-curve-rpms: [];
+    in property <int> fan-curve-max-rpm: 0;
+    in-out property <bool> fan-curve-editing: false;
     in property <string> dgpu-consumers-text: "";
     in property <bool> has-dgpu-consumers: false;
     in-out property <bool> dgpu-action-shown: false;
@@ -637,6 +643,10 @@ export component AppWindow inherits Window {
                 import-llt => { root.import-llt(); }
                 bridge-available: root.bridge-available;
                 fan-curve: root.fan-curve;
+                fan-curve-temps: root.fan-curve-temps;
+                fan-curve-rpms: root.fan-curve-rpms;
+                fan-curve-max-rpm: root.fan-curve-max-rpm;
+                fan-curve-editing: root.fan-curve-editing;
                 set-fan-curve(c) => { root.set-fan-curve(c); }
             }
 

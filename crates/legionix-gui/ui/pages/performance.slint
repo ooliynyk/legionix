@@ -74,6 +74,10 @@ export component PerformancePage inherits VerticalLayout {
     // whole section (module not loaded on kernel ≥ 7.2 native path).
     in property <bool> bridge-available: false;
     in-out property <[int]> fan-curve: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    in property <[int]> fan-curve-temps: [];
+    in property <[int]> fan-curve-rpms: [];
+    in property <int> fan-curve-max-rpm: 0;
+    in-out property <bool> fan-curve-editing: false;
     callback set-fan-curve([int]);
 
     padding: 24px;
@@ -318,12 +322,9 @@ export component PerformancePage inherits VerticalLayout {
                 edited(name, v) => { root.attr-edited(name, v); }
             }
 
-            // Fan-curve chart. Mirrors Vantage: y-axis fan-speed %
-            // (20/40/60/80/100), x-axis temperature (0..100°C — the
-            // firmware picks the actual per-tick threshold, we just
-            // visualise the 10 points evenly). Auto-applies on drag
-            // release via a 300ms debounce timer so we don't spam the
-            // daemon while the mouse is still moving.
+            // Fan-curve chart. Thresholds and RPM values are supplied by
+            // LENOVO_FAN_TABLE_DATA at runtime; neither axis is guessed
+            // from a laptop model or a fixed fan ceiling.
             if root.bridge-available : Rectangle { height: 6px; }
             if root.bridge-available : Text {
                 text: root.t.fan-curve;
@@ -343,6 +344,7 @@ export component PerformancePage inherits VerticalLayout {
                 property <length> chart-w: self.width - self.chart-margin-left - self.chart-margin-right;
                 property <length> chart-h: self.height - self.chart-margin-top - self.chart-margin-bottom;
                 property <int> point-count: 10;
+                property <bool> has-rpm-table: root.fan-curve-rpms.length == root.fan-curve.length && root.fan-curve-rpms.length > 0 && root.fan-curve-max-rpm > 0;
                 property <bool> curve-dirty: false;
 
                 fan-curve-debounce := Timer {
@@ -357,25 +359,27 @@ export component PerformancePage inherits VerticalLayout {
                     }
                 }
 
-                // Y-axis labels: 20/40/60/80/100 %.
-                for pct[j] in [20, 40, 60, 80, 100] : Text {
-                    text: pct + "%";
+                // Actual RPM scale: each label derives from the firmware
+                // table's highest advertised speed.
+                for step[j] in [1, 2, 3, 4, 5] : Text {
+                    text: chart.has-rpm-table ? Math.round(root.fan-curve-max-rpm * step / 5) + " RPM" : "";
                     color: Theme.text-muted;
                     font-size: Theme.font-small;
                     x: 8px;
                     y: parent.chart-margin-top
-                        + parent.chart-h * (100 - pct) / 100
+                        + parent.chart-h * (5 - step) / 5
                         - self.preferred-height / 2;
                 }
-                // Y-axis label at very bottom (level below 20% band).
                 Text {
-                    text: root.t.fan-curve-y-label;
+                    text: chart.has-rpm-table ? "0 RPM" : "Levels";
                     color: Theme.text-muted;
                     font-size: Theme.font-small;
                     x: 8px;
                     y: parent.chart-margin-top + parent.chart-h - self.preferred-height / 2 + 8px;
                 }
-                // Vertical gridlines — one per tick, marks the 10 temp bands.
+                // One column per firmware temperature threshold. This keeps
+                // duplicate thresholds editable while every displayed label
+                // remains the exact value firmware returned.
                 for tick[k] in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] : Rectangle {
                     width: 1px;
                     background: Theme.border;
@@ -391,12 +395,23 @@ export component PerformancePage inherits VerticalLayout {
                     y: parent.chart-margin-top + parent.chart-h;
                     width: parent.chart-w;
                 }
-                // X-axis end-label (right-aligned "100 °C").
-                Text {
-                    text: "100 °C";
+                // Horizontal guides make the physical RPM scale readable at
+                // a glance without turning the editor into a spreadsheet.
+                for guide[j] in [1, 2, 3, 4] : Rectangle {
+                    background: Theme.border;
+                    opacity: 0.55;
+                    height: 1px;
+                    x: parent.chart-margin-left;
+                    y: parent.chart-margin-top + parent.chart-h * (5 - guide) / 5;
+                    width: parent.chart-w;
+                }
+                // Per-stage physical thresholds, not a fictitious 0..100°C
+                // axis. The table normally contains ten entries.
+                for tick[k] in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] : Text {
+                    text: root.fan-curve-temps.length > k ? root.fan-curve-temps[k] + "°" : "";
                     color: Theme.text-muted;
                     font-size: Theme.font-small;
-                    x: parent.chart-margin-left + parent.chart-w - self.preferred-width;
+                    x: parent.chart-margin-left + parent.chart-w * tick / 9 - self.preferred-width / 2;
                     y: parent.chart-margin-top + parent.chart-h + 6px;
                 }
 
@@ -412,9 +427,13 @@ export component PerformancePage inherits VerticalLayout {
                     x: chart.chart-margin-left
                         + chart.chart-w * i / 9
                         - self.width / 2;
-                    y: chart.chart-margin-top
-                        + chart.chart-h * (10 - level) / 10
+                    y: chart.chart-margin-top + chart.chart-h
+                        * (chart.has-rpm-table
+                            ? (root.fan-curve-max-rpm - root.fan-curve-rpms[level - 1]) / root.fan-curve-max-rpm
+                            : (10 - level) / 10)
                         - self.height / 2;
+                    border-width: chart.active-index == i ? 3px : 1px;
+                    border-color: chart.active-index == i ? Theme.text-primary : Theme.bg-card;
                 }
 
                 // One TouchArea covers the entire plot region. On press
@@ -423,6 +442,7 @@ export component PerformancePage inherits VerticalLayout {
                 // mouse-y — no dot-position feedback loop, so dots stay
                 // pinned to the cursor for the whole gesture.
                 property <int> active-index: -1;
+                property <int> selected-index: 0;
                 TouchArea {
                     x: chart.chart-margin-left;
                     y: chart.chart-margin-top;
@@ -433,8 +453,11 @@ export component PerformancePage inherits VerticalLayout {
                             // Pick the nearest column tick (0..9).
                             let raw-idx = Math.round(self.mouse-x / chart.chart-w * 9);
                             chart.active-index = max(0, min(9, raw-idx));
+                            chart.selected-index = chart.active-index;
+                            root.fan-curve-editing = true;
                         } else if (ev.kind == PointerEventKind.up) {
                             chart.active-index = -1;
+                            root.fan-curve-editing = false;
                         }
                     }
                     moved => {
@@ -450,6 +473,32 @@ export component PerformancePage inherits VerticalLayout {
                                 fan-curve-debounce.running = true;
                             }
                         }
+                    }
+                }
+
+                // A compact live readout makes the interaction explicit:
+                // the shown RPM is the firmware speed for the currently
+                // selected level, not an interpolated or hard-coded value.
+                Rectangle {
+                    x: chart.chart-margin-left + 8px;
+                    y: chart.chart-margin-top + 8px;
+                    width: 230px;
+                    height: 30px;
+                    border-radius: 6px;
+                    background: Theme.bg-hover;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    Text {
+                        x: 8px;
+                        y: (parent.height - self.preferred-height) / 2;
+                        text: chart.has-rpm-table
+                            ? "Stage " + (chart.selected-index + 1)
+                                + " · " + root.fan-curve-temps[chart.selected-index] + "°C · L"
+                                + root.fan-curve[chart.selected-index] + " · "
+                                + root.fan-curve-rpms[root.fan-curve[chart.selected-index] - 1] + " RPM"
+                            : "Firmware RPM table unavailable";
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-small;
                     }
                 }
 

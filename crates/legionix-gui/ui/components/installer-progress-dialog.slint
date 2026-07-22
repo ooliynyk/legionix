@@ -29,11 +29,10 @@ export component InstallerProgressDialog inherits Rectangle {
     }
 
     Rectangle {
-        // Grow to nearly-fill the window so the log tail is spacious from
-        // the first line; fixed lower bound to keep it dialog-shaped on
-        // small windows.
-        width: max(560px, root.width - 60px);
-        height: max(460px, root.height - 60px);
+        // Keep the original dialog footprint. The journal, not the whole
+        // modal, owns the spare working area.
+        width: 560px;
+        height: 460px;
         border-radius: 12px;
         background: Theme.bg-card;
         border-width: 1px;

@@ -22,9 +22,8 @@ legionix_core::init!();
 
 struct LegionixTray {
     temp: i64,
-    /// CPU fan only (fan_id=1). The GPU fan is intentionally ignored in
-    /// the tray — the icon is a CPU-thermal-load summary, not a full
-    /// telemetry dashboard.
+    /// Primary exposed fan only. The tray is a thermal-load summary, not a
+    /// full telemetry dashboard; the main UI shows every fan channel.
     cpu_rpm: i64,
     fan_frac: f32,
     cpu_freq_mhz: Option<i64>,
@@ -306,17 +305,16 @@ fn main() {
             let updated = handle
                 .update(move |tray| {
                     tray.temp = snap.cpu_temp_c.unwrap_or(0);
-                    // Tray tracks CPU fan only (fans[0] = fan_id 1).
-                    // Normalised against its own firmware-declared max.
+                    // Tray tracks the primary exposed fan channel only.
+                    // A fraction exists only with a firmware-declared max.
                     tray.cpu_rpm = snap.fans.first().copied().unwrap_or(0);
-                    let cpu_max = snap
+                    tray.fan_frac = snap
                         .fan_max_rpm
                         .first()
                         .copied()
                         .filter(|&v| v > 0)
-                        .unwrap_or(render::FALLBACK_MAX_RPM as i64)
-                        as f32;
-                    tray.fan_frac = (tray.cpu_rpm as f32 / cpu_max).clamp(0.0, 1.0);
+                        .map(|max| (tray.cpu_rpm as f32 / max as f32).clamp(0.0, 1.0))
+                        .unwrap_or(0.0);
                     tray.cpu_freq_mhz = snap.cpu_freq_mhz;
                     tray.cpu_power_w = snap.cpu_power_w;
                     tray.profile = profile.clone();

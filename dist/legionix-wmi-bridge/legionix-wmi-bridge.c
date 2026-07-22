@@ -9,8 +9,8 @@
  *
  * Exposed to userspace:
  *   /sys/class/hwmon/hwmonN/name = "legionix"
- *   /sys/class/hwmon/hwmonN/fan1_input           (CPU fan RPM, read)
- *   /sys/class/hwmon/hwmonN/fan2_input           (GPU fan RPM, read)
+ *   /sys/class/hwmon/hwmonN/fan1_input           (fan channel 1 RPM, read)
+ *   /sys/class/hwmon/hwmonN/fan2_input           (fan channel 2 RPM, read)
  *   /sys/devices/platform/legionix-wmi-bridge/gpu_mode         (0/1/2 r/w)
  *   /sys/devices/platform/legionix-wmi-bridge/gpu_mode_status  (0/1 read)
  *   /sys/devices/platform/legionix-wmi-bridge/gpu_working_modes (runtime capability list)
@@ -20,8 +20,8 @@
  *
  * Two WMI GUIDs are used:
  *   LENOVO_OTHER_METHOD  DC2A8805-…   methods 17 (Get) / 18 (Set)
- *     attr 0x04030001 CPU fan RPM
- *     attr 0x04030002 GPU fan RPM
+ *     attr 0x04030001 fan channel 1 RPM
+ *     attr 0x04030002 fan channel 2 RPM
  *     attr 0x00010000 iGPU mode  (0=hybrid, 1=iGPU-only, 2=auto)
  *     attr 0x000F0000 iGPU mode change status (1=applied, 0=dGPU busy)
  *   LENOVO_FAN_METHOD    92549549-…   methods 5 (GetTable) / 6 (SetTable)
@@ -38,6 +38,7 @@
 
 #define LEGIONIX_OTHER_GUID "DC2A8805-3A8C-41BA-A6F7-092E0089CD3B"
 #define LEGIONIX_FAN_GUID   "92549549-4BDE-4F06-AC04-CE8BF898DBAA"
+#define LEGIONIX_FAN_TABLE_DATA_GUID "87FB2A6D-D802-48E7-9208-4576C5F5C8D8"
 
 #define LEGIONIX_METHOD_GET_FEATURE_VALUE 17
 #define LEGIONIX_METHOD_SET_FEATURE_VALUE 18
@@ -136,32 +137,59 @@ static int legionix_wmi_get_fan_rpm(u32 channel, u32 *rpm)
 	return legionix_wmi_get_feature(attr, rpm);
 }
 
-static int legionix_wmi_get_fan_max_speed(u8 fan_id, u32 *rpm)
-{
-	u8 in_arg = fan_id;
-	struct acpi_buffer input = { sizeof(in_arg), &in_arg };
-	struct acpi_buffer output = { ACPI_ALLOCATE_BUFFER, NULL };
-	union acpi_object *obj;
-	acpi_status status;
-	int ret = 0;
+/* LENOVO_FAN_TABLE_DATA is a WMI data block, not a method. Its fixed record
+ * header is mode/fan/sensor/reserved + FanTable_Data[10] + metadata +
+ * SensorTable_Data[10]. The table gives actual firmware RPM ceilings and
+ * temperature thresholds; unlike method 3 it works across the newer WMI ABI.
+ */
+#define LEGIONIX_FAN_TABLE_RECORD_SIZE 72u
+#define LEGIONIX_FAN_TABLE_SPEED_COUNT_OFFSET 4u
+#define LEGIONIX_FAN_TABLE_SPEEDS_OFFSET 8u
+#define LEGIONIX_FAN_TABLE_SENSOR_COUNT_OFFSET 32u
+#define LEGIONIX_FAN_TABLE_TEMPS_OFFSET 36u
+#define LEGIONIX_FAN_TABLE_MAX_POINTS 10u
 
-	status = wmi_evaluate_method(LEGIONIX_FAN_GUID, 0,
-				     LEGIONIX_METHOD_FAN_GET_MAX_SPEED,
-				     &input, &output);
+static int legionix_wmi_query_fan_table(union acpi_object **obj_out)
+{
+	struct acpi_buffer output = { ACPI_ALLOCATE_BUFFER, NULL };
+	acpi_status status;
+
+	status = wmi_query_block(LEGIONIX_FAN_TABLE_DATA_GUID, 0, &output);
 	if (ACPI_FAILURE(status))
 		return -EIO;
-
-	obj = output.pointer;
-	if (!obj)
+	if (!output.pointer)
 		return -ENODATA;
-	if (obj->type == ACPI_TYPE_INTEGER)
-		*rpm = (u32)obj->integer.value;
-	else if (obj->type == ACPI_TYPE_BUFFER && obj->buffer.length >= 4)
-		*rpm = get_unaligned_le32(obj->buffer.pointer);
-	else
-		ret = -EPROTO;
+	*obj_out = output.pointer;
+	if ((*obj_out)->type != ACPI_TYPE_BUFFER) {
+		kfree(*obj_out);
+		return -EPROTO;
+	}
+	return 0;
+}
+
+static int legionix_wmi_get_fan_table_max_rpm(u32 *max_rpm)
+{
+	union acpi_object *obj;
+	u8 *data;
+	u32 offset, points, i;
+	int err;
+
+	err = legionix_wmi_query_fan_table(&obj);
+	if (err)
+		return err;
+	data = obj->buffer.pointer;
+	*max_rpm = 0;
+	for (offset = 0; offset + LEGIONIX_FAN_TABLE_RECORD_SIZE <= obj->buffer.length;
+	     offset += LEGIONIX_FAN_TABLE_RECORD_SIZE) {
+		points = get_unaligned_le32(data + offset + LEGIONIX_FAN_TABLE_SPEED_COUNT_OFFSET);
+		if (!points || points > LEGIONIX_FAN_TABLE_MAX_POINTS)
+			continue;
+		for (i = 0; i < points; i++)
+			*max_rpm = max_t(u32, *max_rpm,
+				get_unaligned_le16(data + offset + LEGIONIX_FAN_TABLE_SPEEDS_OFFSET + 2 * i));
+	}
 	kfree(obj);
-	return ret;
+	return *max_rpm ? 0 : -ENODATA;
 }
 
 static int legionix_wmi_set_fan_curve(const u8 levels[LEGIONIX_FAN_CURVE_POINTS])
@@ -357,7 +385,7 @@ static ssize_t gpu_working_modes_show(struct device *dev,
 		return igpu_err;
 	dynamic_err = legionix_wmi_get_feature(LEGIONIX_ATTR_DYNAMIC_DISPLAY,
 						      &value);
-	return sysfs_emit(buf, dynamic_err ? "0 1 2\\n" : "0 1 2 3\\n");
+	return sysfs_emit(buf, dynamic_err ? "0 1 2\n" : "0 1 2 3\n");
 }
 
 static ssize_t gpu_working_mode_show(struct device *dev,
@@ -368,7 +396,7 @@ static ssize_t gpu_working_mode_show(struct device *dev,
 
 	if (err)
 		return err;
-	return sysfs_emit(buf, "%u\\n", mode);
+	return sysfs_emit(buf, "%u\n", mode);
 }
 
 static ssize_t gpu_working_mode_store(struct device *dev,
@@ -476,40 +504,97 @@ static ssize_t fan_curve_store(struct device *dev,
 }
 
 /*
- * Firmware-declared max fan RPM — takes the larger of CPU (fan_id=1) and
- * GPU (fan_id=2) so consumers get "the ceiling this chassis physically
- * hits" without hardcoding per-model numbers. Callers use this to
- * normalise fan-progress bars / tray-icon gauges so the arc actually
- * saturates at the real hardware max, not a made-up 7000.
+ * Firmware-declared fan RPM ceiling from LENOVO_FAN_TABLE_DATA. No model
+ * constants or synthetic fallback values are used.
  */
 static ssize_t fan_max_rpm_show(struct device *dev,
 				struct device_attribute *attr, char *buf)
 {
-	u32 cpu = 0, gpu = 0;
-	int err_cpu = legionix_wmi_get_fan_max_speed(1, &cpu);
-	int err_gpu = legionix_wmi_get_fan_max_speed(2, &gpu);
+	u32 max_rpm = 0;
+	int err = legionix_wmi_get_fan_table_max_rpm(&max_rpm);
 
-	if (err_cpu && err_gpu)
-		return err_cpu;
-	/*
-	 * Fan_Get_MaxSpeed on Legion AMD firmware (MACN 3x/4x series) returns
-	 * RPM / 100 as a documented firmware convention — Legion Slim 5 CPU
-	 * fan tops out at 6400 RPM and the method reports 64. Multiply
-	 * unconditionally so the answer is deterministic across the whole
-	 * Legion AMD family. If a future firmware breaks this convention
-	 * (unlikely — all AMD Gen 8/9 units share it per LLL), gate the ×100
-	 * on a firmware-family match rather than a runtime value threshold.
-	 */
-	cpu *= 100;
-	gpu *= 100;
-	/*
-	 * Space-separated per fan_id: <fan1_max> <fan2_max>. fan_id ordering is
-	 * firmware-defined (1=CPU, 2=GPU on every Legion AMD we've seen).
-	 * Consumers normalise each fan reading against ITS OWN max — mixing
-	 * the two behind a single scalar under-fills arcs when the lower-rated
-	 * fan is the one at peak.
-	 */
-	return sysfs_emit(buf, "%u %u\n", cpu, gpu);
+	if (err)
+		return err;
+	if (!max_rpm)
+		return -ENODATA;
+	/* Preserve the existing per-fan userspace shape. A table without separate
+	 * fan records exposes one shared ceiling; report that fact consistently. */
+	return sysfs_emit(buf, "%u %u\n", max_rpm, max_rpm);
+}
+
+/*
+ * Read-only protocol inventory for LENOVO_FAN_TABLE_DATA. The WMI data block
+ * is the authoritative source of per-fan current/default ceilings and the
+ * temperature thresholds used by Vantage/LLT. Firmware layouts vary, so
+ * expose the exact ACPI object first rather than guessing record offsets.
+ * This is diagnostic-only and never evaluates a mutating WMI method.
+ */
+static ssize_t fan_table_data_raw_show(struct device *dev,
+				       struct device_attribute *attr, char *buf)
+{
+	struct acpi_buffer output = { ACPI_ALLOCATE_BUFFER, NULL };
+	union acpi_object *obj;
+	acpi_status status;
+	ssize_t at = 0;
+	u32 i, limit;
+
+	status = wmi_query_block(LEGIONIX_FAN_TABLE_DATA_GUID, 0, &output);
+	if (ACPI_FAILURE(status))
+		return -EIO;
+	obj = output.pointer;
+	if (!obj)
+		return -ENODATA;
+
+	if (obj->type == ACPI_TYPE_BUFFER) {
+		at += sysfs_emit_at(buf, at, "type=buffer length=%u data=", obj->buffer.length);
+		/* Keep within a sysfs page while retaining enough bytes to identify
+		 * the record layout. */
+		limit = min_t(u32, obj->buffer.length, 512);
+		for (i = 0; i < limit && at < PAGE_SIZE - 4; i++)
+			at += sysfs_emit_at(buf, at, "%02x", obj->buffer.pointer[i]);
+		at += sysfs_emit_at(buf, at, "\n");
+	} else {
+		at = sysfs_emit(buf, "type=%u\n", obj->type);
+	}
+
+	kfree(obj);
+	return at;
+}
+
+/* Decoded, machine-readable view of the same block. One line per firmware
+ * record; consumers must use only records with matching point counts. */
+static ssize_t fan_table_show(struct device *dev, struct device_attribute *attr,
+			      char *buf)
+{
+	union acpi_object *obj;
+	u8 *data;
+	u32 offset, points, temps, i;
+	ssize_t at = 0;
+	int err;
+
+	err = legionix_wmi_query_fan_table(&obj);
+	if (err)
+		return err;
+	data = obj->buffer.pointer;
+	for (offset = 0; offset + LEGIONIX_FAN_TABLE_RECORD_SIZE <= obj->buffer.length;
+	     offset += LEGIONIX_FAN_TABLE_RECORD_SIZE) {
+		points = get_unaligned_le32(data + offset + LEGIONIX_FAN_TABLE_SPEED_COUNT_OFFSET);
+		temps = get_unaligned_le32(data + offset + LEGIONIX_FAN_TABLE_SENSOR_COUNT_OFFSET);
+		if (!points || points > LEGIONIX_FAN_TABLE_MAX_POINTS || points != temps)
+			continue;
+		at += sysfs_emit_at(buf, at, "mode=%u fan_id=%u sensor_id=%u speeds=",
+			data[offset], data[offset + 1], data[offset + 2]);
+		for (i = 0; i < points && at < PAGE_SIZE - 12; i++)
+			at += sysfs_emit_at(buf, at, "%s%u", i ? "," : "",
+				get_unaligned_le16(data + offset + LEGIONIX_FAN_TABLE_SPEEDS_OFFSET + 2 * i));
+		at += sysfs_emit_at(buf, at, " temps=");
+		for (i = 0; i < points && at < PAGE_SIZE - 8; i++)
+			at += sysfs_emit_at(buf, at, "%s%u", i ? "," : "",
+				get_unaligned_le16(data + offset + LEGIONIX_FAN_TABLE_TEMPS_OFFSET + 2 * i));
+		at += sysfs_emit_at(buf, at, "\n");
+	}
+	kfree(obj);
+	return at ? at : -ENODATA;
 }
 
 static DEVICE_ATTR_RW(gpu_mode);
@@ -519,6 +604,8 @@ static DEVICE_ATTR_RW(gpu_working_mode);
 static DEVICE_ATTR_WO(deactivate_dgpu);
 static DEVICE_ATTR_RW(fan_curve);
 static DEVICE_ATTR_RO(fan_max_rpm);
+static DEVICE_ATTR_RO(fan_table_data_raw);
+static DEVICE_ATTR_RO(fan_table);
 
 static struct attribute *legionix_sysfs_attrs[] = {
 	&dev_attr_gpu_mode.attr,
@@ -528,6 +615,8 @@ static struct attribute *legionix_sysfs_attrs[] = {
 	&dev_attr_deactivate_dgpu.attr,
 	&dev_attr_fan_curve.attr,
 	&dev_attr_fan_max_rpm.attr,
+	&dev_attr_fan_table_data_raw.attr,
+	&dev_attr_fan_table.attr,
 	NULL,
 };
 

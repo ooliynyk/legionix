@@ -12,11 +12,6 @@ use crate::segdigits;
 // let compliant hosts select their exact and hi-DPI targets.
 pub const SIZES: &[u32] = &[24, 22, 16, 32, 48, 64, 96, 128, 192, 256];
 
-/// Fallback fan ceiling used when the bridge module isn't loaded / firmware
-/// didn't answer `Fan_Get_MaxSpeed`. Callers should pass the real value
-/// from the snapshot; this only kicks in for the bootstrap path.
-pub const FALLBACK_MAX_RPM: u32 = 7000;
-
 fn ring_accent(profile: &str, light_scheme: bool) -> Color {
     if light_scheme {
         match profile {
@@ -103,7 +98,7 @@ pub fn render_icon(size: u32, temp: i64, fan_frac: f32, profile: &str) -> ksni::
 
     // Fan gauge fraction is pre-computed by the caller from per-fan
     // firmware max (see legionix-gui/src/service.rs — peak of each fan
-    // normalised against its own LENOVO_FAN_METHOD.Fan_Get_MaxSpeed).
+    // normalised against a firmware-declared ceiling).
     let fraction = fan_frac.clamp(0.0, 1.0);
     if fraction > 0.0 {
         let mut arc_paint = Paint::default();

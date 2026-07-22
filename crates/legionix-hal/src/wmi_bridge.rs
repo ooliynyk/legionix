@@ -156,6 +156,70 @@ pub const FAN_CURVE_POINTS: usize = 10;
 pub const FAN_CURVE_MIN_LEVEL: u8 = 1;
 pub const FAN_CURVE_MAX_LEVEL: u8 = 10;
 
+/// One firmware-declared fan table. IDs are intentionally preserved as raw
+/// firmware values: their meaning differs across generations, while the
+/// speed/temperature arrays are the portable UI contract.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FanTable {
+    pub mode: u8,
+    pub fan_id: u8,
+    pub sensor_id: u8,
+    pub speeds_rpm: Vec<u32>,
+    pub temps_c: Vec<u32>,
+}
+
+/// Read all validated fan tables from the firmware WMI data block.
+pub fn get_fan_tables() -> Result<Vec<FanTable>> {
+    let p = path("fan_table");
+    let raw = read_trimmed(&p)?;
+    raw.lines()
+        .map(|line| {
+            let field = |name: &str| -> Result<&str> {
+                line.split_ascii_whitespace()
+                    .find_map(|part| part.strip_prefix(name))
+                    .ok_or_else(|| Error::Parse {
+                        path: p.clone(),
+                        value: line.to_owned(),
+                    })
+            };
+            let byte = |name: &str| -> Result<u8> {
+                field(name)?.parse().map_err(|_| Error::Parse {
+                    path: p.clone(),
+                    value: line.to_owned(),
+                })
+            };
+            let values = |name: &str| -> Result<Vec<u32>> {
+                field(name)?
+                    .split(',')
+                    .map(|value| {
+                        value.parse().map_err(|_| Error::Parse {
+                            path: p.clone(),
+                            value: line.to_owned(),
+                        })
+                    })
+                    .collect()
+            };
+            let table = FanTable {
+                mode: byte("mode=")?,
+                fan_id: byte("fan_id=")?,
+                sensor_id: byte("sensor_id=")?,
+                speeds_rpm: values("speeds=")?,
+                temps_c: values("temps=")?,
+            };
+            if table.speeds_rpm.len() != table.temps_c.len()
+                || table.speeds_rpm.is_empty()
+                || table.speeds_rpm.iter().any(|rpm| *rpm == 0)
+            {
+                return Err(Error::Parse {
+                    path: p.clone(),
+                    value: line.to_owned(),
+                });
+            }
+            Ok(table)
+        })
+        .collect()
+}
+
 pub fn get_fan_curve() -> Result<[u8; FAN_CURVE_POINTS]> {
     let p = path("fan_curve");
     let raw = read_trimmed(&p)?;
@@ -176,11 +240,10 @@ pub fn get_fan_curve() -> Result<[u8; FAN_CURVE_POINTS]> {
     Ok(out)
 }
 
-/// Per-fan firmware-declared maximum RPM. Vec index maps to fan_id-1 —
-/// `[0]` = CPU fan (fan_id 1), `[1]` = GPU fan (fan_id 2). Read from the
-/// bridge sysfs `fan_max_rpm` endpoint which emits space-separated values
-/// in that fixed order. Consumers normalise EACH fan against its OWN max
-/// (a single scalar under-fills the arc when the lower-rated fan peaks).
+/// Firmware-declared fan RPM ceilings in the same order as the bridge's
+/// hwmon channels. The bridge derives them from `LENOVO_FAN_TABLE_DATA`,
+/// never a laptop-model constant. An empty result means no trustworthy
+/// ceiling could be discovered and callers must not invent a percentage.
 pub fn get_fan_max_rpm() -> Result<Vec<u32>> {
     let p = path("fan_max_rpm");
     let raw = read_trimmed(&p)?;

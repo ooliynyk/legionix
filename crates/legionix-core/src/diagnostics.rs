@@ -189,6 +189,11 @@ pub fn log_startup_inventory(process: &str) {
             "wmi_bridge.fan_max_rpm={:?}",
             wmi_bridge::get_fan_max_rpm()
         );
+        let _ = writeln!(
+            out,
+            "wmi_bridge.fan_tables={:?}",
+            wmi_bridge::get_fan_tables()
+        );
     }
     hwmon_inventory(&mut out);
     power_supply_inventory(&mut out);
