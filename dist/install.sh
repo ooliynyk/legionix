@@ -84,26 +84,51 @@ if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database -q /usr/share/applications 2>/dev/null || true
 fi
 
-# If the GUI is currently running under the invoking user, replace it with
-# the freshly-installed binary. Snapshot the running process's env so we can
-# relaunch in the same Wayland/X11/DBus session — pkexec strips these vars.
+# Offer to restart (if running) or start (if not) legionix-gui as the
+# invoking user. `SKIP_GUI_RESTART=1` skips both — used by the GUI update
+# button so it can show its own confirmation dialog instead.
 restart_gui() {
     [ "${SKIP_GUI_RESTART:-}" != "1" ] || return 0
     uid="${PKEXEC_UID:-${SUDO_UID:-}}"
     [ -n "$uid" ] || return 0
+    uname=$(getent passwd "$uid" | cut -d: -f1)
     pid=$(pgrep -u "$uid" -x legionix-gui | head -n1 || true)
-    [ -n "$pid" ] || return 0
+
     # `[ -c /dev/tty ]` isn't enough — the device file always exists, but under
     # pkexec the process has no controlling terminal and open() fails. Probe by
     # trying to write; only prompt when the terminal is actually attached.
+    have_tty=0
     if : > /dev/tty 2>/dev/null; then
+        have_tty=1
+    fi
+
+    if [ -z "$pid" ]; then
+        # Fresh install path — nothing running to inherit env from. Ask
+        # before spawning; the su login shell picks up DISPLAY/WAYLAND from
+        # the user's systemd session on modern distros.
+        if [ "$have_tty" = "1" ]; then
+            printf "%s" "-> legionix-gui is not running. Start it? [Y/n] " > /dev/tty
+            read -r answer < /dev/tty || answer=y
+            case "$answer" in
+                n|N|no|No) echo "-> not starting legionix-gui"; return 0 ;;
+            esac
+        else
+            # Non-interactive install (e.g. system provisioning script) —
+            # don't spawn a GUI window uninvited.
+            return 0
+        fi
+        echo "-> starting legionix-gui as $uname"
+        su - "$uname" -c "setsid /usr/local/bin/legionix-gui </dev/null >/dev/null 2>&1 &" || true
+        return 0
+    fi
+
+    if [ "$have_tty" = "1" ]; then
         printf "%s" "-> legionix-gui is running (pid $pid). Restart it? [Y/n] " > /dev/tty
         read -r answer < /dev/tty || answer=y
         case "$answer" in
             n|N|no|No) echo "-> leaving legionix-gui running (old binary until you relaunch it)"; return 0 ;;
         esac
     fi
-    uname=$(getent passwd "$uid" | cut -d: -f1)
     env_str=$(tr '\0' '\n' < "/proc/$pid/environ" \
         | grep -E '^(DISPLAY|WAYLAND_DISPLAY|DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR)=' \
         | tr '\n' ' ' || true)
