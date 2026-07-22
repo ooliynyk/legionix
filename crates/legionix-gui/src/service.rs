@@ -105,12 +105,34 @@ pub fn refresh_sensors(app: &AppWindow) {
     // ── legionix-wmi-bridge fields ──────────────────────────────────
     let bridge = snap.gpu_mode.is_some() || snap.fan_curve.is_some();
     app.set_bridge_available(bridge);
-    // dGPU consumers: unique process names, comma-joined. Duplicates get
-    // dropped so a list of ["chrome","chrome","chrome"] renders as one
-    // "chrome" rather than a repetitive smear.
+    // dGPU consumers: unique process names, comma-joined. Compositors,
+    // display managers, and nvidia-powerd hold /dev/nvidia* by design —
+    // listing them would tempt the user into killing their session, so
+    // hide them from the UI (they're also silently skipped by the
+    // Kill/Restart actions on the daemon side for the same reason).
+    let hide = |name: &str| {
+        matches!(
+            name,
+            "nvidia-powerd"
+                | "kwin_wayland"
+                | "kwin_x11"
+                | "kwin"
+                | "plasmashell"
+                | "mutter"
+                | "gnome-shell"
+                | "sway"
+                | "hyprland"
+                | "Xorg"
+                | "Xwayland"
+                | "sddm"
+                | "sddm-greeter"
+                | "gdm"
+        )
+    };
     let mut consumer_names: Vec<String> = snap
         .dgpu_consumers
         .iter()
+        .filter(|c| !hide(&c.name))
         .map(|c| {
             if c.name.is_empty() {
                 format!("pid {}", c.pid)

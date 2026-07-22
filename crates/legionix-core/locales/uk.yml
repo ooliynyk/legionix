@@ -125,6 +125,10 @@ system:
   dgpu_no_consumers: Наразі жодний додаток не тримає dGPU відкритою.
   dgpu_kill: Закрити додатки
   dgpu_restart_on_igpu: Перезапустити на iGPU
+  dgpu_deactivate_menu: "Вимкнути ▾"
+  dgpu_deactivate_plain: Просто вимкнути
+  dgpu_deactivate_kill: Закрити додатки і вимкнути
+  dgpu_deactivate_restart: Перезапустити на iGPU і вимкнути
 
 tray:
   open: Відкрити legionix

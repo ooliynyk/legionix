@@ -55,6 +55,32 @@ pub struct DGpuConsumer {
     pub name: String,
 }
 
+/// Process names that we deliberately never touch when clearing dGPU
+/// consumers — killing them would either take the whole user session down
+/// (compositors, display managers, session bus) or disable the driver's
+/// own runtime PM (`nvidia-powerd`). BIOS treats their hold as "the
+/// system needs the GPU", which is exactly what we want.
+fn is_essential_dgpu_holder(name: &str) -> bool {
+    matches!(
+        name,
+        // Nvidia driver's own bookkeeping daemon.
+        "nvidia-powerd"
+        // Wayland / X11 compositors and session hosts.
+        | "kwin_wayland" | "kwin_x11" | "kwin"
+        | "plasmashell"
+        | "mutter" | "mutter-x11-frames" | "gnome-shell"
+        | "sway" | "swaybg"
+        | "hyprland"
+        | "Xorg" | "Xwayland"
+        | "cinnamon" | "cinnamon-launche"
+        | "xfwm4" | "xfce4-session"
+        // Display managers.
+        | "sddm" | "sddm-greeter" | "sddm-helper"
+        | "gdm" | "gdm-session-wor" | "gdm-x-session" | "gdm-wayland-sess"
+        | "lightdm"
+    )
+}
+
 /// Enumerate every process with an open fd on any `/dev/nvidia*` device.
 /// Walks `/proc/<pid>/fd/` — symlink targets pointing into `/dev/nvidia`
 /// are the ones we care about. Other users' fds are only visible when
@@ -104,7 +130,10 @@ pub fn dgpu_consumers() -> Vec<DGpuConsumer> {
 pub fn kill_dgpu_consumers() -> Vec<u32> {
     let consumers = dgpu_consumers();
     let mut hit = Vec::new();
-    for c in consumers {
+    for c in consumers
+        .into_iter()
+        .filter(|c| !is_essential_dgpu_holder(&c.name))
+    {
         // `/usr/bin/kill` is in every base install; shelling out lets us
         // avoid pulling libc into hal just for one syscall. SIGTERM is
         // the default signal — apps that trap it get their normal exit
@@ -155,7 +184,10 @@ fn cmdline_of_pid(pid: u32) -> Option<Vec<String>> {
 pub fn restart_dgpu_consumers_on_igpu() -> Vec<u32> {
     let consumers = dgpu_consumers();
     let mut hit = Vec::new();
-    for c in consumers {
+    for c in consumers
+        .into_iter()
+        .filter(|c| !is_essential_dgpu_holder(&c.name))
+    {
         let uid = uid_of_pid(c.pid);
         let argv = cmdline_of_pid(c.pid);
 

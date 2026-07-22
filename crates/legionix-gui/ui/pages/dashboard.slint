@@ -489,20 +489,68 @@ export component DashboardPage inherits VerticalLayout {
             HorizontalLayout {
                 spacing: 8px;
                 alignment: end;
-                Button {
-                    text: root.t.dgpu-restart-on-igpu;
-                    enabled: root.has-dgpu-consumers;
-                    clicked => { root.restart-dgpu-consumers-on-igpu(); }
-                }
-                Button {
-                    text: root.t.dgpu-kill;
-                    enabled: root.has-dgpu-consumers;
-                    clicked => { root.kill-dgpu-consumers(); }
-                }
-                Button {
-                    text: root.t.deactivate-dgpu-action;
-                    primary: true;
-                    clicked => { root.deactivate-dgpu(); }
+                // Split-button-ish selector: one primary "Deactivate ▾"
+                // that opens a small menu with three strategies (just
+                // hint / kill+hint / restart-on-iGPU+hint). Keeps the
+                // action row compact and puts a name on the strategy
+                // instead of scattering three separate Buttons.
+                deactivate-btn := Rectangle {
+                    width: 200px;
+                    height: 32px;
+                    Button {
+                        text: root.t.dgpu-deactivate-menu;
+                        primary: true;
+                        clicked => { deactivate-menu.show(); }
+                    }
+                    deactivate-menu := PopupWindow {
+                        close-policy: close-on-click-outside;
+                        x: 0;
+                        y: parent.height + 4px;
+                        width: 260px;
+                        height: 3 * 34px + 12px;
+                        Rectangle {
+                            background: Theme.bg-card;
+                            border-radius: 8px;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            drop-shadow-blur: 14px;
+                            drop-shadow-color: #000000a0;
+                            VerticalLayout {
+                                padding: 6px;
+                                spacing: 2px;
+                                for opt[i] in [
+                                    { label: root.t.dgpu-deactivate-plain,   act: 0 },
+                                    { label: root.t.dgpu-deactivate-kill,    act: 1 },
+                                    { label: root.t.dgpu-deactivate-restart, act: 2 },
+                                ] : Rectangle {
+                                    height: 30px;
+                                    border-radius: 4px;
+                                    background: opt-ta.has-hover ? Theme.bg-hover : transparent;
+                                    Text {
+                                        text: opt.label;
+                                        color: Theme.text-primary;
+                                        font-size: Theme.font-body;
+                                        vertical-alignment: center;
+                                        x: 10px;
+                                    }
+                                    opt-ta := TouchArea {
+                                        clicked => {
+                                            if (opt.act == 0) {
+                                                root.deactivate-dgpu();
+                                            } else if (opt.act == 1) {
+                                                root.kill-dgpu-consumers();
+                                                root.deactivate-dgpu();
+                                            } else {
+                                                root.restart-dgpu-consumers-on-igpu();
+                                                root.deactivate-dgpu();
+                                            }
+                                            deactivate-menu.close();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

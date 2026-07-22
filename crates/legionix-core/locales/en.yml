@@ -125,6 +125,10 @@ system:
   dgpu_no_consumers: No app is currently using the dGPU.
   dgpu_kill: Kill apps
   dgpu_restart_on_igpu: Restart on iGPU
+  dgpu_deactivate_menu: "Deactivate ▾"
+  dgpu_deactivate_plain: Just deactivate
+  dgpu_deactivate_kill: Close apps + deactivate
+  dgpu_deactivate_restart: Restart on iGPU + deactivate
 
 tray:
   open: Open legionix
