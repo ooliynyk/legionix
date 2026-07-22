@@ -142,6 +142,9 @@ system:
   dgpu_deactivate_permanent: "Enable iGPU-primary session (needs re-login)"
   dgpu_power: Nvidia driver
   dgpu_power_desc: "Fully unload the Nvidia kernel modules so /dev/nvidia* disappears and PCIe PM can put the card in D3cold. Runtime — no reboot. Any app using Nvidia will exit; toggle back on to reload."
+  dgpu_blacklist: Disable on boot
+  dgpu_blacklist_desc: "Persistent, DE-agnostic: writes an /etc/modprobe.d blacklist so Nvidia doesn't load at boot. Works everywhere (Wayland GNOME included) — but takes effect only after a reboot."
+  dgpu_blacklist_needs_reboot: "Enabled — reboot to take effect."
 
 tray:
   open: Open legionix

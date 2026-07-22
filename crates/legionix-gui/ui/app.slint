@@ -173,6 +173,10 @@ export component AppWindow inherits Window {
     /// User can flip the Switch off to rmmod the driver.
     in property <bool> nvidia-loaded: true;
     callback set-nvidia-loaded(bool);
+    /// True when the modprobe-blacklist file is in place — Nvidia won't
+    /// load at next boot. Separate from `nvidia-loaded` (runtime state).
+    in property <bool> nvidia-boot-blacklisted: false;
+    callback set-nvidia-boot-blacklisted(bool);
     in property <bool> update-available: false;
     in property <string> update-info-text: "";
     in property <string> update-version: "";
@@ -569,12 +573,14 @@ export component AppWindow inherits Window {
                 igpu-primary: root.igpu-primary;
                 igpu-primary-supported: root.igpu-primary-supported;
                 nvidia-loaded: root.nvidia-loaded;
+                nvidia-boot-blacklisted: root.nvidia-boot-blacklisted;
                 set-gpu-mode(v) => { root.set-gpu-mode(v); }
                 deactivate-dgpu => { root.deactivate-dgpu(); }
                 kill-dgpu-consumers => { root.kill-dgpu-consumers(); }
                 restart-dgpu-consumers-on-igpu => { root.restart-dgpu-consumers-on-igpu(); }
                 set-igpu-primary(v) => { root.set-igpu-primary(v); }
                 set-nvidia-loaded(v) => { root.set-nvidia-loaded(v); }
+                set-nvidia-boot-blacklisted(v) => { root.set-nvidia-boot-blacklisted(v); }
             }
 
             // Performance

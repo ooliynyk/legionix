@@ -284,6 +284,44 @@ pub fn unload_nvidia_modules() -> std::io::Result<()> {
 /// Reload NVIDIA kernel modules — `modprobe nvidia_drm modeset=1` pulls
 /// `nvidia` + `nvidia_modeset` in via depmod, then we bring in
 /// `nvidia_uvm` for CUDA-capable apps.
+const NVIDIA_BLACKLIST_PATH: &str = "/etc/modprobe.d/legionix-nvidia-blacklist.conf";
+
+/// Body of the modprobe blacklist file that prevents nvidia + friends
+/// from loading at boot. Blacklists every ancillary module so systemd
+/// / udev can't pull nvidia_drm in as a dependency of something else.
+fn nvidia_blacklist_body() -> &'static str {
+    "# legionix — persistent Nvidia disable. Prevents the driver from\n\
+     # loading at boot regardless of desktop environment. Delete this\n\
+     # file (or flip 'Disable on boot' off in the app) + reboot to\n\
+     # bring Nvidia back.\n\
+     blacklist nvidia\n\
+     blacklist nvidia_drm\n\
+     blacklist nvidia_modeset\n\
+     blacklist nvidia_uvm\n"
+}
+
+/// True when the boot-time blacklist file exists.
+pub fn nvidia_boot_blacklisted() -> bool {
+    std::path::Path::new(NVIDIA_BLACKLIST_PATH).exists()
+}
+
+/// Write / remove the modprobe blacklist. Requires root — daemon
+/// invokes via polkit. Takes effect on the next reboot.
+pub fn set_nvidia_boot_blacklisted(enabled: bool) -> std::io::Result<()> {
+    let path = std::path::Path::new(NVIDIA_BLACKLIST_PATH);
+    if !enabled {
+        return match std::fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+        };
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, nvidia_blacklist_body())
+}
+
 pub fn load_nvidia_modules() -> std::io::Result<()> {
     for args in [&["nvidia_drm", "modeset=1"][..], &["nvidia_uvm"][..]] {
         let out = std::process::Command::new("modprobe").args(args).output()?;

@@ -156,6 +156,10 @@ pub struct Snapshot {
     /// the daemon so /dev/nvidia* is gone and no app can open it.
     #[serde(default)]
     pub nvidia_loaded: bool,
+    /// True when a modprobe-blacklist file forbids nvidia from loading
+    /// at boot — the persistent, DE-agnostic "off" switch.
+    #[serde(default)]
+    pub nvidia_boot_blacklisted: bool,
 }
 
 /// Return the first hwmon chip whose kernel name matches. `libmedium` handles
@@ -520,6 +524,7 @@ pub fn snapshot() -> Result<Snapshot> {
     snap.dgpu_consumers = legionix_hal::gpu::dgpu_consumers();
     snap.extra_temps = sample_extra_temps(&hwmons);
     snap.nvidia_loaded = legionix_hal::gpu::nvidia_modules_loaded();
+    snap.nvidia_boot_blacklisted = legionix_hal::gpu::nvidia_boot_blacklisted();
 
     if crate::firmware::wmi_bridge::available() {
         snap.gpu_mode = crate::firmware::wmi_bridge::get_gpu_mode()

@@ -142,6 +142,9 @@ system:
   dgpu_deactivate_permanent: "Увімкнути сесію на iGPU (потрібен re-login)"
   dgpu_power: Драйвер Nvidia
   dgpu_power_desc: "Повністю вивантажити kernel-модулі Nvidia щоб /dev/nvidia* зникло і PCIe PM засинити карту в D3cold. Runtime — без reboot-у. Всі додатки що юзали Nvidia — закриються; тогл назад щоб знов завантажити."
+  dgpu_blacklist: Вимкнути при завантаженні
+  dgpu_blacklist_desc: "Persistent, для будь-якого DE: пише blacklist у /etc/modprobe.d щоб Nvidia не завантажувалась при boot-і. Працює всюди (в тому числі Wayland GNOME) — але діє лише після reboot-у."
+  dgpu_blacklist_needs_reboot: "Увімкнено — перезавантажся щоб застосувати."
 
 tray:
   open: Відкрити legionix

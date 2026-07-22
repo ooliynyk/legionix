@@ -152,6 +152,7 @@ export component DashboardPage inherits VerticalLayout {
     in property <bool> igpu-primary: false;
     in property <bool> igpu-primary-supported: false;
     in property <bool> nvidia-loaded: true;
+    in property <bool> nvidia-boot-blacklisted: false;
     callback set-profile(string);
     callback set-conservation(bool);
     callback set-rapid-charge(bool);
@@ -163,6 +164,7 @@ export component DashboardPage inherits VerticalLayout {
     callback restart-dgpu-consumers-on-igpu();
     callback set-igpu-primary(bool);
     callback set-nvidia-loaded(bool);
+    callback set-nvidia-boot-blacklisted(bool);
 
     padding: 20px;
     spacing: 14px;
@@ -544,6 +546,45 @@ export component DashboardPage inherits VerticalLayout {
                     Switch {
                         checked: root.nvidia-loaded;
                         toggled => { root.set-nvidia-loaded(self.checked); }
+                    }
+                }
+            }
+            Rectangle { background: Theme.border; height: 1px; }
+            // Persistent, DE-agnostic — modprobe blacklist that
+            // prevents Nvidia loading at boot. Works everywhere
+            // (including Wayland GNOME where runtime unload can't
+            // escape mutter's DRM probe), but takes effect after reboot.
+            HorizontalLayout {
+                spacing: 8px;
+                VerticalLayout {
+                    spacing: 2px;
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: root.t.dgpu-blacklist;
+                        color: Theme.text-primary;
+                        font-size: Theme.font-body;
+                        font-weight: 500;
+                    }
+                    Text {
+                        text: root.t.dgpu-blacklist-desc;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-small;
+                        wrap: word-wrap;
+                    }
+                    if root.nvidia-boot-blacklisted : Text {
+                        text: root.t.dgpu-blacklist-needs-reboot;
+                        color: Theme.accent;
+                        font-size: Theme.font-small;
+                        wrap: word-wrap;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+                    Switch {
+                        checked: root.nvidia-boot-blacklisted;
+                        toggled => { root.set-nvidia-boot-blacklisted(self.checked); }
                     }
                 }
             }

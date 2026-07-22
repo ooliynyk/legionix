@@ -176,6 +176,21 @@ impl Service {
         legionix_core::gpu::load_nvidia_modules().map_err(|e| fdo::Error::Failed(e.to_string()))
     }
 
+    /// Persistent, DE-agnostic Nvidia disable via
+    /// `/etc/modprobe.d/legionix-nvidia-blacklist.conf`. On next boot
+    /// the driver never loads, PCIe root port stays in D3cold from the
+    /// start — no compositor probes, no cef_server holders, nothing.
+    /// Effective only after reboot; runtime state unchanged.
+    async fn set_nvidia_boot_blacklisted(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        enabled: bool,
+    ) -> fdo::Result<()> {
+        self.authorize(&header).await?;
+        legionix_core::gpu::set_nvidia_boot_blacklisted(enabled)
+            .map_err(|e| fdo::Error::Failed(e.to_string()))
+    }
+
     /// Respawn every dGPU consumer on the iGPU (SIGTERM + relaunch with
     /// NVIDIA PRIME env stripped). Less destructive than a raw kill —
     /// apps come back on the iGPU instead of just going away — but the
