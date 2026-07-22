@@ -93,7 +93,15 @@ impl ksni::Tray for LegionixTray {
 
         items.push(
             StandardItem {
-                label: t!("tray.open", locale = self.lang.code()).into_owned(),
+                // Right-side version tag padded with tab-approximating spaces
+                // so it drifts to the right edge of the menu — SNI/DBusMenu
+                // has no real right-align, but this reads cleanly at KDE /
+                // GNOME AppIndicator widths.
+                label: format!(
+                    "{}     v{}",
+                    t!("tray.open", locale = self.lang.code()),
+                    env!("CARGO_PKG_VERSION")
+                ),
                 activate: Box::new(|_tray: &mut Self| gui::open_window()),
                 ..Default::default()
             }
