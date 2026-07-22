@@ -18,6 +18,7 @@ export component SettingsPage inherits VerticalLayout {
     in property <bool> auto-apply-preset-on-custom: false;
     callback set-auto-apply-preset-on-custom(bool);
     in property <bool> igpu-primary: false;
+    in property <bool> igpu-primary-supported: false;
     callback set-igpu-primary(bool);
     in property <bool> update-available: false;
     in property <string> update-info-text: "";
@@ -287,12 +288,19 @@ export component SettingsPage inherits VerticalLayout {
                 }
                 Switch {
                     checked: root.igpu-primary;
+                    enabled: root.igpu-primary-supported;
                     toggled => { root.set-igpu-primary(self.checked); }
                 }
             }
-            if root.igpu-primary : Text {
+            if root.igpu-primary && root.igpu-primary-supported : Text {
                 text: root.t.igpu-primary-needs-relogin;
                 color: Theme.accent;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+            if !root.igpu-primary-supported : Text {
+                text: root.t.igpu-primary-unsupported;
+                color: Theme.text-muted;
                 font-size: Theme.font-small;
                 wrap: word-wrap;
             }

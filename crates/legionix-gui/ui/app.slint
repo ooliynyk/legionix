@@ -164,6 +164,10 @@ export component AppWindow inherits Window {
     in property <bool> auto-apply-preset-on-custom: false;
     callback set-auto-apply-preset-on-custom(bool);
     in property <bool> igpu-primary: false;
+    /// True when the running compositor actually reads KWIN_ / WLR_
+    /// DRM_DEVICES — GNOME (Mutter) doesn't, so on that stack the
+    /// toggle is disabled with an explanatory warning.
+    in property <bool> igpu-primary-supported: false;
     callback set-igpu-primary(bool);
     in property <bool> update-available: false;
     in property <string> update-info-text: "";
@@ -478,10 +482,13 @@ export component AppWindow inherits Window {
                 gpu-mode-applied: root.gpu-mode-applied;
                 dgpu-consumers-text: root.dgpu-consumers-text;
                 has-dgpu-consumers: root.has-dgpu-consumers;
+                igpu-primary: root.igpu-primary;
+                igpu-primary-supported: root.igpu-primary-supported;
                 set-gpu-mode(v) => { root.set-gpu-mode(v); }
                 deactivate-dgpu => { root.deactivate-dgpu(); }
                 kill-dgpu-consumers => { root.kill-dgpu-consumers(); }
                 restart-dgpu-consumers-on-igpu => { root.restart-dgpu-consumers-on-igpu(); }
+                set-igpu-primary(v) => { root.set-igpu-primary(v); }
             }
 
             // Performance
@@ -560,6 +567,7 @@ export component AppWindow inherits Window {
                 auto-apply-preset-on-custom: root.auto-apply-preset-on-custom;
                 set-auto-apply-preset-on-custom(v) => { root.set-auto-apply-preset-on-custom(v); }
                 igpu-primary: root.igpu-primary;
+                igpu-primary-supported: root.igpu-primary-supported;
                 set-igpu-primary(v) => { root.set-igpu-primary(v); }
                 update-available: root.update-available;
                 update-info-text: root.update-info-text;

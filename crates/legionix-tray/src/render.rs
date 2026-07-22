@@ -5,9 +5,10 @@ use tiny_skia::{Color, Paint, PathBuilder, Pixmap, Stroke, Transform};
 use crate::segdigits;
 
 // Common tray-icon sizes across DEs: KDE panel 22, GNOME AppIndicator 22,
-// XFCE 24/48, Cinnamon 22, LXQt 22. Rendering natively at each of these
-// lets the host pick without downscaling.
-pub const SIZES: &[u32] = &[16, 22, 24, 32, 48, 64];
+// XFCE 24/48, Cinnamon 22, LXQt 22. External / hi-DPI displays often ask
+// for 96–192px — rendering natively at every target lets the host pick
+// without upscaling, which was pixelating the icon on big trays.
+pub const SIZES: &[u32] = &[16, 22, 24, 32, 48, 64, 96, 128, 192];
 const MAX_RPM: f32 = 7000.0;
 
 fn ring_accent(profile: &str, light_scheme: bool) -> Color {

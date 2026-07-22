@@ -147,6 +147,10 @@ export component DashboardPage inherits VerticalLayout {
     in property <bool> gpu-mode-applied: true;
     in property <string> dgpu-consumers-text: "";
     in property <bool> has-dgpu-consumers: false;
+    // iGPU-primary session — surfaced here (and in Settings) so the
+    // Deactivate menu can offer the permanent path in-flow.
+    in property <bool> igpu-primary: false;
+    in property <bool> igpu-primary-supported: false;
     callback set-profile(string);
     callback set-conservation(bool);
     callback set-rapid-charge(bool);
@@ -156,6 +160,7 @@ export component DashboardPage inherits VerticalLayout {
     callback deactivate-dgpu();
     callback kill-dgpu-consumers();
     callback restart-dgpu-consumers-on-igpu();
+    callback set-igpu-primary(bool);
 
     padding: 20px;
     spacing: 14px;
@@ -507,12 +512,13 @@ export component DashboardPage inherits VerticalLayout {
                         primary: true;
                         clicked => { deactivate-menu.show(); }
                     }
+                    property <bool> show-permanent-hint: root.igpu-primary-supported && !root.igpu-primary;
                     deactivate-menu := PopupWindow {
                         close-policy: close-on-click-outside;
                         x: 0;
                         y: parent.height + 4px;
-                        width: 260px;
-                        height: 3 * 34px + 12px;
+                        width: 320px;
+                        height: (parent.show-permanent-hint ? 4 : 3) * 34px + 12px;
                         Rectangle {
                             background: Theme.bg-card;
                             border-radius: 8px;
@@ -523,6 +529,12 @@ export component DashboardPage inherits VerticalLayout {
                             VerticalLayout {
                                 padding: 6px;
                                 spacing: 2px;
+                                // Three one-shot actions (BIOS hint, with
+                                // optional kill / restart pre-step); the
+                                // 4th row appears only when the permanent
+                                // iGPU-primary path is applicable AND not
+                                // already on, so the user sees the durable
+                                // fix inline with the one-shot buttons.
                                 for opt[i] in [
                                     { label: root.t.dgpu-deactivate-plain,   act: 0 },
                                     { label: root.t.dgpu-deactivate-kill,    act: 1 },
@@ -549,6 +561,28 @@ export component DashboardPage inherits VerticalLayout {
                                                 root.restart-dgpu-consumers-on-igpu();
                                                 root.deactivate-dgpu();
                                             }
+                                            deactivate-menu.close();
+                                        }
+                                    }
+                                }
+                                if root.igpu-primary-supported && !root.igpu-primary : Rectangle {
+                                    height: 1px;
+                                    background: Theme.border;
+                                }
+                                if root.igpu-primary-supported && !root.igpu-primary : Rectangle {
+                                    height: 30px;
+                                    border-radius: 4px;
+                                    background: perm-ta.has-hover ? Theme.bg-hover : transparent;
+                                    Text {
+                                        text: root.t.dgpu-deactivate-permanent;
+                                        color: Theme.accent;
+                                        font-size: Theme.font-small;
+                                        vertical-alignment: center;
+                                        x: 10px;
+                                    }
+                                    perm-ta := TouchArea {
+                                        clicked => {
+                                            root.set-igpu-primary(true);
                                             deactivate-menu.close();
                                         }
                                     }

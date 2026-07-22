@@ -15,6 +15,52 @@ use crate::gpu::{GpuKind, discover};
 
 const ENV_FILE_NAME: &str = "50-legionix-igpu-primary.conf";
 
+/// Compositor families and whether our env-file approach lands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompositorKind {
+    /// KDE Plasma — reads `KWIN_DRM_DEVICES` on start.
+    Kde,
+    /// wlroots-based (Sway, Hyprland, river, Wayfire) — reads
+    /// `WLR_DRM_DEVICES`.
+    Wlroots,
+    /// GNOME / Mutter — picks primary GPU via udev, no env override.
+    /// Our env file is a no-op on this stack.
+    Gnome,
+    /// Anything we don't recognise. Ships the file anyway — worst case
+    /// the comp ignores it.
+    Other,
+}
+
+impl CompositorKind {
+    /// True when the compositor actually reads the env vars our file
+    /// writes. False → the toggle is misleading, UI should warn.
+    pub fn supports_env_pinning(self) -> bool {
+        matches!(self, Self::Kde | Self::Wlroots)
+    }
+}
+
+/// Best-effort detection from `XDG_CURRENT_DESKTOP` (the freedesktop
+/// spec's canonical answer). Fine on real user sessions — `systemd-logind`
+/// / display-manager set it consistently across distros.
+pub fn detect_compositor() -> CompositorKind {
+    let raw = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    let up = raw.to_uppercase();
+    // Compositor names as they appear in XDG_CURRENT_DESKTOP.
+    if up.contains("KDE") || up.contains("PLASMA") {
+        CompositorKind::Kde
+    } else if up.contains("SWAY")
+        || up.contains("HYPRLAND")
+        || up.contains("RIVER")
+        || up.contains("WAYFIRE")
+    {
+        CompositorKind::Wlroots
+    } else if up.contains("GNOME") {
+        CompositorKind::Gnome
+    } else {
+        CompositorKind::Other
+    }
+}
+
 fn env_file_dir() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
