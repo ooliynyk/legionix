@@ -178,7 +178,7 @@ impl AppState {
         service::load_presets(app);
         service::load_sysinfo(app, lang);
 
-        let cfg = crate::gui_config::GuiConfig::load();
+        let cfg = legionix_core::GuiConfig::load();
         app.set_language_index(match cfg.language.as_str() {
             "en" => 1,
             "uk" => 2,
@@ -218,7 +218,7 @@ impl AppState {
                                 // Auto re-apply the active preset when
                                 // switching into Custom/Max-Power if the
                                 // user opted in.
-                                let cfg = crate::gui_config::GuiConfig::load();
+                                let cfg = legionix_core::GuiConfig::load();
                                 let is_custom = matches!(profile.as_str(), "custom" | "max-power");
                                 let active = app.get_active_preset_name().to_string();
                                 if cfg.auto_apply_preset_on_custom
@@ -808,7 +808,7 @@ impl AppState {
         {
             let weak = self.weak.clone();
             app.on_set_language(move |index| {
-                let mut cfg = crate::gui_config::GuiConfig::load();
+                let mut cfg = legionix_core::GuiConfig::load();
                 cfg.language = match index {
                     1 => "en",
                     2 => "uk",
@@ -828,7 +828,7 @@ impl AppState {
             let weak = self.weak.clone();
             app.on_set_font_scale(move |index| {
                 let scale = font_scale_from_index(index);
-                let mut cfg = crate::gui_config::GuiConfig::load();
+                let mut cfg = legionix_core::GuiConfig::load();
                 cfg.font_scale = scale;
                 cfg.save();
                 if let Some(app) = weak.upgrade() {
@@ -863,7 +863,7 @@ impl AppState {
         {
             let weak = self.weak.clone();
             app.on_set_auto_update(move |enabled| {
-                let mut cfg = crate::gui_config::GuiConfig::load();
+                let mut cfg = legionix_core::GuiConfig::load();
                 cfg.auto_update_check = enabled;
                 cfg.save();
                 if let Some(app) = weak.upgrade() {
@@ -874,7 +874,7 @@ impl AppState {
         {
             let weak = self.weak.clone();
             app.on_set_auto_apply_preset_on_custom(move |enabled| {
-                let mut cfg = crate::gui_config::GuiConfig::load();
+                let mut cfg = legionix_core::GuiConfig::load();
                 cfg.auto_apply_preset_on_custom = enabled;
                 cfg.save();
                 if let Some(app) = weak.upgrade() {

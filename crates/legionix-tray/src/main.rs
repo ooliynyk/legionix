@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use legionix_core::i18n::Lang;
 use legionix_core::t;
-use legionix_core::{attributes, client, preset, profile::ProfileInterface, sensors};
+use legionix_core::{GuiConfig, attributes, client, preset, profile::ProfileInterface, sensors};
 
 legionix_core::init!();
 
@@ -115,18 +115,14 @@ impl ksni::Tray for LegionixTray {
             } else {
                 format!("   {display}")
             };
+            let active_preset = self.active_preset.clone();
             items.push(
                 StandardItem {
                     label,
                     activate: Box::new(move |_tray: &mut Self| {
                         let c = c.clone();
-                        std::thread::spawn(move || {
-                            if let Some(proxy) = client::connect()
-                                && let Err(e) = proxy.set_profile(&c)
-                            {
-                                log::warn!("tray: set_profile {c:?} failed: {e}");
-                            }
-                        });
+                        let active_preset = active_preset.clone();
+                        std::thread::spawn(move || switch_profile(c, active_preset));
                     }),
                     ..Default::default()
                 }
@@ -150,18 +146,65 @@ impl ksni::Tray for LegionixTray {
     }
 }
 
-fn effective_lang() -> Lang {
-    for var in ["LC_ALL", "LC_MESSAGES", "LANG"] {
-        if let Ok(v) = std::env::var(var) {
-            let two = v.split(['_', '.', '@']).next().unwrap_or("");
-            match two {
-                "uk" | "ua" => return Lang::Uk,
-                "en" => return Lang::En,
-                _ => {}
-            }
-        }
+/// Ask the daemon to switch profile; if the new profile is custom/max-power
+/// and the user opted into auto-apply-on-custom, immediately follow with
+/// `apply_tunables` using the active preset's attrs. Without this, the
+/// firmware often reverts to default (hotter) limits after a
+/// balanced → custom switch and the user sees their careful cpu_temp cap
+/// silently ignored until they reopen the GUI and click Apply.
+fn switch_profile(profile: String, active_preset: String) {
+    let Some(proxy) = client::connect() else {
+        log::warn!("tray: daemon unreachable, cannot switch profile");
+        return;
+    };
+    if let Err(e) = proxy.set_profile(&profile) {
+        log::warn!("tray: set_profile {profile:?} failed: {e}");
+        return;
     }
-    Lang::En
+    let is_custom = matches!(profile.as_str(), "custom" | "max-power");
+    if !is_custom || active_preset.is_empty() {
+        return;
+    }
+    if !GuiConfig::load().auto_apply_preset_on_custom {
+        return;
+    }
+    // Look up the preset by name in the on-disk store, serialize its
+    // `attrs` map to JSON, and hand it to the daemon.
+    let store = match preset::Store::load() {
+        Ok(s) => s,
+        Err(e) => {
+            log::warn!("tray: preset store load failed: {e}");
+            return;
+        }
+    };
+    let Some(preset) = store.find(&active_preset) else {
+        log::debug!("tray: active preset {active_preset:?} not found in store");
+        return;
+    };
+    let json = match serde_json::to_string(&preset.attrs) {
+        Ok(j) => j,
+        Err(e) => {
+            log::warn!("tray: preset attrs serialize failed: {e}");
+            return;
+        }
+    };
+    match proxy.apply_tunables(&json) {
+        Ok(_) => log::info!("tray: re-applied preset {active_preset:?} on {profile}"),
+        Err(e) => log::warn!("tray: apply_tunables {active_preset:?}: {e}"),
+    }
+}
+
+/// Same resolution the GUI uses: honor the user override in gui.json first,
+/// fall back to the system locale detector shipped in legionix-core. This
+/// keeps the tray in the same language as the app the user configured.
+fn effective_lang() -> Lang {
+    let lang = match GuiConfig::load().language.as_str() {
+        "uk" => Lang::Uk,
+        "en" => Lang::En,
+        _ => legionix_core::i18n::detect(),
+    };
+    legionix_core::i18n::set(lang);
+    lang
 }
 
 fn main() {

@@ -15,10 +15,13 @@ rust_i18n::i18n!("locales");
 pub mod client;
 pub mod error;
 pub mod firmware;
+pub mod gui_config;
 pub mod i18n;
 pub mod labels;
 pub mod presets;
 pub mod telemetry;
+
+pub use gui_config::GuiConfig;
 
 pub use error::{Error, Result};
 

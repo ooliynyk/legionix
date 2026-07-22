@@ -2,8 +2,8 @@
 
 use legionix_core::i18n::{self as core_i18n, Lang};
 
-use crate::gui_config::GuiConfig;
 use crate::{AppWindow, strings};
+use legionix_core::GuiConfig;
 
 /// Language honoring the user's override, falling back to the system locale.
 /// Applies it globally so bare `t!(key)` calls resolve here without repeating

@@ -7,7 +7,6 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::Command;
 
-const GUI_BIN: &str = "/usr/local/bin/legionix-gui";
 const SOCKET_NAME: &str = "legionix.sock";
 
 fn socket_path() -> PathBuf {
@@ -15,6 +14,18 @@ fn socket_path() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
     base.join(SOCKET_NAME)
+}
+
+/// Locate the GUI binary — sibling of the current executable first
+/// (dev builds, out-of-tree installs), then plain PATH lookup so
+/// /usr/local/bin/, /usr/bin/ etc. all just work.
+fn gui_bin() -> std::ffi::OsString {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("legionix-gui")))
+        .filter(|p| p.exists())
+        .map(|p| p.into_os_string())
+        .unwrap_or_else(|| "legionix-gui".into())
 }
 
 /// Bring an already-running GUI to the foreground, or spawn a fresh one.
@@ -27,12 +38,10 @@ pub fn open_window() {
         }
         return;
     }
-    // No existing instance — spawn one. `Command::spawn` inherits our env
-    // (DISPLAY/WAYLAND_DISPLAY set by the login session) so the child has
-    // everything it needs to render.
-    match Command::new(GUI_BIN).spawn() {
-        Ok(_) => log::info!("spawned {GUI_BIN}"),
-        Err(e) => log::warn!("spawn {GUI_BIN}: {e}"),
+    let bin = gui_bin();
+    match Command::new(&bin).spawn() {
+        Ok(_) => log::info!("spawned {}", bin.to_string_lossy()),
+        Err(e) => log::warn!("spawn {}: {e}", bin.to_string_lossy()),
     }
 }
 

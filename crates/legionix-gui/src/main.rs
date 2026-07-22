@@ -4,7 +4,6 @@
 mod app;
 mod autostart;
 mod background;
-mod gui_config;
 mod i18n;
 mod notify;
 mod service;
@@ -39,6 +38,36 @@ fn is_gnome() -> bool {
     std::env::var("XDG_CURRENT_DESKTOP")
         .map(|d| d.to_uppercase().contains("GNOME"))
         .unwrap_or(false)
+}
+
+/// Spawn `legionix-tray` if it's not already running under this user. The
+/// tray is a separate process (autostart via /etc/xdg/autostart on login);
+/// launching the GUI cold before a re-login is the other common entry
+/// point, so we bootstrap the tray here too.
+///
+/// Path resolution: prefer a `legionix-tray` binary sitting next to the
+/// current executable (dev builds under target/release, out-of-tree
+/// installs), fall back to plain PATH lookup for /usr/local/bin/, /usr/bin/
+/// or whatever the packaging chose.
+fn ensure_tray_running() {
+    let running = std::process::Command::new("pgrep")
+        .args(["-x", "legionix-tray"])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if running {
+        return;
+    }
+    let bin = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("legionix-tray")))
+        .filter(|p| p.exists())
+        .map(|p| p.into_os_string())
+        .unwrap_or_else(|| "legionix-tray".into());
+    match std::process::Command::new(&bin).spawn() {
+        Ok(_) => log::info!("spawned {}", bin.to_string_lossy()),
+        Err(e) => log::warn!("spawn {}: {e}", bin.to_string_lossy()),
+    }
 }
 
 /// Structured logging with rotation.
@@ -163,7 +192,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 Duration::from_secs((minutes as u64) * 60),
                 move || {
                     if let Some(app) = weak.upgrade()
-                        && crate::gui_config::GuiConfig::load().auto_update_check
+                        && legionix_core::GuiConfig::load().auto_update_check
                     {
                         crate::app::run_update_check(app.as_weak(), false);
                     }
@@ -171,13 +200,13 @@ fn main() -> Result<(), slint::PlatformError> {
             );
         })
     };
-    let cfg = crate::gui_config::GuiConfig::load();
+    let cfg = legionix_core::GuiConfig::load();
     app.set_update_check_interval_min(cfg.effective_update_interval_min());
     restart_update_timer(cfg.effective_update_interval_min());
     {
         let restart = restart_update_timer.clone();
         app.on_set_update_check_interval(move |minutes| {
-            let mut cfg = crate::gui_config::GuiConfig::load();
+            let mut cfg = legionix_core::GuiConfig::load();
             cfg.update_check_interval_min = minutes;
             cfg.save();
             restart(cfg.effective_update_interval_min());
@@ -189,9 +218,11 @@ fn main() -> Result<(), slint::PlatformError> {
         single_instance::serve(listener, show);
     }
 
-    // Tray runs as its own process (`legionix-tray`) so closing the window
-    // fully drops the Slint runtime and everything it holds. If a tray
-    // isn't running the user can still relaunch via the app menu.
+    // Tray runs as its own process. Autostart usually fires on login, but
+    // when the GUI is launched cold (fresh install, no re-login yet) we
+    // ensure the tray is up so the user has a persistent panel entry
+    // without extra manual steps.
+    ensure_tray_running();
     let tray_available = tray_daemon_running();
     app.set_tray_available(tray_available);
     if !tray_available {
