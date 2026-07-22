@@ -145,6 +145,7 @@ system:
   dgpu_blacklist: Вимкнути при завантаженні
   dgpu_blacklist_desc: "Persistent, для будь-якого DE: пише blacklist у /etc/modprobe.d щоб Nvidia не завантажувалась при boot-і. Працює всюди (в тому числі Wayland GNOME) — але діє лише після reboot-у."
   dgpu_blacklist_needs_reboot: "Увімкнено — перезавантажся щоб застосувати."
+  dgpu_no_igpu_warning: "Інтегрованої GPU не виявлено. Вимкнення дискретної залишило б систему без відображення — контроли заблоковано."
 
 tray:
   open: Відкрити legionix

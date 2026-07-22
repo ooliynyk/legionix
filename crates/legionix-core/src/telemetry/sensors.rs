@@ -160,6 +160,12 @@ pub struct Snapshot {
     /// at boot — the persistent, DE-agnostic "off" switch.
     #[serde(default)]
     pub nvidia_boot_blacklisted: bool,
+    /// True when at least one integrated GPU is present. When false, the
+    /// discrete GPU is the only display device and disabling it would
+    /// leave the user with a black screen — every dGPU-off control has
+    /// to be grayed out.
+    #[serde(default)]
+    pub has_igpu: bool,
 }
 
 /// Return the first hwmon chip whose kernel name matches. `libmedium` handles
@@ -512,6 +518,7 @@ pub fn snapshot() -> Result<Snapshot> {
     snap.cpu_power_w = sample_cpu_power_w();
 
     snap.gpus = sample_gpus();
+    snap.has_igpu = snap.gpus.iter().any(|g| g.kind == "Integrated");
 
     let (mem_used, mem_total) = sample_mem();
     snap.mem_used_gib = mem_used;

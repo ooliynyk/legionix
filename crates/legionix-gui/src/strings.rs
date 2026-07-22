@@ -90,6 +90,7 @@ pub fn ui_text(lang: Lang) -> UiText {
         dgpu_blacklist: s("system.dgpu_blacklist", lang),
         dgpu_blacklist_desc: s("system.dgpu_blacklist_desc", lang),
         dgpu_blacklist_needs_reboot: s("system.dgpu_blacklist_needs_reboot", lang),
+        dgpu_no_igpu_warning: s("system.dgpu_no_igpu_warning", lang),
         fan_curve: s("perf.fan_curve", lang),
         fan_curve_desc: s("perf.fan_curve_desc", lang),
         fan_curve_apply: s("perf.fan_curve_apply", lang),

@@ -177,6 +177,10 @@ export component AppWindow inherits Window {
     /// load at next boot. Separate from `nvidia-loaded` (runtime state).
     in property <bool> nvidia-boot-blacklisted: false;
     callback set-nvidia-boot-blacklisted(bool);
+    /// True when at least one integrated GPU is on the system. When
+    /// false, disabling the discrete GPU would leave no display device
+    /// and every dGPU-off toggle has to be locked.
+    in property <bool> has-igpu: true;
     in property <bool> update-available: false;
     in property <string> update-info-text: "";
     in property <string> update-version: "";
@@ -574,6 +578,7 @@ export component AppWindow inherits Window {
                 igpu-primary-supported: root.igpu-primary-supported;
                 nvidia-loaded: root.nvidia-loaded;
                 nvidia-boot-blacklisted: root.nvidia-boot-blacklisted;
+                has-igpu: root.has-igpu;
                 set-gpu-mode(v) => { root.set-gpu-mode(v); }
                 deactivate-dgpu => { root.deactivate-dgpu(); }
                 kill-dgpu-consumers => { root.kill-dgpu-consumers(); }

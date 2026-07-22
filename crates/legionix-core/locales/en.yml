@@ -145,6 +145,7 @@ system:
   dgpu_blacklist: Disable on boot
   dgpu_blacklist_desc: "Persistent, DE-agnostic: writes an /etc/modprobe.d blacklist so Nvidia doesn't load at boot. Works everywhere (Wayland GNOME included) — but takes effect only after a reboot."
   dgpu_blacklist_needs_reboot: "Enabled — reboot to take effect."
+  dgpu_no_igpu_warning: "No integrated GPU detected. Disabling the discrete GPU would leave no display device — controls are locked."
 
 tray:
   open: Open legionix
