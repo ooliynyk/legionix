@@ -298,15 +298,27 @@ pub fn set_fan_curve(levels: &[u8; FAN_CURVE_POINTS]) -> Result<()> {
         .join(" ");
     log::info!("legionix-wmi-bridge: set fan curve={s}");
     write_str(&path("fan_curve"), &s)?;
-    let read_back = get_fan_curve();
-    if read_back.as_ref().is_ok_and(|got| got == levels) {
-        log::info!("legionix-wmi-bridge: fan curve verified after write");
-        Ok(())
-    } else {
-        let detail = format!(
-            "fan curve read-back differs or failed: requested={levels:?}; read_back={read_back:?}"
-        );
-        log::warn!("legionix-wmi-bridge: {detail}");
-        Err(Error::NotApplied(detail))
+    const READBACK_ATTEMPTS: u8 = 8;
+    const READBACK_DELAY: Duration = Duration::from_millis(125);
+    let mut read_back = get_fan_curve();
+    for attempt in 1..=READBACK_ATTEMPTS {
+        if read_back.as_ref().is_ok_and(|got| got == levels) {
+            log::info!(
+                "legionix-wmi-bridge: fan curve verified after write; attempt={attempt}/{READBACK_ATTEMPTS}"
+            );
+            return Ok(());
+        }
+        if attempt < READBACK_ATTEMPTS {
+            log::debug!(
+                "legionix-wmi-bridge: fan curve read-back pending; requested={levels:?}; attempt={attempt}/{READBACK_ATTEMPTS}; observed={read_back:?}"
+            );
+            thread::sleep(READBACK_DELAY);
+            read_back = get_fan_curve();
+        }
     }
+    let detail = format!(
+        "fan curve read-back differs or failed: requested={levels:?}; read_back={read_back:?}; attempts={READBACK_ATTEMPTS}"
+    );
+    log::warn!("legionix-wmi-bridge: {detail}");
+    Err(Error::NotApplied(detail))
 }
