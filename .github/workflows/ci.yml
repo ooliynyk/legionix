@@ -18,6 +18,8 @@ jobs:
   build:
     name: Build & lint
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -30,6 +32,11 @@ jobs:
           sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev
       - name: rustfmt
         run: cargo fmt --all --check
+      - name: Extract workspace version
+        id: version
+        run: |
+          v=$(grep -m1 '^version ' Cargo.toml | cut -d'"' -f2)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
       - name: Build release (clippy-driver runs on workspace crates)
         env:
           RUSTC_WORKSPACE_WRAPPER: clippy-driver
@@ -68,10 +75,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GIST_ID: a5ee12fa3dec39b36de616b653c109aa
+      VERSION: ${{ needs.build.outputs.version }}
     steps:
-      # Cargo.toml isn't in the artifact — checkout gives us the source
-      # tree so awk can pull the workspace version for metadata.json.
-      - uses: actions/checkout@v7
       - name: Download build
         uses: actions/download-artifact@v8
         with:
@@ -87,14 +92,11 @@ jobs:
           base64 -w 0 "$pkg.tar.gz" > "$pkg.tar.gz.b64"
       - name: Write metadata.json
         run: |
-          # awk avoids sed's inclusive-bound quirk: enter `p` on
-          # [workspace.package] and print the first `version = "…"` inside.
-          version=$(awk -F '"' '/^\[workspace\.package\]/{p=1} p && /^version *=/{print $2; exit}' Cargo.toml)
           cat > metadata.json <<EOF
           {
             "schema_version": 1,
             "tag": "rolling",
-            "version": "$version",
+            "version": "$VERSION",
             "commit": "$GITHUB_SHA",
             "published_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
             "body": ""
