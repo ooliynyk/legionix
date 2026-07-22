@@ -3170,7 +3170,7 @@ dependencies = [
 name = "legionixd"
 version = "0.3.41"
 dependencies = [
- "env_logger",
+ "flexi_logger",
  "legionix-core",
  "log",
  "serde_json",

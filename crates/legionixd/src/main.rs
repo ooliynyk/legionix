@@ -397,16 +397,47 @@ fn to_fdo(e: legionix_core::Error) -> fdo::Error {
     fdo::Error::Failed(e.to_string())
 }
 
+/// Root-owned operations must not disappear into the transient journal: this
+/// is the process that owns WMI writes, firmware attributes, module changes,
+/// and polkit decisions. Keep a small, rotated support log alongside the
+/// journal so a user can attach the actual system-side outcome.
+fn init_logging() {
+    use flexi_logger::{Cleanup, Criterion, Duplicate, FileSpec, Logger, Naming, WriteMode};
+
+    let dir = std::path::Path::new("/var/log/legionix");
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        eprintln!("legionixd: cannot create {}: {e}", dir.display());
+    }
+
+    let spec = std::env::var("RUST_LOG").unwrap_or_else(|_| "info,zbus=warn,tracing=warn".into());
+    let logger = Logger::try_with_str(&spec).and_then(|logger| {
+        logger
+            .log_to_file(
+                FileSpec::default()
+                    .directory(dir)
+                    .basename("legionixd")
+                    .suppress_timestamp(),
+            )
+            .rotate(
+                Criterion::Size(2 * 1024 * 1024),
+                Naming::NumbersDirect,
+                Cleanup::KeepLogFiles(5),
+            )
+            // systemd/journalctl remains the live stream; the file is the
+            // durable support artifact.
+            .duplicate_to_stderr(Duplicate::All)
+            .write_mode(WriteMode::Direct)
+            .format(flexi_logger::detailed_format)
+            .start()
+    });
+    match logger {
+        Ok(_) => log::info!("logging to {}", dir.display()),
+        Err(e) => eprintln!("legionixd: file logger unavailable ({e}); using stderr/journal"),
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Default level is `info`; zbus internals are verbose (they log every
-    // method dispatch), so pin them to `warn` unless the user opts in via
-    // RUST_LOG.
-    env_logger::Builder::from_env(
-        env_logger::Env::default().default_filter_or("info,zbus=warn,tracing=warn"),
-    )
-    .format_timestamp_secs()
-    .format_module_path(true)
-    .init();
+    init_logging();
 
     legionix_core::diagnostics::log_startup_inventory("legionixd");
 
