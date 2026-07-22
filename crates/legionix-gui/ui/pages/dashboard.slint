@@ -216,28 +216,16 @@ export component DashboardPage inherits VerticalLayout {
         }
     }
 
-    // ── Row 2: RAM + Cooling (equal) + Battery (narrower, vertical bar)
+    // ── Row 2: Cooling (fans) + System (misc thermals) + RAM/Battery stack
+    // Cooling keeps ONLY fans; every non-CPU/GPU temperature moves to a
+    // new System card so a single kernel driver (acpitz, mt7921, nvme…)
+    // doesn't muddy the "how hard are the fans working" view. RAM and
+    // Battery are less critical at a glance, so they collapse into a
+    // narrow stacked column that shares the row height.
     HorizontalLayout {
         spacing: 12px;
         DomainCard {
-            horizontal-stretch: 3;
-            VerticalLayout {
-                padding: 14px;
-                spacing: 8px;
-                DomainHeader {
-                    icon-source: @image-url("../../assets/icons/memory-stick.svg");
-                    title: "RAM";
-                }
-                MetricRow {
-                    label: root.t.utilization;
-                    value: root.mem-used + " / " + root.mem-total;
-                    unit: "GiB";
-                    fraction: root.mem-frac;
-                }
-            }
-        }
-        DomainCard {
-            horizontal-stretch: 3;
+            horizontal-stretch: 2;
             VerticalLayout {
                 padding: 14px;
                 spacing: 8px;
@@ -257,13 +245,16 @@ export component DashboardPage inherits VerticalLayout {
                     font-size: Theme.font-caption;
                     wrap: word-wrap;
                 }
-                // Extra thermals — chassis skin, Wi-Fi, SSDs. Compact rows
-                // in the same card so we don't spawn a separate widget
-                // per sensor. A subtle divider separates fans from temps
-                // so the eye can group them at a glance.
-                if root.extra-temps.length > 0 : Rectangle {
-                    background: Theme.border;
-                    height: 1px;
+            }
+        }
+        DomainCard {
+            horizontal-stretch: 2;
+            VerticalLayout {
+                padding: 14px;
+                spacing: 8px;
+                DomainHeader {
+                    icon-source: @image-url("../../assets/icons/thermometer.svg");
+                    title: root.t.system;
                 }
                 for t[i] in root.extra-temps : MetricRow {
                     label: t.label;
@@ -273,91 +264,105 @@ export component DashboardPage inherits VerticalLayout {
                 }
             }
         }
-        DomainCard {
+        VerticalLayout {
             horizontal-stretch: 2;
-            HorizontalLayout {
-                padding: 14px;
-                spacing: 12px;
-                // Vertical battery visualization.
-                Rectangle {
-                    width: 24px;
-                    // Body outline.
-                    Rectangle {
-                        y: 6px;
-                        x: 0;
-                        width: parent.width;
-                        height: parent.height - 6px;
-                        border-width: 2px;
-                        border-color: Theme.text-secondary;
-                        border-radius: 4px;
+            spacing: 12px;
+            DomainCard {
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 6px;
+                    DomainHeader {
+                        icon-source: @image-url("../../assets/icons/memory-stick.svg");
+                        title: "RAM";
                     }
-                    // Cap tab at top.
-                    Rectangle {
-                        y: 0;
-                        x: (parent.width - 10px) / 2;
-                        width: 10px;
-                        height: 5px;
-                        background: Theme.text-secondary;
-                        border-radius: 1px;
-                    }
-                    // Fill from bottom based on charge fraction.
-                    Rectangle {
-                        property <length> body-h: parent.height - 6px - 4px;
-                        y: 6px + 2px + self.body-h * (1 - clamp(root.battery-frac, 0.0, 1.0));
-                        x: 2px;
-                        width: parent.width - 4px;
-                        height: self.body-h * clamp(root.battery-frac, 0.0, 1.0);
-                        background: Theme.accent;
-                        border-radius: 2px;
+                    MetricRow {
+                        label: root.t.utilization;
+                        value: root.mem-used + " / " + root.mem-total;
+                        unit: "GiB";
+                        fraction: root.mem-frac;
                     }
                 }
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    spacing: 8px;
-                    HorizontalLayout {
-                        spacing: 8px;
+            }
+            DomainCard {
+                HorizontalLayout {
+                    padding: 12px;
+                    spacing: 12px;
+                    // Vertical battery visualization — narrower here since
+                    // the whole card is compact.
+                    Rectangle {
+                        width: 18px;
+                        Rectangle {
+                            y: 5px;
+                            x: 0;
+                            width: parent.width;
+                            height: parent.height - 5px;
+                            border-width: 2px;
+                            border-color: Theme.text-secondary;
+                            border-radius: 3px;
+                        }
+                        Rectangle {
+                            y: 0;
+                            x: (parent.width - 8px) / 2;
+                            width: 8px;
+                            height: 4px;
+                            background: Theme.text-secondary;
+                            border-radius: 1px;
+                        }
+                        Rectangle {
+                            property <length> body-h: parent.height - 5px - 4px;
+                            y: 5px + 2px + self.body-h * (1 - clamp(root.battery-frac, 0.0, 1.0));
+                            x: 2px;
+                            width: parent.width - 4px;
+                            height: self.body-h * clamp(root.battery-frac, 0.0, 1.0);
+                            background: Theme.accent;
+                            border-radius: 2px;
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
                         Text {
                             text: root.t.battery;
                             color: Theme.text-primary;
-                            font-size: Theme.font-nav;
+                            font-size: Theme.font-body;
                             font-weight: 700;
                             vertical-alignment: center;
                         }
-                    }
-                    HorizontalLayout {
-                        Text {
-                            text: root.t.charge;
-                            color: Theme.text-secondary;
-                            font-size: Theme.font-caption;
-                            horizontal-stretch: 1;
-                            vertical-alignment: center;
-                            overflow: elide;
+                        HorizontalLayout {
+                            Text {
+                                text: root.t.charge;
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-small;
+                                horizontal-stretch: 1;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: root.battery + " %";
+                                color: Theme.text-primary;
+                                font-size: Theme.font-caption;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                horizontal-alignment: right;
+                            }
                         }
-                        Text {
-                            text: root.battery + " %";
-                            color: Theme.text-primary;
-                            font-size: Theme.font-body;
-                            font-weight: 600;
-                            vertical-alignment: center;
-                            horizontal-alignment: right;
-                        }
-                    }
-                    HorizontalLayout {
-                        Text {
-                            text: root.t.power-source;
-                            color: Theme.text-secondary;
-                            font-size: Theme.font-caption;
-                            horizontal-stretch: 1;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        Text {
-                            text: root.ac-state;
-                            color: Theme.text-primary;
-                            font-size: Theme.font-body;
-                            font-weight: 600;
-                            vertical-alignment: center;
-                            horizontal-alignment: right;
+                        HorizontalLayout {
+                            Text {
+                                text: root.t.power-source;
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-small;
+                                horizontal-stretch: 1;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: root.ac-state;
+                                color: Theme.text-primary;
+                                font-size: Theme.font-caption;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                horizontal-alignment: right;
+                            }
                         }
                     }
                 }
