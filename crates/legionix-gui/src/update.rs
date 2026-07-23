@@ -123,9 +123,19 @@ fn is_update(
                 && remote_commit != "unknown"
                 && !local_commit.is_empty()
                 && local_commit != "unknown"
-                && remote_commit != local_commit
+                && !same_commit(remote_commit, local_commit)
         }
     }
+}
+
+/// `git rev-parse --short` is a valid abbreviated object name. Older GUI
+/// builds embedded such a short SHA while metadata always carries GitHub's
+/// full SHA, so compare their shared prefix rather than requiring byte-for-
+/// byte equality.
+fn same_commit(left: &str, right: &str) -> bool {
+    const MIN_ABBREV_LEN: usize = 7;
+    let shorter = left.len().min(right.len());
+    shorter >= MIN_ABBREV_LEN && left[..shorter] == right[..shorter]
 }
 
 fn version_cmp(left: &str, right: &str) -> std::cmp::Ordering {
@@ -146,6 +156,16 @@ mod tests {
     fn new_commit_at_same_version_is_an_update() {
         assert!(is_update("0.3.42", "new-sha", "0.3.42", "old-sha"));
         assert!(!is_update("0.3.42", "same-sha", "0.3.42", "same-sha"));
+    }
+
+    #[test]
+    fn abbreviated_local_sha_matches_full_published_sha() {
+        assert!(!is_update(
+            "0.3.42",
+            "2e8aaca12d8d5b5873ccc37618a8f7c7fd3e844a",
+            "0.3.42",
+            "2e8aaca12d8d",
+        ));
     }
 
     #[test]

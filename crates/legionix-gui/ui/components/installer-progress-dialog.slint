@@ -125,10 +125,18 @@ export component InstallerProgressDialog inherits Rectangle {
                 // `vertical-stretch` alone lets this collapse to its short
                 // content height until the installer emits enough output.
                 height: parent.height - 220px;
-                ScrollView {
+                log-view := ScrollView {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: parent.height;
                     vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
                     horizontal-scrollbar-policy: ScrollBarPolicy.as-needed;
-                    Text {
+                    // Installer output is append-only. Keep the newest line
+                    // visible as it arrives; the scrollbar remains usable
+                    // to inspect earlier output afterwards.
+                    viewport-y: min(0px, self.height - log-text.height - 12px);
+                    log-text := Text {
                         text: root.log-tail;
                         color: #c9d3e0;
                         font-size: Theme.font-caption;
