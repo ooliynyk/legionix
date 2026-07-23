@@ -2,7 +2,7 @@
 //! firmware-attributes class: temperature limits, power limits, GPU cTGP etc.
 //! The firmware applies them while the `custom` platform profile is active.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, thread, time::Duration};
 
 use crate::error::{Error, Result, read_i64, read_trimmed, write_str};
 use serde::Serialize;
@@ -88,9 +88,29 @@ pub fn set(name: &str, value: i64) -> Result<()> {
         },
         other => other,
     });
-    match &result {
-        Ok(()) => log::info!("firmware attribute write succeeded: {name}={value}"),
-        Err(e) => log::warn!("firmware attribute write failed: {name}={value}: {e}"),
+    result?;
+
+    const READBACK_ATTEMPTS: u8 = 8;
+    const READBACK_DELAY: Duration = Duration::from_millis(125);
+    let mut observed = read_i64(&path);
+    for attempt in 1..=READBACK_ATTEMPTS {
+        if observed.as_ref().is_ok_and(|got| *got == value) {
+            log::info!(
+                "firmware attribute verified: {name}={value}; attempt={attempt}/{READBACK_ATTEMPTS}"
+            );
+            return Ok(());
+        }
+        if attempt < READBACK_ATTEMPTS {
+            log::debug!(
+                "firmware attribute read-back pending: {name}={value}; attempt={attempt}/{READBACK_ATTEMPTS}; observed={observed:?}"
+            );
+            thread::sleep(READBACK_DELAY);
+            observed = read_i64(&path);
+        }
     }
-    result
+    let detail = format!(
+        "attribute={name}; requested={value}; read_back={observed:?}; attempts={READBACK_ATTEMPTS}"
+    );
+    log::warn!("firmware attribute write did not verify; {detail}");
+    Err(Error::NotApplied(detail))
 }

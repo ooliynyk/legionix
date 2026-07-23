@@ -1,7 +1,11 @@
 //! Platform profile control via the per-driver node of `lenovo-wmi-gamezone`,
 //! with a fallback to the legacy aggregated `/sys/firmware/acpi/platform_profile`.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    thread,
+    time::Duration,
+};
 
 use serde::Serialize;
 
@@ -70,14 +74,28 @@ impl ProfileInterface {
             self.node.display()
         );
         write_str(&self.node, profile)?;
-        let after = self.current();
-        if matches!(after.as_deref(), Ok(got) if got == profile) {
-            log::info!("platform profile verified={profile}");
-        } else {
-            log::warn!(
-                "platform profile write did not verify: requested={profile}; before={before:?}; after={after:?}"
-            );
+        const READBACK_ATTEMPTS: u8 = 8;
+        const READBACK_DELAY: Duration = Duration::from_millis(125);
+        let mut after = self.current();
+        for attempt in 1..=READBACK_ATTEMPTS {
+            if matches!(after.as_deref(), Ok(got) if got == profile) {
+                log::info!(
+                    "platform profile verified={profile}; attempt={attempt}/{READBACK_ATTEMPTS}"
+                );
+                return Ok(());
+            }
+            if attempt < READBACK_ATTEMPTS {
+                log::debug!(
+                    "platform profile read-back pending; requested={profile}; attempt={attempt}/{READBACK_ATTEMPTS}; observed={after:?}"
+                );
+                thread::sleep(READBACK_DELAY);
+                after = self.current();
+            }
         }
-        Ok(())
+        let detail = format!(
+            "requested={profile}; before={before:?}; read_back={after:?}; attempts={READBACK_ATTEMPTS}"
+        );
+        log::warn!("platform profile write did not verify; {detail}");
+        Err(Error::NotApplied(detail))
     }
 }
