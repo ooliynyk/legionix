@@ -39,7 +39,11 @@ Slint's development-only, loopback MCP endpoint:
 ./scripts/run-gui-e2e.sh
 ```
 
-Close the installed GUI first. The launcher refuses to run two instances: both
+Close the installed GUI and tray first. The launcher refuses to run beside an
+existing non-companion tray because its session-wide singleton would make the
+dev GUI attach to a different binary. It only terminates an exact stale
+`target/debug/legionix-tray` companion from the same repository; it never
+stops an installed or another-worktree tray automatically. Two GUI instances
 would issue real calls to the same daemon and firmware.
 
 Use the MCP UI tree, element IDs, properties, clicks and accessibility actions

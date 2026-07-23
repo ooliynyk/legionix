@@ -64,20 +64,26 @@ fn is_gnome() -> bool {
 /// launching the GUI cold before a re-login is the other common entry
 /// point, so we bootstrap the tray here too.
 ///
-/// Path resolution: prefer a `legionix-tray` binary sitting next to the
-/// current executable (dev builds under target/release, out-of-tree
-/// installs), fall back to plain PATH lookup for /usr/local/bin/, /usr/bin/
-/// or whatever the packaging chose.
+/// Path resolution: an explicitly supplied companion binary wins (used by
+/// the E2E launcher after building the matching debug tray); otherwise prefer
+/// a `legionix-tray` binary next to the current executable (out-of-tree
+/// installs), then fall back to PATH for /usr/local/bin/, /usr/bin/, or
+/// whatever the packaging chose.
 fn ensure_tray_running() {
     if tray_singleton_running() {
         log::debug!("legionix-tray already owns the session D-Bus guard");
         return;
     }
 
-    let bin = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("legionix-tray")))
-        .filter(|p| p.exists())
+    let bin = std::env::var_os("LEGIONIX_TRAY_BIN")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_file())
+        .or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|d| d.join("legionix-tray")))
+                .filter(|p| p.is_file())
+        })
         .map(|p| p.into_os_string())
         .unwrap_or_else(|| "legionix-tray".into());
     // Always spawn — the tray's own single-instance socket guard exits
