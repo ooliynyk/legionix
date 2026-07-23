@@ -5,22 +5,32 @@
 - Read the relevant `docs/knowledge/` page and nearby code before changing behavior.
 - Prefer one bounded implementation batch and one commit for related fixes.
 - Do not spend tokens on screenshots unless a layout regression cannot be diagnosed semantically.
-- Use `cargo check -p <affected-crate>` first, then the smallest relevant test or live scenario.
-- Keep hardware operations reversible and verify the result from firmware/kernel read-back.
+- Use `legionix-rust-validation` after implementation to select the smallest
+  trustworthy check; start with `cargo check -p <affected-crate>`.
+- Use `legionix-hardware-safety` before a hardware-affecting change or test.
+  Keep operations reversible and verify firmware/kernel read-back.
+- Use `legionix-release-provenance` before diagnosing an updater, installer,
+  tray, or version mismatch.
 - Never restart the display manager, compositor, or the user's session as part of an automated test.
 
 ## Delegation
 
-- Delegate bounded read-only audits, grep/code archaeology, translation checks, and test-plan drafting to Terra.
+- For every non-trivial task, explicitly route independent read-heavy work to
+  the narrowest read-only agent before implementation; announce its task,
+  model, and scope in commentary.
 - Keep architecture, firmware safety decisions, cross-module changes, and final integration in the primary agent.
 - Ask delegated agents for findings only; they should not create overlapping commits.
 - Run independent audits in parallel when they do not touch the same files; use
   as much concurrency as materially helps the batch.
-- Use `legionix_explorer` for low-cost code/log/capability discovery and
-  `legionix_e2e_auditor` for read-only semantic MCP preparation or UI state
-  checks. Reserve global `reviewer`
-  for a final independent check of risky cross-module changes and `architect`
-  for exceptional firmware/kernel or architecture decisions.
+- Route discovery/logs to `legionix_explorer`; semantic MCP checks to
+  `legionix_e2e_auditor`; Rust crate/test selection to `rust_test_triager`;
+  release chains to `release_provenance_auditor`; locale/copy checks to
+  `localization_auditor`; Linux desktop DE/WM/tray/portal checks to
+  `linux_gui_platform_auditor`; and Rust/Linux kernel-driver-firmware safety
+  to `firmware_safety_auditor`.
+- Reserve global `reviewer` for independent risky-diff review and `architect`
+  for exceptional cross-module decisions. Auditors return findings only;
+  they never edit, commit, or write hardware.
 
 ## Legionix E2E
 

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Legionix Hardware Safety"
+  short_description: "Safe firmware and hardware write workflow"
+  default_prompt: "Use $legionix-hardware-safety to plan and verify this hardware-affecting Legionix change."

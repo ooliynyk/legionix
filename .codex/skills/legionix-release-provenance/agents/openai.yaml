@@ -1,0 +1,4 @@
+interface:
+  display_name: "Legionix Release Provenance"
+  short_description: "Trace source, archive, install, and runtime"
+  default_prompt: "Use $legionix-release-provenance to audit this Legionix update or version mismatch."

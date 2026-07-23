@@ -1,0 +1,4 @@
+interface:
+  display_name: "Legionix Rust Validation"
+  short_description: "Choose the smallest valid Rust verification"
+  default_prompt: "Use $legionix-rust-validation to choose and run validation for this Legionix change."
