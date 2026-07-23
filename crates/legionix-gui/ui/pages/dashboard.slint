@@ -444,6 +444,7 @@ export component DashboardPage inherits VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 0;
                 ComboBox {
+                    accessible-label: root.t.platform-profile;
                     width: 160px;
                     model: root.choices-display.length > 0 ? root.choices-display : root.choices;
                     current-index: root.profile-index;
@@ -477,6 +478,7 @@ export component DashboardPage inherits VerticalLayout {
                     alignment: center;
                     horizontal-stretch: 0;
                     ComboBox {
+                        accessible-label: root.t.gpu-mode;
                         width: 160px;
                         enabled: root.has-igpu && root.gpu-mode-options.length > 0 && !root.gpu-mode-switching;
                         model: root.gpu-mode-option-labels;
@@ -524,6 +526,9 @@ export component DashboardPage inherits VerticalLayout {
                             }
                         }
                         deactivate-hit := TouchArea {
+                            accessible-role: button;
+                            accessible-label: root.t.dgpu-deactivate-menu;
+                            accessible-enabled: deactivate-btn.action-enabled;
                             mouse-cursor: deactivate-btn.action-enabled ? pointer : default;
                             clicked => {
                                 if (deactivate-btn.action-enabled) {
@@ -761,7 +766,7 @@ export component DashboardPage inherits VerticalLayout {
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 0;
-                Switch { checked: root.conservation; toggled => { root.set-conservation(self.checked); } }
+                Switch { accessible-label: root.t.conservation; checked: root.conservation; toggled => { root.set-conservation(self.checked); } }
             }
         }
     }
@@ -786,7 +791,7 @@ export component DashboardPage inherits VerticalLayout {
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 0;
-                Switch { checked: root.rapid-charge; toggled => { root.set-rapid-charge(self.checked); } }
+                Switch { accessible-label: root.t.rapid-charge; checked: root.rapid-charge; toggled => { root.set-rapid-charge(self.checked); } }
             }
         }
     }
@@ -811,7 +816,7 @@ export component DashboardPage inherits VerticalLayout {
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 0;
-                Switch { checked: root.fn-lock; toggled => { root.set-fn-lock(self.checked); } }
+                Switch { accessible-label: root.t.fn-lock; checked: root.fn-lock; toggled => { root.set-fn-lock(self.checked); } }
             }
         }
     }

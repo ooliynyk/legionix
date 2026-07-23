@@ -196,7 +196,7 @@ export component BatteryPage inherits VerticalLayout {
                         Text { text: root.t.conservation; color: Theme.text-primary; font-size: Theme.font-nav; }
                         Text { text: root.t.conservation-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
                     }
-                    Switch { checked: root.conservation; toggled => { root.set-conservation(self.checked); } }
+                    Switch { accessible-label: root.t.conservation; checked: root.conservation; toggled => { root.set-conservation(self.checked); } }
                 }
             }
             if root.has-rapid-charge : Rectangle {
@@ -212,7 +212,7 @@ export component BatteryPage inherits VerticalLayout {
                         Text { text: root.t.rapid-charge; color: Theme.text-primary; font-size: Theme.font-nav; }
                         Text { text: root.t.rapid-charge-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
                     }
-                    Switch { checked: root.rapid-charge; toggled => { root.set-rapid-charge(self.checked); } }
+                    Switch { accessible-label: root.t.rapid-charge; checked: root.rapid-charge; toggled => { root.set-rapid-charge(self.checked); } }
                 }
             }
             Rectangle { }

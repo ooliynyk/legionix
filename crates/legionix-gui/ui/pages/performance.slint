@@ -30,6 +30,9 @@ component IconButton inherits Rectangle {
         y: (parent.height - self.height) / 2;
     }
     ta := TouchArea {
+        accessible-role: button;
+        accessible-label: root.hint;
+        accessible-enabled: root.enabled;
         enabled: root.enabled;
         clicked => { root.clicked(); }
         changed has-hover => {
