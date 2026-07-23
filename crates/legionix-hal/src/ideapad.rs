@@ -19,6 +19,42 @@ fn node(name: &str) -> Option<PathBuf> {
     }
 }
 
+/// Write a boolean VPC setting and require the EC to expose the requested
+/// value back. Lenovo firmware often accepts a sysfs write before applying it
+/// (or silently ignores it), so a successful `write(2)` is not a success
+/// verdict for user-facing controls.
+fn set_bool_verified(name: &'static str, path: &PathBuf, enabled: bool) -> Result<()> {
+    let want = i64::from(enabled);
+    log::info!(
+        "ideapad_laptop: set {name}={enabled}; path={}",
+        path.display()
+    );
+    write_str(path, if enabled { "1" } else { "0" })?;
+
+    const READBACK_ATTEMPTS: u8 = 8;
+    const READBACK_DELAY: Duration = Duration::from_millis(125);
+    let mut observed = read_i64(path);
+    for attempt in 1..=READBACK_ATTEMPTS {
+        if observed.as_ref().is_ok_and(|got| *got == want) {
+            log::info!(
+                "ideapad_laptop: {name} verified={enabled}; attempt={attempt}/{READBACK_ATTEMPTS}"
+            );
+            return Ok(());
+        }
+        if attempt < READBACK_ATTEMPTS {
+            log::debug!(
+                "ideapad_laptop: {name} read-back pending; requested={want}; attempt={attempt}/{READBACK_ATTEMPTS}; observed={observed:?}"
+            );
+            thread::sleep(READBACK_DELAY);
+            observed = read_i64(path);
+        }
+    }
+    let detail =
+        format!("{name} requested={want}; read_back={observed:?}; attempts={READBACK_ATTEMPTS}");
+    log::warn!("ideapad_laptop: firmware did not apply write; {detail}");
+    Err(Error::NotApplied(detail))
+}
+
 // ── rapid_charge ──────────────────────────────────────────────────────────
 
 pub fn rapid_charge() -> Option<bool> {
@@ -28,8 +64,7 @@ pub fn rapid_charge() -> Option<bool> {
 
 pub fn set_rapid_charge(enabled: bool) -> Result<()> {
     let p = node("rapid_charge").ok_or(Error::NotFound("rapid_charge"))?;
-    log::info!("ideapad_laptop: set rapid_charge={enabled}");
-    write_str(&p, if enabled { "1" } else { "0" })
+    set_bool_verified("rapid_charge", &p, enabled)
 }
 
 // ── fn_lock ───────────────────────────────────────────────────────────────
@@ -41,8 +76,7 @@ pub fn fn_lock() -> Option<bool> {
 
 pub fn set_fn_lock(enabled: bool) -> Result<()> {
     let p = node("fn_lock").ok_or(Error::NotFound("fn_lock"))?;
-    log::info!("ideapad_laptop: set fn_lock={enabled}");
-    write_str(&p, if enabled { "1" } else { "0" })
+    set_bool_verified("fn_lock", &p, enabled)
 }
 
 // ── camera_power ──────────────────────────────────────────────────────────
@@ -54,36 +88,7 @@ pub fn camera_power() -> Option<bool> {
 
 pub fn set_camera_power(enabled: bool) -> Result<()> {
     let p = node("camera_power").ok_or(Error::NotFound("camera_power"))?;
-    let want = i64::from(enabled);
-    log::info!("ideapad_laptop: set camera_power={enabled}");
-    write_str(&p, if enabled { "1" } else { "0" })?;
-    // Firmware may acknowledge the VPC command before the EC updates the
-    // value. Poll briefly, then distinguish a real no-op from a missing
-    // endpoint or an I/O failure. The GUI can safely keep the control visible
-    // while surfacing an actionable firmware-not-applied result.
-    const READBACK_ATTEMPTS: u8 = 8;
-    const READBACK_DELAY: Duration = Duration::from_millis(125);
-    let mut observed = read_i64(&p);
-    for attempt in 1..=READBACK_ATTEMPTS {
-        if observed.as_ref().is_ok_and(|got| *got == want) {
-            log::info!(
-                "ideapad_laptop: camera_power verified={enabled}; attempt={attempt}/{READBACK_ATTEMPTS}"
-            );
-            return Ok(());
-        }
-        if attempt < READBACK_ATTEMPTS {
-            log::debug!(
-                "ideapad_laptop: camera_power read-back pending; requested={want}; attempt={attempt}/{READBACK_ATTEMPTS}; observed={observed:?}"
-            );
-            thread::sleep(READBACK_DELAY);
-            observed = read_i64(&p);
-        }
-    }
-    let detail = format!(
-        "camera_power requested={want}; read_back={observed:?}; attempts={READBACK_ATTEMPTS}"
-    );
-    log::warn!("ideapad_laptop: camera_power firmware did not apply write; {detail}");
-    Err(Error::NotApplied(detail))
+    set_bool_verified("camera_power", &p, enabled)
 }
 
 // ── conservation_mode ─────────────────────────────────────────────────────
@@ -103,6 +108,6 @@ pub fn conservation() -> Result<bool> {
 
 /// Requires root.
 pub fn set_conservation(enabled: bool) -> Result<()> {
-    log::info!("ideapad_laptop: set conservation_mode={enabled}");
-    write_str(&conservation_node()?, if enabled { "1" } else { "0" })
+    let path = conservation_node()?;
+    set_bool_verified("conservation_mode", &path, enabled)
 }
