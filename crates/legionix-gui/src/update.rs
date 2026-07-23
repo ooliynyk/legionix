@@ -89,12 +89,11 @@ pub fn check_latest() -> Option<UpdateInfo> {
     })
 }
 
-/// True when the remote build is newer than the running build.
+/// True when the remote version is newer than the running version.
 ///
-/// This is a rolling distribution: multiple published builds can deliberately
-/// share one Cargo version. A remote SHA different from the SHA embedded in
-/// the running GUI therefore counts as an update when versions are equal.
-/// A lower version never counts as an update, even if its SHA differs.
+/// A commit SHA is release provenance only. It must never on its own trigger
+/// an update: source builds and distribution metadata may legitimately refer
+/// to different commits carrying the same published version.
 pub fn compare(remote: &UpdateInfo) -> bool {
     let local_version = env!("CARGO_PKG_VERSION");
     let local_commit = env!("GIT_SHA");
@@ -109,33 +108,11 @@ pub fn compare(remote: &UpdateInfo) -> bool {
 
 fn is_update(
     remote_version: &str,
-    remote_commit: &str,
+    _remote_commit: &str,
     local_version: &str,
-    local_commit: &str,
+    _local_commit: &str,
 ) -> bool {
-    match version_cmp(remote_version, local_version) {
-        std::cmp::Ordering::Greater => true,
-        std::cmp::Ordering::Less => false,
-        std::cmp::Ordering::Equal => {
-            // Do not prompt indefinitely for legacy metadata with no SHA, or
-            // for a source archive build where Cargo could not embed one.
-            !remote_commit.is_empty()
-                && remote_commit != "unknown"
-                && !local_commit.is_empty()
-                && local_commit != "unknown"
-                && !same_commit(remote_commit, local_commit)
-        }
-    }
-}
-
-/// `git rev-parse --short` is a valid abbreviated object name. Older GUI
-/// builds embedded such a short SHA while metadata always carries GitHub's
-/// full SHA, so compare their shared prefix rather than requiring byte-for-
-/// byte equality.
-fn same_commit(left: &str, right: &str) -> bool {
-    const MIN_ABBREV_LEN: usize = 7;
-    let shorter = left.len().min(right.len());
-    shorter >= MIN_ABBREV_LEN && left[..shorter] == right[..shorter]
+    version_cmp(remote_version, local_version).is_gt()
 }
 
 fn version_cmp(left: &str, right: &str) -> std::cmp::Ordering {
@@ -153,18 +130,12 @@ mod tests {
     }
 
     #[test]
-    fn new_commit_at_same_version_is_an_update() {
-        assert!(is_update("0.3.42", "new-sha", "0.3.42", "old-sha"));
-        assert!(!is_update("0.3.42", "same-sha", "0.3.42", "same-sha"));
-    }
-
-    #[test]
-    fn abbreviated_local_sha_matches_full_published_sha() {
+    fn different_commit_at_same_version_is_not_an_update() {
         assert!(!is_update(
             "0.3.42",
-            "2e8aaca12d8d5b5873ccc37618a8f7c7fd3e844a",
+            "different-remote-sha",
             "0.3.42",
-            "2e8aaca12d8d",
+            "different-local-sha",
         ));
     }
 
@@ -174,8 +145,8 @@ mod tests {
     }
 
     #[test]
-    fn unknown_commit_does_not_cause_an_endless_prompt() {
-        assert!(!is_update("0.3.42", "unknown", "0.3.42", "old-sha"));
-        assert!(!is_update("0.3.42", "new-sha", "0.3.42", "unknown"));
+    fn commit_metadata_does_not_change_version_ordering() {
+        assert!(is_update("0.3.43", "unknown", "0.3.42", "unknown"));
+        assert!(!is_update("0.3.41", "new-sha", "0.3.42", "old-sha"));
     }
 }
