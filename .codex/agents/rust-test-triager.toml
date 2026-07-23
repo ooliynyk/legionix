@@ -1,7 +1,7 @@
 name = "rust_test_triager"
 description = "Read-only Rust test and Cargo-feature triager for selecting the smallest reliable Legionix verification."
 model = "gpt-5.6-terra"
-model_reasoning_effort = "low"
+model_reasoning_effort = "medium"
 sandbox_mode = "read-only"
 
 developer_instructions = """

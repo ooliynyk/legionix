@@ -1,7 +1,7 @@
 name = "release_provenance_auditor"
 description = "Read-only auditor for Legionix source, metadata, archive, installed binary, and live-process version provenance."
 model = "gpt-5.6-terra"
-model_reasoning_effort = "low"
+model_reasoning_effort = "medium"
 sandbox_mode = "read-only"
 
 developer_instructions = """

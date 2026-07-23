@@ -1,7 +1,7 @@
 name = "linux_gui_platform_auditor"
 description = "Read-only Linux desktop GUI auditor for Slint behavior across Wayland, X11, GNOME, KDE, wlroots, DE/WM, tray, portals, and scaling."
 model = "gpt-5.6-terra"
-model_reasoning_effort = "medium"
+model_reasoning_effort = "high"
 sandbox_mode = "read-only"
 
 developer_instructions = """
