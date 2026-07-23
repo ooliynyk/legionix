@@ -234,6 +234,8 @@ export component AppWindow inherits Window {
     in property <bool> has-system-dgpu-consumers: false;
     in property <string> dgpu-consumers-text: "";
     in property <bool> has-dgpu-consumers: false;
+    in property <bool> dgpu-consumers-many: false;
+    in property <bool> system-dgpu-consumers-many: false;
     in-out property <bool> dgpu-action-shown: false;
     in-out property <int> dgpu-action: 0;
     in-out property <string> dgpu-action-consumers: "";
@@ -630,6 +632,8 @@ export component AppWindow inherits Window {
                 gpu-mode-detail-error: root.gpu-mode-detail-error;
                 dgpu-consumers-text: root.dgpu-consumers-text;
                 has-dgpu-consumers: root.has-dgpu-consumers;
+                dgpu-consumers-many: root.dgpu-consumers-many;
+                system-dgpu-consumers-many: root.system-dgpu-consumers-many;
                 system-dgpu-consumers-text: root.system-dgpu-consumers-text;
                 has-system-dgpu-consumers: root.has-system-dgpu-consumers;
                 has-dgpu: root.has-dgpu;

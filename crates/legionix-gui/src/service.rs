@@ -174,7 +174,15 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
     consumer_names.sort();
     consumer_names.dedup();
     app.set_has_dgpu_consumers(!consumer_names.is_empty());
-    app.set_dgpu_consumers_text(consumer_names.join(", ").into());
+    app.set_dgpu_consumers_many(consumer_names.len() > 2);
+    app.set_dgpu_consumers_text(
+        consumer_names
+            .iter()
+            .map(|name| format!("• {name}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .into(),
+    );
     let mut system_consumer_names: Vec<String> = snap
         .dgpu_consumers
         .iter()
@@ -184,7 +192,15 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
     system_consumer_names.sort();
     system_consumer_names.dedup();
     app.set_has_system_dgpu_consumers(!system_consumer_names.is_empty());
-    app.set_system_dgpu_consumers_text(system_consumer_names.join(", ").into());
+    app.set_system_dgpu_consumers_many(system_consumer_names.len() > 2);
+    app.set_system_dgpu_consumers_text(
+        system_consumer_names
+            .iter()
+            .map(|name| format!("• {name}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .into(),
+    );
     let has_dgpu = snap.gpus.iter().any(|gpu| gpu.kind == "Discrete");
     let dgpu_runtime_active = snap.gpus.iter().any(|gpu| {
         gpu.kind == "Discrete"

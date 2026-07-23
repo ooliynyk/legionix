@@ -258,7 +258,7 @@ pub fn nvidia_modules_loaded() -> bool {
 
 /// Unload every NVIDIA kernel module in dependency-reverse order so
 /// `/dev/nvidia*` disappears entirely and PCIe PM can put the card in
-/// D3cold. Killing user consumers happens first because rmmod returns
+/// D3cold (the deepest PCIe power-saving state). Killing user consumers happens first because rmmod returns
 /// EBUSY if anything still holds an fd; a small wait lets those close
 /// their handles between kill and rmmod.
 ///

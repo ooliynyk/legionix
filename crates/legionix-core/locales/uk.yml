@@ -126,6 +126,10 @@ settings:
 system:
   about_desc: Керування ноутбуками Lenovo Legion через штатні драйвери lenovo-wmi.
   daemon_desc: "Демон: dev.legionix (системний D-Bus, polkit)."
+  dgpu_group: Дискретна GPU
+  dgpu_group_desc: "Режим firmware, стан живлення та додатки, що утримують дискретну GPU."
+  dgpu_runtime_active: Активна
+  dgpu_runtime_suspended: Призупинена
   gpu_mode: Режим GPU
   gpu_mode_desc: "Реально доступні для цього ноутбука GPU-режими, оголошені firmware. Зміна вважається успішною лише після перевірки; перемаршрутизація дисплея може вимагати перезавантаження."
   gpu_mode_hybrid: Гібридний
@@ -140,7 +144,9 @@ system:
   dgpu_deactivation_requested: "Прошивка отримала запит на деактивацію dGPU. Фактичне вимкнення живлення залежить від активних драйверів і програм."
   dgpu_consumers: Додатки що юзають dGPU
   dgpu_system_consumers: "Системні/сесійні утримувачі (їх небезпечно закривати тут)"
-  dgpu_no_consumers: Наразі жодний додаток не тримає dGPU відкритою.
+  dgpu_no_consumers: Наразі жоден додаток не тримає dGPU відкритою.
+  dgpu_show_all: Показати всі
+  dgpu_show_less: Згорнути
   dgpu_kill: Закрити додатки
   dgpu_restart_on_igpu: Перезапустити на iGPU
   dgpu_deactivate_menu: "Вимкнути ▾"
@@ -149,7 +155,7 @@ system:
   dgpu_deactivate_restart: Перезапустити на iGPU і вимкнути
   dgpu_deactivate_permanent: "Увімкнути сесію на iGPU (потрібен re-login)"
   dgpu_power: Драйвер Nvidia
-  dgpu_power_desc: "Повністю вивантажити kernel-модулі Nvidia щоб /dev/nvidia* зникло і PCIe PM засинити карту в D3cold. Runtime — без reboot-у. Всі додатки що юзали Nvidia — закриються; тогл назад щоб знов завантажити."
+  dgpu_power_desc: "Повністю вивантажити kernel-модулі Nvidia, щоб /dev/nvidia* зникло, а PCIe перевів карту в енергозберігальний стан D3cold. Працює без reboot-у. Додатки, що використовують Nvidia, будуть закриті; увімкни перемикач назад для повторного завантаження."
   dgpu_blacklist: Вимкнути при завантаженні
   dgpu_blacklist_desc: "Persistent, для будь-якого DE: пише blacklist у /etc/modprobe.d щоб Nvidia не завантажувалась при boot-і. Працює всюди (в тому числі Wayland GNOME) — але діє лише після reboot-у."
   dgpu_blacklist_needs_reboot: "Увімкнено — перезавантажся щоб застосувати."

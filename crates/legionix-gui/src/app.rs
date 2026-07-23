@@ -1654,9 +1654,10 @@ fn perform_restart() {
     // spawns the fresh binary only if no live legionix-tray is around,
     // and `pkill` returns before the process actually exits, so poll for
     // up to 3 s before we exec.
-    let _ = std::process::Command::new("pkill")
-        .args(["-x", "legionix-tray"])
+    let kill = std::process::Command::new("pkill")
+        .args(["-TERM", "-x", "legionix-tray"])
         .status();
+    log::info!("restart: requested tray termination: {kill:?}");
     for _ in 0..30 {
         let running = std::process::Command::new("pgrep")
             .args(["-x", "legionix-tray"])
@@ -1668,6 +1669,9 @@ fn perform_restart() {
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
+    // A stale D-Bus owner can outlive the process briefly. Give the session
+    // bus a moment to release the name before the new GUI bootstraps a tray.
+    std::thread::sleep(std::time::Duration::from_millis(250));
     // `exec()` replaces this process image so the single-instance socket
     // is released (fd closes on exec) and the new build owns the PID
     // cleanly. Never returns on success; if it fails, fall back to

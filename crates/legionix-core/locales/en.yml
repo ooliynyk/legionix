@@ -126,6 +126,10 @@ settings:
 system:
   about_desc: Control Lenovo Legion laptops through the in-tree lenovo-wmi drivers.
   daemon_desc: "Daemon: dev.legionix (system D-Bus, polkit)."
+  dgpu_group: Discrete GPU
+  dgpu_group_desc: "Firmware mode, runtime power state, and applications holding the discrete GPU."
+  dgpu_runtime_active: Active
+  dgpu_runtime_suspended: Suspended
   gpu_mode: GPU mode
   gpu_mode_desc: "Firmware-advertised GPU working modes for this laptop. A change is verified after the firmware applies it; display routing may require a reboot."
   gpu_mode_hybrid: Hybrid
@@ -140,7 +144,9 @@ system:
   dgpu_deactivation_requested: "Firmware received the dGPU deactivation request. Actual power-off depends on active drivers and applications."
   dgpu_consumers: Apps using dGPU
   dgpu_system_consumers: "System/session holders (not safe to close here)"
-  dgpu_no_consumers: No app is currently using the dGPU.
+  dgpu_no_consumers: No application currently holds the dGPU open.
+  dgpu_show_all: Show all
+  dgpu_show_less: Show less
   dgpu_kill: Kill apps
   dgpu_restart_on_igpu: Restart on iGPU
   dgpu_deactivate_menu: "Deactivate ▾"

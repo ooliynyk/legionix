@@ -154,6 +154,9 @@ export component DashboardPage inherits VerticalLayout {
     in property <bool> gpu-mode-detail-error: false;
     in property <string> dgpu-consumers-text: "";
     in property <bool> has-dgpu-consumers: false;
+    in property <bool> dgpu-consumers-many: false;
+    in property <bool> system-dgpu-consumers-many: false;
+    in-out property <bool> dgpu-consumers-expanded: false;
     in property <string> system-dgpu-consumers-text: "";
     in property <bool> has-system-dgpu-consumers: false;
     in property <bool> has-dgpu: false;
@@ -472,6 +475,24 @@ export component DashboardPage inherits VerticalLayout {
             padding: 14px;
             spacing: 10px;
             HorizontalLayout {
+                spacing: 10px;
+                CenteredIcon { source: @image-url("../../assets/icons/gpu.svg"); tint: Theme.accent; size: 20px; }
+                VerticalLayout {
+                    spacing: 2px;
+                    horizontal-stretch: 1;
+                    Text { text: root.t.dgpu-group; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 700; }
+                    Text { text: root.t.dgpu-group-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
+                }
+                Text {
+                    text: root.dgpu-runtime-active ? root.t.dgpu-runtime-active : root.t.dgpu-runtime-suspended;
+                    color: root.dgpu-runtime-active ? #36d399 : Theme.text-muted;
+                    font-size: Theme.font-small;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+            Rectangle { background: Theme.border; height: 1px; }
+            HorizontalLayout {
                 spacing: 14px;
                 CenteredIcon { source: @image-url("../../assets/icons/gpu.svg"); tint: Theme.text-secondary; size: 18px; }
                 VerticalLayout {
@@ -484,6 +505,7 @@ export component DashboardPage inherits VerticalLayout {
                 VerticalLayout {
                     alignment: center;
                     horizontal-stretch: 0;
+                    Text { text: root.t.gpu-mode; color: Theme.text-muted; font-size: Theme.font-small; horizontal-alignment: right; }
                     ComboBox {
                         accessible-label: root.t.gpu-mode;
                         width: 160px;
@@ -626,17 +648,57 @@ export component DashboardPage inherits VerticalLayout {
                     font-size: Theme.font-small;
                     font-weight: 500;
                 }
-                Text {
-                    text: root.has-dgpu-consumers ? root.dgpu-consumers-text : root.t.dgpu-no-consumers;
-                    color: root.has-dgpu-consumers ? Theme.text-primary : Theme.text-muted;
-                    font-size: Theme.font-small;
-                    wrap: word-wrap;
+                Rectangle {
+                    min-height: 34px;
+                    border-radius: 6px;
+                    border-width: 1px;
+                    border-color: root.has-dgpu-consumers ? Theme.border : Theme.bg-disabled;
+                    background: root.has-dgpu-consumers ? Theme.bg-card : Theme.bg-disabled;
+                    clip: !root.dgpu-consumers-expanded;
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 4px;
+                        Text {
+                            text: root.has-dgpu-consumers ? root.dgpu-consumers-text : root.t.dgpu-no-consumers;
+                            color: root.has-dgpu-consumers ? Theme.text-primary : Theme.text-muted;
+                            font-size: Theme.font-small;
+                            wrap: word-wrap;
+                            height: root.dgpu-consumers-expanded ? self.preferred-height : 18px;
+                        }
+                        if (root.has-dgpu-consumers && root.dgpu-consumers-many)
+                            || (root.has-system-dgpu-consumers && root.system-dgpu-consumers-many) : Text {
+                            text: root.dgpu-consumers-expanded ? root.t.dgpu-show-less : root.t.dgpu-show-all;
+                            color: Theme.accent;
+                            font-size: Theme.font-small;
+                            font-weight: 600;
+                            horizontal-alignment: right;
+                            TouchArea {
+                                accessible-role: button;
+                                accessible-label: root.dgpu-consumers-expanded ? root.t.dgpu-show-less : root.t.dgpu-show-all;
+                                clicked => { root.dgpu-consumers-expanded = !root.dgpu-consumers-expanded; }
+                            }
+                        }
+                    }
                 }
-                if root.has-system-dgpu-consumers : Text {
-                    text: root.t.dgpu-system-consumers + ": " + root.system-dgpu-consumers-text;
-                    color: Theme.accent;
-                    font-size: Theme.font-small;
-                    wrap: word-wrap;
+                if root.has-system-dgpu-consumers : Rectangle {
+                    min-height: 34px;
+                    border-radius: 6px;
+                    border-width: 1px;
+                    border-color: #d6a84f80;
+                    background: #d6a84f12;
+                    clip: !root.dgpu-consumers-expanded;
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 4px;
+                        Text { text: root.t.dgpu-system-consumers; color: #e6c36a; font-size: Theme.font-small; font-weight: 600; wrap: word-wrap; }
+                        Text {
+                            text: root.system-dgpu-consumers-text;
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-small;
+                            wrap: word-wrap;
+                            height: root.dgpu-consumers-expanded ? self.preferred-height : 18px;
+                        }
+                    }
                 }
             }
             Rectangle { background: Theme.border; height: 1px; }

@@ -87,14 +87,24 @@ fn ensure_tray_running() {
     // `setsid --fork` gives the new tray a fresh session AND detaches
     // it via a mid-fork so the GUI dying (SIGHUP / process-group signal)
     // never reaches the tray.
-    match std::process::Command::new("setsid")
-        .args(["--fork", "--"])
-        .arg(&bin)
-        .spawn()
-    {
-        Ok(_) => log::info!("spawned {} via setsid --fork", bin.to_string_lossy()),
-        Err(e) => log::warn!("spawn {}: {e}", bin.to_string_lossy()),
+    for attempt in 1..=4 {
+        match std::process::Command::new("setsid")
+            .args(["--fork", "--"])
+            .arg(&bin)
+            .spawn()
+        {
+            Ok(_) => log::info!(
+                "spawned {} via setsid --fork (attempt {attempt})",
+                bin.to_string_lossy()
+            ),
+            Err(e) => log::warn!("spawn {} (attempt {attempt}): {e}", bin.to_string_lossy()),
+        }
+        std::thread::sleep(Duration::from_millis(180));
+        if tray_singleton_running() {
+            return;
+        }
     }
+    log::error!("tray did not claim its session singleton after restart attempts");
 }
 
 /// Structured logging with rotation.
