@@ -180,3 +180,30 @@ pub fn ui_text(lang: Lang) -> UiText {
         fans_unavailable: s("card.fans_unavailable", lang),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use legionix_core::i18n::Lang;
+
+    use super::ui_text;
+
+    #[test]
+    fn preset_action_labels_resolve_in_every_shipped_locale() {
+        for lang in [Lang::En, Lang::Uk] {
+            let text = ui_text(lang);
+            for value in [
+                text.preset_export_all,
+                text.preset_export_one,
+                text.preset_import_file,
+                text.preset_import_llt,
+                text.preset_delete,
+            ] {
+                assert!(
+                    !value.contains("preset."),
+                    "unresolved preset action label in {}: {value}",
+                    lang.code()
+                );
+            }
+        }
+    }
+}
