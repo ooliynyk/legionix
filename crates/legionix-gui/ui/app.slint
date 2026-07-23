@@ -58,6 +58,8 @@ export component AppWindow inherits Window {
     in property <string> battery: "—";
     in property <string> bat-status: "—";
     in property <string> bat-power: "—";
+    in property <string> system-power: "—";
+    in property <bool> has-system-power: false;
     in property <string> bat-voltage: "—";
     in property <string> bat-energy-now: "—";
     in property <string> bat-energy-full: "—";
@@ -670,6 +672,8 @@ export component AppWindow inherits Window {
                 ac-state: root.ac-state;
                 bat-status: root.bat-status;
                 bat-power: root.bat-power;
+                system-power: root.system-power;
+                has-system-power: root.has-system-power;
                 bat-voltage: root.bat-voltage;
                 bat-energy-now: root.bat-energy-now;
                 bat-energy-full: root.bat-energy-full;

@@ -70,7 +70,8 @@ battery:
   health: Стан батареї
   capacity_now: Поточна ємність
   capacity_design: Проєктна ємність
-  rate: Потужність
+  rate: Потужність батареї
+  system_power: Потужність системи
   voltage: Напруга
   temp: Температура
   cycles: Циклів

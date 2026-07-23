@@ -70,7 +70,8 @@ battery:
   health: Health
   capacity_now: Current capacity
   capacity_design: Design capacity
-  rate: Power draw
+  rate: Battery power
+  system_power: System power
   voltage: Voltage
   technology: Technology
   temp: Temperature

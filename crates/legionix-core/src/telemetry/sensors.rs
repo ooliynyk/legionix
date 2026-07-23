@@ -154,6 +154,11 @@ pub struct Snapshot {
     /// Positive = charging, negative = discharging. Watts.
     #[serde(default)]
     pub battery_power_w: Option<f32>,
+    /// Total system DC power while the laptop is running from its battery.
+    /// Absent on external power unless the platform exposes an authoritative
+    /// input-power meter; battery charge rate alone is not system power.
+    #[serde(default)]
+    pub system_power_w: Option<f32>,
     #[serde(default)]
     pub battery_voltage_v: Option<f32>,
     #[serde(default)]
@@ -719,18 +724,28 @@ fn sample_battery(snap: &mut Snapshot) {
             })
         })
         .map(|s| s.trim().to_string());
-    let (status, sign) = match bat.state() {
+    let (status, state_sign) = match bat.state() {
         BatteryState::Charging => ("Charging", 1.0f32),
         BatteryState::Discharging => ("Discharging", -1.0),
         BatteryState::Full => ("Full", 1.0),
         BatteryState::Empty => ("Empty", -1.0),
         _ => ("Unknown", 1.0),
     };
-    snap.battery_status = Some(sysfs_status.unwrap_or_else(|| status.into()));
+    let status = sysfs_status.unwrap_or_else(|| status.into());
+    let sign = if status == "Discharging" {
+        -1.0
+    } else {
+        state_sign
+    };
+    snap.battery_status = Some(status.clone());
     snap.battery_energy_now_wh = Some(bat.energy().get::<watt_hour>());
     snap.battery_energy_full_wh = Some(bat.energy_full().get::<watt_hour>());
     snap.battery_energy_full_design_wh = Some(bat.energy_full_design().get::<watt_hour>());
-    snap.battery_power_w = Some(sign * bat.energy_rate().get::<watt>());
+    let rate_w = bat.energy_rate().get::<watt>();
+    snap.battery_power_w = Some(sign * rate_w);
+    if status == "Discharging" && rate_w > 0.05 {
+        snap.system_power_w = Some(rate_w);
+    }
     snap.battery_voltage_v = Some(bat.voltage().get::<volt>());
     if let Some(t) = bat.temperature() {
         snap.battery_temp_c = Some(t.get::<degree_celsius>().round() as i64);

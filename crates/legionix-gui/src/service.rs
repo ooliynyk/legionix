@@ -276,6 +276,11 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
         Some(w) => format!("{:+.1} W", w).into(),
         None => "—".into(),
     });
+    app.set_system_power(match snap.system_power_w {
+        Some(w) => format!("{w:.1} W").into(),
+        None => "—".into(),
+    });
+    app.set_has_system_power(snap.system_power_w.is_some());
     app.set_bat_voltage(match snap.battery_voltage_v {
         Some(v) => format!("{v:.2} V").into(),
         None => "—".into(),

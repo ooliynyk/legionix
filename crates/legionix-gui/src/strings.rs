@@ -53,6 +53,7 @@ pub fn ui_text(lang: Lang) -> UiText {
         bat_capacity_now: s("battery.capacity_now", lang),
         bat_capacity_design: s("battery.capacity_design", lang),
         bat_rate: s("battery.rate", lang),
+        system_power: s("battery.system_power", lang),
         bat_voltage: s("battery.voltage", lang),
         bat_temp: s("battery.temp", lang),
         bat_cycles: s("battery.cycles", lang),
