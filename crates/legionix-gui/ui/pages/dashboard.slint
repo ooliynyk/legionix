@@ -482,6 +482,100 @@ export component DashboardPage inherits VerticalLayout {
                         current-index: root.gpu-mode-index;
                         selected(v) => { root.set-gpu-mode(root.gpu-mode-options[self.current-index]); }
                     }
+                    // The deactivation action belongs directly to the mode
+                    // selector; fixed width prevents it competing with the
+                    // app-consumer text below.
+                    deactivate-btn := Rectangle {
+                        width: 160px;
+                        height: 34px;
+                        property <bool> dgpu-off: root.gpu-mode == 1 || !root.nvidia-loaded;
+                        property <bool> no-safe-fallback: !root.has-igpu || root.gpu-mode == 3;
+                        property <bool> action-enabled: !deactivate-btn.dgpu-off && !deactivate-btn.no-safe-fallback && !root.gpu-mode-switching;
+                        property <color> state-color: root.gpu-mode-switching
+                            ? #ffd166
+                            : (deactivate-btn.dgpu-off ? #94a3b8
+                            : (deactivate-btn.no-safe-fallback ? #ff6b6b : #36d399));
+                        border-radius: 6px;
+                        border-width: 1px;
+                        border-color: deactivate-btn.action-enabled ? Theme.border : Theme.bg-disabled;
+                        background: !deactivate-btn.action-enabled
+                            ? Theme.bg-disabled
+                            : (deactivate-hit.has-hover ? Theme.bg-button-hover : Theme.bg-button);
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 8px;
+                            alignment: center;
+                            Rectangle {
+                                width: 8px;
+                                height: 8px;
+                                border-radius: 4px;
+                                background: deactivate-btn.state-color;
+                                border-width: 1px;
+                                border-color: Theme.text-primary;
+                            }
+                            Text {
+                                text: root.t.dgpu-deactivate-menu;
+                                color: deactivate-btn.action-enabled ? Theme.text-primary : Theme.text-muted;
+                                font-size: Theme.font-small;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+                        deactivate-hit := TouchArea {
+                            mouse-cursor: deactivate-btn.action-enabled ? pointer : default;
+                            clicked => {
+                                if (deactivate-btn.action-enabled) {
+                                    deactivate-menu.show();
+                                }
+                            }
+                        }
+                        deactivate-menu := PopupWindow {
+                            close-policy: close-on-click-outside;
+                            x: 0;
+                            y: parent.height + 4px;
+                            width: 320px;
+                            height: 3 * 34px + 12px;
+                            Rectangle {
+                                background: Theme.bg-card;
+                                border-radius: 8px;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                drop-shadow-blur: 14px;
+                                drop-shadow-color: #000000a0;
+                                VerticalLayout {
+                                    padding: 6px;
+                                    spacing: 2px;
+                                    for opt[i] in [
+                                        { label: root.t.dgpu-deactivate-plain,   act: 0 },
+                                        { label: root.t.dgpu-deactivate-kill,    act: 1 },
+                                        { label: root.t.dgpu-deactivate-restart, act: 2 },
+                                    ] : Rectangle {
+                                        height: 30px;
+                                        border-radius: 4px;
+                                        background: opt-ta.has-hover ? Theme.bg-hover : transparent;
+                                        Text {
+                                            text: opt.label;
+                                            color: Theme.text-primary;
+                                            font-size: Theme.font-body;
+                                            vertical-alignment: center;
+                                            x: 10px;
+                                        }
+                                        opt-ta := TouchArea {
+                                            clicked => {
+                                                if (opt.act == 0) {
+                                                    root.deactivate-dgpu();
+                                                } else {
+                                                    root.request-dgpu-action(opt.act);
+                                                }
+                                                deactivate-menu.close();
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             if root.gpu-mode-switching : Text {
@@ -512,104 +606,6 @@ export component DashboardPage inherits VerticalLayout {
                     color: root.has-dgpu-consumers ? Theme.text-primary : Theme.text-muted;
                     font-size: Theme.font-small;
                     wrap: word-wrap;
-                }
-                // The three strategies remain behind one explicit menu: two
-                // can terminate apps, so they must not look like an ordinary
-                // mode toggle.
-                deactivate-btn := Rectangle {
-                    height: 34px;
-                    horizontal-stretch: 1;
-                    // This action is only safe with a real fallback display
-                    // GPU. Never make it actionable after dGPU is already
-                    // disabled, while firmware is routing display through
-                    // dGPU-only, or on a machine with no integrated GPU.
-                    property <bool> dgpu-off: root.gpu-mode == 1 || !root.nvidia-loaded;
-                    property <bool> no-safe-fallback: !root.has-igpu || root.gpu-mode == 3;
-                    property <bool> action-enabled: !deactivate-btn.dgpu-off && !deactivate-btn.no-safe-fallback && !root.gpu-mode-switching;
-                    property <color> state-color: root.gpu-mode-switching
-                        ? #ffd166
-                        : (deactivate-btn.dgpu-off ? #94a3b8
-                        : (deactivate-btn.no-safe-fallback ? #ff6b6b : #36d399));
-                    border-radius: 6px;
-                    border-width: 1px;
-                    border-color: deactivate-btn.action-enabled ? Theme.border : Theme.bg-disabled;
-                    background: !deactivate-btn.action-enabled
-                        ? Theme.bg-disabled
-                        : (deactivate-hit.has-hover ? Theme.bg-button-hover : Theme.bg-button);
-                    HorizontalLayout {
-                        padding-left: 11px;
-                        padding-right: 11px;
-                        spacing: 8px;
-                        alignment: center;
-                        Rectangle {
-                            width: 8px;
-                            height: 8px;
-                            border-radius: 4px;
-                            background: deactivate-btn.state-color;
-                            border-width: 1px;
-                            border-color: Theme.text-primary;
-                        }
-                        Text {
-                            text: root.t.dgpu-deactivate-menu;
-                            color: deactivate-btn.action-enabled ? Theme.text-primary : Theme.text-muted;
-                            font-size: Theme.font-body;
-                            font-weight: 600;
-                            vertical-alignment: center;
-                        }
-                    }
-                    deactivate-hit := TouchArea {
-                        mouse-cursor: deactivate-btn.action-enabled ? pointer : default;
-                        clicked => {
-                            if (deactivate-btn.action-enabled) {
-                                deactivate-menu.show();
-                            }
-                        }
-                    }
-                    deactivate-menu := PopupWindow {
-                        close-policy: close-on-click-outside;
-                        x: 0;
-                        y: parent.height + 4px;
-                        width: 320px;
-                        height: 3 * 34px + 12px;
-                        Rectangle {
-                            background: Theme.bg-card;
-                            border-radius: 8px;
-                            border-width: 1px;
-                            border-color: Theme.border;
-                            drop-shadow-blur: 14px;
-                            drop-shadow-color: #000000a0;
-                            VerticalLayout {
-                                padding: 6px;
-                                spacing: 2px;
-                                for opt[i] in [
-                                    { label: root.t.dgpu-deactivate-plain,   act: 0 },
-                                    { label: root.t.dgpu-deactivate-kill,    act: 1 },
-                                    { label: root.t.dgpu-deactivate-restart, act: 2 },
-                                ] : Rectangle {
-                                    height: 30px;
-                                    border-radius: 4px;
-                                    background: opt-ta.has-hover ? Theme.bg-hover : transparent;
-                                    Text {
-                                        text: opt.label;
-                                        color: Theme.text-primary;
-                                        font-size: Theme.font-body;
-                                        vertical-alignment: center;
-                                        x: 10px;
-                                    }
-                                    opt-ta := TouchArea {
-                                        clicked => {
-                                            if (opt.act == 0) {
-                                                root.deactivate-dgpu();
-                                            } else {
-                                                root.request-dgpu-action(opt.act);
-                                            }
-                                            deactivate-menu.close();
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
             }
             Rectangle { background: Theme.border; height: 1px; }
