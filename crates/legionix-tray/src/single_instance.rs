@@ -19,9 +19,20 @@ pub const SESSION_BUS_NAME: &str = "dev.legionix.Tray";
 /// this session bus; callers should exit without attempting SNI registration.
 pub fn acquire_session_bus_name() -> Result<Option<zbus::blocking::Connection>, zbus::Error> {
     let connection = zbus::blocking::Connection::session()?;
-    match connection.request_name(SESSION_BUS_NAME) {
-        Ok(()) => Ok(Some(connection)),
-        Err(zbus::Error::NameTaken) => Ok(None),
+    // `Connection::request_name()` is deliberately *not* used here. In
+    // zbus 5 its default bitflags include AllowReplacement and
+    // ReplaceExisting, which lets a second tray briefly steal this guard.
+    // A singleton must only claim an unowned name and must never queue or
+    // replace the existing owner, including across nested runtimes.
+    match connection.request_name_with_flags(
+        SESSION_BUS_NAME,
+        zbus::fdo::RequestNameFlags::DoNotQueue.into(),
+    ) {
+        Ok(
+            zbus::fdo::RequestNameReply::PrimaryOwner | zbus::fdo::RequestNameReply::AlreadyOwner,
+        ) => Ok(Some(connection)),
+        Ok(zbus::fdo::RequestNameReply::Exists | zbus::fdo::RequestNameReply::InQueue)
+        | Err(zbus::Error::NameTaken) => Ok(None),
         Err(error) => Err(error),
     }
 }
