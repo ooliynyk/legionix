@@ -192,7 +192,6 @@ impl AppState {
         app.set_font_scale_index(font_scale_to_index(cfg.font_scale));
         app.set_text_scale(cfg.font_scale);
         app.set_auto_update(cfg.auto_update_check);
-        app.set_auto_apply_preset_on_custom(cfg.auto_apply_preset_on_custom);
         app.set_igpu_primary(legionix_core::compositor::igpu_primary_enabled());
         app.set_igpu_primary_supported(legionix_core::compositor::igpu_primary_supported());
 
@@ -200,13 +199,10 @@ impl AppState {
             run_update_check(self.weak.clone(), false);
         }
 
-        // Startup preset re-apply: if the machine is already in a custom
-        // profile and the user opted into auto-apply, push the active
-        // preset back to the firmware. Firmware routinely resets tunables
-        // after reboot or when the profile was reached through the tray /
-        // Fn+Q instead of Slint's own set_profile handler.
-        if cfg.auto_apply_preset_on_custom {
-            let active = app.get_active_preset_name().to_string();
+        // Firmware routinely resets tunables after reboot. If the machine
+        // starts in Custom/Max-Power, restore the active preset by default.
+        let active = app.get_active_preset_name().to_string();
+        if matches!(app.get_profile().as_str(), "custom" | "max-power") {
             std::thread::spawn(move || startup_reapply_preset(active));
         }
     }
@@ -263,16 +259,9 @@ impl AppState {
                                     &app,
                                     t!("status.profile", name = profile.clone()).into_owned(),
                                 );
-                                // Auto re-apply the active preset when
-                                // switching into Custom/Max-Power if the
-                                // user opted in.
-                                let cfg = legionix_core::GuiConfig::load();
                                 let is_custom = custom_family;
                                 let active = app.get_active_preset_name().to_string();
-                                if cfg.auto_apply_preset_on_custom
-                                    && is_custom
-                                    && !active.is_empty()
-                                {
+                                if is_custom && !active.is_empty() {
                                     // Load the preset into the sliders and
                                     // immediately fire Apply so firmware
                                     // actually receives the values.
@@ -1190,17 +1179,6 @@ impl AppState {
                 cfg.save();
                 if let Some(app) = weak.upgrade() {
                     app.set_auto_update(enabled);
-                }
-            });
-        }
-        {
-            let weak = self.weak.clone();
-            app.on_set_auto_apply_preset_on_custom(move |enabled| {
-                let mut cfg = legionix_core::GuiConfig::load();
-                cfg.auto_apply_preset_on_custom = enabled;
-                cfg.save();
-                if let Some(app) = weak.upgrade() {
-                    app.set_auto_apply_preset_on_custom(enabled);
                 }
             });
         }

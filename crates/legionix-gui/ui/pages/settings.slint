@@ -15,8 +15,6 @@ export component SettingsPage inherits VerticalLayout {
     callback set-theme(int);
     in property <bool> auto-update: true;
     in property <int> update-check-interval-min: 30;
-    in property <bool> auto-apply-preset-on-custom: false;
-    callback set-auto-apply-preset-on-custom(bool);
     in property <bool> igpu-primary: false;
     in property <bool> igpu-primary-supported: false;
     callback set-igpu-primary(bool);
@@ -230,36 +228,6 @@ export component SettingsPage inherits VerticalLayout {
                     label: root.t.apply-update;
                     clicked => { root.apply-update(); }
                 }
-            }
-        }
-    }
-
-    Rectangle {
-        background: Theme.bg-card;
-        border-radius: 12px;
-        min-height: 72px;
-        HorizontalLayout {
-            padding: 18px;
-            spacing: 12px;
-            VerticalLayout {
-                spacing: 2px;
-                alignment: center;
-                Text {
-                    text: root.t.auto-apply-preset;
-                    color: Theme.text-primary;
-                    font-size: Theme.font-nav;
-                }
-                Text {
-                    text: root.t.auto-apply-preset-desc;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-small;
-                    wrap: word-wrap;
-                }
-            }
-            Switch {
-                accessible-label: root.t.auto-apply-preset;
-                checked: root.auto-apply-preset-on-custom;
-                toggled => { root.set-auto-apply-preset-on-custom(self.checked); }
             }
         }
     }

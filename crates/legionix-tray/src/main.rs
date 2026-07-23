@@ -158,12 +158,9 @@ impl ksni::Tray for LegionixTray {
     }
 }
 
-/// Ask the daemon to switch profile; if the new profile is custom/max-power
-/// and the user opted into auto-apply-on-custom, immediately follow with
-/// `apply_tunables` using the active preset's attrs. Without this, the
-/// firmware often reverts to default (hotter) limits after a
-/// balanced → custom switch and the user sees their careful cpu_temp cap
-/// silently ignored until they reopen the GUI and click Apply.
+/// Ask the daemon to switch profile; when the new profile is custom/max-power,
+/// immediately follow with `apply_tunables` using the active preset's attrs.
+/// Firmware can revert tunables on this transition, so this is unconditional.
 fn switch_profile(profile: String, active_preset: String) {
     let Some(proxy) = client::connect() else {
         log::warn!("tray: daemon unreachable, cannot switch profile");
@@ -175,9 +172,6 @@ fn switch_profile(profile: String, active_preset: String) {
     }
     let is_custom = matches!(profile.as_str(), "custom" | "max-power");
     if !is_custom {
-        return;
-    }
-    if !GuiConfig::load().auto_apply_preset_on_custom {
         return;
     }
     let store = match preset::Store::load() {

@@ -23,13 +23,6 @@ pub struct GuiConfig {
     /// `MIN_UPDATE_INTERVAL_MIN..=MAX_UPDATE_INTERVAL_MIN` at read time.
     #[serde(default = "default_update_interval_min")]
     pub update_check_interval_min: i32,
-    /// When switching the platform profile to Custom, automatically re-apply
-    /// the currently active preset. Firmware sometimes drops the tunables
-    /// while a non-Custom profile is engaged; this restores them without
-    /// requiring a manual Apply. Off by default because it triggers a
-    /// polkit-authorised write on every profile change.
-    #[serde(default)]
-    pub auto_apply_preset_on_custom: bool,
     /// Last fan curve explicitly applied by the user and verified by the
     /// firmware. Passive telemetry never populates this: a stock curve from
     /// Balanced/Quiet must not become a custom override.
@@ -76,7 +69,6 @@ impl Default for GuiConfig {
             font_scale: default_font_scale(),
             auto_update_check: default_auto_update(),
             update_check_interval_min: default_update_interval_min(),
-            auto_apply_preset_on_custom: false,
             verified_custom_fan_curve: None,
         }
     }
@@ -141,7 +133,6 @@ impl GuiConfig {
         match serde_json::to_string_pretty(self) {
             Ok(raw) => {
                 // Atomic write: tmp file + rename. Concurrent readers (the
-                // tray polls this file for `auto_apply_preset_on_custom`)
                 // must not see a half-written blob.
                 let tmp = p.with_extension("json.tmp");
                 if let Err(e) = std::fs::write(&tmp, &raw) {

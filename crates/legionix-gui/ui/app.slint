@@ -162,8 +162,6 @@ export component AppWindow inherits Window {
     callback refresh-attrs();
     in property <bool> auto-update: true;
     in property <int> update-check-interval-min: 30;
-    in property <bool> auto-apply-preset-on-custom: false;
-    callback set-auto-apply-preset-on-custom(bool);
     in property <bool> igpu-primary: false;
     /// True when the running compositor actually reads KWIN_ / WLR_
     /// DRM_DEVICES — GNOME (Mutter) doesn't, so on that stack the
@@ -737,8 +735,6 @@ export component AppWindow inherits Window {
                 set-theme(i) => { root.set-theme(i); }
                 auto-update: root.auto-update;
                 update-check-interval-min: root.update-check-interval-min;
-                auto-apply-preset-on-custom: root.auto-apply-preset-on-custom;
-                set-auto-apply-preset-on-custom(v) => { root.set-auto-apply-preset-on-custom(v); }
                 igpu-primary: root.igpu-primary;
                 igpu-primary-supported: root.igpu-primary-supported;
                 set-igpu-primary(v) => { root.set-igpu-primary(v); }
