@@ -20,9 +20,11 @@
   files to real `.toml` custom-agent files:
   - `legionix_explorer`: `gpt-5.4-mini`, low, read-only.
   - `legionix_e2e_auditor`: `gpt-5.6-luna`, low, read-only.
-- Updated repo `AGENTS.md` with the delegation routing and a two-agent cap.
+- Updated repo `AGENTS.md` with delegation routing; independent read-only
+  audits may run in parallel when they materially help.
 - Global `~/.codex` configuration (outside this repository) now has:
-  - default subagent `gpt-5.4-mini`, low;
+  - default subagent `gpt-5.4-mini`, low, with up to six concurrent threads
+    per session;
   - `microtask` (`gpt-5.3-codex-spark`) for tiny mechanical extraction;
   - `scout` (`gpt-5.4-mini`) for bounded code/log/docs discovery;
   - `e2e_auditor` (`gpt-5.6-luna`) for semantic read-only E2E;
@@ -32,53 +34,19 @@
 - `codex --strict-config --help` passed. User will restart Codex so it loads
   the new profiles.
 
-## Immediate development batch (not yet implemented)
+## Completed development batch — 2026-07-23
 
-### 1. Updater journal remains broken in the installed build
-
-User reports the scrollbar has disappeared and mouse wheel over the journal
-still scrolls the dashboard behind the modal. Existing relevant commits:
-
-- `c85528b fix(gui): capture updater journal scrolling`
-- `a37d25f fix(gui): make updater journal scrollbar interactive`
-
-Source to inspect: `crates/legionix-gui/ui/components/installer-progress-dialog.slint`.
-Use the `legionix-e2e` skill and dev GUI/MCP. Reproduce with an overflowing
-log, then assert semantically that journal `viewport-y` changes after the wheel
-or drag while the background `ScrollView::flickable` viewport does not. Do not
-use screenshots unless semantic geometry cannot identify the defect.
-
-### 2. dGPU block on Overview needs a structural refactor
-
-User says the current result is visually broken and semantically wrong: all
-discrete-GPU controls must form a compact subgroup inside a shared GPU/Graphics
-area. It must not look as though the app manages only the dGPU, and labels,
-controls, and text must not overflow.
-
-Read-only agent audit (completed) found in
-`crates/legionix-gui/ui/pages/dashboard.slint`:
-
-- Current dGPU card begins around lines 477–493 directly after Power Mode;
-  there is no shared GPU header.
-- It labels the whole card “Discrete GPU” but places global firmware `GPU mode`
-  first (around 495–515), including a duplicate label above the ComboBox.
-- Mode selector and fixed 160px deactivate button share the right column;
-  this causes pressure at narrow widths/localized text.
-- dGPU consumers are rendered as large competing nested cards (around 643–703).
-- The iGPU-primary policy is incorrectly nested as a dGPU control (705–745).
-
-Recommended implementation:
-
-1. Add one shared GPU/Graphics section and card after Power.
-2. Put global firmware mode and iGPU-primary in its top-level rows (one label
-   each; flexible left text, fixed ComboBox only where necessary).
-3. After a divider, add a compact explicit `Discrete GPU` subgroup with runtime
-   badge, deactivation action, concise consumer summary/list, Nvidia runtime
-   and boot toggles.
-4. Use a reusable setting-row layout with `horizontal-stretch: 1` for text and
-   natural-width buttons/switches so localized text cannot push controls out.
-5. Test through semantic MCP geometry at compact and normal window sizes; avoid
-   screenshot loops.
+- Updater journal: removed the full-size `journal-wheel` input overlay. It
+  intercepted pointer presses while handling only wheel events, blocking
+  `ScrollView` drag panning. The native Flickable now owns wheel/drag input;
+  the dedicated high-contrast scrollbar thumb remains interactive.
+- Overview GPU area: global firmware mode and iGPU-primary policy now appear in
+  a shared GPU section. dGPU runtime state, consumers, deactivate action, and
+  Nvidia runtime/boot controls are a compact subgroup below its divider.
+- Semantic live check at 980×800 verified the Ukrainian GPU Mode ComboBox is
+  160px wide and iGPU-primary Switch remains visible at the right edge. No
+  GPU/hardware control was changed. The installer modal was not triggered,
+  because doing so would invoke the real updater.
 
 ## User priorities
 

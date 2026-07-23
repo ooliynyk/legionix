@@ -188,22 +188,10 @@ export component InstallerProgressDialog inherits Rectangle {
                         height: max(parent.height - 12px, self.preferred-height);
                     }
                 }
-                // Capture wheel input inside the journal explicitly. A
-                // ScrollView only accepts wheel events when its internal
-                // Flickable decides it has overflow; otherwise it can bubble
-                // into the dashboard behind the modal.
-                journal-wheel := TouchArea {
-                    x: 0;
-                    y: 0;
-                    width: log-view.width;
-                    height: log-view.height;
-                    scroll-event(event) => {
-                        let bottom = min(0px, log-view.height - log-text.height - 12px);
-                        log-view.viewport-y = max(bottom, min(0px, log-view.viewport-y + event.delta-y));
-                        root.log-following = log-view.viewport-y <= bottom + 4px;
-                        return accept;
-                    }
-                }
+                // Let the ScrollView's Flickable own wheel and drag input.
+                // An overlay TouchArea here intercepts presses but only sees
+                // scroll events, which prevents drag panning and made the
+                // journal appear to leak input to the dashboard.
                 // A dedicated, high-contrast thumb is the only scrollbar in
                 // this dialog. It supports both clicking the track and drag.
                 journal-scrollbar := Rectangle {

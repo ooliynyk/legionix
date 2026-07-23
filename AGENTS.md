@@ -14,10 +14,11 @@
 - Delegate bounded read-only audits, grep/code archaeology, translation checks, and test-plan drafting to Terra.
 - Keep architecture, firmware safety decisions, cross-module changes, and final integration in the primary agent.
 - Ask delegated agents for findings only; they should not create overlapping commits.
-- Run independent audits in parallel when they do not touch the same files.
+- Run independent audits in parallel when they do not touch the same files; use
+  as much concurrency as materially helps the batch.
 - Use `legionix_explorer` for low-cost code/log/capability discovery and
   `legionix_e2e_auditor` for read-only semantic MCP preparation or UI state
-  checks. Keep at most two delegated tasks open; reserve global `reviewer`
+  checks. Reserve global `reviewer`
   for a final independent check of risky cross-module changes and `architect`
   for exceptional firmware/kernel or architecture decisions.
 
