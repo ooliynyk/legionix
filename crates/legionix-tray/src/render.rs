@@ -49,9 +49,17 @@ pub fn render_icon(size: u32, temp: i64, fan_frac: f32, profile: &str) -> ksni::
     // Keep the gauge on the outer edge, even at 16px. This preserves a
     // dedicated centre area for the temperature instead of making the fan
     // animation visually collide with the digits.
-    let padding = if compact { 1.0 } else { (s * 0.085).clamp(1.0, 3.0) };
+    let padding = if compact {
+        1.0
+    } else {
+        (s * 0.085).clamp(1.0, 3.0)
+    };
     let radius = center - padding;
-    let stroke_w = if compact { 1.0 } else { (s * 0.07).clamp(0.9, 2.5) };
+    let stroke_w = if compact {
+        1.0
+    } else {
+        (s * 0.07).clamp(0.9, 2.5)
+    };
     // Digit height sized to actually FIT inside the ring's inner
     // circle, not just scale off the icon. Constraint math:
     //   ring inner-edge diameter = 2 · (radius − stroke_w/2) ≈ s · 0.68
