@@ -89,22 +89,73 @@ pub fn check_latest() -> Option<UpdateInfo> {
     })
 }
 
-/// True when the remote build is a newer semver than ours. Compares
-/// versions component-by-component (0.2.37 > 0.2.36 > 0.2.9) — using
-/// SHA-only comparison marked every mid-version code fix as "update
-/// available", so users bounced between "same" installs.
+/// True when the remote build is newer than the running build.
+///
+/// This is a rolling distribution: multiple published builds can deliberately
+/// share one Cargo version. A remote SHA different from the SHA embedded in
+/// the running GUI therefore counts as an update when versions are equal.
+/// A lower version never counts as an update, even if its SHA differs.
 pub fn compare(remote: &UpdateInfo) -> bool {
-    let local = env!("CARGO_PKG_VERSION");
-    let newer = version_gt(&remote.version, local);
+    let local_version = env!("CARGO_PKG_VERSION");
+    let local_commit = env!("GIT_SHA");
+    let newer = is_update(&remote.version, &remote.commit, local_version, local_commit);
     log::info!(
-        "update check: local=v{local} remote=v{} sha={} → newer={newer}",
+        "update check: local=v{local_version} sha={local_commit} remote=v{} sha={} → newer={newer}",
         remote.version,
         remote.commit
     );
     newer
 }
 
-fn version_gt(remote: &str, local: &str) -> bool {
+fn is_update(
+    remote_version: &str,
+    remote_commit: &str,
+    local_version: &str,
+    local_commit: &str,
+) -> bool {
+    match version_cmp(remote_version, local_version) {
+        std::cmp::Ordering::Greater => true,
+        std::cmp::Ordering::Less => false,
+        std::cmp::Ordering::Equal => {
+            // Do not prompt indefinitely for legacy metadata with no SHA, or
+            // for a source archive build where Cargo could not embed one.
+            !remote_commit.is_empty()
+                && remote_commit != "unknown"
+                && !local_commit.is_empty()
+                && local_commit != "unknown"
+                && remote_commit != local_commit
+        }
+    }
+}
+
+fn version_cmp(left: &str, right: &str) -> std::cmp::Ordering {
     let parts = |s: &str| -> Vec<u32> { s.split('.').filter_map(|p| p.parse().ok()).collect() };
-    parts(remote) > parts(local)
+    parts(left).cmp(&parts(right))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_update;
+
+    #[test]
+    fn newer_version_is_an_update() {
+        assert!(is_update("0.3.43", "new-sha", "0.3.42", "old-sha"));
+    }
+
+    #[test]
+    fn new_commit_at_same_version_is_an_update() {
+        assert!(is_update("0.3.42", "new-sha", "0.3.42", "old-sha"));
+        assert!(!is_update("0.3.42", "same-sha", "0.3.42", "same-sha"));
+    }
+
+    #[test]
+    fn older_version_is_never_an_update() {
+        assert!(!is_update("0.3.41", "new-sha", "0.3.42", "old-sha"));
+    }
+
+    #[test]
+    fn unknown_commit_does_not_cause_an_endless_prompt() {
+        assert!(!is_update("0.3.42", "unknown", "0.3.42", "old-sha"));
+        assert!(!is_update("0.3.42", "new-sha", "0.3.42", "unknown"));
+    }
 }
