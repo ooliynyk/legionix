@@ -252,6 +252,7 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
         let model: Vec<i32> = curve.iter().map(|&v| v as i32).collect();
         app.set_fan_curve(ModelRc::new(VecModel::from(model)));
     }
+    app.set_fan_curve_supported(snap.fan_curve.is_some());
     // Pick only a complete table that describes the active curve. Raw IDs
     // deliberately do not drive selection: their meaning differs by Lenovo
     // generation, while matching point counts are a firmware-neutral fact.

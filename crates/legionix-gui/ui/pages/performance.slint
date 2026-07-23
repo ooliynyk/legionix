@@ -74,9 +74,8 @@ export component PerformancePage inherits VerticalLayout {
     callback import-file();
     callback import-llt();
 
-    // Fan curve — 10 fan-level points (1..10) applied via the
-    // legionix-wmi-bridge kernel module. `bridge-available` gates the
-    // whole section (module not loaded on kernel ≥ 7.2 native path).
+    // Fan curve is rendered only when firmware exposes a complete editable
+    // curve; all thresholds and RPM values come from that runtime table.
     in property <bool> bridge-available: false;
     in-out property <[int]> fan-curve: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
     in property <[int]> fan-curve-temps: [];
@@ -85,6 +84,7 @@ export component PerformancePage inherits VerticalLayout {
     in-out property <bool> fan-curve-editing: false;
     in-out property <bool> fan-curve-dirty: false;
     in-out property <bool> fan-curve-applying: false;
+    in property <bool> fan-curve-supported: false;
     callback set-fan-curve([int]);
 
     padding: 24px;
@@ -348,22 +348,22 @@ export component PerformancePage inherits VerticalLayout {
             // Fan-curve chart. Thresholds and RPM values are supplied by
             // LENOVO_FAN_TABLE_DATA at runtime; neither axis is guessed
             // from a laptop model or a fixed fan ceiling.
-            if root.bridge-available : Rectangle { height: 6px; }
-            if root.bridge-available : Text {
+            if root.fan-curve-supported : Rectangle { height: 6px; }
+            if root.fan-curve-supported : Text {
                 text: root.t.fan-curve;
                 color: Theme.accent;
                 font-size: Theme.font-body;
                 font-weight: 700;
             }
-            if root.bridge-available : chart := Rectangle {
+            if root.fan-curve-supported : chart := Rectangle {
                 background: Theme.bg-card;
                 border-radius: 10px;
                 min-height: 240px;
                 max-height: 240px;
                 property <length> chart-margin-left: 44px;
                 property <length> chart-margin-right: 18px;
-                property <length> chart-margin-top: 12px;
-                property <length> chart-margin-bottom: 24px;
+                property <length> chart-margin-top: 30px;
+                property <length> chart-margin-bottom: 16px;
                 // Keep the 16px handles within the plot instead of letting
                 // their centres sit on (and overflow) the physical axes.
                 property <length> point-inset: 8px;
@@ -382,7 +382,9 @@ export component PerformancePage inherits VerticalLayout {
                     text: chart.has-rpm-table ? Math.round(root.fan-curve-max-rpm * step / 5) + " RPM" : "";
                     color: Theme.text-muted;
                     font-size: Theme.font-small;
-                    x: 8px;
+                    width: parent.chart-margin-left - 10px;
+                    horizontal-alignment: right;
+                    x: 0px;
                     y: parent.chart-margin-top
                         + parent.chart-h * (5 - step) / 5
                         - self.preferred-height / 2;
@@ -391,7 +393,9 @@ export component PerformancePage inherits VerticalLayout {
                     text: chart.has-rpm-table ? "0 RPM" : "Levels";
                     color: Theme.text-muted;
                     font-size: Theme.font-small;
-                    x: 8px;
+                    width: parent.chart-margin-left - 10px;
+                    horizontal-alignment: right;
+                    x: 0px;
                     y: parent.chart-margin-top + parent.chart-h - self.preferred-height / 2 + 8px;
                 }
                 // One column per firmware temperature threshold. This keeps
@@ -422,19 +426,16 @@ export component PerformancePage inherits VerticalLayout {
                     y: parent.chart-margin-top + parent.chart-h * (5 - guide) / 5;
                     width: parent.chart-w;
                 }
-                // Per-stage physical thresholds, not a fictitious 0..100°C
-                // axis. The table normally contains ten entries.
+                // Firmware's exact threshold for every editable column.
                 for tick[k] in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] : Text {
-                    text: root.fan-curve-temps.length > k ? root.fan-curve-temps[k] + "°" : "";
-                    // Ten labels do not fit at typical laptop-window
-                    // widths. Keep alternating physical thresholds plus the
-                    // final one; the selected-stage readout exposes every
-                    // exact value on interaction.
-                    opacity: Math.mod(k, 2) == 0 || k == 9 ? 1 : 0;
+                    text: root.fan-curve-temps.length > k ? root.fan-curve-temps[k] + "°C" : "";
+                    opacity: 1;
                     color: Theme.text-muted;
                     font-size: Theme.font-small;
-                    x: parent.chart-margin-left + parent.chart-w * tick / 9 - self.preferred-width / 2;
-                    y: parent.chart-margin-top + parent.chart-h + 6px;
+                    horizontal-alignment: center;
+                    width: 54px;
+                    x: parent.chart-margin-left + parent.chart-w * tick / 9 - self.width / 2;
+                    y: 5px;
                 }
 
                 // Physical-speed stems make the table's actual RPM mapping
@@ -588,9 +589,9 @@ export component PerformancePage inherits VerticalLayout {
                         x: 8px;
                         y: (parent.height - self.preferred-height) / 2;
                         text: chart.has-rpm-table
-                            ? "T " + root.fan-curve-temps[chart.tooltip-index] + "°C · L"
-                                + root.fan-curve[chart.tooltip-index] + " · "
-                                + root.fan-curve-rpms[root.fan-curve[chart.tooltip-index] - 1] + " RPM"
+                            ? root.fan-curve[chart.tooltip-index] + "/10 · "
+                                + root.fan-curve-rpms[root.fan-curve[chart.tooltip-index] - 1] + " RPM · "
+                                + root.fan-curve-temps[chart.tooltip-index] + "°C"
                             : "Firmware RPM table unavailable";
                         color: Theme.text-secondary;
                         font-size: Theme.font-small;
@@ -603,24 +604,25 @@ export component PerformancePage inherits VerticalLayout {
             // button doesn't overlap the axis. Description first, then
             // the button right-aligned. A trailing spacer stops the last
             // Apply-changes ActionButton from touching this row.
-            if root.bridge-available : Text {
+            if root.fan-curve-supported : Text {
                 text: root.t.fan-curve-desc;
                 color: Theme.text-muted;
                 font-size: Theme.font-small;
                 wrap: word-wrap;
             }
-            if root.bridge-available : HorizontalLayout {
-                alignment: end;
-                IconButton {
-                    source: @image-url("../../assets/icons/save.svg");
-                    tint: root.fan-curve-dirty ? Theme.accent : Theme.text-muted;
-                    hint: root.t.fan-curve-apply;
+            if root.fan-curve-supported : HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                ActionButton {
+                    width: 180px;
+                    label: root.t.fan-curve-apply;
                     enabled: root.fan-curve-dirty && !root.fan-curve-applying;
                     clicked => { root.set-fan-curve(root.fan-curve); }
                 }
                 ActionButton {
-                    width: 220px;
+                    width: 180px;
                     label: root.t.fan-curve-reset;
+                    secondary: true;
                     enabled: !root.fan-curve-applying;
                     clicked => {
                         root.fan-curve = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
@@ -628,7 +630,23 @@ export component PerformancePage inherits VerticalLayout {
                     }
                 }
             }
-            if root.bridge-available : Rectangle { height: 12px; }
+            if !root.fan-curve-supported : Rectangle {
+                height: 84px;
+                border-radius: 8px;
+                background: Theme.bg-card;
+                border-width: 1px;
+                border-color: Theme.border;
+                Text {
+                    text: root.t.fan-curve-unsupported;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-body;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    width: parent.width;
+                    height: parent.height;
+                }
+            }
+            if root.fan-curve-supported : Rectangle { height: 12px; }
         }
     }
     if root.has-writes : ActionButton {

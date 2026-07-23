@@ -44,7 +44,9 @@ perf:
   apply_changes: Apply changes
   reset_changes: Discard changes
   fan_curve: Fan curve
-  fan_curve_desc: "10 fan-level points (1–10) — the firmware maps each to a temperature band and picks the corresponding fan speed. Same WMI path Windows Vantage uses. Requires the legionix-wmi-bridge kernel module when the native driver does not expose this control."
+  fan_curve_desc: "Firmware temperature thresholds and RPM values are shown above the columns. Drag a point to edit its level, then save explicitly."
+  fan_curve_temperature: Temperature
+  fan_curve_unsupported: "Fan curve is not supported: the Legionix firmware bridge is unavailable."
   fan_curve_apply: Apply fan curve
   fan_curve_reset: Reset to default
   fan_curve_y_label: Fan speed

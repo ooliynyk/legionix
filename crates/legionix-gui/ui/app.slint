@@ -226,6 +226,7 @@ export component AppWindow inherits Window {
     in-out property <bool> fan-curve-editing: false;
     in-out property <bool> fan-curve-dirty: false;
     in-out property <bool> fan-curve-applying: false;
+    in property <bool> fan-curve-supported: false;
     in property <bool> has-dgpu: false;
     in property <bool> dgpu-runtime-active: false;
     in property <bool> has-nvidia-dgpu: false;
@@ -689,6 +690,7 @@ export component AppWindow inherits Window {
                 fan-curve-editing: root.fan-curve-editing;
                 fan-curve-dirty: root.fan-curve-dirty;
                 fan-curve-applying: root.fan-curve-applying;
+                fan-curve-supported: root.fan-curve-supported;
                 set-fan-curve(c) => { root.set-fan-curve(c); }
             }
 

@@ -109,6 +109,8 @@ pub fn ui_text(lang: Lang) -> UiText {
         installer_close: s("installer.close", lang),
         fan_curve: s("perf.fan_curve", lang),
         fan_curve_desc: s("perf.fan_curve_desc", lang),
+        fan_curve_temperature: s("perf.fan_curve_temperature", lang),
+        fan_curve_unsupported: s("perf.fan_curve_unsupported", lang),
         fan_curve_apply: s("perf.fan_curve_apply", lang),
         fan_curve_reset: s("perf.fan_curve_reset", lang),
         fan_curve_y_label: s("perf.fan_curve_y_label", lang),

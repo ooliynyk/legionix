@@ -44,7 +44,9 @@ perf:
   apply_changes: Застосувати зміни
   reset_changes: Скинути зміни
   fan_curve: Крива кулерів
-  fan_curve_desc: "10 рівнів кулерів (1–10) — firmware мапить кожен на температурний діапазон та обирає відповідну швидкість. Той самий WMI-шлях, який юзає Windows Vantage. Потрібен kernel-модуль legionix-wmi-bridge, якщо нативний драйвер не експортує це керування."
+  fan_curve_desc: "Температурні пороги firmware та значення RPM показані над стовпчиками. Тягни точку для зміни рівня, потім явно збережи криву."
+  fan_curve_temperature: Температура
+  fan_curve_unsupported: "Крива кулерів не підтримується: firmware bridge Legionix недоступний."
   fan_curve_apply: Застосувати криву
   fan_curve_reset: За замовчуванням
   fan_curve_y_label: Швидкість кулерів
