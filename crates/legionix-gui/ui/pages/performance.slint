@@ -480,7 +480,24 @@ export component PerformancePage inherits VerticalLayout {
                 // pinned to the cursor for the whole gesture.
                 property <int> active-index: -1;
                 property <int> selected-index: 0;
-                TouchArea {
+                property <int> tooltip-index: chart.active-index >= 0
+                    ? chart.active-index
+                    : curve-hit.hover-index;
+                property <bool> tooltip-visible: curve-hit.has-hover || curve-hit.pressed;
+                property <length> tooltip-width: 214px;
+                property <length> tooltip-point-x: chart.tooltip-index >= 0
+                    ? chart.chart-margin-left + chart.point-inset
+                        + (chart.chart-w - 2 * chart.point-inset) * chart.tooltip-index / 9
+                    : 0px;
+                property <length> tooltip-point-y: chart.tooltip-index >= 0
+                    ? chart.chart-margin-top + chart.point-inset
+                        + (chart.chart-h - 2 * chart.point-inset)
+                        * (chart.has-rpm-table
+                            ? (root.fan-curve-max-rpm - root.fan-curve-rpms[root.fan-curve[chart.tooltip-index] - 1])
+                                / root.fan-curve-max-rpm
+                            : (10 - root.fan-curve[chart.tooltip-index]) / 10)
+                    : 0px;
+                curve-hit := TouchArea {
                     accessible-role: slider;
                     accessible-label: root.t.fan-curve + " · Stage " + (chart.selected-index + 1);
                     accessible-value: root.fan-curve[chart.selected-index];
@@ -514,6 +531,11 @@ export component PerformancePage inherits VerticalLayout {
                     y: chart.chart-margin-top;
                     width: chart.chart-w;
                     height: chart.chart-h;
+                    // A hover-only index keeps the tooltip useful before a
+                    // drag starts; active-index takes precedence while held.
+                    property <int> hover-index: self.has-hover
+                        ? max(0, min(9, Math.round(self.mouse-x / chart.chart-w * 9)))
+                        : -1;
                     pointer-event(ev) => {
                         if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) {
                             // Pick the nearest column tick (0..9).
@@ -545,26 +567,30 @@ export component PerformancePage inherits VerticalLayout {
                     }
                 }
 
-                // A compact live readout makes the interaction explicit:
-                // the shown RPM is the firmware speed for the currently
-                // selected level, not an interpolated or hard-coded value.
-                Rectangle {
-                    x: chart.chart-margin-left + 8px;
-                    y: chart.chart-margin-top + 8px;
-                    width: 230px;
+                // Contextual readout: keep the plot and physical scale clear
+                // until a point is hovered or dragged. Its placement flips
+                // below points near the top and clamps horizontally so it
+                // never covers the axis labels or escapes the chart.
+                if chart.tooltip-visible : Rectangle {
+                    x: max(chart.chart-margin-left,
+                        min(chart.width - chart.chart-margin-right - chart.tooltip-width,
+                            chart.tooltip-point-x - chart.tooltip-width / 2));
+                    y: chart.tooltip-point-y < chart.chart-margin-top + 50px
+                        ? chart.tooltip-point-y + 18px
+                        : chart.tooltip-point-y - 42px;
+                    width: chart.tooltip-width;
                     height: 30px;
                     border-radius: 6px;
-                    background: Theme.bg-hover;
+                    background: #101722dd;
                     border-width: 1px;
-                    border-color: Theme.border;
+                    border-color: #8aa4c4aa;
                     Text {
                         x: 8px;
                         y: (parent.height - self.preferred-height) / 2;
                         text: chart.has-rpm-table
-                            ? "Stage " + (chart.selected-index + 1)
-                                + " · " + root.fan-curve-temps[chart.selected-index] + "°C · L"
-                                + root.fan-curve[chart.selected-index] + " · "
-                                + root.fan-curve-rpms[root.fan-curve[chart.selected-index] - 1] + " RPM"
+                            ? "T " + root.fan-curve-temps[chart.tooltip-index] + "°C · L"
+                                + root.fan-curve[chart.tooltip-index] + " · "
+                                + root.fan-curve-rpms[root.fan-curve[chart.tooltip-index] - 1] + " RPM"
                             : "Firmware RPM table unavailable";
                         color: Theme.text-secondary;
                         font-size: Theme.font-small;
