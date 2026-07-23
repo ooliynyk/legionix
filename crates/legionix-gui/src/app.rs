@@ -18,6 +18,24 @@ use legionix_core::preset::Preset;
 use crate::{AppWindow, autostart, i18n, service};
 use service::Resolution;
 
+fn normalized_fan_curve_edit(current: &[i32], index: usize, level: i32) -> Option<Vec<i32>> {
+    if current.len() != 10 || index >= current.len() {
+        return None;
+    }
+    let level = level.clamp(1, 10);
+    let mut curve = current.to_vec();
+    curve[index] = level;
+    // Match LLT's usable curve invariant: earlier stages may not exceed an
+    // edited point, and later stages may not fall below it.
+    for point in &mut curve[..index] {
+        *point = (*point).min(level);
+    }
+    for point in &mut curve[index + 1..] {
+        *point = (*point).max(level);
+    }
+    Some(curve)
+}
+
 // ── Import session ────────────────────────────────────────────────────────────
 
 struct ImportSession {
@@ -757,6 +775,21 @@ impl AppState {
         }
         {
             let weak = self.weak.clone();
+            app.on_edit_fan_curve_point(move |index, level| {
+                let Some(app) = weak.upgrade() else { return };
+                let current = app.get_fan_curve().iter().collect::<Vec<_>>();
+                let Some(curve) = normalized_fan_curve_edit(&current, index as usize, level) else {
+                    log::warn!(
+                        "fan curve: ignored invalid point edit index={index}; curve={current:?}"
+                    );
+                    return;
+                };
+                app.set_fan_curve(slint::ModelRc::new(slint::VecModel::from(curve)));
+                app.set_fan_curve_dirty(true);
+            });
+        }
+        {
+            let weak = self.weak.clone();
             app.on_set_fan_curve(move |levels| {
                 use legionix_core::t;
                 let weak = weak.clone();
@@ -1304,11 +1337,18 @@ impl AppState {
         }
         {
             let weak = self.weak.clone();
-            app.on_installer_restart_now(move || {
-                if let Some(app) = weak.upgrade() {
-                    app.set_installer_shown(false);
+            app.on_installer_restart_now(move || match perform_restart() {
+                Ok(()) => {
+                    if let Some(app) = weak.upgrade() {
+                        app.set_installer_shown(false);
+                    }
                 }
-                perform_restart();
+                Err(error) => {
+                    log::warn!("restart handoff failed: {error}");
+                    if let Some(app) = weak.upgrade() {
+                        service::status_line(&app, error);
+                    }
+                }
             });
         }
         {
@@ -1627,42 +1667,67 @@ pub fn show_window(weak: &Weak<AppWindow>) {
     });
 }
 
-/// Kill the old tray, wait for it to actually exit, then exec the freshly-
-/// installed GUI. Used by the InstallerProgressDialog's "Restart now" button
-/// once an update finishes; also reachable if we ever want to re-execute
-/// after a manual build swap.
-fn perform_restart() {
-    // Kill the tray first — ensure_tray_running() in the relaunched GUI
-    // spawns the fresh binary only if no live legionix-tray is around,
-    // and `pkill` returns before the process actually exits, so poll for
-    // up to 3 s before we exec.
-    let kill = std::process::Command::new("pkill")
-        .args(["-TERM", "-x", "legionix-tray"])
-        .status();
-    log::info!("restart: requested tray termination: {kill:?}");
-    for _ in 0..30 {
-        let running = std::process::Command::new("pgrep")
-            .args(["-x", "legionix-tray"])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if !running {
-            break;
+/// Launch a detached copy of the freshly installed GUI as a restart
+/// supervisor. It waits for this PID and the exact session-bus tray owner to
+/// exit before acquiring either singleton, then starts both new binaries.
+fn perform_restart() -> Result<(), String> {
+    use std::process::{Command, Stdio};
+
+    let old_pid = std::process::id().to_string();
+    let unit = format!("legionix-gui-restart-{old_pid}");
+    let mut command = Command::new("systemd-run");
+    command.args([
+        "--user",
+        "--quiet",
+        "--collect",
+        &format!("--unit={unit}"),
+        "--property=Type=exec",
+    ]);
+    for name in [
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "XDG_RUNTIME_DIR",
+        "XAUTHORITY",
+    ] {
+        if let Ok(value) = std::env::var(name) {
+            command.arg(format!("--setenv={name}={value}"));
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    // A stale D-Bus owner can outlive the process briefly. Give the session
-    // bus a moment to release the name before the new GUI bootstraps a tray.
-    std::thread::sleep(std::time::Duration::from_millis(250));
-    // `exec()` replaces this process image so the single-instance socket
-    // is released (fd closes on exec) and the new build owns the PID
-    // cleanly. Never returns on success; if it fails, fall back to
-    // spawn + quit-event-loop.
-    use std::os::unix::process::CommandExt;
-    let err = std::process::Command::new("/usr/local/bin/legionix-gui").exec();
-    log::warn!("restart: exec failed, falling back to spawn+quit: {err}");
-    let _ = std::process::Command::new("/usr/local/bin/legionix-gui").spawn();
-    let _ = slint::quit_event_loop();
+    let status = command
+        .args([
+            "--",
+            "/usr/local/bin/legionix-gui",
+            crate::RESTART_AFTER_PID_ARG,
+            &old_pid,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|error| format!("failed to launch restart supervisor: {error}"))?;
+    if !status.success() {
+        let fallback = Command::new("setsid")
+            .args([
+                "--fork",
+                "--",
+                "/usr/local/bin/legionix-gui",
+                crate::RESTART_AFTER_PID_ARG,
+                &old_pid,
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map_err(|error| format!("restart service and setsid fallback failed: {error}"))?;
+        if !fallback.success() {
+            return Err(format!(
+                "restart service exited with {status}; setsid fallback exited with {fallback}"
+            ));
+        }
+    }
+    log::info!("restart: detached supervisor launched for old pid={old_pid}");
+    slint::quit_event_loop().map_err(|error| format!("failed to stop old GUI: {error}"))
 }
 
 /// Spawn the pkexec installer child and pump its stdout/stderr into the
@@ -1773,4 +1838,23 @@ fn installer_finish(weak: Weak<AppWindow>, ok: bool, detail: &str) {
             service::status_line(&app, t!("status.error", detail = detail_owned).into_owned());
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalized_fan_curve_edit;
+
+    #[test]
+    fn fan_curve_point_edits_preserve_nondecreasing_order() {
+        let initial = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+        assert_eq!(
+            normalized_fan_curve_edit(&initial, 2, 7).unwrap(),
+            [1, 2, 7, 7, 7, 7, 7, 8, 9, 10]
+        );
+        assert_eq!(
+            normalized_fan_curve_edit(&initial, 7, 3).unwrap(),
+            [1, 2, 3, 3, 3, 3, 3, 3, 9, 10]
+        );
+        assert!(normalized_fan_curve_edit(&initial, 10, 5).is_none());
+    }
 }

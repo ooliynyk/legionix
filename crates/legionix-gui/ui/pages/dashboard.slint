@@ -170,6 +170,17 @@ export component DashboardPage inherits VerticalLayout {
     in property <bool> nvidia-switching: false;
     in property <bool> nvidia-boot-blacklisted: false;
     in property <bool> has-igpu: true;
+    // Read-only geometry contract for cheap headless/MCP layout tests.
+    // These are logical pixels; the test matrix changes both the physical
+    // display scale and the application's text scale independently.
+    out property <bool> action-layout-ok:
+        !(root.bridge-available && root.gpu-mode-options.length > 0)
+        || (root.gpu-section-bottom + 8px <= root.conservation-top
+            && root.dgpu-content-height <= root.dgpu-card-height);
+    out property <length> gpu-section-bottom: 0px;
+    out property <length> conservation-top: 0px;
+    out property <length> dgpu-card-height: 0px;
+    out property <length> dgpu-content-height: 0px;
     callback set-profile(string);
     callback set-conservation(bool);
     callback set-rapid-charge(bool);
@@ -467,8 +478,10 @@ export component DashboardPage inherits VerticalLayout {
     // GPU is a shared area: firmware mode and iGPU session policy affect the
     // whole graphics stack. dGPU-specific controls are deliberately grouped
     // below so the card never implies that Legionix manages only Nvidia.
-    if root.bridge-available && root.gpu-mode-options.length > 0 : VerticalLayout {
+    if root.bridge-available && root.gpu-mode-options.length > 0 : gpu-section := VerticalLayout {
         spacing: 8px;
+        changed y => { root.gpu-section-bottom = self.y + self.height; }
+        changed height => { root.gpu-section-bottom = self.y + self.height; }
         Text { text: root.t.gpu; color: Theme.text-primary; font-size: Theme.font-nav; font-weight: 700; }
         QuickActionCard {
             VerticalLayout {
@@ -518,12 +531,15 @@ export component DashboardPage inherits VerticalLayout {
                 // Compact dGPU subgroup. Consumer information is text-first
                 // rather than competing nested cards, leaving room for long
                 // localized labels and the action control.
-                Rectangle {
+                dgpu-card := Rectangle {
                     background: Theme.bg-hover;
                     border-radius: 8px;
-                    VerticalLayout {
+                    min-height: dgpu-content.preferred-height;
+                    changed height => { root.dgpu-card-height = self.height; }
+                    dgpu-content := VerticalLayout {
                         padding: 12px;
                         spacing: 8px;
+                        changed height => { root.dgpu-content-height = self.height; }
                         HorizontalLayout {
                             spacing: 10px;
                             CenteredIcon { source: @image-url("../../assets/icons/gpu.svg"); tint: Theme.accent; size: 18px; }
@@ -599,7 +615,8 @@ export component DashboardPage inherits VerticalLayout {
     }
 
     // Battery Conservation
-    QuickActionCard {
+    conservation-card := QuickActionCard {
+        changed y => { root.conservation-top = self.y; }
         HorizontalLayout {
             padding: 14px;
             spacing: 14px;

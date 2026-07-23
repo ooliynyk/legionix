@@ -293,8 +293,10 @@ pub fn from_current(name: &str) -> Result<Preset> {
     })
 }
 
-/// Preset seeded from each attribute's firmware-declared `default_value` —
-/// on Legion this typically matches the Performance profile's target.
+/// Preset seeded from the firmware-attributes provider's selected
+/// `default_value` page. This is normally Custom or mode-independent data and
+/// must not be presented as Quiet/Balanced/Performance. Stock per-mode
+/// defaults live in the separate immutable baseline store.
 pub fn from_defaults(name: &str) -> Result<Preset> {
     let attrs = attributes::list()?
         .into_iter()

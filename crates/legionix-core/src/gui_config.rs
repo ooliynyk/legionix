@@ -23,6 +23,10 @@ pub struct GuiConfig {
     /// `MIN_UPDATE_INTERVAL_MIN..=MAX_UPDATE_INTERVAL_MIN` at read time.
     #[serde(default = "default_update_interval_min")]
     pub update_check_interval_min: i32,
+    /// One-time preference migrations. Revision 1 replaces the pre-release
+    /// interval choice with the new daily default; later choices persist.
+    #[serde(default)]
+    pub update_interval_revision: u8,
     /// Last fan curve explicitly applied by the user and verified by the
     /// firmware. Passive telemetry never populates this: a stock curve from
     /// Balanced/Quiet must not become a custom override.
@@ -51,13 +55,74 @@ pub const MIN_UPDATE_INTERVAL_MIN: i32 = 15;
 pub const MAX_UPDATE_INTERVAL_MIN: i32 = 24 * 60;
 
 fn default_update_interval_min() -> i32 {
-    30
+    24 * 60
 }
+
+const CURRENT_UPDATE_INTERVAL_REVISION: u8 = 1;
 
 impl GuiConfig {
     pub fn effective_update_interval_min(&self) -> i32 {
         self.update_check_interval_min
             .clamp(MIN_UPDATE_INTERVAL_MIN, MAX_UPDATE_INTERVAL_MIN)
+    }
+
+    fn migrate(&mut self) -> bool {
+        if self.update_interval_revision >= CURRENT_UPDATE_INTERVAL_REVISION {
+            return false;
+        }
+        self.update_check_interval_min = default_update_interval_min();
+        self.update_interval_revision = CURRENT_UPDATE_INTERVAL_REVISION;
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GuiConfig;
+
+    #[test]
+    fn new_and_legacy_configs_default_to_daily_update_checks() {
+        assert_eq!(
+            GuiConfig::default().effective_update_interval_min(),
+            24 * 60
+        );
+
+        let mut legacy: GuiConfig = serde_json::from_str(
+            r#"{
+                "language": "auto",
+                "theme_preference": "auto",
+                "font_scale": 1.0,
+                "auto_update_check": true
+            }"#,
+        )
+        .expect("deserialize config without interval");
+        assert!(legacy.migrate());
+        assert_eq!(legacy.effective_update_interval_min(), 24 * 60);
+
+        let mut pre_release_choice: GuiConfig = serde_json::from_str(
+            r#"{
+                "language": "uk",
+                "theme_preference": "auto",
+                "font_scale": 1.0,
+                "auto_update_check": true,
+                "update_check_interval_min": 15
+            }"#,
+        )
+        .expect("deserialize pre-release saved interval");
+        assert!(pre_release_choice.migrate());
+        assert_eq!(pre_release_choice.effective_update_interval_min(), 24 * 60);
+        assert!(!pre_release_choice.migrate());
+    }
+
+    #[test]
+    fn saved_fan_curves_must_be_nondecreasing() {
+        let mut config = GuiConfig::default();
+        assert!(config.remember_verified_custom_fan_curve(&[1, 2, 2, 4, 5, 6, 7, 8, 9, 10]));
+        assert_eq!(
+            config.verified_custom_fan_curve(),
+            Some([1, 2, 2, 4, 5, 6, 7, 8, 9, 10])
+        );
+        assert!(!config.remember_verified_custom_fan_curve(&[1, 2, 3, 4, 3, 6, 7, 8, 9, 10]));
     }
 }
 
@@ -69,6 +134,7 @@ impl Default for GuiConfig {
             font_scale: default_font_scale(),
             auto_update_check: default_auto_update(),
             update_check_interval_min: default_update_interval_min(),
+            update_interval_revision: CURRENT_UPDATE_INTERVAL_REVISION,
             verified_custom_fan_curve: None,
         }
     }
@@ -91,15 +157,17 @@ impl GuiConfig {
     pub fn verified_custom_fan_curve(&self) -> Option<[u8; 10]> {
         let levels = self.verified_custom_fan_curve.as_ref()?;
         let array: [u8; 10] = levels.clone().try_into().ok()?;
-        array
-            .iter()
-            .all(|level| (1..=10).contains(level))
-            .then_some(array)
+        (array.iter().all(|level| (1..=10).contains(level))
+            && array.windows(2).all(|pair| pair[0] <= pair[1]))
+        .then_some(array)
     }
 
     /// Persist a curve only after daemon/HAL read-back has confirmed it.
     pub fn remember_verified_custom_fan_curve(&mut self, levels: &[u8]) -> bool {
-        if levels.len() != 10 || !levels.iter().all(|level| (1..=10).contains(level)) {
+        if levels.len() != 10
+            || !levels.iter().all(|level| (1..=10).contains(level))
+            || !levels.windows(2).all(|pair| pair[0] <= pair[1])
+        {
             log::warn!("gui_config: refusing invalid fan curve: {levels:?}");
             return false;
         }
@@ -117,10 +185,14 @@ impl GuiConfig {
                 return Self::default();
             }
         };
-        serde_json::from_str(&raw).unwrap_or_else(|e| {
+        let mut config = serde_json::from_str(&raw).unwrap_or_else(|e| {
             log::warn!("gui_config: parse {p:?} failed: {e}");
             Self::default()
-        })
+        });
+        if config.migrate() {
+            config.save();
+        }
+        config
     }
 
     pub fn save(&self) {

@@ -1,9 +1,11 @@
 //! Icon rendering — a scale-aware thermal medallion drawn with `tiny-skia`.
 
 use tiny_skia::{
-    Color, FillRule, FilterQuality, GradientStop, LineCap, LineJoin, LinearGradient, Paint,
-    PathBuilder, Pixmap, PixmapPaint, Point, RadialGradient, SpreadMode, Stroke, Transform,
+    Color, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Paint, PathBuilder, Pixmap,
+    Point, RadialGradient, SpreadMode, Stroke, Transform,
 };
+#[cfg(test)]
+use tiny_skia::{FilterQuality, PixmapPaint};
 
 use crate::segdigits;
 
@@ -92,30 +94,265 @@ struct Layout {
     radius: f32,
     stroke_w: f32,
     digit_h: f32,
+    recipe: Recipe,
 }
 
-fn safe_gap(logical_size: u32, scale: u32) -> f32 {
-    ((logical_size as f32 * 0.035).max(0.6)) * scale as f32
+#[derive(Clone, Copy)]
+struct Recipe {
+    padding: f32,
+    stroke: f32,
+    safe_gap: f32,
+    digit_scale: f32,
+    digit_width: f32,
+    digit_gap: f32,
+    segment_stroke: f32,
+    glow_width: f32,
+    glow_alpha: u8,
+    rim_alpha_light: u8,
+    rim_alpha_dark: u8,
 }
 
-fn width_per_h(temp: i64) -> f32 {
-    match temp.clamp(0, 999) {
-        100..=999 => 2.06,
-        10..=99 => 1.32,
-        _ => 0.58,
+/// Pixel-fitted artwork recipes. Every advertised SNI pixmap is drawn at its
+/// final physical resolution with its own geometry; no finished bitmap is
+/// scaled into another size.
+fn recipe(size: u32) -> Recipe {
+    match size {
+        16 => Recipe {
+            padding: 1.4,
+            stroke: 1.85,
+            safe_gap: 0.85,
+            digit_scale: 0.90,
+            digit_width: 0.55,
+            digit_gap: 0.20,
+            segment_stroke: 0.27,
+            glow_width: 1.16,
+            glow_alpha: 34,
+            rim_alpha_light: 42,
+            rim_alpha_dark: 70,
+        },
+        20 => Recipe {
+            padding: 1.25,
+            stroke: 2.10,
+            safe_gap: 0.95,
+            digit_scale: 0.91,
+            digit_width: 0.56,
+            digit_gap: 0.21,
+            segment_stroke: 0.265,
+            glow_width: 1.18,
+            glow_alpha: 40,
+            rim_alpha_light: 46,
+            rim_alpha_dark: 76,
+        },
+        22 => Recipe {
+            padding: 1.40,
+            stroke: 2.22,
+            safe_gap: 1.00,
+            digit_scale: 0.92,
+            digit_width: 0.56,
+            digit_gap: 0.22,
+            segment_stroke: 0.26,
+            glow_width: 1.19,
+            glow_alpha: 43,
+            rim_alpha_light: 48,
+            rim_alpha_dark: 80,
+        },
+        24 => Recipe {
+            padding: 1.55,
+            stroke: 2.35,
+            safe_gap: 1.05,
+            digit_scale: 0.92,
+            digit_width: 0.57,
+            digit_gap: 0.22,
+            segment_stroke: 0.255,
+            glow_width: 1.20,
+            glow_alpha: 46,
+            rim_alpha_light: 50,
+            rim_alpha_dark: 84,
+        },
+        32 => Recipe {
+            padding: 2.10,
+            stroke: 3.00,
+            safe_gap: 1.25,
+            digit_scale: 0.93,
+            digit_width: 0.57,
+            digit_gap: 0.24,
+            segment_stroke: 0.26,
+            glow_width: 1.23,
+            glow_alpha: 52,
+            rim_alpha_light: 54,
+            rim_alpha_dark: 90,
+        },
+        40 => Recipe {
+            padding: 2.75,
+            stroke: 3.55,
+            safe_gap: 1.45,
+            digit_scale: 0.94,
+            digit_width: 0.58,
+            digit_gap: 0.25,
+            segment_stroke: 0.25,
+            glow_width: 1.26,
+            glow_alpha: 58,
+            rim_alpha_light: 58,
+            rim_alpha_dark: 96,
+        },
+        44 => Recipe {
+            padding: 3.00,
+            stroke: 3.85,
+            safe_gap: 1.55,
+            digit_scale: 0.94,
+            digit_width: 0.58,
+            digit_gap: 0.25,
+            segment_stroke: 0.245,
+            glow_width: 1.27,
+            glow_alpha: 60,
+            rim_alpha_light: 59,
+            rim_alpha_dark: 98,
+        },
+        48 => Recipe {
+            padding: 3.30,
+            stroke: 4.10,
+            safe_gap: 1.65,
+            digit_scale: 0.945,
+            digit_width: 0.58,
+            digit_gap: 0.26,
+            segment_stroke: 0.24,
+            glow_width: 1.28,
+            glow_alpha: 62,
+            rim_alpha_light: 60,
+            rim_alpha_dark: 100,
+        },
+        64 => Recipe {
+            padding: 4.50,
+            stroke: 5.25,
+            safe_gap: 2.00,
+            digit_scale: 0.95,
+            digit_width: 0.59,
+            digit_gap: 0.27,
+            segment_stroke: 0.235,
+            glow_width: 1.30,
+            glow_alpha: 66,
+            rim_alpha_light: 62,
+            rim_alpha_dark: 104,
+        },
+        96 => Recipe {
+            padding: 7.00,
+            stroke: 7.60,
+            safe_gap: 2.80,
+            digit_scale: 0.955,
+            digit_width: 0.59,
+            digit_gap: 0.28,
+            segment_stroke: 0.23,
+            glow_width: 1.32,
+            glow_alpha: 70,
+            rim_alpha_light: 64,
+            rim_alpha_dark: 108,
+        },
+        128 => Recipe {
+            padding: 9.50,
+            stroke: 9.80,
+            safe_gap: 3.60,
+            digit_scale: 0.96,
+            digit_width: 0.60,
+            digit_gap: 0.28,
+            segment_stroke: 0.225,
+            glow_width: 1.33,
+            glow_alpha: 72,
+            rim_alpha_light: 66,
+            rim_alpha_dark: 110,
+        },
+        192 => Recipe {
+            padding: 14.50,
+            stroke: 14.20,
+            safe_gap: 5.20,
+            digit_scale: 0.965,
+            digit_width: 0.60,
+            digit_gap: 0.29,
+            segment_stroke: 0.22,
+            glow_width: 1.34,
+            glow_alpha: 74,
+            rim_alpha_light: 68,
+            rim_alpha_dark: 112,
+        },
+        256 => Recipe {
+            padding: 19.50,
+            stroke: 18.60,
+            safe_gap: 6.80,
+            digit_scale: 0.97,
+            digit_width: 0.60,
+            digit_gap: 0.30,
+            segment_stroke: 0.215,
+            glow_width: 1.35,
+            glow_alpha: 76,
+            rim_alpha_light: 70,
+            rim_alpha_dark: 114,
+        },
+        other => {
+            let s = other as f32;
+            Recipe {
+                padding: s * 0.075,
+                stroke: s * 0.08,
+                safe_gap: (s * 0.035).max(0.8),
+                digit_scale: 0.94,
+                digit_width: 0.58,
+                digit_gap: 0.26,
+                segment_stroke: 0.24,
+                glow_width: 1.28,
+                glow_alpha: 60,
+                rim_alpha_light: 58,
+                rim_alpha_dark: 98,
+            }
+        }
     }
 }
 
+fn width_per_h(temp: i64, recipe: Recipe) -> f32 {
+    let count = match temp.clamp(0, 999) {
+        100..=999 => 3,
+        10..=99 => 2,
+        _ => 1,
+    };
+    count as f32 * recipe.digit_width + (count as f32 - 1.0) * recipe.digit_width * recipe.digit_gap
+}
+
 impl Layout {
-    fn new(logical_size: u32, scale: u32, temp: i64) -> Self {
-        let render_scale = scale as f32;
-        let s = logical_size as f32 * render_scale;
+    fn new(size: u32, temp: i64) -> Self {
+        let mut recipe = recipe(size);
+        if temp.clamp(0, 999) >= 100 {
+            // Three digits need their own compact glyph recipe at panel sizes;
+            // squeezing the two-digit strokes made 100 look like three blocks.
+            match size {
+                0..=16 => {
+                    recipe.digit_width = 0.58;
+                    recipe.digit_gap = 0.02;
+                    recipe.segment_stroke = 0.27;
+                    recipe.digit_scale = 0.82;
+                }
+                17..=20 => {
+                    recipe.digit_width = 0.50;
+                    recipe.digit_gap = 0.13;
+                    recipe.segment_stroke = 0.23;
+                    recipe.digit_scale = 0.88;
+                }
+                21..=24 => {
+                    recipe.digit_width = 0.52;
+                    recipe.digit_gap = 0.16;
+                    recipe.segment_stroke = 0.235;
+                    recipe.digit_scale = 0.90;
+                }
+                25..=32 => {
+                    recipe.digit_width = 0.54;
+                    recipe.digit_gap = 0.19;
+                    recipe.segment_stroke = 0.24;
+                    recipe.digit_scale = 0.92;
+                }
+                _ => {}
+            }
+        }
+        let s = size as f32;
         let center = s / 2.0;
-        let stroke_w = ((logical_size as f32 * 0.095).max(1.5)) * render_scale;
-        let padding = ((logical_size as f32 * 0.075).max(1.0)) * render_scale;
-        let radius = center - padding;
-        let safe_gap = safe_gap(logical_size, scale);
-        let width_per_h = width_per_h(temp);
+        let stroke_w = recipe.stroke;
+        let radius = center - recipe.padding;
+        let width_per_h = width_per_h(temp, recipe);
 
         // The complete digit bounding box, including all of its corners, must
         // fit inside a circle that is separated from the ring's inner edge by
@@ -123,14 +360,16 @@ impl Layout {
         // that 1/2/3-digit temperatures never touch or overlap the gauge.
         // The 1.38× arc glow is part of the visible ring, so reserve against
         // its inner edge rather than only the nominal gauge stroke.
-        let safe_radius = radius - stroke_w * 0.69 - safe_gap;
-        let digit_h = 2.0 * safe_radius / (width_per_h * width_per_h + 1.0).sqrt() * 0.94;
+        let safe_radius = radius - stroke_w * recipe.glow_width * 0.5 - recipe.safe_gap;
+        let digit_h =
+            2.0 * safe_radius / (width_per_h * width_per_h + 1.0).sqrt() * recipe.digit_scale;
 
         Self {
             center,
             radius,
             stroke_w,
             digit_h,
+            recipe,
         }
     }
 }
@@ -141,23 +380,16 @@ fn circle(cx: f32, cy: f32, radius: f32) -> tiny_skia::Path {
     pb.finish().expect("circle")
 }
 
-fn render_pixmap(
-    logical_size: u32,
-    scale: u32,
-    temp: i64,
-    fan_frac: f32,
-    profile: &str,
-    light_scheme: bool,
-) -> Pixmap {
-    let render_size = logical_size * scale;
-    let mut pixmap = Pixmap::new(render_size, render_size).expect("pixmap");
-    let s = render_size as f32;
-    let layout = Layout::new(logical_size, scale, temp);
+fn render_pixmap(size: u32, temp: i64, fan_frac: f32, profile: &str, light_scheme: bool) -> Pixmap {
+    let mut pixmap = Pixmap::new(size, size).expect("pixmap");
+    let s = size as f32;
+    let layout = Layout::new(size, temp);
     let Layout {
         center,
         radius,
         stroke_w,
         digit_h,
+        recipe,
         ..
     } = layout;
     let accent = accent(profile, light_scheme);
@@ -173,7 +405,11 @@ fn render_pixmap(
         0,
         0,
         0,
-        if light_scheme { 62 } else { 105 },
+        if light_scheme {
+            recipe.rim_alpha_light
+        } else {
+            recipe.rim_alpha_dark
+        },
     ));
     pixmap.as_mut().fill_path(
         &circle(
@@ -298,12 +534,9 @@ fn render_pixmap(
         }
         if let Some(path) = pb.finish() {
             let mut glow = Paint::default();
-            glow.set_color(with_alpha(
-                accent.base,
-                if logical_size <= 20 { 48 } else { 72 },
-            ));
+            glow.set_color(with_alpha(accent.base, recipe.glow_alpha));
             let glow_stroke = Stroke {
-                width: stroke_w * 1.38,
+                width: stroke_w * recipe.glow_width,
                 ..stroke.clone()
             };
             pixmap
@@ -334,23 +567,39 @@ fn render_pixmap(
     } else {
         Color::from_rgba8(247, 249, 252, 255)
     };
-    let shadow_offset = stroke_w * 0.1;
-    segdigits::draw_number(
-        &mut pixmap.as_mut(),
-        temp.clamp(0, 999) as u32,
-        center + shadow_offset,
-        center + shadow_offset,
-        digit_h,
-        Color::from_rgba8(0, 0, 0, if light_scheme { 48 } else { 175 }),
-    );
-    segdigits::draw_number(
-        &mut pixmap.as_mut(),
-        temp.clamp(0, 999) as u32,
-        center,
-        center,
-        digit_h,
-        digit_color,
-    );
+    if size == 16 {
+        segdigits::draw_compact_number(
+            &mut pixmap.as_mut(),
+            temp.clamp(0, 999) as u32,
+            center,
+            center,
+            digit_color,
+        );
+    } else {
+        let shadow_offset = stroke_w * 0.1;
+        segdigits::draw_number_styled(
+            &mut pixmap.as_mut(),
+            temp.clamp(0, 999) as u32,
+            center + shadow_offset,
+            center + shadow_offset,
+            digit_h,
+            Color::from_rgba8(0, 0, 0, if light_scheme { 48 } else { 175 }),
+            recipe.digit_width,
+            recipe.digit_gap,
+            recipe.segment_stroke,
+        );
+        segdigits::draw_number_styled(
+            &mut pixmap.as_mut(),
+            temp.clamp(0, 999) as u32,
+            center,
+            center,
+            digit_h,
+            digit_color,
+            recipe.digit_width,
+            recipe.digit_gap,
+            recipe.segment_stroke,
+        );
+    }
 
     pixmap
 }
@@ -362,29 +611,7 @@ fn render_output_pixmap(
     profile: &str,
     light_scheme: bool,
 ) -> Pixmap {
-    // Compact and common desktop sizes are supersampled before a bicubic
-    // downscale. This preserves rounded edges and the restrained gradient
-    // without falling back to the old hard 1px/no-AA compact branch.
-    let scale = if size <= 32 { 3 } else { 1 };
-    let rendered = render_pixmap(size, scale, temp, fan_frac, profile, light_scheme);
-    if scale == 1 {
-        rendered
-    } else {
-        let mut downsampled = Pixmap::new(size, size).expect("downsample pixmap");
-        let paint = PixmapPaint {
-            quality: FilterQuality::Bicubic,
-            ..PixmapPaint::default()
-        };
-        downsampled.draw_pixmap(
-            0,
-            0,
-            rendered.as_ref(),
-            &paint,
-            Transform::from_scale(1.0 / scale as f32, 1.0 / scale as f32),
-            None,
-        );
-        downsampled
-    }
+    render_pixmap(size, temp, fan_frac, profile, light_scheme)
 }
 
 pub fn render_icon(
@@ -492,16 +719,16 @@ mod tests {
     #[test]
     fn every_temperature_keeps_a_hard_gap_from_the_ring() {
         for &size in SIZES {
-            let scale = if size <= 32 { 3 } else { 1 };
             for temp in [8, 88, 188] {
-                let layout = Layout::new(size, scale, temp);
-                let width_per_h = width_per_h(temp);
+                let layout = Layout::new(size, temp);
+                let width_per_h = width_per_h(temp, layout.recipe);
                 let digit_half_diagonal =
                     layout.digit_h * (width_per_h * width_per_h + 1.0).sqrt() / 2.0;
                 let shadow_reach = layout.stroke_w * 0.1 * 2.0_f32.sqrt();
-                let ring_inner_edge = layout.radius - layout.stroke_w * 0.69;
+                let ring_inner_edge =
+                    layout.radius - layout.stroke_w * layout.recipe.glow_width * 0.5;
                 let visible_gap = ring_inner_edge - digit_half_diagonal - shadow_reach;
-                let safe_gap = safe_gap(size, scale);
+                let safe_gap = layout.recipe.safe_gap;
 
                 assert!(
                     visible_gap >= safe_gap,

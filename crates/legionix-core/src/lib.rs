@@ -33,6 +33,7 @@ pub use firmware::gpu;
 pub use firmware::ideapad;
 pub use firmware::profile;
 pub use firmware::wmi_bridge;
+pub use presets::baseline;
 pub use presets::llt;
 pub use presets::preset;
 pub use telemetry::sensors;

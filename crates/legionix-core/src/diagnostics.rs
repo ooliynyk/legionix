@@ -50,7 +50,11 @@ fn hwmon_inventory(out: &mut String) {
         if let Ok(files) = std::fs::read_dir(&path) {
             for file in files.flatten() {
                 let key = file.file_name().to_string_lossy().to_string();
-                if key.starts_with("fan") && key.ends_with("_input") {
+                if key.starts_with("fan")
+                    && ["_input", "_target", "_min", "_max", "_div"]
+                        .iter()
+                        .any(|suffix| key.ends_with(suffix))
+                {
                     fans.push(format!("{key}={}", read(file.path())));
                 }
             }
@@ -345,6 +349,13 @@ pub fn log_startup_inventory(process: &str) {
     }
     match attributes::list_all() {
         Ok(attrs) => {
+            let _ = writeln!(
+                out,
+                "firmware_attributes.instance={}",
+                attributes::attr_dir()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_else(|error| format!("<unavailable: {error}>"))
+            );
             let _ = writeln!(out, "firmware_attributes: {} exposed", attrs.len());
             for a in attrs {
                 let _ = writeln!(
@@ -368,6 +379,16 @@ pub fn log_startup_inventory(process: &str) {
         }
     );
     if wmi_bridge::available() {
+        let _ = writeln!(
+            out,
+            "wmi_bridge.capabilities={:?}",
+            wmi_bridge::capabilities()
+        );
+        let _ = writeln!(
+            out,
+            "wmi_bridge.capdata01={:?}",
+            wmi_bridge::get_capdata01()
+        );
         let _ = writeln!(
             out,
             "wmi_bridge.gpu_working_modes={:?}",

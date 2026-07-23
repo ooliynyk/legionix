@@ -85,6 +85,7 @@ export component PerformancePage inherits VerticalLayout {
     in-out property <bool> fan-curve-dirty: false;
     in-out property <bool> fan-curve-applying: false;
     in property <bool> fan-curve-supported: false;
+    callback edit-fan-curve-point(int, int);
     callback set-fan-curve([int]);
 
     padding: Theme.page-padding;
@@ -370,10 +371,12 @@ export component PerformancePage inherits VerticalLayout {
                 property <length> chart-w: self.width - self.chart-margin-left - self.chart-margin-right;
                 property <length> chart-h: self.height - self.chart-margin-top - self.chart-margin-bottom;
                 property <int> point-count: 10;
-                // A physical chart is valid only when the complete firmware
-                // table is present. Keep the level editor usable otherwise,
-                // but never index a partial table while rendering or dragging.
-                property <bool> has-rpm-table: root.fan-curve-temps.length == root.fan-curve.length && root.fan-curve-rpms.length == root.fan-curve.length && root.fan-curve-rpms.length > 0 && root.fan-curve-max-rpm > 0;
+                // RPM levels and temperature thresholds are separate evidence.
+                // Firmware may expose a trustworthy L1..L10 speed vector while
+                // its temperature values belong to an internal controller
+                // sensor that is not the CPU package temperature shown above.
+                property <bool> has-rpm-table: root.fan-curve-rpms.length == root.fan-curve.length && root.fan-curve-rpms.length > 0 && root.fan-curve-max-rpm > 0;
+                property <bool> has-temp-table: root.fan-curve-temps.length == root.fan-curve.length && root.fan-curve-temps.length > 0;
                 property <bool> curve-dirty: false;
 
                 // Actual RPM scale: each label derives from the firmware
@@ -426,9 +429,10 @@ export component PerformancePage inherits VerticalLayout {
                     y: parent.chart-margin-top + parent.chart-h * (5 - guide) / 5;
                     width: parent.chart-w;
                 }
-                // Firmware's exact threshold for every editable column.
+                // Never manufacture °C labels. Without an authoritative
+                // controller-sensor association these are firmware stages.
                 for tick[k] in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] : Text {
-                    text: root.fan-curve-temps.length > k ? root.fan-curve-temps[k] + "°C" : "";
+                    text: chart.has-temp-table ? root.fan-curve-temps[k] + "°C" : "#" + (k + 1);
                     opacity: 1;
                     color: Theme.text-muted;
                     font-size: Theme.font-small;
@@ -509,7 +513,7 @@ export component PerformancePage inherits VerticalLayout {
                         if (v.is-float()) {
                             let level = max(1, min(10, Math.round(v.to-float())));
                             if (root.fan-curve[chart.selected-index] != level) {
-                                root.fan-curve[chart.selected-index] = level;
+                                root.edit-fan-curve-point(chart.selected-index, level);
                                 root.fan-curve-dirty = true;
                             }
                         }
@@ -517,14 +521,14 @@ export component PerformancePage inherits VerticalLayout {
                     accessible-action-increment => {
                         let i = chart.selected-index;
                         if (root.fan-curve[i] < 10) {
-                            root.fan-curve[i] += 1;
+                            root.edit-fan-curve-point(i, root.fan-curve[i] + 1);
                             root.fan-curve-dirty = true;
                         }
                     }
                     accessible-action-decrement => {
                         let i = chart.selected-index;
                         if (root.fan-curve[i] > 1) {
-                            root.fan-curve[i] -= 1;
+                            root.edit-fan-curve-point(i, root.fan-curve[i] - 1);
                             root.fan-curve-dirty = true;
                         }
                     }
@@ -557,11 +561,26 @@ export component PerformancePage inherits VerticalLayout {
                     moved => {
                         if (self.pressed && chart.active-index >= 0) {
                             let frac = 1.0 - (self.mouse-y / chart.chart-h);
-                            let raw = Math.round(frac * 10);
+                            // Use the same nonlinear firmware RPM scale that
+                            // positions the dots. Midpoints select the nearest
+                            // displayed L1..L10 speed.
+                            let target-rpm = max(0, min(root.fan-curve-max-rpm,
+                                frac * root.fan-curve-max-rpm));
+                            let raw = !chart.has-rpm-table ? Math.round(frac * 10)
+                                : target-rpm < (root.fan-curve-rpms[0] + root.fan-curve-rpms[1]) / 2 ? 1
+                                : target-rpm < (root.fan-curve-rpms[1] + root.fan-curve-rpms[2]) / 2 ? 2
+                                : target-rpm < (root.fan-curve-rpms[2] + root.fan-curve-rpms[3]) / 2 ? 3
+                                : target-rpm < (root.fan-curve-rpms[3] + root.fan-curve-rpms[4]) / 2 ? 4
+                                : target-rpm < (root.fan-curve-rpms[4] + root.fan-curve-rpms[5]) / 2 ? 5
+                                : target-rpm < (root.fan-curve-rpms[5] + root.fan-curve-rpms[6]) / 2 ? 6
+                                : target-rpm < (root.fan-curve-rpms[6] + root.fan-curve-rpms[7]) / 2 ? 7
+                                : target-rpm < (root.fan-curve-rpms[7] + root.fan-curve-rpms[8]) / 2 ? 8
+                                : target-rpm < (root.fan-curve-rpms[8] + root.fan-curve-rpms[9]) / 2 ? 9
+                                : 10;
                             let clamped = max(1, min(10, raw));
                             let i = chart.active-index;
                             if (clamped != root.fan-curve[i]) {
-                                root.fan-curve[i] = clamped;
+                                root.edit-fan-curve-point(i, clamped);
                                 chart.curve-dirty = true;
                             }
                         }
@@ -591,8 +610,9 @@ export component PerformancePage inherits VerticalLayout {
                         text: chart.has-rpm-table
                             ? "L" + root.fan-curve[chart.tooltip-index] + " · "
                                 + root.fan-curve-rpms[root.fan-curve[chart.tooltip-index] - 1] + " RPM · "
-                                + root.fan-curve-temps[chart.tooltip-index] + "°C"
-                            : "Firmware RPM table unavailable";
+                                + "#" + (chart.tooltip-index + 1)
+                            : "L" + root.fan-curve[chart.tooltip-index] + " · #"
+                                + (chart.tooltip-index + 1);
                         color: Theme.text-secondary;
                         font-size: Theme.font-small;
                     }

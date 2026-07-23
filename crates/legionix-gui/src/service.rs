@@ -10,7 +10,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use legionix_core::firmware::attributes::Attribute;
 use legionix_core::i18n::Lang;
 use legionix_core::profile::ProfileInterface;
-use legionix_core::{attributes, client, labels, preset, sensors, system, t};
+use legionix_core::{attributes, baseline, client, labels, preset, sensors, system, t};
 
 use crate::{AppWindow, AttrRow, FanEntry, GpuEntry, InfoRow, TempEntry};
 
@@ -269,14 +269,23 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
         app.set_fan_curve(ModelRc::new(VecModel::from(model)));
     }
     app.set_fan_curve_supported(snap.fan_curve.is_some());
-    // Fan-table tuples remain diagnostic until firmware gives us a portable
-    // way to correlate mode/fan/sensor IDs with the active editable curve.
-    // Selecting the first complete table produced convincing but potentially
-    // wrong temperature/RPM labels on generations with a different ID map.
+    // The 10 editable values are firmware levels, not RPM values. A complete
+    // speed vector can translate L1..L10 to physical RPM without assigning
+    // meaning to raw fan/sensor IDs. Accept it only when all complete records
+    // agree. Temperature arrays use firmware-internal sensor domains and must
+    // not be labelled as CPU package °C without an authoritative association.
     if !app.get_fan_curve_editing() && !app.get_fan_curve_dirty() {
         app.set_fan_curve_temps(ModelRc::new(VecModel::default()));
-        app.set_fan_curve_rpms(ModelRc::new(VecModel::default()));
-        app.set_fan_curve_max_rpm(0);
+        if let Some(rpms) = unique_firmware_speed_levels(&snap.fan_tables) {
+            let max_rpm = rpms.iter().copied().max().unwrap_or_default();
+            app.set_fan_curve_rpms(ModelRc::new(VecModel::from(
+                rpms.into_iter().map(|rpm| rpm as i32).collect::<Vec<_>>(),
+            )));
+            app.set_fan_curve_max_rpm(max_rpm as i32);
+        } else {
+            app.set_fan_curve_rpms(ModelRc::new(VecModel::default()));
+            app.set_fan_curve_max_rpm(0);
+        }
     }
 
     app.set_cpu_freq(fmt(snap.cpu_freq_mhz));
@@ -525,6 +534,17 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
     }
 }
 
+fn unique_firmware_speed_levels(tables: &[sensors::FanTableSnapshot]) -> Option<Vec<u32>> {
+    let mut candidates = tables
+        .iter()
+        .filter(|table| table.speeds_rpm.len() == 10)
+        .map(|table| table.speeds_rpm.clone());
+    let first = candidates.next()?;
+    candidates
+        .all(|candidate| candidate == first)
+        .then_some(first)
+}
+
 /// Read CPU model name via procfs and return a compact form (trims marketing
 /// suffixes like "with Radeon Graphics").
 fn cpu_model_short() -> Option<String> {
@@ -662,6 +682,18 @@ pub fn load_sysinfo(app: &AppWindow, lang: Lang) {
 }
 
 pub fn load_presets(app: &AppWindow) {
+    static BASELINE_CAPTURE_STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    if BASELINE_CAPTURE_STARTED.set(()).is_ok() {
+        std::thread::spawn(|| match baseline::refresh_store() {
+            Ok(store) => log::info!(
+                "firmware baseline inventory refreshed: {} compatibility capture(s)",
+                store.captures.len()
+            ),
+            Err(error) => log::debug!(
+                "firmware baseline inventory unavailable; preserving any prior capture: {error}"
+            ),
+        });
+    }
     let store = preset::Store::load().unwrap_or_default();
     let names: Vec<SharedString> = store
         .presets
@@ -825,5 +857,50 @@ pub fn apply_map(attrs: &BTreeMap<String, i64>) -> String {
             }
         }
         Err(e) => e.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use legionix_core::sensors::FanTableSnapshot;
+
+    use super::unique_firmware_speed_levels;
+
+    fn table(instance: u8, speeds_rpm: Vec<u32>) -> FanTableSnapshot {
+        FanTableSnapshot {
+            instance,
+            mode: 2,
+            fan_id: instance,
+            sensor_id: 1,
+            speeds_rpm,
+            temps_c: vec![60; 10],
+        }
+    }
+
+    #[test]
+    fn rpm_scale_requires_complete_agreeing_firmware_tables() {
+        let speeds = vec![2100, 2400, 2500, 2900, 3300, 3500, 4200, 4600, 5800, 6400];
+        assert_eq!(
+            unique_firmware_speed_levels(&[table(0, speeds.clone())]),
+            Some(speeds.clone())
+        );
+        assert_eq!(
+            unique_firmware_speed_levels(&[table(0, speeds.clone()), table(1, speeds.clone())]),
+            Some(speeds.clone())
+        );
+
+        let mut different = speeds.clone();
+        different[3] = 3000;
+        assert_eq!(
+            unique_firmware_speed_levels(&[table(0, speeds.clone()), table(1, different)]),
+            None
+        );
+        assert_eq!(unique_firmware_speed_levels(&[table(0, vec![1; 9])]), None);
+        let mut zero = speeds;
+        zero[0] = 0;
+        assert_eq!(
+            unique_firmware_speed_levels(&[table(0, zero.clone())]),
+            Some(zero)
+        );
     }
 }

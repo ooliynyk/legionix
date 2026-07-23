@@ -2,9 +2,8 @@
 
 Control Lenovo Legion laptops on Linux: platform profiles, firmware tunables
 (temperature/power limits, GPU cTGP) and telemetry — through the in-tree
-`lenovo-wmi-*` kernel drivers. Ships an optional DKMS bridge module for
-accurate fan RPM on kernels older than 7.2, where the mainline
-`lenovo-wmi-other` driver doesn't yet expose fan hwmon.
+`lenovo-wmi-*` kernel drivers. Ships an optional capability-gated DKMS bridge
+for firmware endpoints that the running in-tree drivers do not expose.
 
 ## What it does
 
@@ -57,7 +56,8 @@ accurate fan RPM on kernels older than 7.2, where the mainline
 - For the tray on GNOME: the *AppIndicator and KStatusNotifierItem Support*
   extension (KDE supports it natively). The app warns in-window if no tray host
   is found.
-- Optional (for accurate fan RPM on kernels < 7.2): `dkms` package + the
+- Optional (when the runtime capability inventory reports missing bridge
+  endpoints): `dkms` package + the
   kernel headers matching your running kernel (e.g. `linux-headers`).
   The installer builds and loads `legionix-wmi-bridge` automatically; if
   either is missing it prints a warning and everything else keeps working.
@@ -142,5 +142,5 @@ sudo systemctl daemon-reload && sudo systemctl enable --now legionixd
   `DC2A8805` GUID and publishes fan RPM through the standard hwmon
   interface. It doesn't own the WMI device — the in-tree `lenovo-wmi-other`
   driver keeps its firmware-attributes intact — so the two coexist.
-  On kernel 7.2+ the mainline driver ships the same feature; the DKMS
-  install skips itself there via `BUILD_EXCLUSIVE_KERNEL`.
+  Mainline coverage is checked per endpoint; a kernel version alone is not a
+  firmware capability test.

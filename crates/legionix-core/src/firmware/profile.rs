@@ -18,6 +18,7 @@ const GAMEZONE: &str = "lenovo-wmi-gamezone";
 #[derive(Debug, Clone, Serialize)]
 pub struct ProfileInterface {
     node: PathBuf,
+    provider: String,
     pub choices: Vec<String>,
 }
 
@@ -35,6 +36,7 @@ impl ProfileInterface {
                         .collect();
                     return Ok(Self {
                         node: dir.join("profile"),
+                        provider: name,
                         choices,
                     });
                 }
@@ -48,6 +50,7 @@ impl ProfileInterface {
                 .collect();
             return Ok(Self {
                 node: legacy.to_path_buf(),
+                provider: "legacy-acpi-platform-profile".into(),
                 choices,
             });
         }
@@ -56,6 +59,14 @@ impl ProfileInterface {
 
     pub fn current(&self) -> Result<String> {
         read_trimmed(&self.node)
+    }
+
+    pub fn node(&self) -> &Path {
+        &self.node
+    }
+
+    pub fn provider(&self) -> &str {
+        &self.provider
     }
 
     /// Set the platform profile. Requires root. `custom` additionally requires

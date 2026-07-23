@@ -4,7 +4,7 @@
 //! caps avoid the thin, harsh rectangles that look especially cheap in large
 //! panel slots.
 
-use tiny_skia::{Color, LineCap, Paint, PathBuilder, PixmapMut, Stroke, Transform};
+use tiny_skia::{Color, LineCap, Paint, PathBuilder, PixmapMut, Rect, Stroke, Transform};
 
 /// Segment bitmasks: A top, B top-right, C bottom-right, D bottom,
 /// E bottom-left, F top-left, G middle.
@@ -29,6 +29,19 @@ const DIGITS: [u8; 10] = [
     A | B | C | D | F | G,     // 9
 ];
 
+const COMPACT_DIGITS: [[u8; 5]; 10] = [
+    [0b111, 0b101, 0b101, 0b101, 0b111],
+    [0b010, 0b110, 0b010, 0b010, 0b111],
+    [0b111, 0b001, 0b111, 0b100, 0b111],
+    [0b111, 0b001, 0b111, 0b001, 0b111],
+    [0b101, 0b101, 0b111, 0b001, 0b001],
+    [0b111, 0b100, 0b111, 0b001, 0b111],
+    [0b111, 0b100, 0b111, 0b101, 0b111],
+    [0b111, 0b001, 0b010, 0b010, 0b010],
+    [0b111, 0b101, 0b111, 0b101, 0b111],
+    [0b111, 0b101, 0b111, 0b001, 0b111],
+];
+
 fn segment(pixmap: &mut PixmapMut, from: (f32, f32), to: (f32, f32), thickness: f32, color: Color) {
     let mut pb = PathBuilder::new();
     pb.move_to(from.0, from.1);
@@ -48,12 +61,99 @@ fn segment(pixmap: &mut PixmapMut, from: (f32, f32), to: (f32, f32), thickness: 
     pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
 }
 
-/// Draw a single digit in a cell of `w`×`h` at (`x`, `y`).
-fn draw_digit(pixmap: &mut PixmapMut, digit: u8, x: f32, y: f32, w: f32, h: f32, color: Color) {
-    // Keep the stroke proportional at every advertised size. The previous
-    // 2px cap made 48–256px digits progressively thinner, while the 0.8px
-    // floor produced hard hairlines at 16px.
-    let t = w * 0.23;
+/// Native 3×5 glyphs for the 16px recipe. Rounded seven-segment geometry
+/// cannot keep three digits inside the circular safe area; 100°C and above
+/// use the honest `HI` indicator while the tooltip retains the exact value.
+pub fn draw_compact_number(pixmap: &mut PixmapMut, value: u32, cx: f32, cy: f32, color: Color) {
+    const HIGH: [[u8; 5]; 2] = [
+        [0b101, 0b101, 0b111, 0b101, 0b101],
+        [0b111, 0b010, 0b010, 0b010, 0b111],
+    ];
+    let patterns = if value >= 100 {
+        HIGH.to_vec()
+    } else {
+        value
+            .to_string()
+            .bytes()
+            .map(|ch| COMPACT_DIGITS[(ch - b'0') as usize])
+            .collect::<Vec<_>>()
+    };
+    let pixel = 1.0_f32;
+    let glyph_w = 3.0 * pixel;
+    let gap = pixel;
+    let total = patterns.len() as f32 * glyph_w + (patterns.len() as f32 - 1.0) * gap;
+    let origin_x = (cx - total / 2.0).round();
+    let origin_y = (cy - 2.5 * pixel).round();
+    let mut paint = Paint::default();
+    paint.set_color(color);
+    paint.anti_alias = false;
+
+    for (digit_index, digit) in patterns.into_iter().enumerate() {
+        let x = origin_x + digit_index as f32 * (glyph_w + gap);
+        for (row, bits) in digit.into_iter().enumerate() {
+            for column in 0..3 {
+                if bits & (1 << (2 - column)) == 0 {
+                    continue;
+                }
+                let rect = Rect::from_xywh(
+                    x + column as f32 * pixel,
+                    origin_y + row as f32 * pixel,
+                    pixel,
+                    pixel,
+                )
+                .expect("compact digit cell");
+                pixmap.fill_rect(rect, &paint, Transform::identity(), None);
+            }
+        }
+    }
+}
+
+/// Draw with metrics selected for one concrete tray-pixmap size. This keeps
+/// compact glyphs stout while letting large variants breathe; callers render
+/// each SNI size natively rather than scaling one bitmap.
+pub fn draw_number_styled(
+    pixmap: &mut PixmapMut,
+    value: u32,
+    cx: f32,
+    cy: f32,
+    digit_h: f32,
+    color: Color,
+    width_ratio: f32,
+    gap_ratio: f32,
+    stroke_ratio: f32,
+) {
+    let text = value.min(999).to_string();
+    let digit_w = digit_h * width_ratio;
+    let gap = digit_w * gap_ratio;
+    let total = text.len() as f32 * digit_w + (text.len() as f32 - 1.0) * gap;
+    let mut x = cx - total / 2.0;
+    let y = cy - digit_h / 2.0;
+    for ch in text.chars() {
+        draw_digit_styled(
+            pixmap,
+            ch as u8 - b'0',
+            x,
+            y,
+            digit_w,
+            digit_h,
+            color,
+            stroke_ratio,
+        );
+        x += digit_w + gap;
+    }
+}
+
+fn draw_digit_styled(
+    pixmap: &mut PixmapMut,
+    digit: u8,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    color: Color,
+    stroke_ratio: f32,
+) {
+    let t = w * stroke_ratio;
     let seg = DIGITS[digit as usize % 10];
     let left = x + t * 0.55;
     let right = x + w - t * 0.55;
@@ -106,26 +206,5 @@ fn draw_digit(pixmap: &mut PixmapMut, digit: u8, x: f32, y: f32, w: f32, h: f32,
             t,
             color,
         );
-    }
-}
-
-/// Draw an unsigned number centered around (`cx`, `cy`).
-pub fn draw_number(
-    pixmap: &mut PixmapMut,
-    value: u32,
-    cx: f32,
-    cy: f32,
-    digit_h: f32,
-    color: Color,
-) {
-    let text = value.min(999).to_string();
-    let digit_w = digit_h * 0.58;
-    let gap = digit_w * 0.28;
-    let total = text.len() as f32 * digit_w + (text.len() as f32 - 1.0) * gap;
-    let mut x = cx - total / 2.0;
-    let y = cy - digit_h / 2.0;
-    for ch in text.chars() {
-        draw_digit(pixmap, ch as u8 - b'0', x, y, digit_w, digit_h, color);
-        x += digit_w + gap;
     }
 }

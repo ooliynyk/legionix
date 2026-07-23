@@ -736,16 +736,19 @@ fn sample_temps(hwmons: &[&Hwmon], snap: &mut Snapshot) {
 
 fn sample_fans(hwmons: &[&Hwmon]) -> Vec<i64> {
     // Preference order for the fan RPM source:
-    //   1. `legionix` — our WMI bridge, real RPM via LENOVO_OTHER_METHOD.
-    //   2. Any other hwmon publishing `fan_input`, minus yogafan — picks
-    //      up mainline `lenovo-wmi-other` on kernel ≥ 7.2 automatically,
-    //      plus any future in-tree driver, without hard-coding names.
-    //   3. `yogafan` — last resort. Its output is unpredictable across
+    //   1. `lenovo_wmi_other` — capability-gated in-tree driver.
+    //   2. `legionix` — compatibility bridge for endpoints mainline does not
+    //      expose on this boot.
+    //   3. Any other non-yogafan hwmon publishing `fan_input`.
+    //   4. `yogafan` — last resort. Its output is unpredictable across
     //      Legion generations (sometimes real RPM, sometimes fan-level
     //      0-10 that presents as tiny "RPM", sometimes 0). Ship it only
     //      when nothing better is available — better a rough number than
     //      an empty panel.
-    if let Some(h) = hwmons.iter().find(|h| h.name() == "legionix") {
+    for preferred in ["lenovo_wmi_other", "legionix"] {
+        let Some(h) = hwmons.iter().find(|h| h.name() == preferred) else {
+            continue;
+        };
         let values: Vec<i64> = h
             .fans()
             .values()
@@ -753,13 +756,13 @@ fn sample_fans(hwmons: &[&Hwmon]) -> Vec<i64> {
             .map(|rpm| rpm.as_rpm() as i64)
             .collect();
         if !values.is_empty() {
-            note_fan_source("legionix hwmon", values.len());
+            note_fan_source(preferred, values.len());
             return values;
         }
     }
     let others: Vec<i64> = hwmons
         .iter()
-        .filter(|h| h.name() != "yogafan" && h.name() != "legionix")
+        .filter(|h| !matches!(h.name(), "yogafan" | "legionix" | "lenovo_wmi_other"))
         .flat_map(|h| {
             h.fans()
                 .values()

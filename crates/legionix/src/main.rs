@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
-use legionix_core::{attributes, llt, preset, profile::ProfileInterface, sensors};
+use legionix_core::{attributes, baseline, llt, preset, profile::ProfileInterface, sensors};
 
 #[derive(Parser)]
 #[command(
@@ -39,6 +39,11 @@ enum Command {
         #[command(subcommand)]
         action: PresetAction,
     },
+    /// Inspect or refresh firmware-declared stock profile baselines
+    Baseline {
+        #[command(subcommand)]
+        action: BaselineAction,
+    },
     /// Import presets from a Lenovo Legion Toolkit (Windows) backup
     Import {
         /// Backup directory (or direct path to godmode.json)
@@ -63,6 +68,14 @@ enum PresetAction {
     Save { name: String },
 }
 
+#[derive(Subcommand)]
+enum BaselineAction {
+    /// Capture stock profile defaults and fan-table evidence without switching profiles
+    Capture,
+    /// Show stored immutable baseline captures
+    Show,
+}
+
 fn main() {
     let cli = Cli::parse();
     if let Err(err) = run(cli) {
@@ -77,9 +90,52 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::Profile { name } => profile_cmd(name, cli.json),
         Command::Attr { name, value } => attr_cmd(name, value, cli.json),
         Command::Preset { action } => preset_cmd(action, cli.json),
+        Command::Baseline { action } => baseline_cmd(action, cli.json),
         Command::Import { path } => import_cmd(&path),
         Command::Battery { state } => battery_cmd(state),
     }
+}
+
+fn baseline_cmd(action: BaselineAction, json: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let store = match action {
+        BaselineAction::Capture => baseline::refresh_store()?,
+        BaselineAction::Show => baseline::BaselineStore::load()?,
+    };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&store)?);
+        return Ok(());
+    }
+    if store.captures.is_empty() {
+        println!("no firmware baseline captures available");
+        return Ok(());
+    }
+    for capture in &store.captures {
+        println!(
+            "{}  BIOS {}  kernel {}",
+            capture.provenance.product_name,
+            capture.provenance.bios_version,
+            capture.provenance.kernel_release
+        );
+        for (label, profile) in &capture.profiles {
+            println!(
+                "  {label:12} mode=0x{:02x} attrs={} fan_tables={} performance={} fan_curve={}",
+                profile.raw_mode,
+                profile.attrs.len(),
+                profile.fan_tables.len(),
+                if profile.performance_complete {
+                    "complete"
+                } else {
+                    "partial"
+                },
+                if profile.fan_curve_complete {
+                    "complete"
+                } else {
+                    "partial"
+                },
+            );
+        }
+    }
+    Ok(())
 }
 
 fn battery_cmd(state: Option<String>) -> Result<(), Box<dyn std::error::Error>> {

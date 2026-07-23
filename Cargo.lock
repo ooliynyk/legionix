@@ -3035,6 +3035,7 @@ dependencies = [
  "async-io",
  "chrono",
  "flexi_logger",
+ "i-slint-backend-testing",
  "ksni",
  "legionix-core",
  "log",

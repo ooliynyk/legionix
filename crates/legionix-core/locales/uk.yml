@@ -44,8 +44,8 @@ perf:
   apply_changes: Застосувати зміни
   reset_changes: Скинути зміни
   fan_curve: Крива кулерів
-  fan_curve_desc: "Температурні пороги firmware та значення RPM показані над стовпчиками. Тягни точку для зміни рівня, потім явно збережи криву."
-  fan_curve_temperature: Температура
+  fan_curve_desc: "Стовпчики — це стадії firmware, а не температура CPU package. RPM показується лише коли всі таблиці швидкостей firmware збігаються. Тягни точку для зміни рівня, потім явно збережи криву."
+  fan_curve_temperature: Стадія firmware
   fan_curve_unsupported: "Крива кулерів не підтримується: firmware bridge Legionix недоступний."
   fan_curve_apply: Застосувати криву
   fan_curve_reset: За замовчуванням

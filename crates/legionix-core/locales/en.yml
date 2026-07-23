@@ -44,8 +44,8 @@ perf:
   apply_changes: Apply changes
   reset_changes: Discard changes
   fan_curve: Fan curve
-  fan_curve_desc: "Firmware temperature thresholds and RPM values are shown above the columns. Drag a point to edit its level, then save explicitly."
-  fan_curve_temperature: Temperature
+  fan_curve_desc: "Columns are firmware stages, not CPU-package temperatures. RPM is shown only when every firmware speed table agrees. Drag a point to edit its level, then save explicitly."
+  fan_curve_temperature: Firmware stage
   fan_curve_unsupported: "Fan curve is not supported: the Legionix firmware bridge is unavailable."
   fan_curve_apply: Apply fan curve
   fan_curve_reset: Reset to default

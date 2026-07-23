@@ -20,6 +20,86 @@ use slint::Timer;
 legionix_core::init!();
 slint::include_modules!();
 
+pub(crate) const RESTART_AFTER_PID_ARG: &str = "--restart-after-pid";
+
+fn restart_parent_pid() -> Option<u32> {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == RESTART_AFTER_PID_ARG {
+            return args.next().and_then(|pid| pid.parse().ok());
+        }
+    }
+    None
+}
+
+fn process_alive(pid: u32) -> bool {
+    std::path::Path::new("/proc").join(pid.to_string()).exists()
+}
+
+fn signal_process(pid: u32, signal: &str) {
+    let result = std::process::Command::new("kill")
+        .args([signal, &pid.to_string()])
+        .status();
+    log::info!("restart supervisor: kill {signal} {pid}: {result:?}");
+}
+
+fn wait_for_process_exit(pid: u32, attempts: usize) -> bool {
+    for _ in 0..attempts {
+        if !process_alive(pid) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    !process_alive(pid)
+}
+
+fn tray_owner_pid() -> Option<u32> {
+    use zbus::blocking::{Connection, fdo::DBusProxy};
+    (|| -> zbus::Result<u32> {
+        let conn = Connection::session()?;
+        let dbus = DBusProxy::new(&conn)?;
+        Ok(dbus.get_connection_unix_process_id(legionix_tray_bus_name().try_into()?)?)
+    })()
+    .ok()
+}
+
+/// The fresh binary runs this handoff before acquiring the GUI singleton.
+/// A detached supervisor is more reliable than exec'ing a multithreaded
+/// Slint process in place and lets us wait for the exact session tray owner.
+fn finish_restart_handoff(old_gui_pid: u32) {
+    log::info!("restart supervisor: waiting for old GUI pid={old_gui_pid}");
+    if !wait_for_process_exit(old_gui_pid, 80) {
+        log::warn!("restart supervisor: old GUI did not exit; sending TERM");
+        signal_process(old_gui_pid, "-TERM");
+        if !wait_for_process_exit(old_gui_pid, 30) {
+            log::warn!("restart supervisor: old GUI ignored TERM; sending KILL");
+            signal_process(old_gui_pid, "-KILL");
+            let _ = wait_for_process_exit(old_gui_pid, 20);
+        }
+    }
+
+    if let Some(pid) = tray_owner_pid() {
+        log::info!("restart supervisor: stopping session tray owner pid={pid}");
+        signal_process(pid, "-TERM");
+        for _ in 0..50 {
+            if tray_owner_pid().is_none() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if tray_owner_pid() == Some(pid) {
+            log::warn!("restart supervisor: tray owner ignored TERM; sending KILL");
+            signal_process(pid, "-KILL");
+            for _ in 0..20 {
+                if tray_owner_pid().is_none() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+}
+
 /// True when legionix-tray owns an SNI icon on the session bus. Requires
 /// both an SNI host (KDE natively, GNOME with AppIndicator extension, etc.)
 /// AND legionix-tray running. We probe the standard StatusNotifierWatcher
@@ -86,31 +166,54 @@ fn ensure_tray_running() {
         })
         .map(|p| p.into_os_string())
         .unwrap_or_else(|| "legionix-tray".into());
-    // Always spawn — the tray's own single-instance socket guard exits
-    // the duplicate cleanly if another is already alive. This avoids a
-    // race after in-app updates where `pgrep` briefly sees the old
-    // (dying) tray and we skip the respawn, leaving the user with none.
-    // `setsid --fork` gives the new tray a fresh session AND detaches
-    // it via a mid-fork so the GUI dying (SIGHUP / process-group signal)
-    // never reaches the tray.
-    for attempt in 1..=4 {
-        match std::process::Command::new("setsid")
-            .args(["--fork", "--"])
-            .arg(&bin)
-            .spawn()
-        {
-            Ok(_) => log::info!(
-                "spawned {} via setsid --fork (attempt {attempt})",
-                bin.to_string_lossy()
-            ),
-            Err(e) => log::warn!("spawn {} (attempt {attempt}): {e}", bin.to_string_lossy()),
-        }
-        std::thread::sleep(Duration::from_millis(180));
-        if tray_singleton_running() {
-            return;
+    // Put the tray in its own transient user service. `setsid` detaches a
+    // process group but not the desktop's systemd cgroup; Plasma/GNOME may
+    // reap that cgroup when the GUI restarts, which killed every attempted
+    // tray during the 0.3.46 -> 0.3.49 update.
+    let unit = format!("legionix-tray-launch-{}", std::process::id());
+    let mut command = std::process::Command::new("systemd-run");
+    command.args([
+        "--user",
+        "--quiet",
+        "--collect",
+        &format!("--unit={unit}"),
+        "--property=Type=exec",
+    ]);
+    for name in [
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "XDG_RUNTIME_DIR",
+        "XAUTHORITY",
+    ] {
+        if let Ok(value) = std::env::var(name) {
+            command.arg(format!("--setenv={name}={value}"));
         }
     }
-    log::error!("tray did not claim its session singleton after restart attempts");
+    let service_status = command.arg("--").arg(&bin).status();
+    let launched = matches!(&service_status, Ok(status) if status.success());
+    log::info!(
+        "tray launch via transient user service: binary={}; result={service_status:?}",
+        bin.to_string_lossy()
+    );
+    if !launched {
+        let fallback = std::process::Command::new("setsid")
+            .args(["--fork", "--"])
+            .arg(&bin)
+            .status();
+        log::warn!(
+            "transient tray service unavailable; setsid fallback binary={}: {fallback:?}",
+            bin.to_string_lossy()
+        );
+    }
+    for _ in 0..40 {
+        if tray_singleton_running() {
+            log::info!("tray session D-Bus owner confirmed");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    log::error!("tray launch returned but dev.legionix.Tray was not acquired");
 }
 
 /// Structured logging with rotation.
@@ -163,6 +266,10 @@ fn main() -> Result<(), slint::PlatformError> {
     // override with `RUST_LOG=debug legionix-gui` etc. Format includes the
     // module path so it's easy to find where a message came from.
     init_logging();
+
+    if let Some(pid) = restart_parent_pid() {
+        finish_restart_handoff(pid);
+    }
 
     let listener = single_instance::acquire();
     if listener.is_none() {
@@ -329,4 +436,139 @@ fn main() -> Result<(), slint::PlatformError> {
 
     app.show()?;
     slint::run_event_loop_until_quit()
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use legionix_core::i18n::Lang;
+    use slint::{ComponentHandle, ModelRc, PhysicalSize, VecModel};
+
+    use crate::{AppWindow, strings};
+
+    #[derive(Clone, Copy, Debug)]
+    struct LayoutCase {
+        width: u32,
+        height: u32,
+        display_scale: f32,
+        text_scale: f32,
+        lang: Lang,
+    }
+
+    fn assert_dashboard_actions_fit(app: &AppWindow, case: LayoutCase) {
+        app.set_t(strings::ui_text(case.lang));
+        app.set_text_scale(case.text_scale);
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged {
+                scale_factor: case.display_scale,
+            });
+        app.window().set_size(PhysicalSize::new(
+            (case.width as f32 * case.display_scale).round() as u32,
+            (case.height as f32 * case.display_scale).round() as u32,
+        ));
+        slint::platform::update_timers_and_animations();
+
+        let gpu_bottom = app.get_dashboard_gpu_section_bottom();
+        let conservation_top = app.get_dashboard_conservation_top();
+        let card_height = app.get_dashboard_dgpu_card_height();
+        let content_height = app.get_dashboard_dgpu_content_height();
+
+        assert!(
+            app.get_dashboard_action_layout_ok()
+                && gpu_bottom > 0.0
+                && conservation_top + 0.01 >= gpu_bottom + 8.0
+                && card_height + 0.01 >= content_height,
+            "dashboard action layout failed for {case:?}: \
+             gpu_bottom={gpu_bottom}, conservation_top={conservation_top}, \
+             dgpu_card={card_height}, dgpu_content={content_height}"
+        );
+    }
+
+    #[test]
+    fn dashboard_actions_do_not_overlap_across_sizes_scales_and_locales() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = AppWindow::new().expect("create headless AppWindow");
+        app.set_page(0);
+        app.set_bridge_available(true);
+        app.set_gpu_mode_options(ModelRc::new(VecModel::from(vec![0, 1, 2, 3])));
+        app.set_gpu_mode_option_labels(ModelRc::new(VecModel::from(vec![
+            "Hybrid".into(),
+            "iGPU only".into(),
+            "Auto".into(),
+            "dGPU only".into(),
+        ])));
+        app.set_has_igpu(true);
+        app.set_has_dgpu(true);
+        app.set_has_nvidia_dgpu(true);
+        app.set_dgpu_runtime_active(true);
+        app.set_igpu_primary_supported(true);
+        app.set_has_dgpu_consumers(true);
+        app.set_dgpu_consumers_many(true);
+        app.set_has_system_dgpu_consumers(true);
+        app.set_system_dgpu_consumers_many(true);
+        app.set_dgpu_consumers_text("browser compositor IDE compute-worker video-encoder".into());
+        app.set_system_dgpu_consumers_text("display-manager compositor background-service".into());
+        app.show().expect("show headless AppWindow");
+
+        // Sweep arbitrary logical widths near the supported minimum. This is
+        // the cheap boundary search; it is intentionally not just a pair of
+        // canned desktop sizes.
+        for width in (780..=1100).step_by(13) {
+            for lang in [Lang::En, Lang::Uk] {
+                assert_dashboard_actions_fit(
+                    &app,
+                    LayoutCase {
+                        width,
+                        height: 677,
+                        display_scale: 1.25,
+                        text_scale: 1.15,
+                        lang,
+                    },
+                );
+            }
+        }
+
+        // Physical compositor scaling and application text scaling are
+        // independent axes. Pairwise coverage catches fractional rounding
+        // without exploding into a screenshot-sized Cartesian product.
+        for display_scale in [1.0, 1.25, 1.5, 1.75, 2.0, 3.0] {
+            for lang in [Lang::En, Lang::Uk] {
+                assert_dashboard_actions_fit(
+                    &app,
+                    LayoutCase {
+                        width: 917,
+                        height: 713,
+                        display_scale,
+                        text_scale: 1.0,
+                        lang,
+                    },
+                );
+            }
+        }
+        for text_scale in [0.85, 1.0, 1.15, 1.3, 1.5] {
+            for lang in [Lang::En, Lang::Uk] {
+                assert_dashboard_actions_fit(
+                    &app,
+                    LayoutCase {
+                        width: 853,
+                        height: 641,
+                        display_scale: 1.5,
+                        text_scale,
+                        lang,
+                    },
+                );
+            }
+        }
+        for (width, height) in [(780, 600), (980, 800), (1067, 733), (1280, 960)] {
+            assert_dashboard_actions_fit(
+                &app,
+                LayoutCase {
+                    width,
+                    height,
+                    display_scale: 2.0,
+                    text_scale: 1.0,
+                    lang: Lang::Uk,
+                },
+            );
+        }
+    }
 }

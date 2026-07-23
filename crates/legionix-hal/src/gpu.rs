@@ -16,6 +16,102 @@ pub enum GpuKind {
     Unknown,
 }
 
+/// Presentation classification only. Do not use this to authorize hardware
+/// mutations: AMD's VRAM-based `GpuKind` distinction is intentionally a UI
+/// heuristic and is not positive fallback-display evidence.
+pub fn integrated_gpu_present() -> bool {
+    discover()
+        .into_iter()
+        .any(|gpu| gpu.kind() == GpuKind::Integrated)
+}
+
+fn fallback_topology_is_safe(driver: &str, boot_vga: bool, internal_panel: bool) -> bool {
+    matches!(driver, "amdgpu" | "i915" | "xe" | "radeon") && boot_vga && internal_panel
+}
+
+/// Positive, model-neutral evidence that a bound non-NVIDIA DRM device owns
+/// the active internal panel and was selected by firmware as boot VGA.
+///
+/// This intentionally does not use VRAM size or PCI IDs. A discrete AMD GPU
+/// can satisfy any one of these facts, so hardware-off callers must combine
+/// this topology with a validated non-dGPU-only WMI display route.
+pub fn integrated_display_fallback_present() -> bool {
+    let drm_root = Path::new("/sys/class/drm");
+    let Ok(entries) = std::fs::read_dir(drm_root) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let card = entry.file_name().to_string_lossy().into_owned();
+        let Some(suffix) = card.strip_prefix("card") else {
+            continue;
+        };
+        if suffix.is_empty() || !suffix.bytes().all(|byte| byte.is_ascii_digit()) {
+            continue;
+        }
+        let device = entry.path().join("device");
+        let Some(driver) = driver_of(&device) else {
+            continue;
+        };
+        let boot_vga = std::fs::read_to_string(device.join("boot_vga"))
+            .ok()
+            .is_some_and(|value| value.trim() == "1");
+        let internal_panel = std::fs::read_dir(drm_root)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|connector| {
+                let name = connector.file_name().to_string_lossy().into_owned();
+                let internal = ["eDP", "LVDS", "DSI"]
+                    .iter()
+                    .any(|kind| name.starts_with(&format!("{card}-{kind}-")));
+                internal
+                    && std::fs::read_to_string(connector.path().join("status"))
+                        .ok()
+                        .is_some_and(|value| value.trim() == "connected")
+                    && std::fs::read_to_string(connector.path().join("enabled"))
+                        .ok()
+                        .is_some_and(|value| value.trim() == "enabled")
+            });
+        if fallback_topology_is_safe(&driver, boot_vga, internal_panel) {
+            return true;
+        }
+    }
+    false
+}
+
+fn require_integrated_display_fallback(action: &str) -> std::io::Result<()> {
+    if integrated_display_fallback_present() {
+        return Ok(());
+    }
+    let detail = format!(
+        "refusing {action}: no bound non-NVIDIA boot-VGA device owns an active internal panel"
+    );
+    log::warn!("{detail}");
+    Err(std::io::Error::other(detail))
+}
+
+fn require_safe_display_fallback(action: &str) -> std::io::Result<()> {
+    require_integrated_display_fallback(action)?;
+    match crate::wmi_bridge::get_gpu_mode() {
+        Ok(crate::wmi_bridge::GpuMode::DGpuOnly) => {
+            let detail = format!("refusing {action}: firmware reports dGPU-only display routing");
+            log::warn!("{detail}");
+            Err(std::io::Error::other(detail))
+        }
+        Ok(mode) => {
+            log::info!("{action} preflight: firmware GPU mode={mode:?}");
+            Ok(())
+        }
+        Err(error) => {
+            let detail =
+                format!("refusing {action}: firmware display routing is unavailable ({error})");
+            log::warn!("{detail}");
+            Err(std::io::Error::other(detail))
+        }
+    }
+}
+
 pub trait GpuTelemetry {
     fn vendor(&self) -> &'static str;
     /// Human-readable model such as "AMD Radeon 780M". `None` if the driver
@@ -276,17 +372,7 @@ pub fn unload_nvidia_modules() -> std::io::Result<()> {
     // switch. If firmware routes the internal panel through the dGPU, rmmod
     // can destroy the active graphical session. Callers can invoke the
     // D-Bus method directly, so enforce it below the UI as well.
-    match crate::wmi_bridge::get_gpu_mode() {
-        Ok(crate::wmi_bridge::GpuMode::DGpuOnly) => {
-            let detail = "refusing NVIDIA unload: firmware reports dGPU-only display routing";
-            log::warn!("nvidia unload blocked: {detail}");
-            return Err(std::io::Error::other(detail));
-        }
-        Ok(mode) => log::info!("nvidia unload preflight: firmware GPU mode={mode:?}"),
-        Err(e) => log::info!(
-            "nvidia unload preflight: firmware GPU mode unavailable ({e}); continuing with holder checks"
-        ),
-    }
+    require_safe_display_fallback("NVIDIA module unload")?;
     // Pre-flight: if any compositor / DM is holding /dev/nvidia* we're
     // going to fail no matter how many user apps we terminate. Report
     // the actual blocker instead of an opaque "Module in use".
@@ -387,6 +473,7 @@ pub fn set_nvidia_boot_blacklisted(enabled: bool) -> std::io::Result<()> {
         );
         return result;
     }
+    require_safe_display_fallback("NVIDIA boot blacklist")?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -1024,6 +1111,20 @@ impl GpuTelemetry for SuspendedNvidiaGpu {
     }
     fn vram_total_mb(&self) -> Option<u64> {
         None
+    }
+}
+
+#[cfg(test)]
+mod safety_tests {
+    use super::fallback_topology_is_safe;
+
+    #[test]
+    fn fallback_topology_requires_driver_boot_vga_and_internal_panel() {
+        assert!(fallback_topology_is_safe("amdgpu", true, true));
+        assert!(fallback_topology_is_safe("i915", true, true));
+        assert!(!fallback_topology_is_safe("nvidia", true, true));
+        assert!(!fallback_topology_is_safe("amdgpu", false, true));
+        assert!(!fallback_topology_is_safe("amdgpu", true, false));
     }
 }
 

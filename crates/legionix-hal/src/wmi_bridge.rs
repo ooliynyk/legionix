@@ -46,10 +46,9 @@ impl GpuMode {
     }
 }
 
-/// True when the bridge module is loaded on this kernel — i.e. the sysfs
-/// root exists. Callers that gate features on it should short-circuit when
-/// this is false (e.g. on kernels ≥ 7.2 where upstream `lenovo-wmi-other`
-/// covers the same functionality via different endpoints).
+/// True when the bridge module published its sysfs root. Individual features
+/// must still be gated by their endpoint/capability files; kernel version and
+/// module presence are not sufficient capability tests.
 pub fn available() -> bool {
     let available = Path::new(SYSFS_ROOT).exists();
     log::debug!(
@@ -108,6 +107,12 @@ pub fn set_gpu_mode(mode: GpuMode) -> Result<()> {
         return Err(Error::NotSupported(format!(
             "GPU working mode {mode:?} is not advertised by this firmware; supported={supported:?}"
         )));
+    }
+    if mode == GpuMode::IGpuOnly && !crate::gpu::integrated_display_fallback_present() {
+        return Err(Error::NotSupported(
+            "refusing iGPU-only mode because no safe internal-display fallback was identified"
+                .into(),
+        ));
     }
     let before = get_gpu_mode();
     log::info!(
@@ -181,6 +186,12 @@ fn ensure_deactivation_safe(mode: GpuMode) -> Result<()> {
 }
 
 pub fn deactivate_dgpu() -> Result<()> {
+    if !crate::gpu::integrated_display_fallback_present() {
+        return Err(Error::NotSupported(
+            "refusing dGPU deactivation because no safe internal-display fallback was identified"
+                .into(),
+        ));
+    }
     ensure_deactivation_safe(get_gpu_mode()?)?;
     log::info!("legionix-wmi-bridge: request dGPU deactivation");
     write_str(&path("deactivate_dgpu"), "1")?;
@@ -206,6 +217,29 @@ mod tests {
 pub const FAN_CURVE_POINTS: usize = 10;
 pub const FAN_CURVE_MIN_LEVEL: u8 = 1;
 pub const FAN_CURVE_MAX_LEVEL: u8 = 10;
+const FAN_CURVE_READBACK_ATTEMPTS: u8 = 8;
+const FAN_CURVE_READBACK_DELAY: Duration = Duration::from_millis(125);
+
+pub fn validate_fan_curve(levels: &[u8; FAN_CURVE_POINTS]) -> Result<()> {
+    for (i, &value) in levels.iter().enumerate() {
+        if !(FAN_CURVE_MIN_LEVEL..=FAN_CURVE_MAX_LEVEL).contains(&value) {
+            return Err(Error::OutOfRange {
+                name: format!("fan_curve[{i}]"),
+                value: value as i64,
+                min: FAN_CURVE_MIN_LEVEL as i64,
+                max: FAN_CURVE_MAX_LEVEL as i64,
+            });
+        }
+        if i > 0 && value < levels[i - 1] {
+            return Err(Error::NotSupported(format!(
+                "fan curve must be nondecreasing: point {i}={value} is below point {}={}",
+                i - 1,
+                levels[i - 1]
+            )));
+        }
+    }
+    Ok(())
+}
 
 /// One firmware-declared fan table. IDs are intentionally preserved as raw
 /// firmware values: their meaning differs across generations, while the
@@ -218,6 +252,67 @@ pub struct FanTable {
     pub sensor_id: u8,
     pub speeds_rpm: Vec<u32>,
     pub temps_c: Vec<u32>,
+}
+
+/// One firmware-declared mode-specific capability record. The raw attribute
+/// ID is preserved so unknown future tunables are not discarded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Capdata01 {
+    pub instance: u8,
+    pub id: u32,
+    pub support: u32,
+    pub default: u32,
+    pub step: u32,
+    pub min: u32,
+    pub max: u32,
+}
+
+/// Read the bridge's decoded, read-only Capability Data 01 inventory.
+pub fn get_capdata01() -> Result<Vec<Capdata01>> {
+    let p = path("capdata01");
+    let raw = read_trimmed(&p)?;
+    raw.lines()
+        .map(|line| {
+            let field = |name: &str| -> Result<&str> {
+                line.split_ascii_whitespace()
+                    .find_map(|part| part.strip_prefix(name))
+                    .ok_or_else(|| Error::Parse {
+                        path: p.clone(),
+                        value: line.to_owned(),
+                    })
+            };
+            let decimal = |name: &str| -> Result<u32> {
+                field(name)?.parse().map_err(|_| Error::Parse {
+                    path: p.clone(),
+                    value: line.to_owned(),
+                })
+            };
+            let hex = |name: &str| -> Result<u32> {
+                u32::from_str_radix(field(name)?.trim_start_matches("0x"), 16).map_err(|_| {
+                    Error::Parse {
+                        path: p.clone(),
+                        value: line.to_owned(),
+                    }
+                })
+            };
+            Ok(Capdata01 {
+                instance: decimal("instance=")?.try_into().map_err(|_| Error::Parse {
+                    path: p.clone(),
+                    value: line.to_owned(),
+                })?,
+                id: hex("id=")?,
+                support: hex("support=")?,
+                default: decimal("default=")?,
+                step: decimal("step=")?,
+                min: decimal("min=")?,
+                max: decimal("max=")?,
+            })
+        })
+        .collect()
+}
+
+pub fn capabilities() -> Result<String> {
+    read_trimmed(&path("capabilities"))
 }
 
 /// Read all validated fan tables from the firmware WMI data block.
@@ -311,44 +406,88 @@ pub fn get_fan_max_rpm() -> Result<Vec<u32>> {
 }
 
 pub fn set_fan_curve(levels: &[u8; FAN_CURVE_POINTS]) -> Result<()> {
-    for (i, &v) in levels.iter().enumerate() {
-        if !(FAN_CURVE_MIN_LEVEL..=FAN_CURVE_MAX_LEVEL).contains(&v) {
-            return Err(Error::OutOfRange {
-                name: format!("fan_curve[{i}]"),
-                value: v as i64,
-                min: FAN_CURVE_MIN_LEVEL as i64,
-                max: FAN_CURVE_MAX_LEVEL as i64,
-            });
-        }
-    }
-    let s = levels
+    validate_fan_curve(levels)?;
+    let before = get_fan_curve()?;
+    // A rollback is only safe when the prior state itself satisfies the ABI
+    // contract accepted by both old and new bridge versions.
+    validate_fan_curve(&before)?;
+
+    let requested = levels
         .iter()
         .map(|v| v.to_string())
         .collect::<Vec<_>>()
         .join(" ");
-    log::info!("legionix-wmi-bridge: set fan curve={s}");
-    write_str(&path("fan_curve"), &s)?;
-    const READBACK_ATTEMPTS: u8 = 8;
-    const READBACK_DELAY: Duration = Duration::from_millis(125);
+    log::info!("legionix-wmi-bridge: set fan curve={requested}; before={before:?}");
+    if let Err(write_error) = write_str(&path("fan_curve"), &requested) {
+        let observed = get_fan_curve();
+        if observed.as_ref().is_ok_and(|current| current == &before) {
+            return Err(write_error);
+        }
+        let rollback = restore_fan_curve(&before);
+        let detail = format!(
+            "fan curve sysfs write failed after a possible firmware mutation: requested={levels:?}; before={before:?}; observed={observed:?}; rollback={rollback:?}; write_error={write_error}"
+        );
+        log::warn!("legionix-wmi-bridge: {detail}");
+        return Err(Error::NotApplied(detail));
+    }
+
     let mut read_back = get_fan_curve();
-    for attempt in 1..=READBACK_ATTEMPTS {
+    for attempt in 1..=FAN_CURVE_READBACK_ATTEMPTS {
         if read_back.as_ref().is_ok_and(|got| got == levels) {
             log::info!(
-                "legionix-wmi-bridge: fan curve verified after write; attempt={attempt}/{READBACK_ATTEMPTS}"
+                "legionix-wmi-bridge: fan curve verified after write; attempt={attempt}/{FAN_CURVE_READBACK_ATTEMPTS}"
             );
             return Ok(());
         }
-        if attempt < READBACK_ATTEMPTS {
+        if attempt < FAN_CURVE_READBACK_ATTEMPTS {
             log::debug!(
-                "legionix-wmi-bridge: fan curve read-back pending; requested={levels:?}; attempt={attempt}/{READBACK_ATTEMPTS}; observed={read_back:?}"
+                "legionix-wmi-bridge: fan curve read-back pending; requested={levels:?}; attempt={attempt}/{FAN_CURVE_READBACK_ATTEMPTS}; observed={read_back:?}"
             );
-            thread::sleep(READBACK_DELAY);
+            thread::sleep(FAN_CURVE_READBACK_DELAY);
             read_back = get_fan_curve();
         }
     }
+    let rollback = restore_fan_curve(&before);
     let detail = format!(
-        "fan curve read-back differs or failed: requested={levels:?}; read_back={read_back:?}; attempts={READBACK_ATTEMPTS}"
+        "fan curve read-back differs or failed: requested={levels:?}; before={before:?}; read_back={read_back:?}; attempts={FAN_CURVE_READBACK_ATTEMPTS}; rollback={rollback:?}"
     );
     log::warn!("legionix-wmi-bridge: {detail}");
     Err(Error::NotApplied(detail))
+}
+
+fn restore_fan_curve(levels: &[u8; FAN_CURVE_POINTS]) -> Result<()> {
+    let encoded = levels
+        .iter()
+        .map(|value| value.to_string())
+        .collect::<Vec<_>>()
+        .join(" ");
+    write_str(&path("fan_curve"), &encoded)?;
+    let mut observed = get_fan_curve();
+    for attempt in 1..=FAN_CURVE_READBACK_ATTEMPTS {
+        if observed.as_ref().is_ok_and(|current| current == levels) {
+            log::warn!(
+                "legionix-wmi-bridge: prior fan curve restored and verified; attempt={attempt}/{FAN_CURVE_READBACK_ATTEMPTS}"
+            );
+            return Ok(());
+        }
+        if attempt < FAN_CURVE_READBACK_ATTEMPTS {
+            thread::sleep(FAN_CURVE_READBACK_DELAY);
+            observed = get_fan_curve();
+        }
+    }
+    Err(Error::NotApplied(format!(
+        "fan curve rollback did not verify: expected={levels:?}; observed={observed:?}"
+    )))
+}
+
+#[cfg(test)]
+mod fan_curve_tests {
+    use super::validate_fan_curve;
+
+    #[test]
+    fn fan_curve_validation_rejects_decreasing_points() {
+        assert!(validate_fan_curve(&[1, 2, 2, 4, 5, 5, 7, 8, 9, 10]).is_ok());
+        assert!(validate_fan_curve(&[1, 2, 3, 4, 3, 6, 7, 8, 9, 10]).is_err());
+        assert!(validate_fan_curve(&[0, 2, 3, 4, 5, 6, 7, 8, 9, 10]).is_err());
+    }
 }

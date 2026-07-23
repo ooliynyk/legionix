@@ -351,6 +351,9 @@ impl Service {
         }
         let mut arr = [0u8; legionix_core::wmi_bridge::FAN_CURVE_POINTS];
         arr.copy_from_slice(&levels);
+        if let Err(error) = legionix_core::wmi_bridge::validate_fan_curve(&arr) {
+            return Err(fdo::Error::InvalidArgs(error.to_string()));
+        }
         let result = legionix_core::wmi_bridge::set_fan_curve(&arr).map_err(to_fdo);
         match &result {
             Ok(()) => log::info!("D-Bus SetFanCurve result: applied=true; levels={levels:?}"),
