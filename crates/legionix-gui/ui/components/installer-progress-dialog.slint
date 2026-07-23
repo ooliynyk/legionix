@@ -132,6 +132,9 @@ export component InstallerProgressDialog inherits Rectangle {
                     height: parent.height;
                     vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
                     horizontal-scrollbar-policy: ScrollBarPolicy.as-needed;
+                    // Accept wheel and drag events here instead of letting
+                    // the dashboard ScrollView behind the modal consume them.
+                    mouse-drag-pan-enabled: true;
                     // Installer output is append-only. Keep the newest line
                     // visible as it arrives; the scrollbar remains usable
                     // to inspect earlier output afterwards.
@@ -147,6 +150,10 @@ export component InstallerProgressDialog inherits Rectangle {
                         x: 8px;
                         y: 6px;
                         width: parent.width - 16px;
+                        // A plain Text item otherwise expands to the
+                        // viewport height, which makes ScrollView believe
+                        // there is no overflow and hides its scrollbar.
+                        height: max(parent.height - 12px, self.preferred-height);
                     }
                 }
             }
