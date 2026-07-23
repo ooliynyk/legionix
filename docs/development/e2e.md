@@ -46,6 +46,11 @@ Use the MCP UI tree, element IDs, properties, clicks and accessibility actions
 as the primary assertion surface. Take a screenshot only to diagnose a
 paint/layout issue that cannot be established from the tree.
 
+Interactive controls must expose an accessible role and a user-visible label.
+E2E scenarios select controls by that semantic data (or a stable qualified
+element ID), never by screen coordinates. Missing semantic metadata is a GUI
+bug to fix before automating that control.
+
 For every scenario, verify all three layers:
 
 1. Intended UI state and enabled/disabled controls.

@@ -7,6 +7,10 @@ export component ProfileButton inherits Rectangle {
     height: 36px;
     border-radius: 8px;
     background: active ? Theme.accent : (ta.has-hover ? Theme.bg-button-hover : Theme.bg-button);
-    ta := TouchArea { clicked => { root.clicked(); } }
+    ta := TouchArea {
+        accessible-role: button;
+        accessible-label: root.label;
+        clicked => { root.clicked(); }
+    }
     Text { text: root.label; color: root.active ? Theme.text-on-accent : Theme.text-inactive; font-size: Theme.font-body; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
 }

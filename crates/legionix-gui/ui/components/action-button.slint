@@ -14,7 +14,12 @@ export component ActionButton inherits Rectangle {
         : root.secondary
             ? (ta.has-hover ? Theme.bg-hover : transparent)
             : (ta.has-hover ? Theme.accent-hover : Theme.accent);
-    ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+    ta := TouchArea {
+        accessible-role: button;
+        accessible-label: root.label;
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
     Text {
         text: root.label;
         color: root.enabled

@@ -4,6 +4,7 @@ import { Tooltip } from "../tooltip.slint";
 import { Icon } from "./icon.slint";
 
 component TrackSlider inherits Rectangle {
+    in property <string> label;
     in property <int> min;
     in property <int> max;
     in property <int> fw-min;
@@ -201,6 +202,19 @@ component TrackSlider inherits Rectangle {
     // Drag/click area. mouse-x is compared to live-x to detect hover of the
     // applied-value handle; when hovered, publish a tooltip explaining it.
     main-ta := TouchArea {
+        accessible-role: slider;
+        accessible-label: root.label;
+        accessible-value: root.value;
+        accessible-value-minimum: root.fw-min;
+        accessible-value-maximum: root.fw-max;
+        accessible-value-step: 1;
+        accessible-action-set-value(v) => {
+            if v.is-float() {
+                root.edited(root.guarded(Math.round(v.to-float())));
+            }
+        }
+        accessible-action-increment => { root.edited(root.guarded(root.value + 1)); }
+        accessible-action-decrement => { root.edited(root.guarded(root.value - 1)); }
         property <bool> over-live: self.has-hover && (self.mouse-x - root.live-x < 20px) && (self.mouse-x - root.live-x > -20px);
         moved => {
             if (self.pressed) {
@@ -262,6 +276,7 @@ export component AttrCard inherits Rectangle {
             horizontal-stretch: 1;
             alignment: center;
             TrackSlider {
+                label: root.a.title;
                 min: root.a.min;
                 max: root.a.max;
                 fw-min: root.a.fw-min;

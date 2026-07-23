@@ -12,6 +12,8 @@ export component NavItem inherits Rectangle {
     background: active ? Theme.bg-hover : (ta.has-hover ? Theme.bg-hover-alt : transparent);
 
     ta := TouchArea {
+        accessible-role: button;
+        accessible-label: root.label;
         clicked => { root.clicked(); }
     }
 

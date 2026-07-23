@@ -108,6 +108,7 @@ export component PerformancePage inherits VerticalLayout {
         alignment: start;
 
         combo := ComboBox {
+            accessible-label: root.t.preset-active;
             width: 220px;
             model: root.presets;
             current-index: root.active-preset-index >= 0 ? root.active-preset-index : 0;
