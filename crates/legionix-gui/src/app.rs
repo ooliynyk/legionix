@@ -809,10 +809,14 @@ impl AppState {
                     };
                     let _ = weak.upgrade_in_event_loop(move |app| {
                         match result {
-                            Ok(()) => log::info!(
-                                "UI camera privacy result: requested={enabled}; VPC read-back confirmed"
-                            ),
+                            Ok(()) => {
+                                app.set_camera_privacy_enabled(true);
+                                log::info!(
+                                    "UI camera privacy result: requested={enabled}; VPC read-back confirmed"
+                                );
+                            }
                             Err(e) => {
+                                app.set_camera_privacy_enabled(false);
                                 let msg = t!("status.error", detail = e.clone()).into_owned();
                                 service::status_line(&app, msg);
                                 // A writable endpoint may reject one state under
