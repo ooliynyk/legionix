@@ -257,9 +257,7 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
     app.set_cpu_freq(fmt(snap.cpu_freq_mhz));
     app.set_cpu_util(fmt_f(snap.cpu_util_pct));
     app.set_cpu_power(fmt_f(snap.cpu_power_w));
-    app.set_cpu_core_power(fmt_f(snap.cpu_core_power_w));
     app.set_has_cpu_power(snap.cpu_power_w.is_some());
-    app.set_has_cpu_core_power(snap.cpu_core_power_w.is_some());
     app.set_mem_used(fmt_f(snap.mem_used_gib));
     app.set_mem_total(fmt_f(snap.mem_total_gib));
 

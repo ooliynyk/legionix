@@ -3,7 +3,7 @@ _version: 1
 nav:
   dashboard: Огляд
   performance: Продуктивність
-  battery: Батарея
+  battery: Живлення і батарея
   system: Система
   settings: Налаштування
 
@@ -24,8 +24,6 @@ card:
   frequency: Частота
   utilization: Утилізація
   power_w: Живлення
-  package_power: Потужність пакета
-  core_power: Потужність ядер
   used: Використано
   total: Всього
   temperature: Температура

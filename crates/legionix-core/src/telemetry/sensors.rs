@@ -177,7 +177,7 @@ pub struct Snapshot {
     #[serde(default)]
     pub cpu_util_pct: Option<f32>,
     #[serde(default)]
-    /// CPU package power in watts. This is measured energy consumption, not a
+    /// Total CPU power in watts. This is measured energy consumption, not a
     /// configured PL1/PPT limit.
     pub cpu_power_w: Option<f32>,
     /// CPU-core-domain power in watts when the processor exposes a separate

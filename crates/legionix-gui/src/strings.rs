@@ -134,8 +134,6 @@ pub fn ui_text(lang: Lang) -> UiText {
         frequency: s("card.frequency", lang),
         utilization: s("card.utilization", lang),
         power_w: s("card.power_w", lang),
-        package_power: s("card.package_power", lang),
-        core_power: s("card.core_power", lang),
         used: s("card.used", lang),
         total: s("card.total", lang),
         temperature: s("card.temperature", lang),

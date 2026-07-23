@@ -113,9 +113,7 @@ export component DashboardPage inherits VerticalLayout {
     in property <string> cpu-freq;
     in property <string> cpu-util;
     in property <string> cpu-power;
-    in property <string> cpu-core-power;
     in property <bool> has-cpu-power: false;
-    in property <bool> has-cpu-core-power: false;
     in property <string> mem-used;
     in property <string> mem-total;
     in property <[FanEntry]> fans;
@@ -205,8 +203,7 @@ export component DashboardPage inherits VerticalLayout {
                 MetricRow { label: root.t.utilization; value: root.cpu-util; unit: "%"; fraction: root.cpu-util-frac; }
                 MetricRow { label: root.t.frequency; value: root.cpu-freq; unit: "MHz"; fraction: root.cpu-freq-frac; }
                 MetricRow { label: root.t.temperature; value: root.cpu-temp; unit: "°C"; fraction: root.cpu-temp-frac; }
-                if root.has-cpu-power : MetricRow { label: root.t.package-power; value: root.cpu-power; unit: "W"; }
-                if root.has-cpu-core-power : MetricRow { label: root.t.core-power; value: root.cpu-core-power; unit: "W"; }
+                if root.has-cpu-power : MetricRow { label: root.t.power-w; value: root.cpu-power; unit: "W"; }
             }
         }
         for g[i] in root.gpus : DomainCard {
