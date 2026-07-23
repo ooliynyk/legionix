@@ -1,4 +1,36 @@
-# Live GUI E2E
+# Legionix E2E
+
+Legionix has two complementary E2E environments. Do not substitute one for
+the other:
+
+| Environment | Covers | Does not cover |
+| --- | --- | --- |
+| Host | Real WMI/EC, kernel drivers, firmware read-back, actual thermals and dGPU state | Repeatable desktop/installer breakage without affecting the working session |
+| KVM guest | GUI layout and interaction, updater/installer, autostart, tray behaviour across supported desktops | Lenovo firmware, EC, WMI, fan or GPU power controls |
+
+The host flow is evidence-driven: a UI transition alone is not a pass. Every
+hardware-affecting scenario must confirm the daemon result and authoritative
+kernel/firmware read-back, then restore its initial value.
+
+## One-time MCP setup
+
+This workstation is configured with the global Codex MCP endpoint:
+
+```sh
+codex mcp add legionix-ui --url http://127.0.0.1:17880/mcp
+```
+
+It is loopback-only and exists only while the development GUI is running. A
+fresh Codex session discovers the configured server automatically. Do not add
+the endpoint to packaged/release builds.
+
+## Host GUI flow
+
+Before every live run, make the preconditions explicit:
+
+```sh
+./scripts/e2e-preflight.sh
+```
 
 Run the actual GUI against the running `legionixd` and firmware, while exposing
 Slint's development-only, loopback MCP endpoint:
@@ -10,12 +42,6 @@ Slint's development-only, loopback MCP endpoint:
 Close the installed GUI first. The launcher refuses to run two instances: both
 would issue real calls to the same daemon and firmware.
 
-Connect the Codex MCP client to the URL printed by the launcher, normally:
-
-```sh
-codex mcp add legionix-ui --url http://127.0.0.1:17880/mcp
-```
-
 Use the MCP UI tree, element IDs, properties, clicks and accessibility actions
 as the primary assertion surface. Take a screenshot only to diagnose a
 paint/layout issue that cannot be established from the tree.
@@ -26,9 +52,37 @@ For every scenario, verify all three layers:
 2. Daemon request/result and errors in `/var/log/legionix/`.
 3. Actual firmware or kernel read-back from the relevant sysfs/WMI endpoint.
 
-The endpoint is enabled only by the launcher (`SLINT_MCP_PORT` and the
-`slint/mcp` Cargo feature). Do not use that feature in release/package builds.
+The endpoint is enabled only by the launcher (`SLINT_EMIT_DEBUG_INFO`,
+`SLINT_MCP_PORT`, and the `slint/mcp` Cargo feature). Do not use that feature in
+release/package builds.
 
 `LEGIONIX_E2E_PORT=17881 ./scripts/run-gui-e2e.sh` selects another unprivileged
 loopback port. Hardware-writing scenarios must save their initial state, make
 one change at a time, check read-back, and restore the state on completion.
+
+## Scenario protocol
+
+For each scenario, record a compact result in the development note or commit:
+
+1. Initial UI properties and relevant `dev.legionix.Manager1.Status` JSON.
+2. Exactly one semantic MCP action (not a coordinate click or screenshot).
+3. Resulting UI properties, daemon log lines, and firmware/kernel read-back.
+4. Restore result for any value that was written.
+
+The first host scenarios are: profile/custom-preset reapply; CPU PPT and
+thermal-limit effectiveness under bounded load; fan curve apply/restore; and
+GPU mode control availability/read-back. Never change dGPU mode, unload a GPU
+driver, restart the compositor, or restart a display manager as a routine
+test. Those actions require a dedicated recovery plan.
+
+## VM flow
+
+Use a Linux KVM guest with a disposable qcow2 overlay and snapshots for UI,
+updater, installer, tray, autostart, and desktop-environment scenarios. The
+guest must run its own `legionixd`; it must not be given the host's WMI/EC
+devices. Reset the snapshot after each destructive scenario.
+
+The current host has libvirt/KVM available, but a suitable Linux test guest has
+not been selected or provisioned yet. Provisioning is intentionally separate:
+the distro, desktop environment, and image source determine what package and
+tray paths are actually being tested.
