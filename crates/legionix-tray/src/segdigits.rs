@@ -37,7 +37,11 @@ fn fill(pixmap: &mut PixmapMut, x: f32, y: f32, w: f32, h: f32, color: Color) {
 
 /// Draw a single digit in a cell of `w`×`h` at (`x`, `y`).
 fn draw_digit(pixmap: &mut PixmapMut, digit: u8, x: f32, y: f32, w: f32, h: f32, color: Color) {
-    let t = (w * 0.22).max(2.0); // segment thickness
+    // Do not force a 2px segment at tiny tray sizes: on a 16px icon that
+    // consumes nearly half of a glyph and turns the digits into blobs.
+    // Fractional strokes are rasterised cleanly by tiny-skia and retain the
+    // seven-segment shape after a desktop shell downsamples the pixmap.
+    let t = (w * 0.18).clamp(0.8, 2.0);
     let seg = DIGITS[digit as usize % 10];
     let half = (h - t) / 2.0;
 

@@ -1,6 +1,6 @@
 //! Icon rendering — pure `tiny-skia`. Ring + gauge arc + temp digits.
 
-use tiny_skia::{Color, Paint, PathBuilder, Pixmap, Stroke, Transform};
+use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
 use crate::segdigits;
 
@@ -47,9 +47,12 @@ pub fn render_icon(size: u32, temp: i64, fan_frac: f32, profile: &str) -> ksni::
     let mut pixmap = Pixmap::new(size, size).expect("pixmap");
     let s = size as f32;
     let center = s / 2.0;
-    let padding = (s * 0.12).max(2.0);
+    // Keep the gauge on the outer edge, even at 16px. This preserves a
+    // dedicated centre area for the temperature instead of making the fan
+    // animation visually collide with the digits.
+    let padding = (s * 0.085).clamp(1.0, 3.0);
     let radius = center - padding;
-    let stroke_w = (s * 0.08).max(1.2);
+    let stroke_w = (s * 0.07).clamp(0.9, 2.5);
     // Digit height sized to actually FIT inside the ring's inner
     // circle, not just scale off the icon. Constraint math:
     //   ring inner-edge diameter = 2 · (radius − stroke_w/2) ≈ s · 0.68
@@ -69,12 +72,35 @@ pub fn render_icon(size: u32, temp: i64, fan_frac: f32, profile: &str) -> ksni::
         2 => 1.32,
         _ => 0.58,
     };
-    // 0.72 breathing factor (was 0.85) — the earlier margin left 2-digit
-    // labels visually touching the ring's anti-aliased edge at small
-    // icons (22 / 24), which read as "digits climb on the ring".
-    let available_w = s * 0.68 * 0.72;
+    // The filled centre disc below cleanly separates the text from the
+    // animated ring, so it can use almost all of the ring's inner diameter.
+    // This makes the common two-digit temperature legible at 16px too.
+    let available_w = s * 0.76 * 0.88;
     let digit_size = (available_w / width_per_h).min(s * 0.5);
     let light_scheme = crate::theme::current_scheme() == 1;
+
+    // A stable centre backing is deliberately painted before the ring and
+    // gauge. SNI hosts may pick any advertised pixmap and rescale it; without
+    // this backing, anti-aliased arc pixels bleed into the tiny digit cells.
+    let mut centre = Paint::default();
+    centre.set_color(if light_scheme {
+        Color::from_rgba8(248, 248, 250, 235)
+    } else {
+        Color::from_rgba8(20, 20, 23, 235)
+    });
+    centre.anti_alias = true;
+    let centre_circle = {
+        let mut pb = PathBuilder::new();
+        pb.push_circle(center, center, (radius - stroke_w * 0.65).max(1.0));
+        pb.finish().expect("centre circle")
+    };
+    pixmap.as_mut().fill_path(
+        &centre_circle,
+        &centre,
+        FillRule::Winding,
+        Transform::identity(),
+        None,
+    );
 
     let mut ring = Paint::default();
     ring.set_color(if light_scheme {
@@ -124,16 +150,14 @@ pub fn render_icon(size: u32, temp: i64, fan_frac: f32, profile: &str) -> ksni::
         }
     }
 
-    if size >= 22 {
-        segdigits::draw_number(
-            &mut pixmap.as_mut(),
-            temp.clamp(0, 999) as u32,
-            center,
-            center,
-            digit_size,
-            digit_accent(profile, light_scheme),
-        );
-    }
+    segdigits::draw_number(
+        &mut pixmap.as_mut(),
+        temp.clamp(0, 999) as u32,
+        center,
+        center,
+        digit_size,
+        digit_accent(profile, light_scheme),
+    );
 
     // tiny-skia stores premultiplied RGBA; SNI wants ARGB32 network byte
     // order — alpha first, then unpremultiplied R/G/B big-endian.
@@ -154,5 +178,53 @@ pub fn render_icon(size: u32, temp: i64, fan_frac: f32, profile: &str) -> ksni::
         width: size as i32,
         height: size as i32,
         data,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn centre_pixels(icon: &ksni::Icon) -> Vec<u8> {
+        let size = icon.width as usize;
+        // The middle 3/8 is well inside the ring at every advertised size.
+        // This is the area reserved for the temperature glyphs.
+        let start = size * 5 / 16;
+        let end = size * 11 / 16;
+        icon.data
+            .chunks_exact(4)
+            .enumerate()
+            .filter_map(|(index, pixel)| {
+                let x = index % size;
+                let y = index / size;
+                (x >= start && x < end && y >= start && y < end).then_some(pixel)
+            })
+            .flatten()
+            .copied()
+            .collect()
+    }
+
+    #[test]
+    fn renders_temperature_in_the_centre_at_every_advertised_size() {
+        for size in SIZES {
+            let icon = render_icon(*size, 88, 0.75, "balanced");
+            assert_eq!(icon.width, *size as i32);
+            assert_eq!(icon.height, *size as i32);
+            assert_eq!(icon.data.len(), (*size * *size * 4) as usize);
+            assert!(
+                centre_pixels(&icon) != centre_pixels(&render_icon(*size, 11, 0.75, "balanced")),
+                "{size}px icon lost its temperature glyphs"
+            );
+        }
+    }
+
+    #[test]
+    fn sixteen_pixel_icon_keeps_temperature_separate_from_the_outer_gauge() {
+        let no_fan = render_icon(16, 88, 0.0, "balanced");
+        let full_fan = render_icon(16, 88, 1.0, "balanced");
+        // The centre is backed and therefore stays unchanged while the fan
+        // gauge animates around it. This covers the GNOME/AppIndicator 16px
+        // path where the old implementation omitted the temperature outright.
+        assert_eq!(centre_pixels(&no_fan), centre_pixels(&full_fan));
     }
 }

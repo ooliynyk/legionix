@@ -424,6 +424,8 @@ export component DashboardPage inherits VerticalLayout {
                         y: (parent.height - self.height) / 2;
                     }
                     gear-ta := TouchArea {
+                        accessible-role: button;
+                        accessible-label: root.t.gear-hint;
                         clicked => { root.open-perf-page(); }
                         changed has-hover => {
                             if (self.has-hover && root.t.gear-hint != "") {
@@ -509,13 +511,21 @@ export component DashboardPage inherits VerticalLayout {
                             padding-right: 10px;
                             spacing: 8px;
                             alignment: center;
-                            Rectangle {
+                            // A raw fixed-height rectangle is top-aligned by
+                            // HorizontalLayout. Wrap it so the state light is
+                            // genuinely centred beside the action text.
+                            VerticalLayout {
                                 width: 8px;
-                                height: 8px;
-                                border-radius: 4px;
-                                background: deactivate-btn.state-color;
-                                border-width: 1px;
-                                border-color: Theme.text-primary;
+                                horizontal-stretch: 0;
+                                alignment: center;
+                                Rectangle {
+                                    width: 8px;
+                                    height: 8px;
+                                    border-radius: 4px;
+                                    background: deactivate-btn.state-color;
+                                    border-width: 1px;
+                                    border-color: Theme.text-primary;
+                                }
                             }
                             Text {
                                 text: root.t.dgpu-deactivate-menu;
@@ -523,6 +533,7 @@ export component DashboardPage inherits VerticalLayout {
                                 font-size: Theme.font-small;
                                 font-weight: 600;
                                 vertical-alignment: center;
+                                horizontal-stretch: 1;
                             }
                         }
                         deactivate-hit := TouchArea {
@@ -568,6 +579,8 @@ export component DashboardPage inherits VerticalLayout {
                                             x: 10px;
                                         }
                                         opt-ta := TouchArea {
+                                            accessible-role: button;
+                                            accessible-label: opt.label;
                                             clicked => {
                                                 if (opt.act == 0) {
                                                     root.deactivate-dgpu();
@@ -648,6 +661,7 @@ export component DashboardPage inherits VerticalLayout {
                     alignment: center;
                     horizontal-stretch: 0;
                     Switch {
+                        accessible-label: root.t.igpu-primary;
                         checked: root.igpu-primary;
                         enabled: root.has-igpu;
                         toggled => { root.set-igpu-primary(self.checked); }
@@ -681,6 +695,7 @@ export component DashboardPage inherits VerticalLayout {
                     alignment: center;
                     horizontal-stretch: 0;
                     Switch {
+                        accessible-label: root.t.dgpu-power;
                         checked: root.nvidia-loaded;
                         // Never unload the driver while firmware routes the
                         // internal display to the dGPU. An iGPU being present
@@ -724,6 +739,7 @@ export component DashboardPage inherits VerticalLayout {
                     alignment: center;
                     horizontal-stretch: 0;
                     Switch {
+                        accessible-label: root.t.dgpu-blacklist;
                         checked: root.nvidia-boot-blacklisted;
                         enabled: root.has-igpu;
                         toggled => { root.set-nvidia-boot-blacklisted(self.checked); }
@@ -844,6 +860,7 @@ export component DashboardPage inherits VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 0;
                 Switch {
+                    accessible-label: root.t.camera-privacy;
                     checked: root.camera-privacy;
                     enabled: root.camera-privacy-enabled;
                     toggled => { root.set-camera-privacy(self.checked); }

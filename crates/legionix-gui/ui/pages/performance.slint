@@ -155,6 +155,7 @@ export component PerformancePage inherits VerticalLayout {
                         font-weight: 600;
                     }
                     name-input := LineEdit {
+                        accessible-label: root.t.preset-new;
                         placeholder-text: root.t.preset-new-placeholder;
                         accepted(v) => {
                             if (v != "") {
@@ -241,6 +242,8 @@ export component PerformancePage inherits VerticalLayout {
                 y: (parent.height - self.height) / 2;
             }
             import-ta := TouchArea {
+                accessible-role: button;
+                accessible-label: root.t.preset-import-file;
                 clicked => { import-menu.show(); }
                 changed has-hover => {
                     if (self.has-hover) {
@@ -277,7 +280,11 @@ export component PerformancePage inherits VerticalLayout {
                                 font-size: Theme.font-body;
                                 vertical-alignment: center;
                             }
-                            ta3 := TouchArea { clicked => { root.import-file(); } }
+                            ta3 := TouchArea {
+                                accessible-role: button;
+                                accessible-label: root.t.preset-import-file;
+                                clicked => { root.import-file(); }
+                            }
                         }
                         Rectangle {
                             height: 32px;
@@ -290,7 +297,11 @@ export component PerformancePage inherits VerticalLayout {
                                 font-size: Theme.font-body;
                                 vertical-alignment: center;
                             }
-                            ta4 := TouchArea { clicked => { root.import-llt(); } }
+                            ta4 := TouchArea {
+                                accessible-role: button;
+                                accessible-label: root.t.preset-import-llt;
+                                clicked => { root.import-llt(); }
+                            }
                         }
                         Rectangle {
                             height: 32px;
@@ -303,7 +314,11 @@ export component PerformancePage inherits VerticalLayout {
                                 font-size: Theme.font-body;
                                 vertical-alignment: center;
                             }
-                            ta5 := TouchArea { clicked => { root.export-all-presets(); } }
+                            ta5 := TouchArea {
+                                accessible-role: button;
+                                accessible-label: root.t.preset-export-all;
+                                clicked => { root.export-all-presets(); }
+                            }
                         }
                     }
                 }
@@ -461,6 +476,8 @@ export component PerformancePage inherits VerticalLayout {
                 property <int> active-index: -1;
                 property <int> selected-index: 0;
                 TouchArea {
+                    accessible-role: slider;
+                    accessible-label: root.t.fan-curve;
                     x: chart.chart-margin-left;
                     y: chart.chart-margin-top;
                     width: chart.chart-w;

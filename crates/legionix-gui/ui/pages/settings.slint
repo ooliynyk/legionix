@@ -53,6 +53,7 @@ export component SettingsPage inherits VerticalLayout {
                 Text { text: root.t.language-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
             }
             ComboBox {
+                accessible-label: root.t.language;
                 width: 200px;
                 model: [root.t.automatic, "English", "Українська"];
                 current-index: root.language-index;
@@ -75,6 +76,7 @@ export component SettingsPage inherits VerticalLayout {
                 Text { text: root.t.theme-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
             }
             ComboBox {
+                accessible-label: root.t.theme;
                 width: 200px;
                 model: [root.t.theme-auto, root.t.theme-dark, root.t.theme-light];
                 current-index: root.theme-index;
@@ -97,6 +99,7 @@ export component SettingsPage inherits VerticalLayout {
                 Text { text: root.t.font-size-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
             }
             ComboBox {
+                accessible-label: root.t.font-size;
                 width: 200px;
                 model: [root.t.font-xs, root.t.font-small, root.t.font-normal, root.t.font-large, root.t.font-xl];
                 current-index: root.font-scale-index;
@@ -118,7 +121,7 @@ export component SettingsPage inherits VerticalLayout {
                 Text { text: root.t.start-on-login; color: Theme.text-primary; font-size: Theme.font-nav; }
                 Text { text: root.t.start-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
             }
-            Switch { checked: root.autostart; toggled => { root.set-autostart(self.checked); } }
+            Switch { accessible-label: root.t.start-on-login; checked: root.autostart; toggled => { root.set-autostart(self.checked); } }
         }
     }
 
@@ -138,7 +141,7 @@ export component SettingsPage inherits VerticalLayout {
                     alignment: center;
                     Text { text: root.t.auto-update; color: Theme.text-primary; font-size: Theme.font-body; }
                 }
-                Switch { checked: root.auto-update; toggled => { root.set-auto-update(self.checked); } }
+                Switch { accessible-label: root.t.auto-update; checked: root.auto-update; toggled => { root.set-auto-update(self.checked); } }
             }
             HorizontalLayout {
                 spacing: 12px;
@@ -149,6 +152,7 @@ export component SettingsPage inherits VerticalLayout {
                 }
                 Rectangle { horizontal-stretch: 1; }
                 ComboBox {
+                    accessible-label: root.t.update-interval;
                     width: 180px;
                     enabled: root.auto-update;
                     model: [
@@ -253,6 +257,7 @@ export component SettingsPage inherits VerticalLayout {
                 }
             }
             Switch {
+                accessible-label: root.t.auto-apply-preset;
                 checked: root.auto-apply-preset-on-custom;
                 toggled => { root.set-auto-apply-preset-on-custom(self.checked); }
             }
@@ -287,6 +292,7 @@ export component SettingsPage inherits VerticalLayout {
                     }
                 }
                 Switch {
+                    accessible-label: root.t.igpu-primary;
                     checked: root.igpu-primary;
                     enabled: root.igpu-primary-supported;
                     toggled => { root.set-igpu-primary(self.checked); }

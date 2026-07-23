@@ -39,6 +39,10 @@ export global Theme {
     out property <length> font-body:        13px * text-scale;
     out property <length> font-caption:     12px * text-scale;
     out property <length> font-small:       11px * text-scale;
+    // Navigation labels must remain at a whole, readable size. The previous
+    // 11px × 0.85 setting produced 9.35px glyphs on fractional-scaled
+    // desktops, which looked blurred and cramped in the narrow rail.
+    out property <length> font-nav-label:   max(12px * text-scale, 11px);
     out property <length> font-nav:         14px * text-scale;
     out property <length> font-nav-glyph:   16px * text-scale;
     out property <length> font-brand:       18px * text-scale;

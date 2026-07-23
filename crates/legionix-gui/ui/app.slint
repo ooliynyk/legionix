@@ -293,11 +293,16 @@ export component AppWindow inherits Window {
                     HorizontalLayout {
                         spacing: 8px;
                         Image {
+                            // The SVG viewbox is deliberately given a little
+                            // breathing room. Some Slint backends used to
+                            // clip the final X when the image landed exactly
+                            // on a fractional pixel boundary.
+                            accessible-label: "Legionix";
                             source: Theme.scheme == 0
                                 ? @image-url("../assets/legionix-wordmark-dark.svg")
                                 : @image-url("../assets/legionix-wordmark.svg");
                             image-fit: contain;
-                            width: 128px;
+                            width: 136px;
                             height: 36px;
                         }
                         if root.app-version != "" : VerticalLayout {
@@ -308,6 +313,7 @@ export component AppWindow inherits Window {
                                 text: root.app-version;
                                 color: Theme.text-muted;
                                 font-size: Theme.font-caption;
+                                horizontal-stretch: 0;
                             }
                         }
                         // Logs icon lives on the LEFT next to the version
@@ -322,6 +328,8 @@ export component AppWindow inherits Window {
                             padding-bottom: 4px;
                             padding-left: 4px;
                             TouchArea {
+                                accessible-role: button;
+                                accessible-label: "Open diagnostics logs";
                                 width: 18px;
                                 height: 18px;
                                 mouse-cursor: pointer;
@@ -403,6 +411,8 @@ export component AppWindow inherits Window {
                             }
                         }
                         profile-ta := TouchArea {
+                            accessible-role: combobox;
+                            accessible-label: root.t.platform-profile;
                             mouse-cursor: pointer;
                             clicked => { profile-menu.show(); }
                         }
@@ -452,6 +462,8 @@ export component AppWindow inherits Window {
                                             }
                                         }
                                         choice-ta := TouchArea {
+                                            accessible-role: list-item;
+                                            accessible-label: choice;
                                             mouse-cursor: pointer;
                                             clicked => {
                                                 root.set-profile(choice);
@@ -469,7 +481,11 @@ export component AppWindow inherits Window {
     HorizontalLayout {
         // ── nav rail ──────────────────────────────────────────────
         Rectangle {
-            width: 110px;
+            // 136px leaves enough room for translated navigation labels at
+            // their minimum readable size instead of squeezing them into
+            // fractional-pixel glyphs or truncating the Ukrainian Power &
+            // Battery label.
+            width: 136px;
             background: Theme.bg-nav;
             VerticalLayout {
                 padding: 8px;

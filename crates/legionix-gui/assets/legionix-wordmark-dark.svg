@@ -1,29 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 215 64">
-  <!-- Canonical wordmark: LEGIO dark, NIX red, same slash through N.
-       Lightning-gauge over "i" split by the same slash. -->
-  <defs>
-    <clipPath id="sw-l"><polygon points="0,0 170,0 128,64 0,64"/></clipPath>
-    <clipPath id="sw-r"><polygon points="170,0 215,0 215,64 128,64"/></clipPath>
-  </defs>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64">
+  <!-- Canonical wordmark: LEGIO dark, NIX red, lightning-gauge over i.
+       Do not use clipPath on text: it was clipped by some Slint backends
+       when the image landed on a fractional scale. -->
   <g font-family="'Fira Sans', sans-serif" font-weight="900" font-size="46" letter-spacing="1">
-    <text x="8" y="48" fill="#f2f2f4" clip-path="url(#sw-l)">LEGIONIX</text>
-    <text x="8" y="48" fill="#E2231A" clip-path="url(#sw-r)">LEGIONIX</text>
+    <text x="8" y="48" fill="#f2f2f4">LEGIONIX</text>
+    <text x="136" y="48" fill="#E2231A">NIX</text>
   </g>
   <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="4">
-    <g clip-path="url(#sw-l)">
-      <g transform="translate(166 1) scale(0.6)">
-        <path d="M3.34 19 A10 10 0 1 1 20.66 19" stroke="#f2f2f4"/>
-        <g transform="translate(7.2 9.2) scale(0.4)" fill="#f2f2f4" stroke="none">
-          <path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>
-        </g>
-      </g>
-    </g>
-    <g clip-path="url(#sw-r)">
-      <g transform="translate(166 1) scale(0.6)">
-        <path d="M3.34 19 A10 10 0 1 1 20.66 19" stroke="#E2231A"/>
-        <g transform="translate(7.2 9.2) scale(0.4)" fill="#E2231A" stroke="none">
-          <path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>
-        </g>
+    <g transform="translate(166 1) scale(0.6)">
+      <path d="M3.34 19 A10 10 0 1 1 20.66 19" stroke="#E2231A"/>
+      <g transform="translate(7.2 9.2) scale(0.4)" fill="#E2231A" stroke="none">
+        <path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>
       </g>
     </g>
   </g>

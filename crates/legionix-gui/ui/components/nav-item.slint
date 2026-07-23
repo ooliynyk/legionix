@@ -33,9 +33,9 @@ export component NavItem inherits Rectangle {
         }
         Text {
             text: root.label;
-            color: root.active ? Theme.accent : Theme.text-secondary;
-            font-size: Theme.font-small;
-            font-weight: root.active ? 600 : 400;
+            color: root.active ? Theme.accent : Theme.text-inactive;
+            font-size: Theme.font-nav-label;
+            font-weight: root.active ? 600 : 500;
             horizontal-alignment: center;
             overflow: elide;
         }
