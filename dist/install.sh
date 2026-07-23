@@ -96,12 +96,14 @@ install_dkms_module() {
     sed "s/@PACKAGE_VERSION@/${DKMS_VERSION}/" \
         "$PKG/dist/legionix-wmi-bridge/dkms.conf" > "$src/dkms.conf"
 
-    # Nuke any older stamped version — dkms rejects duplicate module
-    # sources at build time and we want the freshest source to win.
+    # Recreate every registered version, including the version stamped into
+    # this build. Rolling releases can publish a new bridge source without a
+    # Cargo version bump; leaving an identically named DKMS entry registered
+    # makes `dkms add` fail and silently leaves the old module in place.
     dkms status | awk -F'[,/]' -v m="$DKMS_MODULE" '$1==m {print $2}' \
         | sort -u \
         | while IFS= read -r old_ver; do
-            [ -n "$old_ver" ] && [ "$old_ver" != "$DKMS_VERSION" ] \
+            [ -n "$old_ver" ] \
                 && dkms remove "${DKMS_MODULE}/${old_ver}" --all 2>/dev/null || true
         done
 
