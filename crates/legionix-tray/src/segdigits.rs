@@ -1,7 +1,10 @@
-//! Minimal seven-segment digit rendering for the tray icon — no font
-//! dependencies, crisp at small sizes.
+//! Rounded seven-segment digits for the tray icon.
+//!
+//! The geometry stays dependency-free and scales with the icon, while round
+//! caps avoid the thin, harsh rectangles that look especially cheap in large
+//! panel slots.
 
-use tiny_skia::{Color, Paint, PixmapMut, Rect, Transform};
+use tiny_skia::{Color, LineCap, Paint, PathBuilder, PixmapMut, Stroke, Transform};
 
 /// Segment bitmasks: A top, B top-right, C bottom-right, D bottom,
 /// E bottom-left, F top-left, G middle.
@@ -26,47 +29,83 @@ const DIGITS: [u8; 10] = [
     A | B | C | D | F | G,     // 9
 ];
 
-fn fill(pixmap: &mut PixmapMut, x: f32, y: f32, w: f32, h: f32, color: Color) {
-    if let Some(rect) = Rect::from_xywh(x, y, w, h) {
-        let mut paint = Paint::default();
-        paint.set_color(color);
-        // Fractional anti-aliasing turns a 1px segment into a grey blur on
-        // GNOME's 16px panel icons. Larger icons retain smooth edges.
-        paint.anti_alias = w >= 7.0;
-        pixmap.fill_rect(rect, &paint, Transform::identity(), None);
-    }
+fn segment(pixmap: &mut PixmapMut, from: (f32, f32), to: (f32, f32), thickness: f32, color: Color) {
+    let mut pb = PathBuilder::new();
+    pb.move_to(from.0, from.1);
+    pb.line_to(to.0, to.1);
+    let Some(path) = pb.finish() else {
+        return;
+    };
+
+    let mut paint = Paint::default();
+    paint.set_color(color);
+    paint.anti_alias = true;
+    let stroke = Stroke {
+        width: thickness,
+        line_cap: LineCap::Round,
+        ..Stroke::default()
+    };
+    pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
 }
 
 /// Draw a single digit in a cell of `w`×`h` at (`x`, `y`).
 fn draw_digit(pixmap: &mut PixmapMut, digit: u8, x: f32, y: f32, w: f32, h: f32, color: Color) {
-    // Do not force a 2px segment at tiny tray sizes: on a 16px icon that
-    // consumes nearly half of a glyph and turns the digits into blobs.
-    // Fractional strokes are rasterised cleanly by tiny-skia and retain the
-    // seven-segment shape after a desktop shell downsamples the pixmap.
-    let t = (w * 0.18).clamp(0.8, 2.0);
+    // Keep the stroke proportional at every advertised size. The previous
+    // 2px cap made 48–256px digits progressively thinner, while the 0.8px
+    // floor produced hard hairlines at 16px.
+    let t = w * 0.23;
     let seg = DIGITS[digit as usize % 10];
-    let half = (h - t) / 2.0;
+    let left = x + t * 0.55;
+    let right = x + w - t * 0.55;
+    let top = y + t * 0.55;
+    let middle = y + h * 0.5;
+    let bottom = y + h - t * 0.55;
+    let joint_gap = t * 0.52;
 
     if seg & A != 0 {
-        fill(pixmap, x + t * 0.5, y, w - t, t, color);
+        segment(pixmap, (left, top), (right, top), t, color);
     }
     if seg & D != 0 {
-        fill(pixmap, x + t * 0.5, y + h - t, w - t, t, color);
+        segment(pixmap, (left, bottom), (right, bottom), t, color);
     }
     if seg & G != 0 {
-        fill(pixmap, x + t * 0.5, y + half, w - t, t, color);
+        segment(pixmap, (left, middle), (right, middle), t, color);
     }
     if seg & F != 0 {
-        fill(pixmap, x, y + t * 0.6, t, half - t * 0.6, color);
+        segment(
+            pixmap,
+            (left, top + joint_gap),
+            (left, middle - joint_gap),
+            t,
+            color,
+        );
     }
     if seg & B != 0 {
-        fill(pixmap, x + w - t, y + t * 0.6, t, half - t * 0.6, color);
+        segment(
+            pixmap,
+            (right, top + joint_gap),
+            (right, middle - joint_gap),
+            t,
+            color,
+        );
     }
     if seg & E != 0 {
-        fill(pixmap, x, y + half + t, t, half - t * 0.6, color);
+        segment(
+            pixmap,
+            (left, middle + joint_gap),
+            (left, bottom - joint_gap),
+            t,
+            color,
+        );
     }
     if seg & C != 0 {
-        fill(pixmap, x + w - t, y + half + t, t, half - t * 0.6, color);
+        segment(
+            pixmap,
+            (right, middle + joint_gap),
+            (right, bottom - joint_gap),
+            t,
+            color,
+        );
     }
 }
 

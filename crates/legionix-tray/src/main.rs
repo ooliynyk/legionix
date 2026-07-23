@@ -48,9 +48,13 @@ impl ksni::Tray for LegionixTray {
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+        // Query the portal once per complete SNI pixmap batch. Calling it from
+        // render_icon used to spawn one portal thread for every advertised
+        // size on each telemetry update.
+        let light_scheme = theme::current_scheme() == 1;
         render::SIZES
             .iter()
-            .map(|&s| render::render_icon(s, self.temp, self.fan_frac, &self.profile))
+            .map(|&s| render::render_icon(s, self.temp, self.fan_frac, &self.profile, light_scheme))
             .collect()
     }
 
