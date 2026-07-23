@@ -499,47 +499,43 @@ export component DashboardPage inherits VerticalLayout {
             // Keep deactivation next to the firmware mode it changes. It is
             // an action on the selected mode, not a trailing action for the
             // unrelated driver/boot settings below.
-            HorizontalLayout {
-                spacing: 12px;
-                alignment: center;
-                VerticalLayout {
-                    spacing: 2px;
-                    alignment: center;
-                    horizontal-stretch: 1;
-                    Text {
-                        text: root.t.dgpu-consumers + ":";
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-small;
-                        font-weight: 500;
-                    }
-                    Text {
-                        text: root.has-dgpu-consumers ? root.dgpu-consumers-text : root.t.dgpu-no-consumers;
-                        color: root.has-dgpu-consumers ? Theme.text-primary : Theme.text-muted;
-                        font-size: Theme.font-small;
-                        wrap: word-wrap;
-                    }
+            VerticalLayout {
+                spacing: 6px;
+                Text {
+                    text: root.t.dgpu-consumers + ":";
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-small;
+                    font-weight: 500;
+                }
+                Text {
+                    text: root.has-dgpu-consumers ? root.dgpu-consumers-text : root.t.dgpu-no-consumers;
+                    color: root.has-dgpu-consumers ? Theme.text-primary : Theme.text-muted;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
                 }
                 // The three strategies remain behind one explicit menu: two
                 // can terminate apps, so they must not look like an ordinary
                 // mode toggle.
                 deactivate-btn := Rectangle {
-                    width: 200px;
-                    height: 32px;
+                    height: 34px;
+                    horizontal-stretch: 1;
                     // This action is only safe with a real fallback display
                     // GPU. Never make it actionable after dGPU is already
                     // disabled, while firmware is routing display through
                     // dGPU-only, or on a machine with no integrated GPU.
                     property <bool> dgpu-off: root.gpu-mode == 1 || !root.nvidia-loaded;
                     property <bool> no-safe-fallback: !root.has-igpu || root.gpu-mode == 3;
-                    property <bool> action-enabled: !self.dgpu-off && !self.no-safe-fallback && !root.gpu-mode-switching;
+                    property <bool> action-enabled: !deactivate-btn.dgpu-off && !deactivate-btn.no-safe-fallback && !root.gpu-mode-switching;
                     property <color> state-color: root.gpu-mode-switching
-                        ? Theme.text-warn
-                        : (self.dgpu-off ? Theme.text-muted
-                        : (self.no-safe-fallback ? Theme.text-error : Theme.text-success));
+                        ? #ffd166
+                        : (deactivate-btn.dgpu-off ? #94a3b8
+                        : (deactivate-btn.no-safe-fallback ? #ff6b6b : #36d399));
                     border-radius: 6px;
-                    background: !self.action-enabled
+                    border-width: 1px;
+                    border-color: deactivate-btn.action-enabled ? Theme.border : Theme.bg-disabled;
+                    background: !deactivate-btn.action-enabled
                         ? Theme.bg-disabled
-                        : (deactivate-hit.has-hover ? Theme.accent-hover : Theme.accent);
+                        : (deactivate-hit.has-hover ? Theme.bg-button-hover : Theme.bg-button);
                     HorizontalLayout {
                         padding-left: 11px;
                         padding-right: 11px;
@@ -550,10 +546,12 @@ export component DashboardPage inherits VerticalLayout {
                             height: 8px;
                             border-radius: 4px;
                             background: deactivate-btn.state-color;
+                            border-width: 1px;
+                            border-color: Theme.text-primary;
                         }
                         Text {
                             text: root.t.dgpu-deactivate-menu;
-                            color: deactivate-btn.action-enabled ? Theme.text-on-accent : Theme.text-muted;
+                            color: deactivate-btn.action-enabled ? Theme.text-primary : Theme.text-muted;
                             font-size: Theme.font-body;
                             font-weight: 600;
                             vertical-alignment: center;
