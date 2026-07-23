@@ -96,12 +96,11 @@ impl ksni::Tray for LegionixTray {
 
         items.push(
             StandardItem {
-                // Right-side version tag padded with tab-approximating spaces
-                // so it drifts to the right edge of the menu — SNI/DBusMenu
-                // has no real right-align, but this reads cleanly at KDE /
-                // GNOME AppIndicator widths.
+                // SNI/DBusMenu has no per-span styling or real right-align.
+                // Non-breaking spaces keep the version at the right side of
+                // the first item instead of letting the DE collapse padding.
                 label: format!(
-                    "{}     v{}",
+                    "{}\u{00a0}\u{00a0}\u{00a0}\u{00a0}\u{00a0}v{}",
                     t!("tray.open", locale = self.lang.code()),
                     env!("CARGO_PKG_VERSION")
                 ),
