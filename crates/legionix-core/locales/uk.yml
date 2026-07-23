@@ -12,6 +12,7 @@ card:
   gpu: ГП
   gpu_active: Активна
   gpu_suspended: Призупинена
+  gpu_igpu_only: Недоступна (режим лише iGPU)
   nvme: NVMe
   fan1: Кулер 1
   fan2: Кулер 2

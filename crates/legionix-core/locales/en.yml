@@ -12,6 +12,7 @@ card:
   gpu: GPU
   gpu_active: Active
   gpu_suspended: Suspended
+  gpu_igpu_only: Unavailable (iGPU-only mode)
   nvme: NVMe
   fan1: Fan 1
   fan2: Fan 2

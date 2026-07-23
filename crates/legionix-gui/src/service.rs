@@ -421,16 +421,27 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
                 .model
                 .clone()
                 .unwrap_or_else(|| format!("{} {}", g.vendor, g.kind));
-            // PCIe D-state → human label. D0 = active. D3cold/D3hot =
-            // PRIME-suspended (typical iGPU-preferred / dGPU-idle path).
-            // Anything else = empty → row hides in the widget rather
-            // than showing an unfamiliar kernel string.
-            let status = match g.power_state.as_deref() {
-                Some("D0") => t!("card.gpu_active", locale = lang.code()).into_owned(),
-                Some(s) if s.starts_with("D3") => {
-                    t!("card.gpu_suspended", locale = lang.code()).into_owned()
+            // A PCIe D0 state only says that the device is powered; it does
+            // not mean NVIDIA has made it available to userspace. Firmware
+            // iGPU-only deliberately leaves some machines in D0 while the
+            // driver has no usable GPU, so never call that state "Active".
+            // D3cold/D3hot is PRIME runtime suspend.
+            let has_live_metrics = g.freq_mhz.is_some()
+                || g.util_pct.is_some()
+                || g.power_w.is_some()
+                || g.temp_c.is_some()
+                || g.vram_used_mb.is_some()
+                || g.vram_total_mb.is_some();
+            let status = if g.kind == "Discrete" && snap.gpu_mode == Some(1) && !has_live_metrics {
+                t!("card.gpu_igpu_only", locale = lang.code()).into_owned()
+            } else {
+                match g.power_state.as_deref() {
+                    Some("D0") => t!("card.gpu_active", locale = lang.code()).into_owned(),
+                    Some(s) if s.starts_with("D3") => {
+                        t!("card.gpu_suspended", locale = lang.code()).into_owned()
+                    }
+                    _ => String::new(),
                 }
-                _ => String::new(),
             };
             GpuEntry {
                 subtitle: subtitle.into(),
