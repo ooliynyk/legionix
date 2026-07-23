@@ -24,6 +24,8 @@ card:
   frequency: Frequency
   utilization: Utilization
   power_w: Power
+  package_power: Package power
+  core_power: Core power
   used: Used
   total: Total
   temperature: Temperature

@@ -71,6 +71,9 @@ export component AppWindow inherits Window {
     in property <string> cpu-freq: "—";
     in property <string> cpu-util: "—";
     in property <string> cpu-power: "—";
+    in property <string> cpu-core-power: "—";
+    in property <bool> has-cpu-power: false;
+    in property <bool> has-cpu-core-power: false;
     in property <string> mem-used: "—";
     in property <string> mem-total: "—";
     in property <string> cpu-model: "";
@@ -570,6 +573,9 @@ export component AppWindow inherits Window {
                 cpu-freq: root.cpu-freq;
                 cpu-util: root.cpu-util;
                 cpu-power: root.cpu-power;
+                cpu-core-power: root.cpu-core-power;
+                has-cpu-power: root.has-cpu-power;
+                has-cpu-core-power: root.has-cpu-core-power;
                 gpus: root.gpus;
                 mem-used: root.mem-used;
                 mem-total: root.mem-total;

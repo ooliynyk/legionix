@@ -1,5 +1,8 @@
 //! Read-only telemetry: temperatures, fan speeds, AC/battery state.
 
+use std::collections::BTreeSet;
+use std::fs::File;
+use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::sync::{LazyLock, Mutex, OnceLock};
 use std::time::Instant;
@@ -19,11 +22,38 @@ use sysinfo::{MemoryRefreshKind, System};
 
 use crate::error::{Result, read_i64};
 
-/// (last sample instant, last energy microjoules, last computed power W).
-/// The power field is a small cache so back-to-back callers within 100ms —
-/// e.g. the GUI Timer firing while a manual busctl query is in flight — see
-/// the last computed value instead of a spurious None.
-static CPU_ENERGY_LAST: LazyLock<Mutex<Option<(Instant, u64, f32)>>> =
+/// Raw cumulative CPU-energy readings.  Package energy is available on both
+/// Intel RAPL and recent AMD CPUs.  Core energy is optional: Intel exposes its
+/// PP0 domain on supported parts, while AMD exposes one counter per physical
+/// core.  Keeping raw counters lets us handle their documented wrap-around.
+#[derive(Clone)]
+enum CpuEnergyReading {
+    Rapl {
+        package_uj: u64,
+    },
+    IntelMsr {
+        unit_j: f64,
+        package: u32,
+        cores: u32,
+    },
+    AmdMsr {
+        unit_j: f64,
+        package: u64,
+        cores: Vec<(u32, u32)>,
+    },
+}
+
+#[derive(Clone)]
+struct CpuEnergySample {
+    at: Instant,
+    reading: CpuEnergyReading,
+    package_w: Option<f32>,
+    cores_w: Option<f32>,
+}
+
+/// The cached result avoids a spurious blank reading when two consumers take
+/// a snapshot less than 100ms apart.
+static CPU_ENERGY_LAST: LazyLock<Mutex<Option<CpuEnergySample>>> =
     LazyLock::new(|| Mutex::new(None));
 
 /// Persistent sysinfo::System so its delta-based CPU usage has a prior sample
@@ -35,6 +65,7 @@ static SYS_INFO: LazyLock<Mutex<System>> = LazyLock::new(|| Mutex::new(System::n
 /// turning a genuinely missing device into a multi-megabyte log file.
 static NO_FAN_SOURCE_LOGGED: OnceLock<()> = OnceLock::new();
 static NO_BATTERY_LOGGED: OnceLock<()> = OnceLock::new();
+static NO_CPU_POWER_SOURCE_LOGGED: OnceLock<()> = OnceLock::new();
 
 fn log_no_fan_source_once() {
     if NO_FAN_SOURCE_LOGGED.set(()).is_ok() {
@@ -146,7 +177,13 @@ pub struct Snapshot {
     #[serde(default)]
     pub cpu_util_pct: Option<f32>,
     #[serde(default)]
+    /// CPU package power in watts. This is measured energy consumption, not a
+    /// configured PL1/PPT limit.
     pub cpu_power_w: Option<f32>,
+    /// CPU-core-domain power in watts when the processor exposes a separate
+    /// hardware energy counter. Package power includes additional SoC/I/O.
+    #[serde(default)]
+    pub cpu_core_power_w: Option<f32>,
     /// Every GPU present in the machine (one entry per iGPU/dGPU).
     #[serde(default)]
     pub gpus: Vec<GpuSnapshot>,
@@ -255,24 +292,208 @@ fn read_rapl_energy_uj() -> Option<u64> {
     None
 }
 
-fn sample_cpu_power_w() -> Option<f32> {
-    let now = Instant::now();
-    let energy = read_rapl_energy_uj()?;
-    let mut last = CPU_ENERGY_LAST.lock().ok()?;
-    match *last {
-        None => {
-            *last = Some((now, energy, 0.0));
-            None
+fn cpu_vendor() -> Option<String> {
+    std::fs::read_to_string("/proc/cpuinfo")
+        .ok()?
+        .lines()
+        .find_map(|line| line.strip_prefix("vendor_id\t: ").map(str::to_owned))
+}
+
+fn read_msr(cpu: u32, register: u64) -> Option<u64> {
+    let file = File::open(format!("/dev/cpu/{cpu}/msr")).ok()?;
+    let mut bytes = [0_u8; 8];
+    file.read_at(&mut bytes, register).ok()?;
+    Some(u64::from_le_bytes(bytes))
+}
+
+fn rapl_energy_unit_j(register: u64) -> Option<f64> {
+    let exponent = ((register >> 8) & 0x1f) as i32;
+    let unit = 2_f64.powi(-exponent);
+    (unit.is_normal() && unit < 1.0).then_some(unit)
+}
+
+fn physical_core_cpus() -> Vec<u32> {
+    let mut seen = BTreeSet::new();
+    let mut cpus = Vec::new();
+    let Ok(entries) = std::fs::read_dir("/sys/devices/system/cpu") else {
+        return cpus;
+    };
+    for entry in entries.flatten() {
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let Some(number) = name.strip_prefix("cpu").and_then(|n| n.parse::<u32>().ok()) else {
+            continue;
+        };
+        let topology = entry.path().join("topology");
+        let package = std::fs::read_to_string(topology.join("physical_package_id"))
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok());
+        let core = std::fs::read_to_string(topology.join("core_id"))
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok());
+        if let (Some(package), Some(core)) = (package, core)
+            && seen.insert((package, core))
+        {
+            cpus.push(number);
         }
-        Some((prev_at, prev_energy, cached)) => {
-            let dt = now.duration_since(prev_at).as_secs_f32();
-            if dt < 0.1 {
-                return Some(cached);
+    }
+    cpus.sort_unstable();
+    cpus
+}
+
+fn read_intel_msr_energy() -> Option<CpuEnergyReading> {
+    // Intel SDM: RAPL power unit, package energy, and PP0/core energy.
+    const MSR_RAPL_POWER_UNIT: u64 = 0x606;
+    const MSR_PKG_ENERGY_STATUS: u64 = 0x611;
+    const MSR_PP0_ENERGY_STATUS: u64 = 0x639;
+    let unit_j = rapl_energy_unit_j(read_msr(0, MSR_RAPL_POWER_UNIT)?)?;
+    let package = read_msr(0, MSR_PKG_ENERGY_STATUS)? as u32;
+    let cores = read_msr(0, MSR_PP0_ENERGY_STATUS)? as u32;
+    Some(CpuEnergyReading::IntelMsr {
+        unit_j,
+        package,
+        cores,
+    })
+}
+
+fn read_amd_msr_energy() -> Option<CpuEnergyReading> {
+    // AMD PPR: RAPL units, package energy, and per-physical-core energy.
+    const MSR_RAPL_PWR_UNIT: u64 = 0xc001_0299;
+    const MSR_CORE_ENERGY_STAT: u64 = 0xc001_029a;
+    const MSR_PKG_ENERGY_STAT: u64 = 0xc001_029b;
+    let unit_j = rapl_energy_unit_j(read_msr(0, MSR_RAPL_PWR_UNIT)?)?;
+    let package = read_msr(0, MSR_PKG_ENERGY_STAT)?;
+    let cores = physical_core_cpus()
+        .into_iter()
+        .filter_map(|cpu| read_msr(cpu, MSR_CORE_ENERGY_STAT).map(|raw| (cpu, raw as u32)))
+        .collect::<Vec<_>>();
+    Some(CpuEnergyReading::AmdMsr {
+        unit_j,
+        package,
+        cores,
+    })
+}
+
+fn read_cpu_energy() -> Option<CpuEnergyReading> {
+    match cpu_vendor().as_deref() {
+        Some("AuthenticAMD") => read_amd_msr_energy().or_else(|| {
+            read_rapl_energy_uj().map(|package_uj| CpuEnergyReading::Rapl { package_uj })
+        }),
+        Some("GenuineIntel") => read_intel_msr_energy().or_else(|| {
+            read_rapl_energy_uj().map(|package_uj| CpuEnergyReading::Rapl { package_uj })
+        }),
+        _ => read_rapl_energy_uj().map(|package_uj| CpuEnergyReading::Rapl { package_uj }),
+    }
+}
+
+fn watts(delta_j: f64, dt: f32) -> Option<f32> {
+    let watts = delta_j / f64::from(dt);
+    (watts.is_finite() && (0.0..=1_000.0).contains(&watts)).then_some(watts as f32)
+}
+
+fn power_delta(
+    previous: &CpuEnergyReading,
+    current: &CpuEnergyReading,
+    dt: f32,
+) -> Option<(f32, Option<f32>)> {
+    match (previous, current) {
+        (
+            CpuEnergyReading::Rapl { package_uj: old },
+            CpuEnergyReading::Rapl { package_uj: new },
+        ) => watts(new.wrapping_sub(*old) as f64 / 1_000_000.0, dt).map(|package| (package, None)),
+        (
+            CpuEnergyReading::IntelMsr {
+                unit_j,
+                package: old_package,
+                cores: old_cores,
+            },
+            CpuEnergyReading::IntelMsr {
+                package: new_package,
+                cores: new_cores,
+                ..
+            },
+        ) => {
+            let package = watts(new_package.wrapping_sub(*old_package) as f64 * unit_j, dt)?;
+            let cores = watts(new_cores.wrapping_sub(*old_cores) as f64 * unit_j, dt);
+            Some((package, cores))
+        }
+        (
+            CpuEnergyReading::AmdMsr {
+                unit_j,
+                package: old_package,
+                cores: old_cores,
+            },
+            CpuEnergyReading::AmdMsr {
+                package: new_package,
+                cores: new_cores,
+                ..
+            },
+        ) => {
+            let package = watts(new_package.wrapping_sub(*old_package) as f64 * unit_j, dt)?;
+            let mut core_delta = 0_u64;
+            let mut matched = 0_usize;
+            for (cpu, new) in new_cores {
+                if let Some((_, old)) = old_cores.iter().find(|(old_cpu, _)| old_cpu == cpu) {
+                    core_delta = core_delta.saturating_add(new.wrapping_sub(*old) as u64);
+                    matched += 1;
+                }
             }
-            let de = energy.saturating_sub(prev_energy) as f32 / 1_000_000.0;
-            let w = de / dt;
-            *last = Some((now, energy, w));
-            Some(w)
+            let cores = (matched > 0)
+                .then(|| watts(core_delta as f64 * unit_j, dt))
+                .flatten();
+            Some((package, cores))
+        }
+        _ => None,
+    }
+}
+
+fn sample_cpu_power_w() -> (Option<f32>, Option<f32>) {
+    let now = Instant::now();
+    let Some(reading) = read_cpu_energy() else {
+        if NO_CPU_POWER_SOURCE_LOGGED.set(()).is_ok() {
+            log::info!(
+                "telemetry: CPU power unavailable: no readable RAPL powercap or supported /dev/cpu/*/msr energy counter"
+            );
+        }
+        return (None, None);
+    };
+    let Ok(mut last) = CPU_ENERGY_LAST.lock() else {
+        return (None, None);
+    };
+    match last.as_ref() {
+        None => {
+            *last = Some(CpuEnergySample {
+                at: now,
+                reading,
+                package_w: None,
+                cores_w: None,
+            });
+            (None, None)
+        }
+        Some(previous) => {
+            let dt = now.duration_since(previous.at).as_secs_f32();
+            if dt < 0.1 {
+                return (previous.package_w, previous.cores_w);
+            }
+            let Some((package_w, cores_w)) = power_delta(&previous.reading, &reading, dt) else {
+                // A source changed (for example the msr driver appeared) or a
+                // counter reset. Prime the new source and wait one interval.
+                *last = Some(CpuEnergySample {
+                    at: now,
+                    reading,
+                    package_w: None,
+                    cores_w: None,
+                });
+                return (None, None);
+            };
+            *last = Some(CpuEnergySample {
+                at: now,
+                reading,
+                package_w: Some(package_w),
+                cores_w,
+            });
+            (Some(package_w), cores_w)
         }
     }
 }
@@ -572,7 +793,9 @@ pub fn snapshot() -> Result<Snapshot> {
 
     snap.cpu_freq_mhz = read_cpu_freq_mhz();
     snap.cpu_util_pct = sample_cpu_util_pct();
-    snap.cpu_power_w = sample_cpu_power_w();
+    let (package_power_w, core_power_w) = sample_cpu_power_w();
+    snap.cpu_power_w = package_power_w;
+    snap.cpu_core_power_w = core_power_w;
 
     snap.gpus = sample_gpus();
     snap.has_igpu = snap.gpus.iter().any(|g| g.kind == "Integrated");
