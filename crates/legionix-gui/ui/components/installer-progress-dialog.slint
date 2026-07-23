@@ -50,6 +50,7 @@ export component InstallerProgressDialog inherits Rectangle {
         width: parent.width;
         height: parent.height;
         clicked => { }
+        scroll-event(event) => { return accept; }
     }
 
     Rectangle {
@@ -152,10 +153,13 @@ export component InstallerProgressDialog inherits Rectangle {
                 log-view := ScrollView {
                     x: 0;
                     y: 0;
-                    width: parent.width;
+                    // Reserve a real hit target for the journal scrollbar.
+                    // The Fluent scrollbar is visually too subtle on GNOME
+                    // and cannot be relied on for pointer capture.
+                    width: parent.width - 14px;
                     height: parent.height;
-                    vertical-scrollbar-policy: ScrollBarPolicy.always-on;
-                    horizontal-scrollbar-policy: ScrollBarPolicy.as-needed;
+                    vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+                    horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
                     // Accept wheel and drag events here instead of letting
                     // the dashboard ScrollView behind the modal consume them.
                     mouse-drag-pan-enabled: true;
@@ -182,6 +186,61 @@ export component InstallerProgressDialog inherits Rectangle {
                         // viewport height, which makes ScrollView believe
                         // there is no overflow and hides its scrollbar.
                         height: max(parent.height - 12px, self.preferred-height);
+                    }
+                }
+                // Capture wheel input inside the journal explicitly. A
+                // ScrollView only accepts wheel events when its internal
+                // Flickable decides it has overflow; otherwise it can bubble
+                // into the dashboard behind the modal.
+                journal-wheel := TouchArea {
+                    x: 0;
+                    y: 0;
+                    width: log-view.width;
+                    height: log-view.height;
+                    scroll-event(event) => {
+                        let bottom = min(0px, log-view.height - log-text.height - 12px);
+                        log-view.viewport-y = max(bottom, min(0px, log-view.viewport-y + event.delta-y));
+                        root.log-following = log-view.viewport-y <= bottom + 4px;
+                        return accept;
+                    }
+                }
+                // A dedicated, high-contrast thumb is the only scrollbar in
+                // this dialog. It supports both clicking the track and drag.
+                journal-scrollbar := Rectangle {
+                    x: parent.width - 10px;
+                    y: 6px;
+                    width: 6px;
+                    height: parent.height - 12px;
+                    border-radius: 3px;
+                    background: #253044;
+                    visible: log-text.height > log-view.height;
+                    thumb := Rectangle {
+                        width: parent.width;
+                        height: max(24px, parent.height * log-view.height / log-text.height);
+                        y: (parent.height - self.height) * (-log-view.viewport-y /
+                            max(1px, log-text.height - log-view.height));
+                        border-radius: 3px;
+                        background: #7aa2e3;
+                    }
+                    drag := TouchArea {
+                        width: parent.width;
+                        height: parent.height;
+                        function scroll-to(pointer-y: length) {
+                            let max-scroll = max(0px, log-text.height - log-view.height);
+                            let travel = max(1px, parent.height - thumb.height);
+                            let fraction = max(0.0, min(1.0, (pointer-y - thumb.height / 2) / travel));
+                            log-view.viewport-y = -max-scroll * fraction;
+                            root.log-following = fraction >= 0.995;
+                        }
+                        pointer-event(event) => {
+                            if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                                self.scroll-to(self.mouse-y);
+                            }
+                        }
+                        moved => {
+                            if (self.pressed) { self.scroll-to(self.mouse-y); }
+                        }
+                        scroll-event(event) => { return accept; }
                     }
                 }
             }
