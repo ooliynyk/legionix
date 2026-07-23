@@ -13,4 +13,19 @@
       <allow_active>yes</allow_active>
     </defaults>
   </action>
+
+  <!-- pkexec selects this action only for the root-owned installer invoked
+       with its fixed update mode.  It deliberately does not authorize a
+       shell, an arbitrary command, or a caller-selected file path. -->
+  <action id="dev.legionix.update">
+    <description>Install a verified Legionix update</description>
+    <message>Install the Legionix update</message>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/bin/legionix-installer</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">--update</annotate>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
 </policyconfig>
