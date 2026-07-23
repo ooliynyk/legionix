@@ -589,7 +589,7 @@ export component PerformancePage inherits VerticalLayout {
                         x: 8px;
                         y: (parent.height - self.preferred-height) / 2;
                         text: chart.has-rpm-table
-                            ? root.fan-curve[chart.tooltip-index] + "/10 · "
+                            ? "L" + root.fan-curve[chart.tooltip-index] + " · "
                                 + root.fan-curve-rpms[root.fan-curve[chart.tooltip-index] - 1] + " RPM · "
                                 + root.fan-curve-temps[chart.tooltip-index] + "°C"
                             : "Firmware RPM table unavailable";
