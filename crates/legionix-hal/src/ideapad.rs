@@ -61,9 +61,11 @@ fn set_bool_verified(name: &'static str, path: &Path, enabled: bool) -> Result<(
 
 // ── rapid_charge ──────────────────────────────────────────────────────────
 
-pub fn rapid_charge() -> Option<bool> {
-    let p = node("rapid_charge")?;
-    read_i64(&p).ok().map(|v| v == 1)
+pub fn rapid_charge() -> Result<Option<bool>> {
+    let Some(p) = node("rapid_charge") else {
+        return Ok(None);
+    };
+    Ok(Some(read_i64(&p)? == 1))
 }
 
 pub fn set_rapid_charge(enabled: bool) -> Result<()> {
@@ -73,9 +75,11 @@ pub fn set_rapid_charge(enabled: bool) -> Result<()> {
 
 // ── fn_lock ───────────────────────────────────────────────────────────────
 
-pub fn fn_lock() -> Option<bool> {
-    let p = node("fn_lock")?;
-    read_i64(&p).ok().map(|v| v == 1)
+pub fn fn_lock() -> Result<Option<bool>> {
+    let Some(p) = node("fn_lock") else {
+        return Ok(None);
+    };
+    Ok(Some(read_i64(&p)? == 1))
 }
 
 pub fn set_fn_lock(enabled: bool) -> Result<()> {
@@ -85,9 +89,11 @@ pub fn set_fn_lock(enabled: bool) -> Result<()> {
 
 // ── camera_power ──────────────────────────────────────────────────────────
 
-pub fn camera_power() -> Option<bool> {
-    let p = node("camera_power")?;
-    read_i64(&p).ok().map(|v| v == 1)
+pub fn camera_power() -> Result<Option<bool>> {
+    let Some(p) = node("camera_power") else {
+        return Ok(None);
+    };
+    Ok(Some(read_i64(&p)? == 1))
 }
 
 pub fn set_camera_power(enabled: bool) -> Result<()> {

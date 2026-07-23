@@ -93,6 +93,28 @@ fn observe_firmware_probe<T>(name: &'static str, result: Result<T>) -> Option<T>
     result.ok()
 }
 
+fn observe_optional_firmware_probe<T>(name: &'static str, result: Result<Option<T>>) -> Option<T> {
+    let state = match &result {
+        Ok(Some(_)) => "available".to_owned(),
+        Ok(None) => "not exposed".to_owned(),
+        Err(error) => format!("unavailable: {error}"),
+    };
+    let changed = FIRMWARE_PROBE_STATES
+        .lock()
+        .map(|mut states| states.insert(name, state.clone()).as_deref() != Some(state.as_str()))
+        .unwrap_or(false);
+    if changed {
+        match &result {
+            Ok(Some(_)) => log::info!("telemetry: firmware capability available: {name}"),
+            Ok(None) => log::info!("telemetry: firmware capability not exposed: {name}"),
+            Err(error) => {
+                log::warn!("telemetry: firmware capability unavailable: {name}; error={error}")
+            }
+        }
+    }
+    result.ok().flatten()
+}
+
 fn log_no_fan_source_once() {
     if NO_FAN_SOURCE_LOGGED.set(()).is_ok() {
         log::warn!(
@@ -830,7 +852,10 @@ pub fn snapshot() -> Result<Snapshot> {
 
     snap.ac_online = sample_ac_online();
     sample_battery(&mut snap);
-    snap.battery_conservation = crate::battery::conservation().ok();
+    snap.battery_conservation = observe_firmware_probe(
+        "ideapad_laptop.conservation_mode",
+        crate::battery::conservation(),
+    );
 
     snap.cpu_freq_mhz = read_cpu_freq_mhz();
     snap.cpu_util_pct = sample_cpu_util_pct();
@@ -845,9 +870,18 @@ pub fn snapshot() -> Result<Snapshot> {
     snap.mem_used_gib = mem_used;
     snap.mem_total_gib = mem_total;
 
-    snap.rapid_charge = crate::firmware::ideapad::rapid_charge();
-    snap.fn_lock = crate::firmware::ideapad::fn_lock();
-    snap.camera_power = crate::firmware::ideapad::camera_power();
+    snap.rapid_charge = observe_optional_firmware_probe(
+        "ideapad_laptop.rapid_charge",
+        crate::firmware::ideapad::rapid_charge(),
+    );
+    snap.fn_lock = observe_optional_firmware_probe(
+        "ideapad_laptop.fn_lock",
+        crate::firmware::ideapad::fn_lock(),
+    );
+    snap.camera_power = observe_optional_firmware_probe(
+        "ideapad_laptop.camera_power",
+        crate::firmware::ideapad::camera_power(),
+    );
 
     snap.dgpu_consumers = legionix_hal::gpu::dgpu_consumers();
     snap.extra_temps = sample_extra_temps(&hwmons);
