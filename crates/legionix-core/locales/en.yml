@@ -131,11 +131,13 @@ system:
   gpu_mode_auto: Auto
   gpu_mode_dgpu_only: dGPU-only
   gpu_mode_pending: "dGPU is busy — switch queued; close apps using it, then retry."
+  gpu_mode_confirmed: "Firmware read-back confirmed: %{mode}"
   deactivate_dgpu: Deactivate discrete GPU
   deactivate_dgpu_desc: "Ask BIOS to power down the discrete GPU if nothing is using it right now."
   deactivate_dgpu_action: Deactivate now
   dgpu_deactivation_requested: "Firmware received the dGPU deactivation request. Actual power-off depends on active drivers and applications."
   dgpu_consumers: Apps using dGPU
+  dgpu_system_consumers: "System/session holders (not safe to close here)"
   dgpu_no_consumers: No app is currently using the dGPU.
   dgpu_kill: Kill apps
   dgpu_restart_on_igpu: Restart on iGPU

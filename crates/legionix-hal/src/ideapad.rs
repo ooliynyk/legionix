@@ -3,7 +3,11 @@
 //! and return `None` (or `Error::NotFound`) when the corresponding sysfs node
 //! is absent — Legion generations vary in which knobs land.
 
-use std::{path::PathBuf, thread, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    thread,
+    time::Duration,
+};
 
 use crate::error::{Error, Result, read_i64, write_str};
 
@@ -23,7 +27,7 @@ fn node(name: &str) -> Option<PathBuf> {
 /// value back. Lenovo firmware often accepts a sysfs write before applying it
 /// (or silently ignores it), so a successful `write(2)` is not a success
 /// verdict for user-facing controls.
-fn set_bool_verified(name: &'static str, path: &PathBuf, enabled: bool) -> Result<()> {
+fn set_bool_verified(name: &'static str, path: &Path, enabled: bool) -> Result<()> {
     let want = i64::from(enabled);
     log::info!(
         "ideapad_laptop: set {name}={enabled}; path={}",

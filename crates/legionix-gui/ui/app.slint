@@ -226,6 +226,11 @@ export component AppWindow inherits Window {
     in-out property <bool> fan-curve-editing: false;
     in-out property <bool> fan-curve-dirty: false;
     in-out property <bool> fan-curve-applying: false;
+    in property <bool> has-dgpu: false;
+    in property <bool> dgpu-runtime-active: false;
+    in property <bool> has-nvidia-dgpu: false;
+    in property <string> system-dgpu-consumers-text: "";
+    in property <bool> has-system-dgpu-consumers: false;
     in property <string> dgpu-consumers-text: "";
     in property <bool> has-dgpu-consumers: false;
     in-out property <bool> dgpu-action-shown: false;
@@ -631,6 +636,11 @@ export component AppWindow inherits Window {
                 gpu-mode-detail-error: root.gpu-mode-detail-error;
                 dgpu-consumers-text: root.dgpu-consumers-text;
                 has-dgpu-consumers: root.has-dgpu-consumers;
+                system-dgpu-consumers-text: root.system-dgpu-consumers-text;
+                has-system-dgpu-consumers: root.has-system-dgpu-consumers;
+                has-dgpu: root.has-dgpu;
+                dgpu-runtime-active: root.dgpu-runtime-active;
+                has-nvidia-dgpu: root.has-nvidia-dgpu;
                 igpu-primary: root.igpu-primary;
                 igpu-primary-supported: root.igpu-primary-supported;
                 nvidia-loaded: root.nvidia-loaded;

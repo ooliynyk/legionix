@@ -154,6 +154,11 @@ export component DashboardPage inherits VerticalLayout {
     in property <bool> gpu-mode-detail-error: false;
     in property <string> dgpu-consumers-text: "";
     in property <bool> has-dgpu-consumers: false;
+    in property <string> system-dgpu-consumers-text: "";
+    in property <bool> has-system-dgpu-consumers: false;
+    in property <bool> has-dgpu: false;
+    in property <bool> dgpu-runtime-active: false;
+    in property <bool> has-nvidia-dgpu: false;
     // iGPU-primary session — surfaced here (and in Settings) so the
     // Deactivate menu can offer the permanent path in-flow.
     in property <bool> igpu-primary: false;
@@ -493,9 +498,9 @@ export component DashboardPage inherits VerticalLayout {
                     deactivate-btn := Rectangle {
                         width: 160px;
                         height: 34px;
-                        property <bool> dgpu-off: root.gpu-mode == 1 || !root.nvidia-loaded;
+                        property <bool> dgpu-off: root.gpu-mode == 1 || !root.has-dgpu || !root.dgpu-runtime-active;
                         property <bool> no-safe-fallback: !root.has-igpu || root.gpu-mode == 3;
-                        property <bool> action-enabled: !deactivate-btn.dgpu-off && !deactivate-btn.no-safe-fallback && !root.gpu-mode-switching;
+                        property <bool> action-enabled: root.gpu-mode-applied && !deactivate-btn.dgpu-off && !deactivate-btn.no-safe-fallback && !root.gpu-mode-switching;
                         property <color> state-color: root.gpu-mode-switching
                             ? #ffd166
                             : (deactivate-btn.dgpu-off ? #94a3b8
@@ -581,10 +586,11 @@ export component DashboardPage inherits VerticalLayout {
                                         opt-ta := TouchArea {
                                             accessible-role: button;
                                             accessible-label: opt.label;
+                                            accessible-enabled: opt.act == 0 || root.has-dgpu-consumers;
                                             clicked => {
                                                 if (opt.act == 0) {
                                                     root.deactivate-dgpu();
-                                                } else {
+                                                } else if (root.has-dgpu-consumers) {
                                                     root.request-dgpu-action(opt.act);
                                                 }
                                                 deactivate-menu.close();
@@ -623,6 +629,12 @@ export component DashboardPage inherits VerticalLayout {
                 Text {
                     text: root.has-dgpu-consumers ? root.dgpu-consumers-text : root.t.dgpu-no-consumers;
                     color: root.has-dgpu-consumers ? Theme.text-primary : Theme.text-muted;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+                if root.has-system-dgpu-consumers : Text {
+                    text: root.t.dgpu-system-consumers + ": " + root.system-dgpu-consumers-text;
+                    color: Theme.accent;
                     font-size: Theme.font-small;
                     wrap: word-wrap;
                 }
@@ -672,7 +684,7 @@ export component DashboardPage inherits VerticalLayout {
             // Nvidia driver toggle — nuclear "off" via kernel rmmod.
             // On flip-off: daemon kills consumers, unloads modules,
             // /dev/nvidia* disappears runtime. Flip-on: modprobe.
-            HorizontalLayout {
+            if root.has-nvidia-dgpu : HorizontalLayout {
                 spacing: 8px;
                 VerticalLayout {
                     spacing: 2px;
@@ -705,12 +717,12 @@ export component DashboardPage inherits VerticalLayout {
                     }
                 }
             }
-            Rectangle { background: Theme.border; height: 1px; }
+            if root.has-nvidia-dgpu : Rectangle { background: Theme.border; height: 1px; }
             // Persistent, DE-agnostic — modprobe blacklist that
             // prevents Nvidia loading at boot. Works everywhere
             // (including Wayland GNOME where runtime unload can't
             // escape mutter's DRM probe), but takes effect after reboot.
-            HorizontalLayout {
+            if root.has-nvidia-dgpu : HorizontalLayout {
                 spacing: 8px;
                 VerticalLayout {
                     spacing: 2px;
@@ -752,7 +764,7 @@ export component DashboardPage inherits VerticalLayout {
                 font-size: Theme.font-small;
                 wrap: word-wrap;
             }
-            if root.has-igpu && (root.gpu-mode == 1 || !root.nvidia-loaded) : Text {
+            if root.has-igpu && (root.gpu-mode == 1 || (root.has-nvidia-dgpu && !root.nvidia-loaded)) : Text {
                 text: root.t.dgpu-already-off;
                 color: Theme.text-muted;
                 font-size: Theme.font-small;

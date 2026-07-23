@@ -131,11 +131,13 @@ system:
   gpu_mode_auto: Авто
   gpu_mode_dgpu_only: Тільки dGPU
   gpu_mode_pending: "dGPU зайнятий — зміна відкладена; закрий програми які його використовують, потім повтори."
+  gpu_mode_confirmed: "Firmware підтвердила режим: %{mode}"
   deactivate_dgpu: Вимкнути дискретну GPU
   deactivate_dgpu_desc: "Попросити BIOS вимкнути дискретну GPU якщо зараз ніхто її не використовує."
   deactivate_dgpu_action: Вимкнути зараз
   dgpu_deactivation_requested: "Прошивка отримала запит на деактивацію dGPU. Фактичне вимкнення живлення залежить від активних драйверів і програм."
   dgpu_consumers: Додатки що юзають dGPU
+  dgpu_system_consumers: "Системні/сесійні утримувачі (їх небезпечно закривати тут)"
   dgpu_no_consumers: Наразі жодний додаток не тримає dGPU відкритою.
   dgpu_kill: Закрити додатки
   dgpu_restart_on_igpu: Перезапустити на iGPU

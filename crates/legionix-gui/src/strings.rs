@@ -79,6 +79,7 @@ pub fn ui_text(lang: Lang) -> UiText {
         deactivate_dgpu_desc: s("system.deactivate_dgpu_desc", lang),
         deactivate_dgpu_action: s("system.deactivate_dgpu_action", lang),
         dgpu_consumers: s("system.dgpu_consumers", lang),
+        dgpu_system_consumers: s("system.dgpu_system_consumers", lang),
         dgpu_no_consumers: s("system.dgpu_no_consumers", lang),
         dgpu_kill: s("system.dgpu_kill", lang),
         dgpu_restart_on_igpu: s("system.dgpu_restart_on_igpu", lang),

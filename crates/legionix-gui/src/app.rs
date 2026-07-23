@@ -592,8 +592,17 @@ impl AppState {
                         match result {
                             Ok(()) => {
                                 log::info!("UI SetGpuMode result: raw={mode}; read-back confirmed");
+                                let label = match mode {
+                                    0 => t!("system.gpu_mode_hybrid").into_owned(),
+                                    1 => t!("system.gpu_mode_igpu_only").into_owned(),
+                                    2 => t!("system.gpu_mode_auto").into_owned(),
+                                    3 => t!("system.gpu_mode_dgpu_only").into_owned(),
+                                    _ => format!("Unknown ({mode})"),
+                                };
                                 app.set_gpu_mode_detail(
-                                    format!("Firmware read-back confirmed mode {mode}").into(),
+                                    t!("system.gpu_mode_confirmed", mode = label)
+                                        .into_owned()
+                                        .into(),
                                 );
                                 app.set_gpu_mode_detail_error(false);
                             }
@@ -810,16 +819,21 @@ impl AppState {
                         None => Err(t!("status.daemon_not_running").into_owned()),
                     };
                     let _ = weak.upgrade_in_event_loop(move |app| {
-                        if let Err(e) = result {
-                            let msg = t!("status.error", detail = e.clone()).into_owned();
-                            service::status_line(&app, msg);
-                            // A writable endpoint may reject one state under
-                            // a particular firmware/session condition. Keep
-                            // the control available: periodic telemetry
-                            // restores its actual checked state instead of
-                            // permanently disabling a capability after one
-                            // failed attempt.
-                            log::warn!("camera_privacy: requested={enabled}; failed: {e}");
+                        match result {
+                            Ok(()) => log::info!(
+                                "UI camera privacy result: requested={enabled}; VPC read-back confirmed"
+                            ),
+                            Err(e) => {
+                                let msg = t!("status.error", detail = e.clone()).into_owned();
+                                service::status_line(&app, msg);
+                                // A writable endpoint may reject one state under
+                                // a particular firmware/session condition. Keep
+                                // the control available: periodic telemetry
+                                // restores its actual checked state instead of
+                                // permanently disabling a capability after one
+                                // failed attempt.
+                                log::warn!("camera_privacy: requested={enabled}; failed: {e}");
+                            }
                         }
                         service::refresh_sensors(&app);
                     });

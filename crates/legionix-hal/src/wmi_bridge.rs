@@ -166,13 +166,41 @@ pub fn get_gpu_mode_status() -> Result<bool> {
 /// Fire the firmware "deactivate dGPU" hint. Doesn't force-power-off the
 /// PCI device — it lets BIOS suspend the dGPU if no one is currently
 /// using it. Idempotent write; `1` is the only accepted value.
+fn ensure_deactivation_safe(mode: GpuMode) -> Result<()> {
+    // This is a safety invariant, not a presentation rule. In dGPU-only
+    // mode firmware may route the internal panel through the discrete card;
+    // accepting a direct D-Bus/client call here could blank the session.
+    // Refuse unknown state as well: callers must first obtain a trustworthy
+    // firmware read-back instead of guessing from a UI default.
+    if mode == GpuMode::DGpuOnly {
+        let detail = "refusing dGPU deactivation while firmware is in dGPU-only mode";
+        log::warn!("legionix-wmi-bridge: {detail}");
+        return Err(Error::NotSupported(detail.into()));
+    }
+    Ok(())
+}
+
 pub fn deactivate_dgpu() -> Result<()> {
+    ensure_deactivation_safe(get_gpu_mode()?)?;
     log::info!("legionix-wmi-bridge: request dGPU deactivation");
     write_str(&path("deactivate_dgpu"), "1")?;
     log::info!(
         "legionix-wmi-bridge: dGPU deactivation WMI request delivered; firmware does not expose a synchronous completion result"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refuses_deactivation_while_panel_may_use_dgpu() {
+        assert!(ensure_deactivation_safe(GpuMode::DGpuOnly).is_err());
+        assert!(ensure_deactivation_safe(GpuMode::Hybrid).is_ok());
+        assert!(ensure_deactivation_safe(GpuMode::IGpuOnly).is_ok());
+        assert!(ensure_deactivation_safe(GpuMode::Auto).is_ok());
+    }
 }
 
 pub const FAN_CURVE_POINTS: usize = 10;
@@ -231,7 +259,7 @@ pub fn get_fan_tables() -> Result<Vec<FanTable>> {
             };
             if table.speeds_rpm.len() != table.temps_c.len()
                 || table.speeds_rpm.is_empty()
-                || table.speeds_rpm.iter().any(|rpm| *rpm == 0)
+                || table.speeds_rpm.contains(&0)
             {
                 return Err(Error::Parse {
                     path: p.clone(),

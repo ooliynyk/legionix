@@ -158,22 +158,48 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
                 | "gdm"
         )
     };
+    let consumer_name = |c: &legionix_core::gpu::DGpuConsumer| {
+        if c.name.is_empty() {
+            format!("pid {}", c.pid)
+        } else {
+            c.name.clone()
+        }
+    };
     let mut consumer_names: Vec<String> = snap
         .dgpu_consumers
         .iter()
         .filter(|c| !hide(&c.name))
-        .map(|c| {
-            if c.name.is_empty() {
-                format!("pid {}", c.pid)
-            } else {
-                c.name.clone()
-            }
-        })
+        .map(consumer_name)
         .collect();
     consumer_names.sort();
     consumer_names.dedup();
     app.set_has_dgpu_consumers(!consumer_names.is_empty());
     app.set_dgpu_consumers_text(consumer_names.join(", ").into());
+    let mut system_consumer_names: Vec<String> = snap
+        .dgpu_consumers
+        .iter()
+        .filter(|c| hide(&c.name))
+        .map(consumer_name)
+        .collect();
+    system_consumer_names.sort();
+    system_consumer_names.dedup();
+    app.set_has_system_dgpu_consumers(!system_consumer_names.is_empty());
+    app.set_system_dgpu_consumers_text(system_consumer_names.join(", ").into());
+    let has_dgpu = snap.gpus.iter().any(|gpu| gpu.kind == "Discrete");
+    let dgpu_runtime_active = snap.gpus.iter().any(|gpu| {
+        gpu.kind == "Discrete"
+            && gpu
+                .power_state
+                .as_deref()
+                .is_none_or(|state| !state.eq_ignore_ascii_case("D3cold"))
+    });
+    let has_nvidia_dgpu = snap
+        .gpus
+        .iter()
+        .any(|gpu| gpu.kind == "Discrete" && gpu.vendor.eq_ignore_ascii_case("NVIDIA"));
+    app.set_has_dgpu(has_dgpu);
+    app.set_dgpu_runtime_active(dgpu_runtime_active);
+    app.set_has_nvidia_dgpu(has_nvidia_dgpu);
     let lang = crate::i18n::effective_lang();
     let labels: Vec<SharedString> = snap
         .gpu_modes
