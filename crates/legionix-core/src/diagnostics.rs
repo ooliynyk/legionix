@@ -182,6 +182,41 @@ fn dkms_inventory(out: &mut String) {
     }
 }
 
+/// Newer kernels expose the raw capability-data tables through a read-only
+/// `capdata` debugfs file. Do not depend on a particular kernel directory
+/// name: discover the file shallowly and include it when present. Older
+/// kernels simply have no such file.
+fn capdata_debugfs_inventory(out: &mut String) {
+    let root = Path::new("/sys/kernel/debug");
+    let Ok(entries) = std::fs::read_dir(root) else {
+        let _ = writeln!(out, "wmi.capdata_debugfs=<unavailable>");
+        return;
+    };
+    let mut dumps = Vec::new();
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let Ok(children) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for child in children.flatten() {
+            if child.file_name() == "capdata" {
+                dumps.push((child.path(), read(child.path())));
+            }
+        }
+    }
+    if dumps.is_empty() {
+        let _ = writeln!(out, "wmi.capdata_debugfs=<not exposed by this kernel>");
+        return;
+    }
+    dumps.sort_by(|left, right| left.0.cmp(&right.0));
+    for (path, data) in dumps {
+        let _ = writeln!(out, "wmi.capdata_debugfs.{}:\n{}", path.display(), data);
+    }
+}
+
 /// Emit one detailed inventory without flooding logs on periodic sampling.
 pub fn log_startup_inventory(process: &str) {
     let mut out = String::new();
@@ -308,6 +343,7 @@ pub fn log_startup_inventory(process: &str) {
     }
     dkms_inventory(&mut out);
     wmi_inventory(&mut out);
+    capdata_debugfs_inventory(&mut out);
     drm_inventory(&mut out);
     hwmon_inventory(&mut out);
     power_supply_inventory(&mut out);
