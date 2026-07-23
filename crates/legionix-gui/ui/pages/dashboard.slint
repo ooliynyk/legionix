@@ -496,6 +496,124 @@ export component DashboardPage inherits VerticalLayout {
                 font-size: Theme.font-small;
                 wrap: word-wrap;
             }
+            // Keep deactivation next to the firmware mode it changes. It is
+            // an action on the selected mode, not a trailing action for the
+            // unrelated driver/boot settings below.
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: center;
+                VerticalLayout {
+                    spacing: 2px;
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: root.t.dgpu-consumers + ":";
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-small;
+                        font-weight: 500;
+                    }
+                    Text {
+                        text: root.has-dgpu-consumers ? root.dgpu-consumers-text : root.t.dgpu-no-consumers;
+                        color: root.has-dgpu-consumers ? Theme.text-primary : Theme.text-muted;
+                        font-size: Theme.font-small;
+                        wrap: word-wrap;
+                    }
+                }
+                // The three strategies remain behind one explicit menu: two
+                // can terminate apps, so they must not look like an ordinary
+                // mode toggle.
+                deactivate-btn := Rectangle {
+                    width: 200px;
+                    height: 32px;
+                    // This action is only safe with a real fallback display
+                    // GPU. Never make it actionable after dGPU is already
+                    // disabled, while firmware is routing display through
+                    // dGPU-only, or on a machine with no integrated GPU.
+                    property <bool> dgpu-off: root.gpu-mode == 1 || !root.nvidia-loaded;
+                    property <bool> no-safe-fallback: !root.has-igpu || root.gpu-mode == 3;
+                    property <bool> action-enabled: !self.dgpu-off && !self.no-safe-fallback && !root.gpu-mode-switching;
+                    property <color> state-color: root.gpu-mode-switching
+                        ? Theme.text-warn
+                        : (self.dgpu-off ? Theme.text-muted
+                        : (self.no-safe-fallback ? Theme.text-error : Theme.text-success));
+                    border-radius: 6px;
+                    background: !self.action-enabled
+                        ? Theme.bg-disabled
+                        : (deactivate-hit.has-hover ? Theme.accent-hover : Theme.accent);
+                    HorizontalLayout {
+                        padding-left: 11px;
+                        padding-right: 11px;
+                        spacing: 8px;
+                        alignment: center;
+                        Rectangle {
+                            width: 8px;
+                            height: 8px;
+                            border-radius: 4px;
+                            background: deactivate-btn.state-color;
+                        }
+                        Text {
+                            text: root.t.dgpu-deactivate-menu;
+                            color: deactivate-btn.action-enabled ? Theme.text-on-accent : Theme.text-muted;
+                            font-size: Theme.font-body;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                    deactivate-hit := TouchArea {
+                        mouse-cursor: deactivate-btn.action-enabled ? pointer : default;
+                        clicked => {
+                            if (deactivate-btn.action-enabled) {
+                                deactivate-menu.show();
+                            }
+                        }
+                    }
+                    deactivate-menu := PopupWindow {
+                        close-policy: close-on-click-outside;
+                        x: 0;
+                        y: parent.height + 4px;
+                        width: 320px;
+                        height: 3 * 34px + 12px;
+                        Rectangle {
+                            background: Theme.bg-card;
+                            border-radius: 8px;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            drop-shadow-blur: 14px;
+                            drop-shadow-color: #000000a0;
+                            VerticalLayout {
+                                padding: 6px;
+                                spacing: 2px;
+                                for opt[i] in [
+                                    { label: root.t.dgpu-deactivate-plain,   act: 0 },
+                                    { label: root.t.dgpu-deactivate-kill,    act: 1 },
+                                    { label: root.t.dgpu-deactivate-restart, act: 2 },
+                                ] : Rectangle {
+                                    height: 30px;
+                                    border-radius: 4px;
+                                    background: opt-ta.has-hover ? Theme.bg-hover : transparent;
+                                    Text {
+                                        text: opt.label;
+                                        color: Theme.text-primary;
+                                        font-size: Theme.font-body;
+                                        vertical-alignment: center;
+                                        x: 10px;
+                                    }
+                                    opt-ta := TouchArea {
+                                        clicked => {
+                                            if (opt.act == 0) {
+                                                root.deactivate-dgpu();
+                                            } else {
+                                                root.request-dgpu-action(opt.act);
+                                            }
+                                            deactivate-menu.close();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             Rectangle { background: Theme.border; height: 1px; }
             // iGPU-primary session toggle — lives here (not in Settings)
             // so it's inline with the other dGPU controls the user
@@ -623,96 +741,6 @@ export component DashboardPage inherits VerticalLayout {
                 color: Theme.text-muted;
                 font-size: Theme.font-small;
                 wrap: word-wrap;
-            }
-            Rectangle { background: Theme.border; height: 1px; }
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: start;
-                VerticalLayout {
-                    spacing: 2px;
-                    alignment: center;
-                    horizontal-stretch: 1;
-                    Text {
-                        text: root.t.dgpu-consumers + ":";
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-small;
-                        font-weight: 500;
-                    }
-                    Text {
-                        text: root.has-dgpu-consumers ? root.dgpu-consumers-text : root.t.dgpu-no-consumers;
-                        color: root.has-dgpu-consumers ? Theme.text-primary : Theme.text-muted;
-                        font-size: Theme.font-small;
-                        wrap: word-wrap;
-                    }
-                }
-            }
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: end;
-                // Split-button-ish selector: one primary "Deactivate ▾"
-                // that opens a small menu with three strategies (just
-                // hint / kill+hint / restart-on-iGPU+hint). Keeps the
-                // action row compact and puts a name on the strategy
-                // instead of scattering three separate Buttons.
-                deactivate-btn := Rectangle {
-                    width: 200px;
-                    height: 32px;
-                    // gated when there's nothing to deactivate: no iGPU
-                    // to fall back on, firmware already in iGPU-only, or
-                    // Nvidia driver already unloaded (Suspended state).
-                    property <bool> already-off: root.gpu-mode == 1 || root.gpu-mode == 3 || !root.nvidia-loaded;
-                    Button {
-                        text: root.t.dgpu-deactivate-menu;
-                        primary: true;
-                        enabled: root.has-igpu && !parent.already-off && !root.gpu-mode-switching;
-                        clicked => { deactivate-menu.show(); }
-                    }
-                    deactivate-menu := PopupWindow {
-                        close-policy: close-on-click-outside;
-                        x: 0;
-                        y: parent.height + 4px;
-                        width: 320px;
-                        height: 3 * 34px + 12px;
-                        Rectangle {
-                            background: Theme.bg-card;
-                            border-radius: 8px;
-                            border-width: 1px;
-                            border-color: Theme.border;
-                            drop-shadow-blur: 14px;
-                            drop-shadow-color: #000000a0;
-                            VerticalLayout {
-                                padding: 6px;
-                                spacing: 2px;
-                                for opt[i] in [
-                                    { label: root.t.dgpu-deactivate-plain,   act: 0 },
-                                    { label: root.t.dgpu-deactivate-kill,    act: 1 },
-                                    { label: root.t.dgpu-deactivate-restart, act: 2 },
-                                ] : Rectangle {
-                                    height: 30px;
-                                    border-radius: 4px;
-                                    background: opt-ta.has-hover ? Theme.bg-hover : transparent;
-                                    Text {
-                                        text: opt.label;
-                                        color: Theme.text-primary;
-                                        font-size: Theme.font-body;
-                                        vertical-alignment: center;
-                                        x: 10px;
-                                    }
-                                    opt-ta := TouchArea {
-                                        clicked => {
-                                            if (opt.act == 0) {
-                                                root.deactivate-dgpu();
-                                            } else {
-                                                root.request-dgpu-action(opt.act);
-                                            }
-                                            deactivate-menu.close();
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
             }
         }
     }
