@@ -4,13 +4,11 @@ use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
 use crate::segdigits;
 
-// Common tray-icon sizes across DEs: KDE panel 22, GNOME AppIndicator 22,
-// XFCE 24/48, Cinnamon 22, LXQt 22. GNOME AppIndicator variants sometimes
-// pick the *first* SNI pixmap rather than the closest one, then scale it to
-// the panel. Start with 24px so that path receives a native/downscaled icon,
-// never the old 16px bitmap enlarged to 22–24px. The remaining entries still
-// let compliant hosts select their exact and hi-DPI targets.
-pub const SIZES: &[u32] = &[24, 22, 16, 32, 48, 64, 96, 128, 192, 256];
+// Advertise the compact native sizes first. GNOME/AppIndicator commonly picks
+// the first pixmap and scales it to its tiny panel slot; a 24px source looks
+// soft when reduced to 16px. KDE and HiDPI hosts still get their exact larger
+// variants from the remaining entries.
+pub const SIZES: &[u32] = &[16, 20, 22, 24, 32, 48, 64, 96, 128, 192, 256];
 
 fn ring_accent(profile: &str, light_scheme: bool) -> Color {
     if light_scheme {
@@ -46,13 +44,14 @@ fn digit_accent(profile: &str, light_scheme: bool) -> Color {
 pub fn render_icon(size: u32, temp: i64, fan_frac: f32, profile: &str) -> ksni::Icon {
     let mut pixmap = Pixmap::new(size, size).expect("pixmap");
     let s = size as f32;
+    let compact = size <= 20;
     let center = s / 2.0;
     // Keep the gauge on the outer edge, even at 16px. This preserves a
     // dedicated centre area for the temperature instead of making the fan
     // animation visually collide with the digits.
-    let padding = (s * 0.085).clamp(1.0, 3.0);
+    let padding = if compact { 1.0 } else { (s * 0.085).clamp(1.0, 3.0) };
     let radius = center - padding;
-    let stroke_w = (s * 0.07).clamp(0.9, 2.5);
+    let stroke_w = if compact { 1.0 } else { (s * 0.07).clamp(0.9, 2.5) };
     // Digit height sized to actually FIT inside the ring's inner
     // circle, not just scale off the icon. Constraint math:
     //   ring inner-edge diameter = 2 · (radius − stroke_w/2) ≈ s · 0.68
@@ -84,11 +83,11 @@ pub fn render_icon(size: u32, temp: i64, fan_frac: f32, profile: &str) -> ksni::
     // this backing, anti-aliased arc pixels bleed into the tiny digit cells.
     let mut centre = Paint::default();
     centre.set_color(if light_scheme {
-        Color::from_rgba8(248, 248, 250, 235)
+        Color::from_rgba8(248, 248, 250, if compact { 255 } else { 235 })
     } else {
-        Color::from_rgba8(20, 20, 23, 235)
+        Color::from_rgba8(20, 20, 23, if compact { 255 } else { 235 })
     });
-    centre.anti_alias = true;
+    centre.anti_alias = !compact;
     let centre_circle = {
         let mut pb = PathBuilder::new();
         pb.push_circle(center, center, (radius - stroke_w * 0.65).max(1.0));
@@ -108,7 +107,7 @@ pub fn render_icon(size: u32, temp: i64, fan_frac: f32, profile: &str) -> ksni::
     } else {
         Color::from_rgba8(128, 128, 128, 70)
     });
-    ring.anti_alias = true;
+    ring.anti_alias = !compact;
     let circle = {
         let mut pb = PathBuilder::new();
         pb.push_circle(center, center, radius);
@@ -129,7 +128,7 @@ pub fn render_icon(size: u32, temp: i64, fan_frac: f32, profile: &str) -> ksni::
     if fraction > 0.0 {
         let mut arc_paint = Paint::default();
         arc_paint.set_color(ring_accent(profile, light_scheme));
-        arc_paint.anti_alias = true;
+        arc_paint.anti_alias = !compact;
         let steps = (fraction * 60.0).ceil() as usize;
         let mut pb = PathBuilder::new();
         for i in 0..=steps {

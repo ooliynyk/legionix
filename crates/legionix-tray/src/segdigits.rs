@@ -30,7 +30,9 @@ fn fill(pixmap: &mut PixmapMut, x: f32, y: f32, w: f32, h: f32, color: Color) {
     if let Some(rect) = Rect::from_xywh(x, y, w, h) {
         let mut paint = Paint::default();
         paint.set_color(color);
-        paint.anti_alias = true;
+        // Fractional anti-aliasing turns a 1px segment into a grey blur on
+        // GNOME's 16px panel icons. Larger icons retain smooth edges.
+        paint.anti_alias = w >= 7.0;
         pixmap.fill_rect(rect, &paint, Transform::identity(), None);
     }
 }
