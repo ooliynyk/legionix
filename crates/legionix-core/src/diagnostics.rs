@@ -23,6 +23,20 @@ fn exists(path: impl AsRef<Path>) -> &'static str {
     }
 }
 
+fn command_line(program: &str, args: &[&str]) -> String {
+    match Command::new(program).args(args).output() {
+        Ok(output) if output.status.success() => {
+            String::from_utf8_lossy(&output.stdout).trim().into()
+        }
+        Ok(output) => format!(
+            "<failed: {}; {}>",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ),
+        Err(e) => format!("<unavailable: {e}>"),
+    }
+}
+
 fn hwmon_inventory(out: &mut String) {
     let Ok(entries) = std::fs::read_dir("/sys/class/hwmon") else {
         let _ = writeln!(out, "hwmon: <cannot enumerate>");
@@ -67,11 +81,17 @@ fn power_supply_inventory(out: &mut String) {
         let path = entry.path();
         let _ = writeln!(
             out,
-            "power_supply {}: type={}; status={}; capacity={}",
+            "power_supply {}: type={}; status={}; capacity={}; online={}; voltage_now={}; current_now={}; power_now={}; model={}; manufacturer={}",
             entry.file_name().to_string_lossy(),
             read(path.join("type")),
             read(path.join("status")),
-            read(path.join("capacity"))
+            read(path.join("capacity")),
+            read(path.join("online")),
+            read(path.join("voltage_now")),
+            read(path.join("current_now")),
+            read(path.join("power_now")),
+            read(path.join("model_name")),
+            read(path.join("manufacturer")),
         );
     }
 }
@@ -225,6 +245,9 @@ pub fn log_startup_inventory(process: &str) {
         "=== legionix core/HAL diagnostic inventory ({process}) ==="
     );
     let _ = writeln!(out, "kernel={}", read("/proc/sys/kernel/osrelease"));
+    let _ = writeln!(out, "boot_id={}", read("/proc/sys/kernel/random/boot_id"));
+    let _ = writeln!(out, "kernel_cmdline={}", read("/proc/cmdline"));
+    let _ = writeln!(out, "os_release={}", read("/etc/os-release"));
     for field in [
         "sys_vendor",
         "product_name",
@@ -250,8 +273,10 @@ pub fn log_startup_inventory(process: &str) {
     ] {
         let _ = writeln!(
             out,
-            "module.{name}={}",
-            exists(format!("/sys/module/{name}"))
+            "module.{name}: {}; version={}; source={}",
+            exists(format!("/sys/module/{name}")),
+            command_line("modinfo", &["-F", "version", name]),
+            command_line("modinfo", &["-F", "filename", name]),
         );
     }
     for endpoint in [

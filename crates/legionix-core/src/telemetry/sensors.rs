@@ -1,6 +1,6 @@
 //! Read-only telemetry: temperatures, fan speeds, AC/battery state.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::os::unix::fs::FileExt;
 use std::path::Path;
@@ -66,6 +66,32 @@ static SYS_INFO: LazyLock<Mutex<System>> = LazyLock::new(|| Mutex::new(System::n
 static NO_FAN_SOURCE_LOGGED: OnceLock<()> = OnceLock::new();
 static NO_BATTERY_LOGGED: OnceLock<()> = OnceLock::new();
 static NO_CPU_POWER_SOURCE_LOGGED: OnceLock<()> = OnceLock::new();
+
+/// Firmware capability reads run with every telemetry snapshot. Keep their
+/// exact failure visible for support, but only when it changes/recoveres so a
+/// missing optional endpoint cannot flood the persistent daemon log.
+static FIRMWARE_PROBE_STATES: LazyLock<Mutex<BTreeMap<&'static str, String>>> =
+    LazyLock::new(|| Mutex::new(BTreeMap::new()));
+
+fn observe_firmware_probe<T>(name: &'static str, result: Result<T>) -> Option<T> {
+    let state = match &result {
+        Ok(_) => "available".to_owned(),
+        Err(error) => format!("unavailable: {error}"),
+    };
+    let changed = FIRMWARE_PROBE_STATES
+        .lock()
+        .map(|mut states| states.insert(name, state.clone()).as_deref() != Some(state.as_str()))
+        .unwrap_or(false);
+    if changed {
+        match &result {
+            Ok(_) => log::info!("telemetry: firmware capability recovered: {name}"),
+            Err(error) => {
+                log::warn!("telemetry: firmware capability unavailable: {name}; error={error}")
+            }
+        }
+    }
+    result.ok()
+}
 
 fn log_no_fan_source_once() {
     if NO_FAN_SOURCE_LOGGED.set(()).is_ok() {
@@ -829,38 +855,49 @@ pub fn snapshot() -> Result<Snapshot> {
     snap.nvidia_boot_blacklisted = legionix_hal::gpu::nvidia_boot_blacklisted();
 
     if crate::firmware::wmi_bridge::available() {
-        snap.gpu_modes = crate::firmware::wmi_bridge::supported_gpu_modes()
-            .map(|modes| modes.into_iter().map(|mode| mode as u32).collect())
-            .unwrap_or_else(|error| {
-                log::info!(
-                    "telemetry: GPU working-mode capability endpoint unavailable; selector hidden: {error}"
-                );
-                Vec::new()
-            });
-        snap.gpu_mode = crate::firmware::wmi_bridge::get_gpu_mode()
-            .ok()
-            .map(|m| m as u32);
-        snap.gpu_mode_applied = crate::firmware::wmi_bridge::get_gpu_mode_status().ok();
-        snap.fan_curve = crate::firmware::wmi_bridge::get_fan_curve()
-            .ok()
-            .map(|arr| arr.to_vec());
-        snap.fan_tables = crate::firmware::wmi_bridge::get_fan_tables()
-            .map(|tables| {
-                tables
-                    .into_iter()
-                    .map(|table| FanTableSnapshot {
-                        mode: table.mode,
-                        fan_id: table.fan_id,
-                        sensor_id: table.sensor_id,
-                        speeds_rpm: table.speeds_rpm,
-                        temps_c: table.temps_c,
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        snap.fan_max_rpm = crate::firmware::wmi_bridge::get_fan_max_rpm()
-            .map(|v| v.into_iter().map(|x| x as i64).collect())
-            .unwrap_or_default();
+        snap.gpu_modes = observe_firmware_probe(
+            "wmi_bridge.gpu_working_modes",
+            crate::firmware::wmi_bridge::supported_gpu_modes(),
+        )
+        .map(|modes| modes.into_iter().map(|mode| mode as u32).collect())
+        .unwrap_or_default();
+        snap.gpu_mode = observe_firmware_probe(
+            "wmi_bridge.gpu_working_mode",
+            crate::firmware::wmi_bridge::get_gpu_mode(),
+        )
+        .map(|m| m as u32);
+        snap.gpu_mode_applied = observe_firmware_probe(
+            "wmi_bridge.gpu_mode_status",
+            crate::firmware::wmi_bridge::get_gpu_mode_status(),
+        );
+        snap.fan_curve = observe_firmware_probe(
+            "wmi_bridge.fan_curve",
+            crate::firmware::wmi_bridge::get_fan_curve(),
+        )
+        .map(|arr| arr.to_vec());
+        snap.fan_tables = observe_firmware_probe(
+            "wmi_bridge.fan_table",
+            crate::firmware::wmi_bridge::get_fan_tables(),
+        )
+        .map(|tables| {
+            tables
+                .into_iter()
+                .map(|table| FanTableSnapshot {
+                    mode: table.mode,
+                    fan_id: table.fan_id,
+                    sensor_id: table.sensor_id,
+                    speeds_rpm: table.speeds_rpm,
+                    temps_c: table.temps_c,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+        snap.fan_max_rpm = observe_firmware_probe(
+            "wmi_bridge.fan_max_rpm",
+            crate::firmware::wmi_bridge::get_fan_max_rpm(),
+        )
+        .map(|v| v.into_iter().map(|x| x as i64).collect())
+        .unwrap_or_default();
     }
 
     Ok(snap)
