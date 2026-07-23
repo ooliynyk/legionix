@@ -375,7 +375,6 @@ impl Service {
                 let (status, detail) = match o.status {
                     preset::ApplyStatus::Applied => ("applied", String::new()),
                     preset::ApplyStatus::Clamped(v) => ("clamped", v.to_string()),
-                    preset::ApplyStatus::Unchanged(v) => ("unchanged", v.to_string()),
                     preset::ApplyStatus::Skipped(why) => ("skipped", why),
                     preset::ApplyStatus::Failed(err) => ("failed", err),
                 };

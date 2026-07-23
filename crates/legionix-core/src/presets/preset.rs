@@ -35,8 +35,6 @@ pub enum ApplyStatus {
     Applied,
     /// Requested value was outside the firmware range and clamped to `.0`.
     Clamped(i64),
-    /// Firmware already holds the effective value `.0` — no write needed.
-    Unchanged(i64),
     /// Attribute not present in sysfs right now (e.g. dGPU asleep) — not an error.
     Skipped(String),
     Failed(String),
@@ -226,6 +224,13 @@ impl Store {
 
 /// Apply every attribute of the preset, continuing on individual failures.
 /// Requires root; values take effect in the `custom` platform profile.
+///
+/// This deliberately writes even when `current_value` already matches the
+/// target. Lenovo firmware can retain the value reported by the WMI getter
+/// while resetting its *effective* custom-mode limit after a profile switch.
+/// Re-sending SetFeature is therefore required to activate the preset; merely
+/// treating a matching getter value as success leaves the CPU/GPU running the
+/// previous profile's limits.
 pub fn apply(preset: &Preset) -> Vec<ApplyOutcome> {
     preset
         .attrs
@@ -238,13 +243,14 @@ pub fn apply(preset: &Preset) -> Vec<ApplyOutcome> {
                 Ok(a) => {
                     let target = value.clamp(a.min, a.max);
                     if a.current == target {
-                        ApplyStatus::Unchanged(target)
-                    } else {
-                        match attributes::set(attr, target) {
-                            Ok(()) if target != value => ApplyStatus::Clamped(target),
-                            Ok(()) => ApplyStatus::Applied,
-                            Err(e) => ApplyStatus::Failed(e.to_string()),
-                        }
+                        log::info!(
+                            "preset reapply: forcing firmware write for {attr}={target}; getter already matched but profile transitions may reset the effective limit"
+                        );
+                    }
+                    match attributes::set(attr, target) {
+                        Ok(()) if target != value => ApplyStatus::Clamped(target),
+                        Ok(()) => ApplyStatus::Applied,
+                        Err(e) => ApplyStatus::Failed(e.to_string()),
                     }
                 }
                 Err(Error::UnknownAttribute(_)) => {
