@@ -87,8 +87,8 @@ export component PerformancePage inherits VerticalLayout {
     in property <bool> fan-curve-supported: false;
     callback set-fan-curve([int]);
 
-    padding: 24px;
-    spacing: 14px;
+    padding: Theme.page-padding;
+    spacing: Theme.page-spacing;
 
     Text { text: root.t.performance; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 700; }
     Text { text: root.t.perf-hint; color: Theme.text-secondary; font-size: Theme.font-caption; wrap: word-wrap; }

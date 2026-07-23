@@ -58,8 +58,8 @@ export component BatteryPage inherits VerticalLayout {
     in property <bool> rapid-charge: false;
     callback set-rapid-charge(bool);
 
-    padding: 24px;
-    spacing: 16px;
+    padding: Theme.page-padding;
+    spacing: Theme.page-spacing;
 
     Text { text: root.t.battery; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 700; }
     ScrollView {

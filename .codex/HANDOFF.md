@@ -4,8 +4,8 @@
 
 - Workflow configuration and this handoff are committed as `4480c46`
   (`chore(codex): add efficient agent workflow and handoff`). The local branch
-  is one commit ahead of `origin/main`; the worktree is clean.
-- Current package version is `0.3.47`. The version-bump rule is strict: before
+  matches `origin/main` before the current uncommitted UI batch.
+- Current package version is `0.3.48`. The version-bump rule is strict: before
   a new release commit, inspect `@{upstream}..HEAD` for an **unpublished**
   version bump. If none exists, bump once; do not use remote history as a
   substitute for that check.
@@ -35,6 +35,14 @@
   the new profiles.
 
 ## Completed development batch — 2026-07-23
+
+- Shared layout audit: `Theme` now owns the page/card grid metrics; all five
+  primary pages use the common page padding and spacing. `SettingsRow` owns
+  the standard label/description/trailing-control card and is used for the
+  language, theme, font-scale, and autostart controls.
+- Semantic MCP check at 980×800: primary page titles align at x=160; Settings
+  labels at x=174 and their trailing controls share x=742/902. No hardware
+  controls were invoked. The dev GUI was stopped cleanly after verification.
 
 - Updater journal: removed the full-size `journal-wheel` input overlay. It
   intercepted pointer presses while handling only wheel events, blocking

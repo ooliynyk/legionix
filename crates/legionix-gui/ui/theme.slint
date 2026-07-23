@@ -35,6 +35,15 @@ export global Theme {
     out property <color> accent:            #e2231a;
     out property <color> accent-hover:      #f03428;
 
+    // Shared layout grid. Pages and reusable cards consume these instead of
+    // carrying their own nearly-identical magic numbers, so headings, card
+    // content, controls, and future banners retain a common visual axis.
+    out property <length> page-padding:     24px;
+    out property <length> page-spacing:     14px;
+    out property <length> card-padding:     14px;
+    out property <length> card-radius:      12px;
+    out property <length> control-gap:      12px;
+
     // Fonts (derived from text-scale)
     out property <length> font-body:        13px * text-scale;
     out property <length> font-caption:     12px * text-scale;

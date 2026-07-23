@@ -6,8 +6,8 @@ export component SystemPage inherits VerticalLayout {
     in property <UiText> t;
     in property <[InfoRow]> sysinfo;
 
-    padding: 24px;
-    spacing: 14px;
+    padding: Theme.page-padding;
+    spacing: Theme.page-spacing;
 
     Text { text: root.t.system; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 700; }
     ScrollView {

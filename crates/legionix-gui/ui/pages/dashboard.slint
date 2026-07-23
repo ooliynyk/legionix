@@ -184,8 +184,8 @@ export component DashboardPage inherits VerticalLayout {
     callback set-nvidia-loaded(bool);
     callback set-nvidia-boot-blacklisted(bool);
 
-    padding: 20px;
-    spacing: 14px;
+    padding: Theme.page-padding;
+    spacing: Theme.page-spacing;
 
     // ── Heading + active preset badge ─────────────────────────────────
     Text { text: root.t.dashboard; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 700; }

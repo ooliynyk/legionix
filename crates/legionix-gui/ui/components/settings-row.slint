@@ -1,0 +1,35 @@
+import { Theme } from "../theme.slint";
+
+// The standard settings row keeps labels and a trailing control aligned on
+// the application grid. Keep page-specific behavior in the supplied child
+// (ComboBox, Switch, etc.) rather than duplicating the card chrome.
+export component SettingsRow inherits Rectangle {
+    in property <string> title;
+    in property <string> description;
+
+    background: Theme.bg-card;
+    border-radius: Theme.card-radius;
+    min-height: 72px;
+
+    HorizontalLayout {
+        padding: Theme.card-padding;
+        spacing: Theme.control-gap;
+        VerticalLayout {
+            spacing: 2px;
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.title;
+                color: Theme.text-primary;
+                font-size: Theme.font-nav;
+            }
+            Text {
+                text: root.description;
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+        }
+        @children
+    }
+}
