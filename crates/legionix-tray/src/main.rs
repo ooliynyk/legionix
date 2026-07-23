@@ -69,7 +69,7 @@ impl ksni::Tray for LegionixTray {
         let show_preset = !self.active_preset.is_empty()
             && matches!(self.profile.as_str(), "custom" | "max-power");
         let profile_line = if show_preset {
-            format!("{label}: {profile_display} [{}]", self.active_preset)
+            format!("{label}: {}", self.active_preset)
         } else {
             format!("{label}: {profile_display}")
         };

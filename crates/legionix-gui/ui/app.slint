@@ -351,8 +351,8 @@ export component AppWindow inherits Window {
                     }
                 }
                 Rectangle { horizontal-stretch: 1; }
-                // Right — power-mode badge (always visible) + optional
-                // active-preset suffix on Custom / Max-Power.
+                // Right — show the effective named preset when one is active;
+                // otherwise show the built-in platform profile.
                 HorizontalLayout {
                     spacing: 8px;
                     alignment: end;
@@ -373,8 +373,7 @@ export component AppWindow inherits Window {
                         }
                     }
                     // Clickable profile "badge" — combines gauge icon +
-                    // current profile name + optional [preset] tag into
-                    // one hoverable region that pops a dropdown for
+                    // current effective profile into one hoverable region that pops a dropdown for
                     // profile switching. Discoverability: hover paints
                     // a bg tint so the user sees it's interactive.
                     profile-badge := Rectangle {
@@ -399,21 +398,15 @@ export component AppWindow inherits Window {
                             }
                             VerticalLayout { alignment: center; horizontal-stretch: 0;
                                 Text {
-                                    text: root.profile-index >= 0 && root.choices-display.length > root.profile-index
-                                        ? root.choices-display[root.profile-index]
-                                        : root.profile;
+                                    text: root.active-preset-name != ""
+                                            && (root.profile == "custom" || root.profile == "max-power")
+                                        ? root.active-preset-name
+                                        : (root.profile-index >= 0 && root.choices-display.length > root.profile-index
+                                            ? root.choices-display[root.profile-index]
+                                            : root.profile);
                                     color: Theme.text-primary;
                                     font-size: Theme.font-body;
                                     font-weight: 600;
-                                }
-                            }
-                            if root.active-preset-name != "" && (root.profile == "custom" || root.profile == "max-power") : VerticalLayout {
-                                alignment: center;
-                                horizontal-stretch: 0;
-                                Text {
-                                    text: "[" + root.active-preset-name + "]";
-                                    color: Theme.text-secondary;
-                                    font-size: Theme.font-caption;
                                 }
                             }
                         }
