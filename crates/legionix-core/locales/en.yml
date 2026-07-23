@@ -134,6 +134,7 @@ system:
   deactivate_dgpu: Deactivate discrete GPU
   deactivate_dgpu_desc: "Ask BIOS to power down the discrete GPU if nothing is using it right now."
   deactivate_dgpu_action: Deactivate now
+  dgpu_deactivation_requested: "Firmware received the dGPU deactivation request. Actual power-off depends on active drivers and applications."
   dgpu_consumers: Apps using dGPU
   dgpu_no_consumers: No app is currently using the dGPU.
   dgpu_kill: Kill apps

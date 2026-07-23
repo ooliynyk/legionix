@@ -22,10 +22,25 @@ export component InstallerProgressDialog inherits Rectangle {
     // when a phase takes a while (e.g. DKMS build). Slint's `animate` on
     // opacity + a bouncing width feels less mechanical than a spinner.
     property <float> pulse: 0.0;
+    // Follow only while the reader is at the newest entry. A manual journal
+    // scroll must never be stolen by the dashboard or forced back to bottom.
+    property <bool> log-following: true;
     Timer {
         interval: 60ms;
         running: root.shown && !root.finished;
         triggered => { root.pulse = mod(root.pulse + 0.05, 1.0); }
+    }
+
+    changed shown => {
+        if (root.shown) {
+            root.log-following = true;
+            log-view.viewport-y = min(0px, log-view.height - log-text.height - 12px);
+        }
+    }
+    changed log-tail => {
+        if (root.log-following) {
+            log-view.viewport-y = min(0px, log-view.height - log-text.height - 12px);
+        }
     }
 
     Rectangle {
@@ -135,10 +150,14 @@ export component InstallerProgressDialog inherits Rectangle {
                     // Accept wheel and drag events here instead of letting
                     // the dashboard ScrollView behind the modal consume them.
                     mouse-drag-pan-enabled: true;
-                    // Installer output is append-only. Keep the newest line
-                    // visible as it arrives; the scrollbar remains usable
-                    // to inspect earlier output afterwards.
-                    viewport-y: min(0px, self.height - log-text.height - 12px);
+                    // This is deliberately assigned by the follow callbacks
+                    // above rather than bound: Flickable drops bindings on a
+                    // manual wheel/drag, which otherwise made scrolling
+                    // either impossible or disabled auto-follow forever.
+                    scrolled => {
+                        let bottom = min(0px, log-view.height - log-text.height - 12px);
+                        root.log-following = log-view.viewport-y <= bottom + 4px;
+                    }
                     log-text := Text {
                         text: root.log-tail;
                         color: #c9d3e0;
@@ -154,6 +173,26 @@ export component InstallerProgressDialog inherits Rectangle {
                         // viewport height, which makes ScrollView believe
                         // there is no overflow and hides its scrollbar.
                         height: max(parent.height - 12px, self.preferred-height);
+                    }
+                }
+                // Fluent's built-in thumb is only two pixels wide until hover.
+                // Keep it functional underneath, while this high-contrast
+                // indicator makes the journal's own scrollability obvious.
+                Rectangle {
+                    x: parent.width - 8px;
+                    y: 6px;
+                    width: 4px;
+                    height: parent.height - 12px;
+                    border-radius: 2px;
+                    background: #253044;
+                    visible: log-text.height > log-view.height;
+                    Rectangle {
+                        width: parent.width;
+                        height: max(24px, parent.height * log-view.height / log-text.height);
+                        y: (parent.height - self.height) * (-log-view.viewport-y /
+                            max(1px, log-text.height - log-view.height));
+                        border-radius: 2px;
+                        background: #7aa2e3;
                     }
                 }
             }

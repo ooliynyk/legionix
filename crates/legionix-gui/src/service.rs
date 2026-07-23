@@ -229,13 +229,16 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
     // Pick only a complete table that describes the active curve. Raw IDs
     // deliberately do not drive selection: their meaning differs by Lenovo
     // generation, while matching point counts are a firmware-neutral fact.
-    if let Some(table) = snap.fan_tables.iter().find(|table| {
-        let points = snap.fan_curve.as_ref().map_or(0, Vec::len);
-        points > 0
-            && table.speeds_rpm.len() == points
-            && table.temps_c.len() == points
-            && table.speeds_rpm.iter().all(|rpm| *rpm > 0)
-    }) {
+    if !app.get_fan_curve_editing()
+        && !app.get_fan_curve_dirty()
+        && let Some(table) = snap.fan_tables.iter().find(|table| {
+            let points = snap.fan_curve.as_ref().map_or(0, Vec::len);
+            points > 0
+                && table.speeds_rpm.len() == points
+                && table.temps_c.len() == points
+                && table.speeds_rpm.iter().all(|rpm| *rpm > 0)
+        })
+    {
         let max_rpm = table.speeds_rpm.iter().copied().max().unwrap_or(0);
         app.set_fan_curve_temps(ModelRc::new(VecModel::from(
             table.temps_c.iter().map(|&v| v as i32).collect::<Vec<_>>(),
@@ -248,7 +251,7 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
                 .collect::<Vec<_>>(),
         )));
         app.set_fan_curve_max_rpm(max_rpm as i32);
-    } else {
+    } else if !app.get_fan_curve_editing() && !app.get_fan_curve_dirty() {
         app.set_fan_curve_temps(ModelRc::new(VecModel::default()));
         app.set_fan_curve_rpms(ModelRc::new(VecModel::default()));
         app.set_fan_curve_max_rpm(0);

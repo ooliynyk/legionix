@@ -134,6 +134,7 @@ system:
   deactivate_dgpu: Вимкнути дискретну GPU
   deactivate_dgpu_desc: "Попросити BIOS вимкнути дискретну GPU якщо зараз ніхто її не використовує."
   deactivate_dgpu_action: Вимкнути зараз
+  dgpu_deactivation_requested: "Прошивка отримала запит на деактивацію dGPU. Фактичне вимкнення живлення залежить від активних драйверів і програм."
   dgpu_consumers: Додатки що юзають dGPU
   dgpu_no_consumers: Наразі жодний додаток не тримає dGPU відкритою.
   dgpu_kill: Закрити додатки

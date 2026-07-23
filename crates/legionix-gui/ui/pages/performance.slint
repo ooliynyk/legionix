@@ -84,6 +84,7 @@ export component PerformancePage inherits VerticalLayout {
     in property <int> fan-curve-max-rpm: 0;
     in-out property <bool> fan-curve-editing: false;
     in-out property <bool> fan-curve-dirty: false;
+    in-out property <bool> fan-curve-applying: false;
     callback set-fan-curve([int]);
 
     padding: 24px;
@@ -363,6 +364,9 @@ export component PerformancePage inherits VerticalLayout {
                 property <length> chart-margin-right: 18px;
                 property <length> chart-margin-top: 12px;
                 property <length> chart-margin-bottom: 24px;
+                // Keep the 16px handles within the plot instead of letting
+                // their centres sit on (and overflow) the physical axes.
+                property <length> point-inset: 8px;
                 property <length> chart-w: self.width - self.chart-margin-left - self.chart-margin-right;
                 property <length> chart-h: self.height - self.chart-margin-top - self.chart-margin-bottom;
                 property <int> point-count: 10;
@@ -444,8 +448,9 @@ export component PerformancePage inherits VerticalLayout {
                     border-radius: 5px;
                     background: Theme.accent;
                     opacity: 0.28;
-                    x: chart.chart-margin-left + chart.chart-w * i / 9 - self.width / 2;
-                    y: chart.chart-margin-top + chart.chart-h
+                    x: chart.chart-margin-left + chart.point-inset
+                        + (chart.chart-w - 2 * chart.point-inset) * i / 9 - self.width / 2;
+                    y: chart.chart-margin-top + chart.point-inset + (chart.chart-h - 2 * chart.point-inset)
                         * (chart.has-rpm-table
                             ? (root.fan-curve-max-rpm - root.fan-curve-rpms[level - 1]) / root.fan-curve-max-rpm
                             : (10 - level) / 10);
@@ -456,10 +461,10 @@ export component PerformancePage inherits VerticalLayout {
                     height: 16px;
                     border-radius: 8px;
                     background: Theme.accent;
-                    x: chart.chart-margin-left
-                        + chart.chart-w * i / 9
+                    x: chart.chart-margin-left + chart.point-inset
+                        + (chart.chart-w - 2 * chart.point-inset) * i / 9
                         - self.width / 2;
-                    y: chart.chart-margin-top + chart.chart-h
+                    y: chart.chart-margin-top + chart.point-inset + (chart.chart-h - 2 * chart.point-inset)
                         * (chart.has-rpm-table
                             ? (root.fan-curve-max-rpm - root.fan-curve-rpms[level - 1]) / root.fan-curve-max-rpm
                             : (10 - level) / 10)
@@ -477,7 +482,34 @@ export component PerformancePage inherits VerticalLayout {
                 property <int> selected-index: 0;
                 TouchArea {
                     accessible-role: slider;
-                    accessible-label: root.t.fan-curve;
+                    accessible-label: root.t.fan-curve + " · Stage " + (chart.selected-index + 1);
+                    accessible-value: root.fan-curve[chart.selected-index];
+                    accessible-value-minimum: 1;
+                    accessible-value-maximum: 10;
+                    accessible-value-step: 1;
+                    accessible-action-set-value(v) => {
+                        if (v.is-float()) {
+                            let level = max(1, min(10, Math.round(v.to-float())));
+                            if (root.fan-curve[chart.selected-index] != level) {
+                                root.fan-curve[chart.selected-index] = level;
+                                root.fan-curve-dirty = true;
+                            }
+                        }
+                    }
+                    accessible-action-increment => {
+                        let i = chart.selected-index;
+                        if (root.fan-curve[i] < 10) {
+                            root.fan-curve[i] += 1;
+                            root.fan-curve-dirty = true;
+                        }
+                    }
+                    accessible-action-decrement => {
+                        let i = chart.selected-index;
+                        if (root.fan-curve[i] > 1) {
+                            root.fan-curve[i] -= 1;
+                            root.fan-curve-dirty = true;
+                        }
+                    }
                     x: chart.chart-margin-left;
                     y: chart.chart-margin-top;
                     width: chart.chart-w;
@@ -557,12 +589,13 @@ export component PerformancePage inherits VerticalLayout {
                     source: @image-url("../../assets/icons/save.svg");
                     tint: root.fan-curve-dirty ? Theme.accent : Theme.text-muted;
                     hint: root.t.fan-curve-apply;
-                    enabled: root.fan-curve-dirty;
+                    enabled: root.fan-curve-dirty && !root.fan-curve-applying;
                     clicked => { root.set-fan-curve(root.fan-curve); }
                 }
                 ActionButton {
                     width: 220px;
                     label: root.t.fan-curve-reset;
+                    enabled: !root.fan-curve-applying;
                     clicked => {
                         root.fan-curve = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
                         root.fan-curve-dirty = true;

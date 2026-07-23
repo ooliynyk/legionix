@@ -225,6 +225,7 @@ export component AppWindow inherits Window {
     in property <int> fan-curve-max-rpm: 0;
     in-out property <bool> fan-curve-editing: false;
     in-out property <bool> fan-curve-dirty: false;
+    in-out property <bool> fan-curve-applying: false;
     in property <string> dgpu-consumers-text: "";
     in property <bool> has-dgpu-consumers: false;
     in-out property <bool> dgpu-action-shown: false;
@@ -677,6 +678,7 @@ export component AppWindow inherits Window {
                 fan-curve-max-rpm: root.fan-curve-max-rpm;
                 fan-curve-editing: root.fan-curve-editing;
                 fan-curve-dirty: root.fan-curve-dirty;
+                fan-curve-applying: root.fan-curve-applying;
                 set-fan-curve(c) => { root.set-fan-curve(c); }
             }
 

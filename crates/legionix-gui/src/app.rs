@@ -669,8 +669,28 @@ impl AppState {
                         None => Err(t!("status.daemon_not_running").into_owned()),
                     };
                     let _ = weak.upgrade_in_event_loop(move |app| {
-                        if let Err(e) = result {
-                            service::status_line(&app, t!("status.error", detail = e).into_owned());
+                        match result {
+                            Ok(()) => {
+                                // Firmware exposes no completion event for this request. Do
+                                // not promise that the PCI device is already off: refresh the
+                                // authoritative runtime state and explain the distinction.
+                                log::info!(
+                                    "UI DeactivateDgpu result: firmware request delivered; refreshing runtime state"
+                                );
+                                app.set_gpu_mode_detail(
+                                    t!("system.dgpu_deactivation_requested").into_owned().into(),
+                                );
+                                app.set_gpu_mode_detail_error(false);
+                            }
+                            Err(e) => {
+                                log::warn!("UI DeactivateDgpu result: failed: {e}");
+                                service::status_line(
+                                    &app,
+                                    t!("status.error", detail = e.clone()).into_owned(),
+                                );
+                                app.set_gpu_mode_detail(e.into());
+                                app.set_gpu_mode_detail_error(true);
+                            }
                         }
                         service::refresh_sensors(&app);
                     });
@@ -743,6 +763,13 @@ impl AppState {
                 use legionix_core::t;
                 let weak = weak.clone();
                 let levels_vec: Vec<u8> = levels.iter().map(|v| v as u8).collect();
+                if let Some(app) = weak.upgrade() {
+                    // A verified WMI write may take a moment. Lock this one
+                    // action until read-back/refresh completes so repeated
+                    // clicks cannot submit duplicate firmware writes.
+                    app.set_fan_curve_applying(true);
+                    log::info!("UI SetFanCurve request: levels={levels_vec:?}");
+                }
                 std::thread::spawn(move || {
                 let result = match client::connect() {
                     Some(proxy) => proxy
@@ -751,9 +778,12 @@ impl AppState {
                         None => Err(t!("status.daemon_not_running").into_owned()),
                     };
                     let _ = weak.upgrade_in_event_loop(move |app| {
+                        app.set_fan_curve_applying(false);
                         if let Err(e) = result {
+                            log::warn!("UI SetFanCurve result: failed: {e}");
                             service::status_line(&app, t!("status.error", detail = e).into_owned());
                         } else {
+                            log::info!("UI SetFanCurve result: firmware read-back confirmed; levels={levels_vec:?}");
                             let mut config = legionix_core::GuiConfig::load();
                             if config.remember_verified_custom_fan_curve(&levels_vec) {
                                 config.save();

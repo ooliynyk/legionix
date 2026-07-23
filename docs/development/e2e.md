@@ -51,6 +51,16 @@ E2E scenarios select controls by that semantic data (or a stable qualified
 element ID), never by screen coordinates. Missing semantic metadata is a GUI
 bug to fix before automating that control.
 
+### Standard Slint ComboBoxes
+
+Keep product ComboBoxes as ComboBoxes. The development MCP endpoint does not
+map names such as `ArrowDown` to Slint keys, and `set_element_value` cannot
+select a ComboBox item. To drive one semantically, click/expand the resolved
+ComboBox and send Slint's private-use key characters through
+`dispatch_key_event`: down `\uF701`, up `\uF700`, then Return `\n` to close.
+After every hardware-backed selection, assert the ComboBox value, daemon log,
+and firmware read-back; restore the initial mode before ending the scenario.
+
 For every scenario, verify all three layers:
 
 1. Intended UI state and enabled/disabled controls.

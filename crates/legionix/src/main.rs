@@ -217,9 +217,6 @@ fn apply_direct(p: &preset::Preset) -> Result<bool, Box<dyn std::error::Error>> 
                     o.attr, v, o.value
                 )
             }
-            preset::ApplyStatus::Unchanged(v) => {
-                println!("  {:16} =  {}  (already set)", o.attr, v)
-            }
             preset::ApplyStatus::Skipped(why) => {
                 println!("  {:16} -> {}  skipped: {why}", o.attr, o.value)
             }
