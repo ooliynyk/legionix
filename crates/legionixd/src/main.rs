@@ -9,11 +9,13 @@ use zbus::{connection, fdo, interface};
 use zbus_polkit::policykit1::{AuthorityProxy, CheckAuthorizationFlags, Subject};
 
 use legionix_core::{attributes, preset, profile::ProfileInterface, sensors};
+use std::sync::{Mutex, MutexGuard};
 
 const ACTION_ID: &str = "dev.legionix.manage";
 
 struct Service {
     authority: AuthorityProxy<'static>,
+    mutation_lock: Mutex<()>,
 }
 
 impl Service {
@@ -37,6 +39,12 @@ impl Service {
             Err(fdo::Error::AccessDenied("not authorized".into()))
         }
     }
+
+    fn lock_mutations(&self) -> fdo::Result<MutexGuard<'_, ()>> {
+        self.mutation_lock
+            .lock()
+            .map_err(|_| fdo::Error::Failed("hardware mutation lock poisoned".into()))
+    }
 }
 
 #[interface(name = "dev.legionix.Manager1")]
@@ -59,6 +67,7 @@ impl Service {
         profile: String,
     ) -> fdo::Result<()> {
         self.authorize(&header).await?;
+        let _mutation = self.lock_mutations()?;
         log::info!("D-Bus SetProfile request: profile={profile}");
         let iface = ProfileInterface::discover().map_err(to_fdo)?;
         if profile == "custom" {
@@ -86,6 +95,7 @@ impl Service {
         value: i64,
     ) -> fdo::Result<()> {
         self.authorize(&header).await?;
+        let _mutation = self.lock_mutations()?;
         log::info!("D-Bus SetAttribute request: name={name}; value={value}");
         let result = attributes::set(&name, value).map_err(to_fdo);
         match &result {
@@ -103,6 +113,7 @@ impl Service {
         enabled: bool,
     ) -> fdo::Result<()> {
         self.authorize(&header).await?;
+        let _mutation = self.lock_mutations()?;
         log::info!("D-Bus SetBatteryConservation request: enabled={enabled}");
         let result = legionix_core::battery::set_conservation(enabled).map_err(to_fdo);
         match &result {
@@ -122,6 +133,7 @@ impl Service {
         enabled: bool,
     ) -> fdo::Result<()> {
         self.authorize(&header).await?;
+        let _mutation = self.lock_mutations()?;
         log::info!("D-Bus SetRapidCharge request: enabled={enabled}");
         let result = legionix_core::ideapad::set_rapid_charge(enabled).map_err(to_fdo);
         match &result {
@@ -139,6 +151,7 @@ impl Service {
         enabled: bool,
     ) -> fdo::Result<()> {
         self.authorize(&header).await?;
+        let _mutation = self.lock_mutations()?;
         log::info!("D-Bus SetFnLock request: enabled={enabled}");
         let result = legionix_core::ideapad::set_fn_lock(enabled).map_err(to_fdo);
         match &result {
@@ -156,6 +169,7 @@ impl Service {
         enabled: bool,
     ) -> fdo::Result<()> {
         self.authorize(&header).await?;
+        let _mutation = self.lock_mutations()?;
         log::info!("D-Bus SetCameraPower request: enabled={enabled}");
         let result = legionix_core::ideapad::set_camera_power(enabled).map_err(to_fdo);
         match &result {
@@ -172,6 +186,7 @@ impl Service {
     /// current firmware; this is intentionally not a model-specific list.
     async fn set_gpu_mode(&self, #[zbus(header)] header: Header<'_>, mode: u32) -> fdo::Result<()> {
         self.authorize(&header).await?;
+        let _mutation = self.lock_mutations()?;
         let m = legionix_core::wmi_bridge::GpuMode::from_raw(mode)
             .ok_or_else(|| fdo::Error::InvalidArgs(format!("bad gpu_mode {mode}")))?;
         log::info!("D-Bus SetGpuMode request: raw={mode}; mode={m:?}");
@@ -191,6 +206,7 @@ impl Service {
     /// the dGPU if nothing is using it right now. Idempotent.
     async fn deactivate_dgpu(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
         self.authorize(&header).await?;
+        let _mutation = self.lock_mutations()?;
         log::info!("D-Bus DeactivateDgpu request");
         let result = legionix_core::wmi_bridge::deactivate_dgpu().map_err(to_fdo);
         match &result {
@@ -210,6 +226,7 @@ impl Service {
         enabled: bool,
     ) -> fdo::Result<()> {
         self.authorize(&header).await?;
+        let _mutation = self.lock_mutations()?;
         log::info!("D-Bus SetXorgIgpuPrimary request: enabled={enabled}");
         let result = legionix_core::compositor::set_xorg_igpu_primary(enabled)
             .map_err(|e| fdo::Error::Failed(e.to_string()));
@@ -233,6 +250,7 @@ impl Service {
         #[zbus(header)] header: Header<'_>,
     ) -> fdo::Result<Vec<u32>> {
         self.authorize(&header).await?;
+        let _mutation = self.lock_mutations()?;
         log::info!("D-Bus KillDgpuConsumers request");
         let pids = legionix_core::gpu::kill_dgpu_consumers();
         log::info!("D-Bus KillDgpuConsumers result: signalled_pids={pids:?}");
@@ -246,6 +264,7 @@ impl Service {
     /// consumer we couldn't kill still holds an fd).
     async fn unload_nvidia_modules(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
         self.authorize(&header).await?;
+        let _mutation = self.lock_mutations()?;
         log::info!("D-Bus UnloadNvidiaModules request");
         let result = legionix_core::gpu::unload_nvidia_modules()
             .map_err(|e| fdo::Error::Failed(e.to_string()));
@@ -258,6 +277,7 @@ impl Service {
 
     async fn load_nvidia_modules(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
         self.authorize(&header).await?;
+        let _mutation = self.lock_mutations()?;
         log::info!("D-Bus LoadNvidiaModules request");
         let result = legionix_core::gpu::load_nvidia_modules()
             .map_err(|e| fdo::Error::Failed(e.to_string()));
@@ -279,6 +299,7 @@ impl Service {
         enabled: bool,
     ) -> fdo::Result<()> {
         self.authorize(&header).await?;
+        let _mutation = self.lock_mutations()?;
         log::info!("D-Bus SetNvidiaBootBlacklisted request: enabled={enabled}");
         let result = legionix_core::gpu::set_nvidia_boot_blacklisted(enabled)
             .map_err(|e| fdo::Error::Failed(e.to_string()));
@@ -302,6 +323,7 @@ impl Service {
         #[zbus(header)] header: Header<'_>,
     ) -> fdo::Result<Vec<u32>> {
         self.authorize(&header).await?;
+        let _mutation = self.lock_mutations()?;
         log::info!("D-Bus RestartDgpuConsumersOnIgpu request");
         let pids = legionix_core::gpu::restart_dgpu_consumers_on_igpu();
         log::info!("D-Bus RestartDgpuConsumersOnIgpu result: signalled_pids={pids:?}");
@@ -318,6 +340,7 @@ impl Service {
         levels: Vec<u8>,
     ) -> fdo::Result<()> {
         self.authorize(&header).await?;
+        let _mutation = self.lock_mutations()?;
         log::info!("D-Bus SetFanCurve request: levels={levels:?}");
         if levels.len() != legionix_core::wmi_bridge::FAN_CURVE_POINTS {
             return Err(fdo::Error::InvalidArgs(format!(
@@ -349,6 +372,7 @@ impl Service {
         tunables_json: String,
     ) -> fdo::Result<String> {
         self.authorize(&header).await?;
+        let _mutation = self.lock_mutations()?;
         log::info!("D-Bus ApplyTunables request: payload={tunables_json}");
 
         let attrs: std::collections::BTreeMap<String, i64> =
@@ -446,7 +470,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         let _conn = connection::Builder::system()?
             .name("dev.legionix")?
-            .serve_at("/dev/legionix", Service { authority })?
+            .serve_at(
+                "/dev/legionix",
+                Service {
+                    authority,
+                    mutation_lock: Mutex::new(()),
+                },
+            )?
             .build()
             .await?;
 

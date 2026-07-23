@@ -269,32 +269,11 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
         app.set_fan_curve(ModelRc::new(VecModel::from(model)));
     }
     app.set_fan_curve_supported(snap.fan_curve.is_some());
-    // Pick only a complete table that describes the active curve. Raw IDs
-    // deliberately do not drive selection: their meaning differs by Lenovo
-    // generation, while matching point counts are a firmware-neutral fact.
-    if !app.get_fan_curve_editing()
-        && !app.get_fan_curve_dirty()
-        && let Some(table) = snap.fan_tables.iter().find(|table| {
-            let points = snap.fan_curve.as_ref().map_or(0, Vec::len);
-            points > 0
-                && table.speeds_rpm.len() == points
-                && table.temps_c.len() == points
-                && table.speeds_rpm.iter().all(|rpm| *rpm > 0)
-        })
-    {
-        let max_rpm = table.speeds_rpm.iter().copied().max().unwrap_or(0);
-        app.set_fan_curve_temps(ModelRc::new(VecModel::from(
-            table.temps_c.iter().map(|&v| v as i32).collect::<Vec<_>>(),
-        )));
-        app.set_fan_curve_rpms(ModelRc::new(VecModel::from(
-            table
-                .speeds_rpm
-                .iter()
-                .map(|&v| v as i32)
-                .collect::<Vec<_>>(),
-        )));
-        app.set_fan_curve_max_rpm(max_rpm as i32);
-    } else if !app.get_fan_curve_editing() && !app.get_fan_curve_dirty() {
+    // Fan-table tuples remain diagnostic until firmware gives us a portable
+    // way to correlate mode/fan/sensor IDs with the active editable curve.
+    // Selecting the first complete table produced convincing but potentially
+    // wrong temperature/RPM labels on generations with a different ID map.
+    if !app.get_fan_curve_editing() && !app.get_fan_curve_dirty() {
         app.set_fan_curve_temps(ModelRc::new(VecModel::default()));
         app.set_fan_curve_rpms(ModelRc::new(VecModel::default()));
         app.set_fan_curve_max_rpm(0);
@@ -380,9 +359,9 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
 
     // A gauge is meaningful only with a firmware-declared ceiling. Never
     // substitute a model-specific or guessed RPM value.
-    let fan_max_for = |i: usize| -> Option<f32> {
+    let fan_max_for = |_i: usize| -> Option<f32> {
         snap.fan_max_rpm
-            .get(i)
+            .first()
             .copied()
             .filter(|&v| v > 0)
             .map(|v| v as f32)
@@ -622,6 +601,7 @@ pub fn load_attrs(app: &AppWindow, lang: Lang) {
                 max: display_max,
                 fw_min,
                 fw_max,
+                step: a.increment.unwrap_or(1).max(1) as i32,
                 live,
                 reference: value,
                 out_of_range,
@@ -658,6 +638,7 @@ pub fn refresh_live(app: &AppWindow, lang: Lang) {
                 row.live = live;
                 row.fw_min = fw_min;
                 row.fw_max = fw_max;
+                row.step = a.increment.unwrap_or(1).max(1) as i32;
                 row.min = fw_min.min(row.value).min(row.reference);
                 row.max = fw_max.max(row.value).max(row.reference);
                 let (oor, warn) = warning_for(row.value, fw_min, fw_max, row.unit.as_str(), lang);

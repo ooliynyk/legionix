@@ -320,8 +320,10 @@ fn main() {
             }
         };
 
+        let mut active_preset = String::new();
+        let mut slow_tick = 0u8;
         loop {
-            let snap = sensors::snapshot().unwrap_or_default();
+            let snap = sensors::tray_sample().unwrap_or_default();
             let (profile, choices) = match ProfileInterface::discover() {
                 Ok(iface) => (
                     iface.current().unwrap_or_else(|_| "?".into()),
@@ -330,13 +332,19 @@ fn main() {
                 Err(_) => ("?".into(), vec![]),
             };
             let lang = effective_lang();
-            let active_preset = preset::Store::load()
-                .ok()
-                .and_then(|store| {
-                    let live = attributes::list().unwrap_or_default();
-                    store.find_active(&live).map(|p| p.name.clone())
-                })
-                .unwrap_or_default();
+            if slow_tick == 0 {
+                active_preset = preset::Store::load()
+                    .ok()
+                    .and_then(|store| {
+                        let live = attributes::list().unwrap_or_default();
+                        store.find_active(&live).map(|p| p.name.clone())
+                    })
+                    .unwrap_or_default();
+            }
+            slow_tick = (slow_tick + 1) % 10;
+            let profile_for_update = profile.clone();
+            let choices_for_update = choices.clone();
+            let active_preset_for_update = active_preset.clone();
             let updated = handle
                 .update(move |tray| {
                     tray.temp = snap.cpu_temp_c.unwrap_or(0);
@@ -352,10 +360,10 @@ fn main() {
                         .unwrap_or(0.0);
                     tray.cpu_freq_mhz = snap.cpu_freq_mhz;
                     tray.cpu_power_w = snap.cpu_power_w;
-                    tray.profile = profile.clone();
-                    tray.choices = choices.clone();
+                    tray.profile = profile_for_update.clone();
+                    tray.choices = choices_for_update.clone();
                     tray.lang = lang;
-                    tray.active_preset = active_preset;
+                    tray.active_preset = active_preset_for_update.clone();
                 })
                 .await;
             if updated.is_none() {

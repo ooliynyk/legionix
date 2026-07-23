@@ -1,9 +1,9 @@
 //! legionix-core — sysfs access layer for Lenovo Legion laptops.
 //!
-//! Talks only to the in-tree `lenovo-wmi-*` kernel drivers (platform profiles,
-//! firmware attributes) and standard hwmon/power_supply interfaces. It never
-//! touches the EC directly and never writes the WMI fan table: on the APH8
-//! generation that path hard-kills the machine (verified the hard way).
+//! Talks to standard Linux hwmon/power-supply interfaces and the exact,
+//! documented Lenovo WMI ABIs exposed through the kernel/HAL. It never issues
+//! guessed raw EC/WMI commands. Fan curves use only the validated
+//! Fan_Get_Table/Fan_Set_Table layouts with input checks and read-back.
 
 use std::borrow::Cow;
 

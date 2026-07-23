@@ -9,6 +9,7 @@ component TrackSlider inherits Rectangle {
     in property <int> max;
     in property <int> fw-min;
     in property <int> fw-max;
+    in property <int> step: 1;
     in property <int> value;
     in property <int> live;
     in property <string> unit;
@@ -19,6 +20,8 @@ component TrackSlider inherits Rectangle {
     height: 64px;
 
     private property <int> range: root.max > root.min ? root.max - root.min : 1;
+    private property <int> aligned-fw-max: root.fw-min
+        + Math.floor((root.fw-max - root.fw-min) * 1.0 / root.step) * root.step;
 
     pure function t(v: int) -> length {
         (self.width - 16px) * ((v - root.min) * 1.0 / root.range) + 8px
@@ -188,15 +191,18 @@ component TrackSlider inherits Rectangle {
     // Guard drags so the user can move OUT of an OOR region but not INTO
     // one from the in-range zone, and can't push deeper into OOR either.
     pure function guarded(raw: int) -> int {
+        let aligned = root.fw-min
+            + Math.round((raw - root.fw-min) * 1.0 / root.step)
+                * root.step;
         root.value < root.fw-min
-            ? (raw < root.value
+            ? (aligned < root.value
                 ? root.value
-                : (raw > root.fw-max ? root.fw-max : raw))
-            : (root.value > root.fw-max
-                ? (raw > root.value
+                : (aligned > root.aligned-fw-max ? root.aligned-fw-max : aligned))
+            : (root.value > root.aligned-fw-max
+                ? (aligned > root.value
                     ? root.value
-                    : (raw < root.fw-min ? root.fw-min : raw))
-                : clamp(raw, root.fw-min, root.fw-max))
+                    : (aligned < root.fw-min ? root.fw-min : aligned))
+                : clamp(aligned, root.fw-min, root.aligned-fw-max))
     }
 
     // Drag/click area. mouse-x is compared to live-x to detect hover of the
@@ -206,15 +212,15 @@ component TrackSlider inherits Rectangle {
         accessible-label: root.label;
         accessible-value: root.value;
         accessible-value-minimum: root.fw-min;
-        accessible-value-maximum: root.fw-max;
-        accessible-value-step: 1;
+        accessible-value-maximum: root.aligned-fw-max;
+        accessible-value-step: root.step;
         accessible-action-set-value(v) => {
             if v.is-float() {
                 root.edited(root.guarded(Math.round(v.to-float())));
             }
         }
-        accessible-action-increment => { root.edited(root.guarded(root.value + 1)); }
-        accessible-action-decrement => { root.edited(root.guarded(root.value - 1)); }
+        accessible-action-increment => { root.edited(root.guarded(root.value + root.step)); }
+        accessible-action-decrement => { root.edited(root.guarded(root.value - root.step)); }
         property <bool> over-live: self.has-hover && (self.mouse-x - root.live-x < 20px) && (self.mouse-x - root.live-x > -20px);
         moved => {
             if (self.pressed) {
@@ -281,6 +287,7 @@ export component AttrCard inherits Rectangle {
                 max: root.a.max;
                 fw-min: root.a.fw-min;
                 fw-max: root.a.fw-max;
+                step: root.a.step;
                 value: root.a.value;
                 live: root.a.live;
                 unit: root.a.unit;

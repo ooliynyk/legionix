@@ -7,7 +7,7 @@ use std::fmt::Write;
 use std::path::Path;
 use std::process::Command;
 
-use crate::{attributes, firmware::profile::ProfileInterface, wmi_bridge};
+use crate::{attributes, firmware::profile::ProfileInterface, ideapad, wmi_bridge};
 
 fn read(path: impl AsRef<Path>) -> String {
     std::fs::read_to_string(path.as_ref())
@@ -279,19 +279,52 @@ pub fn log_startup_inventory(process: &str) {
             command_line("modinfo", &["-F", "filename", name]),
         );
     }
-    for endpoint in [
-        "rapid_charge",
-        "fn_lock",
-        "camera_power",
-        "conservation_mode",
-    ] {
-        let path = format!("/sys/bus/platform/devices/VPC2004:00/{endpoint}");
-        let _ = writeln!(
-            out,
-            "ideapad_laptop.{endpoint}: {}; value={}",
-            exists(&path),
-            read(&path)
-        );
+    match ideapad::vpc_dir() {
+        Ok(Some(dir)) => {
+            let _ = writeln!(out, "ideapad_laptop.instance={}", dir.display());
+            for endpoint in [
+                "rapid_charge",
+                "fn_lock",
+                "camera_power",
+                "conservation_mode",
+            ] {
+                let path = dir.join(endpoint);
+                let _ = writeln!(
+                    out,
+                    "ideapad_laptop.{endpoint}: {}; value={}",
+                    exists(&path),
+                    read(&path)
+                );
+            }
+        }
+        Ok(None) => {
+            let _ = writeln!(out, "ideapad_laptop.instance=<not found>");
+        }
+        Err(error) => {
+            let _ = writeln!(out, "ideapad_laptop.instance=<error: {error}>");
+        }
+    }
+    let mut charge_type_entries = std::fs::read_dir("/sys/class/power_supply")
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.join("charge_types").exists())
+        .collect::<Vec<_>>();
+    charge_type_entries.sort();
+    if charge_type_entries.is_empty() {
+        let _ = writeln!(out, "battery.charge_types=<not exposed>");
+    } else {
+        for path in charge_type_entries {
+            let _ = writeln!(
+                out,
+                "battery.charge_types: device={}; type={}; values={}",
+                path.display(),
+                read(path.join("type")),
+                read(path.join("charge_types"))
+            );
+        }
     }
     match ProfileInterface::discover() {
         Ok(profile) => match profile.current() {
@@ -310,7 +343,7 @@ pub fn log_startup_inventory(process: &str) {
             let _ = writeln!(out, "platform_profile: unavailable: {e}");
         }
     }
-    match attributes::list() {
+    match attributes::list_all() {
         Ok(attrs) => {
             let _ = writeln!(out, "firmware_attributes: {} exposed", attrs.len());
             for a in attrs {

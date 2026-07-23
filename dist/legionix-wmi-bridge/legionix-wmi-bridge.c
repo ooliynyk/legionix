@@ -30,8 +30,10 @@
  */
 
 #include <linux/acpi.h>
+#include <linux/delay.h>
 #include <linux/hwmon.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/platform_device.h>
 #include <linux/unaligned.h>
 #include <linux/wmi.h>
@@ -73,6 +75,8 @@ struct legionix_method_args {
 	u32 arg0;
 	u32 arg1;
 } __packed;
+
+static DEFINE_MUTEX(legionix_wmi_lock);
 
 /*
  * Fan curve is a 32-byte buffer with 10 u8 levels packed at fixed offsets.
@@ -122,6 +126,9 @@ static int legionix_wmi_set_feature(u32 attr_id, u32 value)
 {
 	struct legionix_method_args args = { .arg0 = attr_id, .arg1 = value };
 	struct acpi_buffer input = { sizeof(args), &args };
+	/* Lenovo's documented SetFeature contract defines this 8-byte input but
+	 * no portable output object. Do not invent integer-status semantics:
+	 * transactional callers validate the known readable endpoints instead. */
 	acpi_status status = wmi_evaluate_method(LEGIONIX_OTHER_GUID, 0,
 						 LEGIONIX_METHOD_SET_FEATURE_VALUE,
 						 &input, NULL);
@@ -149,12 +156,13 @@ static int legionix_wmi_get_fan_rpm(u32 channel, u32 *rpm)
 #define LEGIONIX_FAN_TABLE_TEMPS_OFFSET 36u
 #define LEGIONIX_FAN_TABLE_MAX_POINTS 10u
 
-static int legionix_wmi_query_fan_table(union acpi_object **obj_out)
+static int legionix_wmi_query_fan_table(u8 instance,
+					union acpi_object **obj_out)
 {
 	struct acpi_buffer output = { ACPI_ALLOCATE_BUFFER, NULL };
 	acpi_status status;
 
-	status = wmi_query_block(LEGIONIX_FAN_TABLE_DATA_GUID, 0, &output);
+	status = wmi_query_block(LEGIONIX_FAN_TABLE_DATA_GUID, instance, &output);
 	if (ACPI_FAILURE(status))
 		return -EIO;
 	if (!output.pointer)
@@ -171,24 +179,45 @@ static int legionix_wmi_get_fan_table_max_rpm(u32 *max_rpm)
 {
 	union acpi_object *obj;
 	u8 *data;
-	u32 offset, points, i;
-	int err;
+	u32 offset, points, temps, i, rpm;
+	int instances, instance, err;
 
-	err = legionix_wmi_query_fan_table(&obj);
-	if (err)
-		return err;
-	data = obj->buffer.pointer;
 	*max_rpm = 0;
-	for (offset = 0; offset + LEGIONIX_FAN_TABLE_RECORD_SIZE <= obj->buffer.length;
-	     offset += LEGIONIX_FAN_TABLE_RECORD_SIZE) {
-		points = get_unaligned_le32(data + offset + LEGIONIX_FAN_TABLE_SPEED_COUNT_OFFSET);
-		if (!points || points > LEGIONIX_FAN_TABLE_MAX_POINTS)
-			continue;
-		for (i = 0; i < points; i++)
-			*max_rpm = max_t(u32, *max_rpm,
-				get_unaligned_le16(data + offset + LEGIONIX_FAN_TABLE_SPEEDS_OFFSET + 2 * i));
+	instances = wmi_instance_count(LEGIONIX_FAN_TABLE_DATA_GUID);
+	if (instances <= 0)
+		return instances ? instances : -ENODATA;
+	for (instance = 0; instance < instances; instance++) {
+		err = legionix_wmi_query_fan_table((u8)instance, &obj);
+		if (err)
+			return err;
+		data = obj->buffer.pointer;
+		if (!obj->buffer.length ||
+		    obj->buffer.length % LEGIONIX_FAN_TABLE_RECORD_SIZE) {
+			kfree(obj);
+			return -EPROTO;
+		}
+		for (offset = 0;
+		     offset + LEGIONIX_FAN_TABLE_RECORD_SIZE <= obj->buffer.length;
+		     offset += LEGIONIX_FAN_TABLE_RECORD_SIZE) {
+			points = get_unaligned_le32(data + offset +
+				LEGIONIX_FAN_TABLE_SPEED_COUNT_OFFSET);
+			temps = get_unaligned_le32(data + offset +
+				LEGIONIX_FAN_TABLE_SENSOR_COUNT_OFFSET);
+			if (!points || points > LEGIONIX_FAN_TABLE_MAX_POINTS ||
+			    points != temps) {
+				kfree(obj);
+				return -EPROTO;
+			}
+			for (i = 0; i < points; i++) {
+				rpm = get_unaligned_le16(data + offset +
+					LEGIONIX_FAN_TABLE_SPEEDS_OFFSET + 2 * i);
+				if (!rpm)
+					continue;
+				*max_rpm = max(*max_rpm, rpm);
+			}
+		}
+		kfree(obj);
 	}
-	kfree(obj);
 	return *max_rpm ? 0 : -ENODATA;
 }
 
@@ -244,9 +273,17 @@ static int legionix_wmi_get_fan_curve(u8 levels[LEGIONIX_FAN_CURVE_POINTS])
 	 * layout that gets validated by the firmware.)
 	 */
 	if (obj->type == ACPI_TYPE_BUFFER && obj->buffer.length >= 44) {
-		for (i = 0; i < LEGIONIX_FAN_CURVE_POINTS; i++)
-			levels[i] = (u8)get_unaligned_le32(
+		for (i = 0; i < LEGIONIX_FAN_CURVE_POINTS; i++) {
+			u32 level = get_unaligned_le32(
 				obj->buffer.pointer + 4 * (i + 1));
+
+			if (level < LEGIONIX_FAN_CURVE_MIN_LEVEL ||
+			    level > LEGIONIX_FAN_CURVE_MAX_LEVEL) {
+				ret = -EPROTO;
+				break;
+			}
+			levels[i] = (u8)level;
+		}
 	} else {
 		ret = -EPROTO;
 	}
@@ -275,7 +312,9 @@ static int legionix_hwmon_read(struct device *dev,
 	if (type != hwmon_fan || attr != hwmon_fan_input)
 		return -EOPNOTSUPP;
 
+	mutex_lock(&legionix_wmi_lock);
 	err = legionix_wmi_get_fan_rpm((u32)channel, &rpm);
+	mutex_unlock(&legionix_wmi_lock);
 	if (err)
 		return err;
 	*val = rpm;
@@ -303,34 +342,31 @@ static ssize_t gpu_mode_show(struct device *dev, struct device_attribute *attr,
 			     char *buf)
 {
 	u32 v;
-	int err = legionix_wmi_get_feature(LEGIONIX_ATTR_GPU_MODE, &v);
-	if (err)
-		return err;
-	return sysfs_emit(buf, "%u\n", v);
-}
+	int err;
 
-static ssize_t gpu_mode_store(struct device *dev, struct device_attribute *attr,
-			      const char *buf, size_t count)
-{
-	u32 v;
-	int err = kstrtou32(buf, 10, &v);
+	mutex_lock(&legionix_wmi_lock);
+	err = legionix_wmi_get_feature(LEGIONIX_ATTR_GPU_MODE, &v);
+	mutex_unlock(&legionix_wmi_lock);
 	if (err)
 		return err;
-	if (v > 2)
-		return -EINVAL;
-	err = legionix_wmi_set_feature(LEGIONIX_ATTR_GPU_MODE, v);
-	if (err)
-		return err;
-	return count;
+	if (v > LEGIONIX_GPU_WORKING_AUTO)
+		return -EPROTO;
+	return sysfs_emit(buf, "%u\n", v);
 }
 
 static ssize_t gpu_mode_status_show(struct device *dev,
 				    struct device_attribute *attr, char *buf)
 {
 	u32 v;
-	int err = legionix_wmi_get_feature(LEGIONIX_ATTR_GPU_MODE_STATUS, &v);
+	int err;
+
+	mutex_lock(&legionix_wmi_lock);
+	err = legionix_wmi_get_feature(LEGIONIX_ATTR_GPU_MODE_STATUS, &v);
+	mutex_unlock(&legionix_wmi_lock);
 	if (err)
 		return err;
+	if (v > 1)
+		return -EPROTO;
 	return sysfs_emit(buf, "%u\n", v);
 }
 
@@ -353,47 +389,121 @@ static int legionix_get_gpu_working_mode(u32 *mode)
 	err = legionix_wmi_get_feature(LEGIONIX_ATTR_GPU_MODE, &igpu);
 	if (err)
 		return err;
+	if (igpu > LEGIONIX_GPU_WORKING_AUTO)
+		return -EPROTO;
+
+	err = legionix_wmi_get_feature(LEGIONIX_ATTR_DYNAMIC_DISPLAY, &dynamic);
+	if (err)
+		return err;
+	if (dynamic > 1)
+		return -EPROTO;
+	if (igpu != LEGIONIX_GPU_WORKING_HYBRID && dynamic)
+		return -EPROTO;
 	if (igpu == LEGIONIX_GPU_WORKING_IGPU_ONLY ||
 	    igpu == LEGIONIX_GPU_WORKING_AUTO) {
 		*mode = igpu;
 		return 0;
 	}
-	if (igpu != LEGIONIX_GPU_WORKING_HYBRID)
-		return -EPROTO;
-
-	err = legionix_wmi_get_feature(LEGIONIX_ATTR_DYNAMIC_DISPLAY, &dynamic);
-	if (err) {
-		/* Old firmware without dynamic-display support still has Hybrid. */
-		*mode = LEGIONIX_GPU_WORKING_HYBRID;
-		return 0;
-	}
-	if (dynamic > 1)
-		return -EPROTO;
 	*mode = dynamic ? LEGIONIX_GPU_WORKING_DGPU_ONLY :
 		LEGIONIX_GPU_WORKING_HYBRID;
 	return 0;
 }
 
+struct legionix_gpu_raw_state {
+	u32 igpu;
+	u32 dynamic;
+};
+
+static int legionix_read_gpu_raw_state(struct legionix_gpu_raw_state *state)
+{
+	int err;
+
+	err = legionix_wmi_get_feature(LEGIONIX_ATTR_GPU_MODE, &state->igpu);
+	if (err)
+		return err;
+	if (state->igpu > LEGIONIX_GPU_WORKING_AUTO)
+		return -EPROTO;
+	err = legionix_wmi_get_feature(LEGIONIX_ATTR_DYNAMIC_DISPLAY,
+				       &state->dynamic);
+	if (err)
+		return err;
+	if (state->dynamic > 1)
+		return -EPROTO;
+	if (state->igpu != LEGIONIX_GPU_WORKING_HYBRID && state->dynamic)
+		return -EPROTO;
+	return 0;
+}
+
+static int legionix_restore_gpu_raw_state(
+	const struct legionix_gpu_raw_state *state)
+{
+	struct legionix_gpu_raw_state observed;
+	int err;
+
+	if (!state->dynamic) {
+		err = legionix_wmi_set_feature(LEGIONIX_ATTR_DYNAMIC_DISPLAY, 0);
+		if (err)
+			return err;
+	}
+	err = legionix_wmi_set_feature(LEGIONIX_ATTR_GPU_MODE, state->igpu);
+	if (err)
+		return err;
+	if (state->dynamic) {
+		err = legionix_wmi_set_feature(LEGIONIX_ATTR_DYNAMIC_DISPLAY, 1);
+		if (err)
+			return err;
+	}
+	err = legionix_read_gpu_raw_state(&observed);
+	if (err)
+		return err;
+	if (observed.igpu != state->igpu ||
+	    observed.dynamic != state->dynamic)
+		return -EUCLEAN;
+	return 0;
+}
+
+static int legionix_wait_gpu_target(u32 target)
+{
+	struct legionix_gpu_raw_state state;
+	u32 wanted_igpu = target == LEGIONIX_GPU_WORKING_DGPU_ONLY ?
+		LEGIONIX_GPU_WORKING_HYBRID : target;
+	u32 wanted_dynamic = target == LEGIONIX_GPU_WORKING_DGPU_ONLY;
+	int attempt, err;
+
+	for (attempt = 0; attempt < 8; attempt++) {
+		err = legionix_read_gpu_raw_state(&state);
+		if (!err && state.igpu == wanted_igpu &&
+		    state.dynamic == wanted_dynamic)
+			return 0;
+		if (attempt < 7)
+			msleep(125);
+	}
+	return err ? err : -EUCLEAN;
+}
+
 static ssize_t gpu_working_modes_show(struct device *dev,
 				      struct device_attribute *attr, char *buf)
 {
-	u32 value;
-	int igpu_err, dynamic_err;
+	struct legionix_gpu_raw_state state;
+	int err;
 
-	igpu_err = legionix_wmi_get_feature(LEGIONIX_ATTR_GPU_MODE, &value);
-	if (igpu_err)
-		return igpu_err;
-	dynamic_err = legionix_wmi_get_feature(LEGIONIX_ATTR_DYNAMIC_DISPLAY,
-						      &value);
-	return sysfs_emit(buf, dynamic_err ? "0 1 2\n" : "0 1 2 3\n");
+	mutex_lock(&legionix_wmi_lock);
+	err = legionix_read_gpu_raw_state(&state);
+	mutex_unlock(&legionix_wmi_lock);
+	if (err)
+		return err;
+	return sysfs_emit(buf, "0 1 2 3\n");
 }
 
 static ssize_t gpu_working_mode_show(struct device *dev,
 				     struct device_attribute *attr, char *buf)
 {
 	u32 mode;
-	int err = legionix_get_gpu_working_mode(&mode);
+	int err;
 
+	mutex_lock(&legionix_wmi_lock);
+	err = legionix_get_gpu_working_mode(&mode);
+	mutex_unlock(&legionix_wmi_lock);
 	if (err)
 		return err;
 	return sysfs_emit(buf, "%u\n", mode);
@@ -403,9 +513,10 @@ static ssize_t gpu_working_mode_store(struct device *dev,
 				      struct device_attribute *attr,
 				      const char *buf, size_t count)
 {
-	u32 target, ignored;
-	bool dynamic_supported;
-	int err;
+	struct legionix_gpu_raw_state before;
+	u32 target;
+	bool mutated = false;
+	int err, rollback_err;
 
 	err = kstrtou32(buf, 10, &target);
 	if (err)
@@ -413,35 +524,57 @@ static ssize_t gpu_working_mode_store(struct device *dev,
 	if (target > LEGIONIX_GPU_WORKING_DGPU_ONLY)
 		return -EINVAL;
 
-	/* A read probe is non-mutating and makes the capability decision per
-	 * firmware, rather than by kernel version or laptop model. */
-	dynamic_supported = !legionix_wmi_get_feature(LEGIONIX_ATTR_DYNAMIC_DISPLAY,
-							       &ignored);
-	if (target == LEGIONIX_GPU_WORKING_DGPU_ONLY && !dynamic_supported)
-		return -EOPNOTSUPP;
-
+	mutex_lock(&legionix_wmi_lock);
+	err = legionix_read_gpu_raw_state(&before);
+	if (err)
+		goto out_unlock;
 	/* Disable the dGPU-only display route before selecting an iGPU policy.
 	 * This avoids a transient impossible combination on firmware that applies
 	 * each WMI write eagerly. */
-	if (target != LEGIONIX_GPU_WORKING_DGPU_ONLY && dynamic_supported) {
+	if (target != LEGIONIX_GPU_WORKING_DGPU_ONLY) {
+		mutated = true;
 		err = legionix_wmi_set_feature(LEGIONIX_ATTR_DYNAMIC_DISPLAY, 0);
 		if (err)
-			return err;
+			goto rollback;
 	}
 
+	mutated = true;
 	err = legionix_wmi_set_feature(LEGIONIX_ATTR_GPU_MODE,
 		target == LEGIONIX_GPU_WORKING_DGPU_ONLY ?
 		LEGIONIX_GPU_WORKING_HYBRID : target);
 	if (err)
-		return err;
-
+		goto rollback;
 	if (target == LEGIONIX_GPU_WORKING_DGPU_ONLY) {
 		err = legionix_wmi_set_feature(LEGIONIX_ATTR_DYNAMIC_DISPLAY, 1);
 		if (err)
-			return err;
+			goto rollback;
 	}
 
+	err = legionix_wait_gpu_target(target);
+	if (err) {
+		dev_warn(dev,
+			 "GPU transition read-back pending or mismatched (%d); not rolling back a possibly queued firmware transition\n",
+			 err);
+		goto out_unlock;
+	}
+	mutex_unlock(&legionix_wmi_lock);
 	return count;
+
+rollback:
+	if (mutated) {
+		rollback_err = legionix_restore_gpu_raw_state(&before);
+		if (rollback_err)
+			dev_err(dev,
+				"GPU transition failed (%d), rollback also failed (%d)\n",
+				err, rollback_err);
+		else
+			dev_warn(dev,
+				 "GPU transition failed (%d), prior state restored\n",
+				 err);
+	}
+out_unlock:
+	mutex_unlock(&legionix_wmi_lock);
+	return err;
 }
 
 /*
@@ -460,7 +593,9 @@ static ssize_t deactivate_dgpu_store(struct device *dev,
 		return err;
 	if (v != 1)
 		return -EINVAL;
+	mutex_lock(&legionix_wmi_lock);
 	err = legionix_wmi_set_feature(LEGIONIX_ATTR_DGPU_NOTIFY, 1);
+	mutex_unlock(&legionix_wmi_lock);
 	if (err)
 		return err;
 	return count;
@@ -470,7 +605,11 @@ static ssize_t fan_curve_show(struct device *dev,
 			      struct device_attribute *attr, char *buf)
 {
 	u8 levels[LEGIONIX_FAN_CURVE_POINTS];
-	int err = legionix_wmi_get_fan_curve(levels);
+	int err;
+
+	mutex_lock(&legionix_wmi_lock);
+	err = legionix_wmi_get_fan_curve(levels);
+	mutex_unlock(&legionix_wmi_lock);
 	if (err)
 		return err;
 	return sysfs_emit(buf, "%u %u %u %u %u %u %u %u %u %u\n",
@@ -487,7 +626,8 @@ static ssize_t fan_curve_store(struct device *dev,
 	int parsed = sscanf(buf, "%u %u %u %u %u %u %u %u %u %u",
 			    &tmp[0], &tmp[1], &tmp[2], &tmp[3], &tmp[4],
 			    &tmp[5], &tmp[6], &tmp[7], &tmp[8], &tmp[9]);
-	int i, err;
+	u8 read_back[LEGIONIX_FAN_CURVE_POINTS];
+	int i, attempt, err;
 
 	if (parsed != LEGIONIX_FAN_CURVE_POINTS)
 		return -EINVAL;
@@ -497,10 +637,24 @@ static ssize_t fan_curve_store(struct device *dev,
 			return -EINVAL;
 		levels[i] = (u8)tmp[i];
 	}
+	mutex_lock(&legionix_wmi_lock);
 	err = legionix_wmi_set_fan_curve(levels);
 	if (err)
-		return err;
-	return count;
+		goto out_unlock;
+	for (attempt = 0; attempt < 8; attempt++) {
+		err = legionix_wmi_get_fan_curve(read_back);
+		if (!err && !memcmp(levels, read_back, sizeof(levels))) {
+			mutex_unlock(&legionix_wmi_lock);
+			return count;
+		}
+		if (attempt < 7)
+			msleep(125);
+	}
+	if (!err)
+		err = -EUCLEAN;
+out_unlock:
+	mutex_unlock(&legionix_wmi_lock);
+	return err;
 }
 
 /*
@@ -511,15 +665,19 @@ static ssize_t fan_max_rpm_show(struct device *dev,
 				struct device_attribute *attr, char *buf)
 {
 	u32 max_rpm = 0;
-	int err = legionix_wmi_get_fan_table_max_rpm(&max_rpm);
+	int err;
 
+	mutex_lock(&legionix_wmi_lock);
+	err = legionix_wmi_get_fan_table_max_rpm(&max_rpm);
+	mutex_unlock(&legionix_wmi_lock);
 	if (err)
 		return err;
 	if (!max_rpm)
 		return -ENODATA;
-	/* Preserve the existing per-fan userspace shape. A table without separate
-	 * fan records exposes one shared ceiling; report that fact consistently. */
-	return sysfs_emit(buf, "%u %u\n", max_rpm, max_rpm);
+	/* Fan_Id is a raw tuple key whose channel mapping differs by firmware
+	 * generation. Expose one honest cross-record ceiling instead of falsely
+	 * duplicating it as two per-channel values. */
+	return sysfs_emit(buf, "%u\n", max_rpm);
 }
 
 /*
@@ -532,32 +690,33 @@ static ssize_t fan_max_rpm_show(struct device *dev,
 static ssize_t fan_table_data_raw_show(struct device *dev,
 				       struct device_attribute *attr, char *buf)
 {
-	struct acpi_buffer output = { ACPI_ALLOCATE_BUFFER, NULL };
 	union acpi_object *obj;
-	acpi_status status;
 	ssize_t at = 0;
 	u32 i, limit;
+	int instance, instances, err;
 
-	status = wmi_query_block(LEGIONIX_FAN_TABLE_DATA_GUID, 0, &output);
-	if (ACPI_FAILURE(status))
-		return -EIO;
-	obj = output.pointer;
-	if (!obj)
-		return -ENODATA;
-
-	if (obj->type == ACPI_TYPE_BUFFER) {
-		at += sysfs_emit_at(buf, at, "type=buffer length=%u data=", obj->buffer.length);
-		/* Keep within a sysfs page while retaining enough bytes to identify
-		 * the record layout. */
-		limit = min_t(u32, obj->buffer.length, 512);
+	instances = wmi_instance_count(LEGIONIX_FAN_TABLE_DATA_GUID);
+	if (instances <= 0)
+		return instances ? instances : -ENODATA;
+	mutex_lock(&legionix_wmi_lock);
+	for (instance = 0; instance < instances && at < PAGE_SIZE - 80;
+	     instance++) {
+		err = legionix_wmi_query_fan_table((u8)instance, &obj);
+		if (err) {
+			at = err;
+			break;
+		}
+		at += sysfs_emit_at(buf, at,
+				   "instance=%d type=buffer length=%u data=",
+				   instance, obj->buffer.length);
+		limit = min_t(u32, obj->buffer.length, 256);
 		for (i = 0; i < limit && at < PAGE_SIZE - 4; i++)
-			at += sysfs_emit_at(buf, at, "%02x", obj->buffer.pointer[i]);
+			at += sysfs_emit_at(buf, at, "%02x",
+					   obj->buffer.pointer[i]);
 		at += sysfs_emit_at(buf, at, "\n");
-	} else {
-		at = sysfs_emit(buf, "type=%u\n", obj->type);
+		kfree(obj);
 	}
-
-	kfree(obj);
+	mutex_unlock(&legionix_wmi_lock);
 	return at;
 }
 
@@ -570,34 +729,64 @@ static ssize_t fan_table_show(struct device *dev, struct device_attribute *attr,
 	u8 *data;
 	u32 offset, points, temps, i;
 	ssize_t at = 0;
-	int err;
+	int instance, instances, err;
 
-	err = legionix_wmi_query_fan_table(&obj);
-	if (err)
-		return err;
-	data = obj->buffer.pointer;
-	for (offset = 0; offset + LEGIONIX_FAN_TABLE_RECORD_SIZE <= obj->buffer.length;
-	     offset += LEGIONIX_FAN_TABLE_RECORD_SIZE) {
-		points = get_unaligned_le32(data + offset + LEGIONIX_FAN_TABLE_SPEED_COUNT_OFFSET);
-		temps = get_unaligned_le32(data + offset + LEGIONIX_FAN_TABLE_SENSOR_COUNT_OFFSET);
-		if (!points || points > LEGIONIX_FAN_TABLE_MAX_POINTS || points != temps)
-			continue;
-		at += sysfs_emit_at(buf, at, "mode=%u fan_id=%u sensor_id=%u speeds=",
-			data[offset], data[offset + 1], data[offset + 2]);
-		for (i = 0; i < points && at < PAGE_SIZE - 12; i++)
-			at += sysfs_emit_at(buf, at, "%s%u", i ? "," : "",
-				get_unaligned_le16(data + offset + LEGIONIX_FAN_TABLE_SPEEDS_OFFSET + 2 * i));
-		at += sysfs_emit_at(buf, at, " temps=");
-		for (i = 0; i < points && at < PAGE_SIZE - 8; i++)
-			at += sysfs_emit_at(buf, at, "%s%u", i ? "," : "",
-				get_unaligned_le16(data + offset + LEGIONIX_FAN_TABLE_TEMPS_OFFSET + 2 * i));
-		at += sysfs_emit_at(buf, at, "\n");
+	instances = wmi_instance_count(LEGIONIX_FAN_TABLE_DATA_GUID);
+	if (instances <= 0)
+		return instances ? instances : -ENODATA;
+	mutex_lock(&legionix_wmi_lock);
+	for (instance = 0; instance < instances && at < PAGE_SIZE - 128;
+	     instance++) {
+		err = legionix_wmi_query_fan_table((u8)instance, &obj);
+		if (err) {
+			at = err;
+			break;
+		}
+		data = obj->buffer.pointer;
+		if (!obj->buffer.length ||
+		    obj->buffer.length % LEGIONIX_FAN_TABLE_RECORD_SIZE) {
+			kfree(obj);
+			at = -EPROTO;
+			break;
+		}
+		for (offset = 0;
+		     offset + LEGIONIX_FAN_TABLE_RECORD_SIZE <= obj->buffer.length;
+		     offset += LEGIONIX_FAN_TABLE_RECORD_SIZE) {
+			points = get_unaligned_le32(data + offset +
+				LEGIONIX_FAN_TABLE_SPEED_COUNT_OFFSET);
+			temps = get_unaligned_le32(data + offset +
+				LEGIONIX_FAN_TABLE_SENSOR_COUNT_OFFSET);
+			if (!points || points > LEGIONIX_FAN_TABLE_MAX_POINTS ||
+			    points != temps) {
+				at = -EPROTO;
+				break;
+			}
+			at += sysfs_emit_at(buf, at,
+				"instance=%d mode=%u fan_id=%u sensor_id=%u speeds=",
+				instance, data[offset], data[offset + 1],
+				data[offset + 2]);
+			for (i = 0; i < points && at < PAGE_SIZE - 12; i++)
+				at += sysfs_emit_at(buf, at, "%s%u", i ? "," : "",
+					get_unaligned_le16(data + offset +
+						LEGIONIX_FAN_TABLE_SPEEDS_OFFSET +
+						2 * i));
+			at += sysfs_emit_at(buf, at, " temps=");
+			for (i = 0; i < points && at < PAGE_SIZE - 8; i++)
+				at += sysfs_emit_at(buf, at, "%s%u", i ? "," : "",
+					get_unaligned_le16(data + offset +
+						LEGIONIX_FAN_TABLE_TEMPS_OFFSET +
+						2 * i));
+			at += sysfs_emit_at(buf, at, "\n");
+		}
+		kfree(obj);
+		if (at < 0)
+			break;
 	}
-	kfree(obj);
+	mutex_unlock(&legionix_wmi_lock);
 	return at ? at : -ENODATA;
 }
 
-static DEVICE_ATTR_RW(gpu_mode);
+static DEVICE_ATTR_RO(gpu_mode);
 static DEVICE_ATTR_RO(gpu_mode_status);
 static DEVICE_ATTR_RO(gpu_working_modes);
 static DEVICE_ATTR_RW(gpu_working_mode);

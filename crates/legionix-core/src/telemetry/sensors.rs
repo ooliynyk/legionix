@@ -5,7 +5,7 @@ use std::fs::File;
 use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::sync::{LazyLock, Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use legionix_hal::gpu::GpuKind;
 use libmedium::hwmon::sync_hwmon::Hwmon;
@@ -73,6 +73,8 @@ static NO_CPU_POWER_SOURCE_LOGGED: OnceLock<()> = OnceLock::new();
 static FIRMWARE_PROBE_STATES: LazyLock<Mutex<BTreeMap<&'static str, String>>> =
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
 static FAN_SOURCE_STATE: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| Mutex::new(None));
+static TRAY_FAN_MAX_CACHE: LazyLock<Mutex<FanMaxCache>> =
+    LazyLock::new(|| Mutex::new(FanMaxCache::default()));
 
 fn note_fan_source(source: &str, count: usize) {
     let state = format!("{source}; channels={count}");
@@ -168,6 +170,7 @@ pub struct TempEntry {
 /// a laptop model.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FanTableSnapshot {
+    pub instance: u8,
     pub mode: u8,
     pub fan_id: u8,
     pub sensor_id: u8,
@@ -295,11 +298,9 @@ pub struct Snapshot {
     /// Empty means no validated fan-table data block was exposed.
     #[serde(default)]
     pub fan_tables: Vec<FanTableSnapshot>,
-    /// Per-fan firmware-declared max RPM (index maps to `fans[i]`). Empty
-    /// when the bridge isn't loaded or firmware refuses the query.
-    /// Consumers normalise each `fans[i]` against `fan_max_rpm[i]` (using
-    /// a single scalar max under-fills gauges when the lower-rated fan
-    /// peaks).
+    /// Firmware-declared cross-record RPM ceiling. The first value is a
+    /// global ceiling because raw firmware Fan_Id values cannot safely be
+    /// assumed to match hwmon channel indices.
     #[serde(default)]
     pub fan_max_rpm: Vec<i64>,
     /// Userspace processes currently holding the dGPU open — the reason
@@ -325,6 +326,59 @@ pub struct Snapshot {
     /// to be grayed out.
     #[serde(default)]
     pub has_igpu: bool,
+}
+
+/// Narrow, high-frequency sample used by the tray. It intentionally omits
+/// battery, GPU, module and fan-table inventory performed by [`snapshot`].
+#[derive(Debug, Clone, Default)]
+pub struct TraySample {
+    pub cpu_temp_c: Option<i64>,
+    pub fans: Vec<i64>,
+    pub fan_max_rpm: Vec<i64>,
+    pub cpu_freq_mhz: Option<i64>,
+    pub cpu_power_w: Option<f32>,
+}
+
+#[derive(Debug, Default)]
+struct FanMaxCache {
+    refreshed_at: Option<Instant>,
+    retry_after: Duration,
+    value: Vec<i64>,
+}
+
+impl FanMaxCache {
+    fn clear(&mut self) {
+        self.refreshed_at = None;
+        self.retry_after = Duration::ZERO;
+        self.value.clear();
+    }
+
+    fn get_or_refresh<F>(&mut self, now: Instant, read: F) -> Vec<i64>
+    where
+        F: FnOnce() -> Result<Vec<u32>>,
+    {
+        if let Some(at) = self.refreshed_at
+            && now.duration_since(at) < self.retry_after
+        {
+            return self.value.clone();
+        }
+        match read() {
+            Ok(values) if !values.is_empty() => {
+                self.value = values.into_iter().map(i64::from).collect();
+                self.retry_after = Duration::from_secs(60);
+            }
+            Ok(_) => {
+                self.value.clear();
+                self.retry_after = Duration::from_secs(10);
+            }
+            Err(error) => {
+                log::debug!("tray fan maximum refresh unavailable: {error}");
+                self.retry_after = Duration::from_secs(10);
+            }
+        }
+        self.refreshed_at = Some(now);
+        self.value.clone()
+    }
 }
 
 /// Return the first hwmon chip whose kernel name matches. `libmedium` handles
@@ -863,6 +917,40 @@ fn sample_ac_online() -> Option<bool> {
     if saw_mains { Some(false) } else { None }
 }
 
+pub fn tray_sample() -> Result<TraySample> {
+    let hwmons_container = parse_hwmons()
+        .inspect_err(|error| log::warn!("libmedium: tray hwmon parse failed: {error}"))
+        .ok();
+    let hwmons: Vec<&Hwmon> = hwmons_container
+        .as_ref()
+        .map(|container| container.into_iter().collect())
+        .unwrap_or_default();
+    let mut temperatures = Snapshot::default();
+    sample_temps(&hwmons, &mut temperatures);
+    let (cpu_power_w, _) = sample_cpu_power_w();
+    let bridge_available = crate::firmware::wmi_bridge::available();
+    let fan_max_rpm = TRAY_FAN_MAX_CACHE
+        .lock()
+        .map(|mut cache| {
+            if !bridge_available {
+                cache.clear();
+                Vec::new()
+            } else {
+                cache.get_or_refresh(Instant::now(), || {
+                    crate::firmware::wmi_bridge::get_fan_max_rpm()
+                })
+            }
+        })
+        .unwrap_or_default();
+    Ok(TraySample {
+        cpu_temp_c: temperatures.cpu_temp_c,
+        fans: sample_fans(&hwmons),
+        fan_max_rpm,
+        cpu_freq_mhz: read_cpu_freq_mhz(),
+        cpu_power_w,
+    })
+}
+
 pub fn snapshot() -> Result<Snapshot> {
     let mut snap = Snapshot::default();
 
@@ -947,6 +1035,7 @@ pub fn snapshot() -> Result<Snapshot> {
             tables
                 .into_iter()
                 .map(|table| FanTableSnapshot {
+                    instance: table.instance,
                     mode: table.mode,
                     fan_id: table.fan_id,
                     sensor_id: table.sensor_id,
@@ -965,4 +1054,65 @@ pub fn snapshot() -> Result<Snapshot> {
     }
 
     Ok(snap)
+}
+
+#[cfg(test)]
+mod tray_cache_tests {
+    use super::*;
+
+    #[test]
+    fn fan_max_cache_uses_long_success_ttl() {
+        let start = Instant::now();
+        let mut cache = FanMaxCache::default();
+        assert_eq!(
+            cache.get_or_refresh(start, || Ok(vec![5100, 4900])),
+            vec![5100, 4900]
+        );
+        assert_eq!(
+            cache.get_or_refresh(start + Duration::from_secs(59), || {
+                panic!("cache should not refresh before success TTL")
+            }),
+            vec![5100, 4900]
+        );
+        assert_eq!(
+            cache.get_or_refresh(start + Duration::from_secs(60), || Ok(vec![5200, 5000])),
+            vec![5200, 5000]
+        );
+    }
+
+    #[test]
+    fn fan_max_cache_retries_missing_data_quickly() {
+        let start = Instant::now();
+        let mut cache = FanMaxCache::default();
+        assert!(
+            cache
+                .get_or_refresh(start, || Ok(Vec::<u32>::new()))
+                .is_empty()
+        );
+        assert!(
+            cache
+                .get_or_refresh(start + Duration::from_secs(9), || {
+                    panic!("empty result should retain its short retry TTL")
+                })
+                .is_empty()
+        );
+        assert_eq!(
+            cache.get_or_refresh(start + Duration::from_secs(10), || Ok(vec![4800])),
+            vec![4800]
+        );
+        cache.clear();
+        assert!(cache.value.is_empty());
+    }
+
+    #[test]
+    fn fan_max_cache_drops_stale_value_on_authoritative_empty_result() {
+        let start = Instant::now();
+        let mut cache = FanMaxCache::default();
+        assert_eq!(cache.get_or_refresh(start, || Ok(vec![5100])), vec![5100]);
+        assert!(
+            cache
+                .get_or_refresh(start + Duration::from_secs(60), || Ok(Vec::new()))
+                .is_empty()
+        );
+    }
 }

@@ -1,6 +1,7 @@
 //! Presets: named sets of firmware tunables. Stored per-user in
-//! `~/.config/legionix/presets.json`. A preset may carry an imported fan table
-//! for reference, but legionix never writes fan tables.
+//! `~/.config/legionix/presets.json`. A preset may carry an imported fan table,
+//! but generic tunable application does not write it implicitly; the explicit
+//! fan-curve control owns the validated WMI transaction.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -15,7 +16,7 @@ pub struct Preset {
     pub name: String,
     /// firmware attribute name -> value
     pub attrs: BTreeMap<String, i64>,
-    /// Fan curve levels (1..10), kept for reference only — never applied
+    /// Fan curve levels (1..10), not applied by the generic tunables path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fan_table: Option<Vec<u8>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -45,6 +46,17 @@ pub struct ApplyOutcome {
     pub attr: String,
     pub value: i64,
     pub status: ApplyStatus,
+}
+
+fn normalized_target(value: i64, attribute: &Attribute) -> i64 {
+    let clamped = value.clamp(attribute.min, attribute.max);
+    let Some(increment) = attribute.increment.filter(|increment| *increment > 0) else {
+        return clamped;
+    };
+    let offset = clamped - attribute.min;
+    let max_steps = (attribute.max - attribute.min) / increment;
+    let steps = ((offset + increment / 2) / increment).clamp(0, max_steps);
+    attribute.min + steps * increment
 }
 
 /// Home of the invoking user: under `sudo` HOME points to /root, so prefer
@@ -185,7 +197,7 @@ impl Store {
                 let Some(a) = live.iter().find(|a| a.name == *attr) else {
                     continue;
                 };
-                let clamped_want = want.clamp(a.min, a.max);
+                let clamped_want = normalized_target(want, a);
                 let tolerance = std::cmp::max(1, (clamped_want.abs() / 20).max(1));
                 if (clamped_want - a.current).abs() > tolerance {
                     all_ok = false;
@@ -241,7 +253,7 @@ pub fn apply(preset: &Preset) -> Vec<ApplyOutcome> {
                 // writes outright, so a clamped write is better than silently
                 // doing nothing
                 Ok(a) => {
-                    let target = value.clamp(a.min, a.max);
+                    let target = normalized_target(value, &a);
                     if a.current == target {
                         log::info!(
                             "preset reapply: forcing firmware write for {attr}={target}; getter already matched but profile transitions may reset the effective limit"
@@ -383,5 +395,29 @@ mod tests {
         };
         let active = store.find_active(&live(&[("ppt_pl1_spl", 60, 20, 60)]));
         assert_eq!(active.map(|p| p.name.as_str()), Some("Beast"));
+    }
+
+    #[test]
+    fn target_aligns_to_firmware_scalar_increment() {
+        let attribute = Attribute {
+            name: "cpu_temp".into(),
+            display_name: "CPU temperature".into(),
+            current: 80,
+            min: 75,
+            max: 95,
+            default: 85,
+            increment: Some(5),
+        };
+        assert_eq!(normalized_target(81, &attribute), 80);
+        assert_eq!(normalized_target(83, &attribute), 85);
+        assert_eq!(normalized_target(100, &attribute), 95);
+
+        let uneven_max = Attribute {
+            min: 0,
+            max: 99,
+            increment: Some(10),
+            ..attribute
+        };
+        assert_eq!(normalized_target(99, &uneven_max), 90);
     }
 }

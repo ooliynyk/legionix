@@ -109,7 +109,7 @@ fn distro() -> Option<String> {
 
 fn driver_status() -> String {
     let gz = Path::new("/sys/class/platform-profile").exists();
-    let attrs = Path::new("/sys/class/firmware-attributes/lenovo-wmi-other-0").exists();
+    let attrs = crate::attributes::attr_dir().is_ok();
     match (gz, attrs) {
         (true, true) => "lenovo-wmi-gamezone + lenovo-wmi-other".into(),
         (true, false) => "lenovo-wmi-gamezone (no tunables)".into(),

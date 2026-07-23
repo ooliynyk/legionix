@@ -212,6 +212,7 @@ pub const FAN_CURVE_MAX_LEVEL: u8 = 10;
 /// speed/temperature arrays are the portable UI contract.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FanTable {
+    pub instance: u8,
     pub mode: u8,
     pub fan_id: u8,
     pub sensor_id: u8,
@@ -251,16 +252,17 @@ pub fn get_fan_tables() -> Result<Vec<FanTable>> {
                     .collect()
             };
             let table = FanTable {
+                instance: field("instance=")
+                    .ok()
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(0),
                 mode: byte("mode=")?,
                 fan_id: byte("fan_id=")?,
                 sensor_id: byte("sensor_id=")?,
                 speeds_rpm: values("speeds=")?,
                 temps_c: values("temps=")?,
             };
-            if table.speeds_rpm.len() != table.temps_c.len()
-                || table.speeds_rpm.is_empty()
-                || table.speeds_rpm.contains(&0)
-            {
+            if table.speeds_rpm.len() != table.temps_c.len() || table.speeds_rpm.is_empty() {
                 return Err(Error::Parse {
                     path: p.clone(),
                     value: line.to_owned(),
@@ -291,10 +293,10 @@ pub fn get_fan_curve() -> Result<[u8; FAN_CURVE_POINTS]> {
     Ok(out)
 }
 
-/// Firmware-declared fan RPM ceilings in the same order as the bridge's
-/// hwmon channels. The bridge derives them from `LENOVO_FAN_TABLE_DATA`,
-/// never a laptop-model constant. An empty result means no trustworthy
-/// ceiling could be discovered and callers must not invent a percentage.
+/// Firmware-declared cross-record fan RPM ceiling derived from every
+/// `LENOVO_FAN_TABLE_DATA` instance. The raw `Fan_Id` tuple is deliberately
+/// not mapped onto hwmon channels because that convention varies by firmware.
+/// An empty result means no trustworthy ceiling was discovered.
 pub fn get_fan_max_rpm() -> Result<Vec<u32>> {
     let p = path("fan_max_rpm");
     let raw = read_trimmed(&p)?;

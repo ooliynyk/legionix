@@ -34,7 +34,7 @@ accurate fan RPM on kernels older than 7.2, where the mainline
 
 - **`legionix-core`** — sysfs access layer: platform profiles
   (`/sys/class/platform-profile`), firmware attributes
-  (`/sys/class/firmware-attributes/lenovo-wmi-other-0`), hwmon sensors, presets.
+  (discovered `lenovo-wmi-other-*` instance), hwmon sensors, presets.
 - **`legionix`** — CLI: `status`, `profile`, `attr`, `preset list|show|save|apply`,
   `import` (Lenovo Legion Toolkit backup), `battery`.
 - **`legionixd`** — system daemon on D-Bus (`dev.legionix`), authorization via
@@ -134,8 +134,9 @@ sudo systemctl daemon-reload && sudo systemctl enable --now legionixd
 - Firmware tunables take effect in the `custom` platform profile; the firmware
   accepts `custom` only on AC power. `preset apply` handles both automatically,
   and clamps values to the firmware-reported range.
-- Fan curve tables are imported and stored for reference but never written: on
-  some firmware generations the WMI fan-table path is unsafe.
+- Fan curves use the known Lenovo `Fan_Get_Table` / `Fan_Set_Table` ABI with
+  fixed layouts, range checks, serialization and read-back. Legionix never
+  issues guessed raw EC/WMI methods or buffers.
 - `legionix-wmi-bridge` (in `dist/legionix-wmi-bridge/`) is a small kernel
   module that calls `wmi_evaluate_method` against the Lenovo Gaming AMD
   `DC2A8805` GUID and publishes fan RPM through the standard hwmon
@@ -143,4 +144,3 @@ sudo systemctl daemon-reload && sudo systemctl enable --now legionixd
   driver keeps its firmware-attributes intact — so the two coexist.
   On kernel 7.2+ the mainline driver ships the same feature; the DKMS
   install skips itself there via `BUILD_EXCLUSIVE_KERNEL`.
-

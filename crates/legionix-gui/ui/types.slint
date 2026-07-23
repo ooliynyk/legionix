@@ -8,6 +8,7 @@ export struct AttrRow {
     max: int,             // display-max
     fw-min: int,          // firmware clamp min
     fw-max: int,          // firmware clamp max
+    step: int,            // firmware scalar increment (at least 1)
     live: int,            // currently-applied firmware value
     reference: int,       // target the slider "should" match (preset or load state)
     out-of-range: bool,   // value outside firmware [fw_min..fw_max]
