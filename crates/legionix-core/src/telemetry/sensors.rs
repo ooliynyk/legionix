@@ -72,6 +72,28 @@ static NO_CPU_POWER_SOURCE_LOGGED: OnceLock<()> = OnceLock::new();
 /// missing optional endpoint cannot flood the persistent daemon log.
 static FIRMWARE_PROBE_STATES: LazyLock<Mutex<BTreeMap<&'static str, String>>> =
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
+static FAN_SOURCE_STATE: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| Mutex::new(None));
+
+fn note_fan_source(source: &str, count: usize) {
+    let state = format!("{source}; channels={count}");
+    let changed = FAN_SOURCE_STATE
+        .lock()
+        .map(|mut previous| {
+            let changed = previous.as_deref() != Some(state.as_str());
+            if changed {
+                *previous = Some(state.clone());
+            }
+            changed
+        })
+        .unwrap_or(false);
+    if changed {
+        if source == "none" {
+            log::warn!("telemetry: fan RPM source changed: {state}");
+        } else {
+            log::info!("telemetry: fan RPM source changed: {state}");
+        }
+    }
+}
 
 fn observe_firmware_probe<T>(name: &'static str, result: Result<T>) -> Option<T> {
     let state = match &result {
@@ -670,16 +692,20 @@ fn sample_fans(hwmons: &[&Hwmon]) -> Vec<i64> {
     //      when nothing better is available — better a rough number than
     //      an empty panel.
     if let Some(h) = hwmons.iter().find(|h| h.name() == "legionix") {
-        return h
+        let values: Vec<i64> = h
             .fans()
             .values()
             .filter_map(|s| s.read_input().ok())
             .map(|rpm| rpm.as_rpm() as i64)
             .collect();
+        if !values.is_empty() {
+            note_fan_source("legionix hwmon", values.len());
+            return values;
+        }
     }
     let others: Vec<i64> = hwmons
         .iter()
-        .filter(|h| h.name() != "yogafan")
+        .filter(|h| h.name() != "yogafan" && h.name() != "legionix")
         .flat_map(|h| {
             h.fans()
                 .values()
@@ -688,6 +714,7 @@ fn sample_fans(hwmons: &[&Hwmon]) -> Vec<i64> {
         })
         .collect();
     if !others.is_empty() {
+        note_fan_source("kernel fan hwmon", others.len());
         return others;
     }
     let fallback: Vec<i64> = hwmons
@@ -701,7 +728,10 @@ fn sample_fans(hwmons: &[&Hwmon]) -> Vec<i64> {
         })
         .collect();
     if fallback.is_empty() {
+        note_fan_source("none", 0);
         log_no_fan_source_once();
+    } else {
+        note_fan_source("yogafan fallback", fallback.len());
     }
     fallback
 }
