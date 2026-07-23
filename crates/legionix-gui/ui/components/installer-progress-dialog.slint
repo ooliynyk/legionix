@@ -43,6 +43,15 @@ export component InstallerProgressDialog inherits Rectangle {
         }
     }
 
+    // The modal is an input barrier as well as a visual overlay. Without an
+    // actual input item here, wheel events can fall through to the dashboard
+    // ScrollView behind the dialog.
+    modal-shield := TouchArea {
+        width: parent.width;
+        height: parent.height;
+        clicked => { }
+    }
+
     Rectangle {
         // Keep the original dialog footprint. The journal, not the whole
         // modal, owns the spare working area.
@@ -145,7 +154,7 @@ export component InstallerProgressDialog inherits Rectangle {
                     y: 0;
                     width: parent.width;
                     height: parent.height;
-                    vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+                    vertical-scrollbar-policy: ScrollBarPolicy.always-on;
                     horizontal-scrollbar-policy: ScrollBarPolicy.as-needed;
                     // Accept wheel and drag events here instead of letting
                     // the dashboard ScrollView behind the modal consume them.
@@ -173,26 +182,6 @@ export component InstallerProgressDialog inherits Rectangle {
                         // viewport height, which makes ScrollView believe
                         // there is no overflow and hides its scrollbar.
                         height: max(parent.height - 12px, self.preferred-height);
-                    }
-                }
-                // Fluent's built-in thumb is only two pixels wide until hover.
-                // Keep it functional underneath, while this high-contrast
-                // indicator makes the journal's own scrollability obvious.
-                Rectangle {
-                    x: parent.width - 8px;
-                    y: 6px;
-                    width: 4px;
-                    height: parent.height - 12px;
-                    border-radius: 2px;
-                    background: #253044;
-                    visible: log-text.height > log-view.height;
-                    Rectangle {
-                        width: parent.width;
-                        height: max(24px, parent.height * log-view.height / log-text.height);
-                        y: (parent.height - self.height) * (-log-view.viewport-y /
-                            max(1px, log-text.height - log-view.height));
-                        border-radius: 2px;
-                        background: #7aa2e3;
                     }
                 }
             }
