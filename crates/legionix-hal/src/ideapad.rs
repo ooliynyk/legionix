@@ -5,6 +5,7 @@
 
 use std::{
     path::{Path, PathBuf},
+    process::Command,
     thread,
     time::Duration,
 };
@@ -20,6 +21,28 @@ fn node(name: &str) -> Option<PathBuf> {
     } else {
         log::debug!("ideapad_laptop endpoint unavailable: {}", p.display());
         None
+    }
+}
+
+/// Newer Legion firmware exposes the physical camera switch through the
+/// Lenovo WMI camera input driver. Some distributions ship that driver but
+/// do not autoload it because the WMI device has no modalias match. Loading
+/// it from the privileged daemon makes the hardware event path available
+/// without asking users to run modprobe manually. A missing/blocked module is
+/// logged and the legacy VPC endpoint remains usable as a fallback.
+fn ensure_camera_wmi_driver() {
+    if Path::new("/sys/module/lenovo_wmi_camera").exists() {
+        return;
+    }
+    match Command::new("modprobe").arg("lenovo_wmi_camera").output() {
+        Ok(output) if output.status.success() => {
+            log::info!("lenovo_wmi_camera loaded for physical camera privacy events");
+        }
+        Ok(output) => log::warn!(
+            "lenovo_wmi_camera unavailable; modprobe failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ),
+        Err(error) => log::warn!("lenovo_wmi_camera probe failed: {error}"),
     }
 }
 
@@ -90,6 +113,7 @@ pub fn set_fn_lock(enabled: bool) -> Result<()> {
 // ── camera_power ──────────────────────────────────────────────────────────
 
 pub fn camera_power() -> Result<Option<bool>> {
+    ensure_camera_wmi_driver();
     let Some(p) = node("camera_power") else {
         return Ok(None);
     };
@@ -97,6 +121,7 @@ pub fn camera_power() -> Result<Option<bool>> {
 }
 
 pub fn set_camera_power(enabled: bool) -> Result<()> {
+    ensure_camera_wmi_driver();
     let p = node("camera_power").ok_or(Error::NotFound("camera_power"))?;
     set_bool_verified("camera_power", &p, enabled)
 }
