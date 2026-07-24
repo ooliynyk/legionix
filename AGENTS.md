@@ -42,10 +42,12 @@
   symptoms. Prefer a 1–3 turn fork over full conversation history.
 - Start tightly bounded mechanical reconnaissance with
   `legionix_spark_scout`: exact call-site and ownership maps, small-diff impact
-  inventories, Cargo feature/test lookup, locale-key parity, and agent-contract
-  drift. It uses GPT-5.3-Codex-Spark's separate quota; keep prompts narrow so
-  its speed is spent on repeatable evidence gathering rather than open-ended
-  reasoning.
+  inventories, Cargo feature/test lookup, locale-key parity, cross-file
+  identifiers and config parity, agent-contract drift, bounded log
+  extraction/correlation, and comparison of structured text such as semantic
+  UI trees, geometry, OCR, or before/after state. It uses
+  GPT-5.3-Codex-Spark's separate quota; keep prompts narrow so its speed is
+  spent on repeatable evidence gathering rather than open-ended reasoning.
 - Escalate ambiguous cross-module code/log/capability tracing to
   `legionix_explorer`; semantic MCP checks to `legionix_e2e_auditor`; release
   chains to `release_provenance_auditor`; terminology and text-length risks to
@@ -56,6 +58,11 @@
   a bounded inventory first; involve the specialist only when the evidence
   needs domain or safety judgment. Never delegate final firmware, E2E, release,
   security, or architecture decisions to Spark.
+- Spark is text-only. Give it a named log plus a pattern, time window, request
+  ID, or bounded line range; never a full journal or build log. For visual
+  work, give Spark semantic state, geometry, OCR, or a primary agent's factual
+  image notes. Route direct screenshot inspection to an image-capable agent,
+  and use it only after semantic evidence cannot explain the visual defect.
 - Reserve global `reviewer` for independent risky-diff review and `architect`
   for exceptional cross-module decisions. Auditors return findings only;
   they never edit, commit, or write hardware.
