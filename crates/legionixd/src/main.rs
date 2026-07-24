@@ -74,10 +74,11 @@ impl Service {
         let _mutation = self.lock_mutations()?;
         log::info!("D-Bus SetProfile request: profile={profile}");
         let iface = ProfileInterface::discover().map_err(to_fdo)?;
-        // AC is pre-checked only for "custom" — a known firmware constraint.
-        // "max-power" (also in profile::is_custom_family) is deliberately not
-        // blocked here: no firmware evidence that it needs AC, and a refusal
-        // still surfaces as a read-back NotApplied error.
+        // AC is pre-checked only for "custom" — a known firmware constraint,
+        // and the only profile where attribute writes apply at all
+        // (profile::allows_attribute_writes; max-power returns EBUSY,
+        // verified on 16APH8). max-power itself is not blocked here: a
+        // refused switch still surfaces as a read-back NotApplied error.
         if profile == "custom" {
             let snap = sensors::snapshot().map_err(to_fdo)?;
             if snap.ac_online == Some(false) {

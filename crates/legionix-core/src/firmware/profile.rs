@@ -116,11 +116,17 @@ impl ProfileInterface {
     }
 }
 
-/// Profiles that expose the firmware tunable-attribute surface ("custom
-/// family"). Kept in one place so GUI, tray and daemon cannot diverge.
-/// Whether `max-power` actually accepts attribute writes is firmware-specific
-/// and still unverified on 16APH8 (M3CN49WW); a refused write surfaces as a
-/// read-back `NotApplied` error either way.
+/// Profile *family* used for presentation grouping (tray accent, fan-curve
+/// bookkeeping). Kept in one place so GUI, tray and daemon cannot diverge.
 pub fn is_custom_family(profile: &str) -> bool {
     matches!(profile, "custom" | "max-power")
+}
+
+/// Profiles in which firmware-attribute writes actually apply. Verified live
+/// on 16APH8 (M3CN49WW, kernel 7.0 lenovo-wmi-other): writing
+/// `ppt_pl1_spl` in `max-power` returns EBUSY with an unchanged read-back,
+/// while the same write in `custom` applies and reads back. Every
+/// slider/apply/reapply path must gate on this, not on `is_custom_family`.
+pub fn allows_attribute_writes(profile: &str) -> bool {
+    profile == "custom"
 }

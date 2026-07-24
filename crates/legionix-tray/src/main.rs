@@ -19,7 +19,7 @@ use legionix_core::i18n::Lang;
 use legionix_core::t;
 use legionix_core::{
     GuiConfig, attributes, client, preset,
-    profile::{ProfileInterface, is_custom_family},
+    profile::{ProfileInterface, allows_attribute_writes},
     sensors,
 };
 
@@ -85,7 +85,8 @@ impl ksni::Tray for LegionixTray {
             }
         };
         let label = t!("card.platform_profile", locale = code);
-        let show_preset = !self.active_preset.is_empty() && is_custom_family(self.profile.as_str());
+        let show_preset =
+            !self.active_preset.is_empty() && allows_attribute_writes(self.profile.as_str());
         let profile_line = if show_preset {
             format!("{label}: {}", self.active_preset)
         } else {
@@ -223,9 +224,10 @@ impl ksni::Tray for LegionixTray {
     }
 }
 
-/// Ask the daemon to switch profile; when the new profile is custom/max-power,
+/// Ask the daemon to switch profile; when the new profile is custom,
 /// immediately follow with `apply_tunables` using the active preset's attrs.
 /// Firmware can revert tunables on this transition, so this is unconditional.
+/// Not in max-power: attribute writes there return EBUSY (verified 16APH8).
 fn switch_profile(profile: String, active_preset: String) {
     let Some(proxy) = client::connect() else {
         log::warn!("tray: daemon unreachable, cannot switch profile");
@@ -235,8 +237,7 @@ fn switch_profile(profile: String, active_preset: String) {
         log::warn!("tray: set_profile {profile:?} failed: {e}");
         return;
     }
-    let is_custom = is_custom_family(profile.as_str());
-    if !is_custom {
+    if !allows_attribute_writes(profile.as_str()) {
         return;
     }
     let store = match preset::Store::load() {

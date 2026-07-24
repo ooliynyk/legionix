@@ -428,7 +428,7 @@ export component AppWindow inherits Window {
                             VerticalLayout { alignment: center; horizontal-stretch: 0;
                                 Text {
                                     text: root.active-preset-name != ""
-                                            && (root.profile == "custom" || root.profile == "max-power")
+                                            && root.profile == "custom"
                                         ? root.active-preset-name
                                         : (root.profile-index >= 0 && root.choices-display.length > root.profile-index
                                             ? root.choices-display[root.profile-index]

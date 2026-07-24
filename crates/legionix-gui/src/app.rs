@@ -230,9 +230,10 @@ impl AppState {
         }
 
         // Firmware routinely resets tunables after reboot. If the machine
-        // starts in Custom/Max-Power, restore the active preset by default.
+        // starts in Custom, restore the active preset by default. Not in
+        // max-power: attribute writes there return EBUSY (verified 16APH8).
         let active = app.get_active_preset_name().to_string();
-        if legionix_core::profile::is_custom_family(app.get_profile().as_str()) {
+        if legionix_core::profile::allows_attribute_writes(app.get_profile().as_str()) {
             std::thread::spawn(move || startup_reapply_preset(active));
         }
     }
@@ -1585,7 +1586,7 @@ fn startup_reapply_preset(preset_name: String) {
         }
     };
     let current = iface.current().unwrap_or_default();
-    if !legionix_core::profile::is_custom_family(current.as_str()) {
+    if !legionix_core::profile::allows_attribute_writes(current.as_str()) {
         return;
     }
     let store = match preset::Store::load() {

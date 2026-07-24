@@ -163,7 +163,9 @@ export component DashboardPage inherits VerticalLayout {
             // Gear button: visible only when the current profile is "custom",
             // opens the Performance page for tunable editing. Hover tooltip
             // explains what the button does.
-            if root.profile == "custom" || root.profile == "max-power" : VerticalLayout {
+            // custom only: firmware refuses attribute writes in max-power
+            // (EBUSY, verified on 16APH8), so the editor is pointless there.
+            if root.profile == "custom" : VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 0;
                 gear-btn := Rectangle {

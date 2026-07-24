@@ -260,11 +260,18 @@ separate in both UI and API.
 Capability Data 01 also provides mode-specific stock defaults. Legionix stores
 those as immutable `baselines.json` evidence, separate from user presets.
 
-Capability Data 00 is also the authority for GPU working-mode shape. When its
-complete table declares `GPU_MODE` GET+SET and authoritatively omits
-`DYNAMIC_DISPLAY`, the bridge exposes only raw policy modes 0/1/2. Mode 3
-exists only when both attributes declare GET+SET. A failed or partial CapData
-query is unknown capability, never evidence that dynamic display is absent.
+Capability Data 00 is also the authority for GPU working-mode shape. The
+`support` bitmask decodes as bit0=VALID, bit1=GET, bit2=SET. When the
+complete table declares `GPU_MODE` GET+SET and `DYNAMIC_DISPLAY` is either
+absent or declared with the VALID bit clear (16APH8/M3CN49WW reports
+`support=0x6`), that is an authoritative "no usable dynamic-display route"
+and the bridge exposes raw policy modes 0/1/2. Mode 3 exists only when both
+attributes declare VALID+GET+SET. A failed or partial CapData query is
+unknown capability, never evidence that dynamic display is absent. There is
+deliberately no WMI-Get probe fallback for `DYNAMIC_DISPLAY`: firmware
+answers Get on unimplemented attributes with the CapData default (observed
+`1` on 16APH8), which once produced a phantom read-only `DGpuOnly` on a
+machine with no dGPU enumerated on PCI.
 The generic firmware-attributes `default_value` is usually Custom/no-mode and
 must never be relabelled Performance. Fan-table rows are attached to a stock
 baseline only by a matching raw mode; missing evidence remains partial.
