@@ -1,5 +1,5 @@
-import { ComboBox, Switch, ScrollView } from "std-widgets.slint";
-import { UiText } from "../types.slint";
+import { ComboBox, Switch, ScrollView, LineEdit } from "std-widgets.slint";
+import { AppRuleRow, UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { ActionButton } from "../components/action-button.slint";
 import { SettingsRow } from "../components/settings-row.slint";
@@ -14,6 +14,8 @@ export component SettingsPage inherits VerticalLayout {
     in property <[string]> auto-profile-options;
     in property <int> profile-on-ac-index;
     in property <int> profile-on-battery-index;
+    in property <[AppRuleRow]> app-rules;
+    in property <[string]> rule-profile-options;
     callback set-language(int);
     callback set-autostart(bool);
     callback set-font-scale(int);
@@ -21,6 +23,8 @@ export component SettingsPage inherits VerticalLayout {
     callback set-tray-icon-style(int);
     callback set-profile-on-ac(int);
     callback set-profile-on-battery(int);
+    callback add-app-rule(string, int);
+    callback remove-app-rule(int);
     in property <bool> auto-update: true;
     in property <int> update-check-interval-min: 1440;
     in property <bool> igpu-primary: false;
@@ -105,6 +109,81 @@ export component SettingsPage inherits VerticalLayout {
             model: root.auto-profile-options;
             current-index: root.profile-on-battery-index;
             selected(v) => { root.set-profile-on-battery(self.current-index); }
+        }
+    }
+
+    // App-triggered rules: a list card rather than a single SettingsRow —
+    // each rule is pattern + profile + remove, plus one entry row to add.
+    Rectangle {
+        background: Theme.bg-card;
+        border-radius: Theme.card-radius;
+        VerticalLayout {
+            padding: 16px;
+            spacing: 8px;
+            Text {
+                text: root.t.app-rules;
+                color: Theme.text-primary;
+                font-size: Theme.font-body;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: root.t.app-rules-desc;
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+            for r[i] in root.app-rules : HorizontalLayout {
+                spacing: 12px;
+                Text {
+                    text: r.pattern;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-body;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                Text {
+                    text: r.profile;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-body;
+                    vertical-alignment: center;
+                    horizontal-stretch: 0;
+                    overflow: elide;
+                }
+                remove-area := TouchArea {
+                    width: 28px;
+                    height: 28px;
+                    clicked => { root.remove-app-rule(i); }
+                    Text {
+                        text: "✕";
+                        color: remove-area.has-hover ? Theme.text-primary : Theme.text-muted;
+                        font-size: Theme.font-body;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        accessible-label: root.t.app-rules-remove;
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                new-rule := LineEdit {
+                    placeholder-text: root.t.app-rules-placeholder;
+                    horizontal-stretch: 1;
+                }
+                new-rule-profile := ComboBox {
+                    width: 200px;
+                    model: root.rule-profile-options;
+                }
+                ActionButton {
+                    label: root.t.app-rules-add;
+                    enabled: new-rule.text != "";
+                    clicked => {
+                        root.add-app-rule(new-rule.text, new-rule-profile.current-index);
+                        new-rule.text = "";
+                    }
+                }
+            }
         }
     }
 

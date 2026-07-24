@@ -45,6 +45,18 @@ pub struct GuiConfig {
     /// Platform profile to apply when running on battery; "" disables.
     #[serde(default)]
     pub profile_on_battery: String,
+    /// Process-triggered profile rules, first match wins. Evaluated by the
+    /// tray against `/proc/*/comm` names (kernel-truncated to 15 chars, so
+    /// patterns match case-insensitive substrings).
+    #[serde(default)]
+    pub app_profile_rules: Vec<AppProfileRule>,
+}
+
+/// One "when this app runs, use this profile" automation rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppProfileRule {
+    pub pattern: String,
+    pub profile: String,
 }
 
 fn default_language() -> String {
@@ -106,6 +118,7 @@ impl Default for GuiConfig {
             tray_icon_style: default_tray_icon_style(),
             profile_on_ac: String::new(),
             profile_on_battery: String::new(),
+            app_profile_rules: Vec::new(),
         }
     }
 }

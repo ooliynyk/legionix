@@ -1649,6 +1649,47 @@ impl AppState {
         }
         {
             let weak = self.weak.clone();
+            app.on_add_app_rule(move |pattern, profile_index| {
+                let pattern = pattern.trim().to_string();
+                let Some(app) = weak.upgrade() else { return };
+                // The rules combo has no "off" entry, so the index maps
+                // straight into the raw profile choices.
+                let Some(profile) = app
+                    .get_choices()
+                    .row_data(profile_index.max(0) as usize)
+                    .map(|choice| choice.to_string())
+                else {
+                    return;
+                };
+                if pattern.is_empty() {
+                    return;
+                }
+                let mut config = legionix_core::GuiConfig::load();
+                config
+                    .app_profile_rules
+                    .retain(|rule| rule.pattern != pattern);
+                config
+                    .app_profile_rules
+                    .push(legionix_core::gui_config::AppProfileRule { pattern, profile });
+                config.save();
+                service::refresh_sensors(&app);
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_remove_app_rule(move |index| {
+                let Some(app) = weak.upgrade() else { return };
+                let mut config = legionix_core::GuiConfig::load();
+                let index = index.max(0) as usize;
+                if index < config.app_profile_rules.len() {
+                    config.app_profile_rules.remove(index);
+                    config.save();
+                }
+                service::refresh_sensors(&app);
+            });
+        }
+        {
+            let weak = self.weak.clone();
             app.on_set_auto_update(move |enabled| {
                 let mut cfg = legionix_core::GuiConfig::load();
                 cfg.auto_update_check = enabled;

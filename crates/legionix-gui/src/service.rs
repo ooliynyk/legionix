@@ -602,6 +602,15 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
         auto_profile_options.extend(choices_display.iter().cloned());
         app.set_auto_profile_options(ModelRc::new(VecModel::from(auto_profile_options)));
         app.set_custom_profile_available(iface.choices.iter().any(|choice| choice == "custom"));
+        let app_rules: Vec<crate::AppRuleRow> = config
+            .app_profile_rules
+            .iter()
+            .map(|rule| crate::AppRuleRow {
+                pattern: rule.pattern.as_str().into(),
+                profile: translate_profile(&rule.profile, lang).into(),
+            })
+            .collect();
+        app.set_app_rules(ModelRc::new(VecModel::from(app_rules)));
 
         app.set_choices(ModelRc::new(VecModel::from(choices)));
         app.set_choices_display(ModelRc::new(VecModel::from(choices_display)));

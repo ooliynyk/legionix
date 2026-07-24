@@ -117,6 +117,11 @@ settings:
   auto_profile_ac: Power mode on AC
   auto_profile_battery: Power mode on battery
   auto_profile_off: "Don't switch"
+  app_rules: App rules
+  app_rules_desc: "While a matching app is running, use its power mode; the previous mode returns when it exits. Matches process names (first 15 characters), case-insensitive. A manual mode switch always wins."
+  app_rules_placeholder: "Process name, e.g. steam"
+  app_rules_add: Add
+  app_rules_remove: Remove rule
   camera_privacy: Camera Privacy
   camera_privacy_desc: "Disable the built-in camera at the hardware level."
   igpu_primary: Start desktop session on iGPU

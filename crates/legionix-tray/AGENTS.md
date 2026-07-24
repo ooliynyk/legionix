@@ -8,6 +8,10 @@ Standalone SNI tray process. No Slint — ksni + tiny-skia, a few MB resident.
   profile-coloured fan underline; `IconStyle` enum + dispatch.
 - `dial.rs` — "dial" style: digits inside a flat fan-speed ring.
 - `segdigits.rs` — shared glyph drawing (7-segment + integer pixel font).
+- `automation.rs` — session-side profile automation: AC-transition rules and
+  process-triggered rules (`app_profile_rules`), evaluated every tick. The
+  state machine must stay: transition-only (never continuously enforcing),
+  manual-override-wins (suppress until the process exits), revert-on-exit.
 - Icon style persists as `tray_icon_style` in core's `GuiConfig`; the tray
   re-reads it every refresh tick, the context menu writes it.
 

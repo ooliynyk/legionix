@@ -6,6 +6,7 @@
 //! idle, so it can autostart on login without punishing the memory budget
 //! that the GUI would otherwise cost 24/7.
 
+mod automation;
 mod dial;
 mod gui;
 mod render;
@@ -389,6 +390,7 @@ fn main() {
         // Power-source automation baseline: the first sample only records
         // the current state, so a tray (re)start never flips the profile.
         let mut last_ac: Option<bool> = None;
+        let mut process_auto = automation::ProcessAutomation::default();
         loop {
             let snap = sensors::tray_sample().unwrap_or_default();
             let (profile, choices) = match ProfileInterface::discover() {
@@ -427,6 +429,22 @@ fn main() {
                     }
                 }
                 last_ac = Some(ac);
+            }
+
+            // App-triggered automation: /proc is scanned only when rules
+            // exist, and the state machine both respects manual overrides
+            // and reverts when the matching process exits.
+            if config.app_profile_rules.is_empty() {
+                process_auto.reset();
+            } else if profile != "?" {
+                let running = automation::running_process_names();
+                if let Some(target) =
+                    process_auto.evaluate(&config.app_profile_rules, &running, &profile, &choices)
+                {
+                    log::info!("app automation: switching profile {profile} -> {target}");
+                    let preset = active_preset.clone();
+                    std::thread::spawn(move || switch_profile(target, preset));
+                }
             }
             if slow_tick == 0 {
                 active_preset = preset::Store::load()
