@@ -1,0 +1,54 @@
+import { ComboBox } from "std-widgets.slint";
+import { UiText } from "../types.slint";
+import { Theme } from "../theme.slint";
+import { SettingsRow } from "settings-row.slint";
+
+export component SettingsAppearance inherits VerticalLayout {
+    in property <UiText> t;
+    in property <int> font-scale-index;
+    in property <int> theme-index;
+    in property <int> tray-icon-style-index;
+    callback set-font-scale(int);
+    callback set-theme(int);
+    callback set-tray-icon-style(int);
+
+    spacing: Theme.control-gap;
+
+    SettingsRow {
+        title: root.t.theme;
+        description: root.t.theme-desc;
+        ComboBox {
+            accessible-label: root.t.theme;
+            width: 200px;
+            model: [root.t.theme-auto, root.t.theme-dark, root.t.theme-light];
+            current-index: root.theme-index;
+            selected(v) => { root.set-theme(self.current-index); }
+        }
+    }
+
+    SettingsRow {
+        title: root.t.font-size;
+        description: root.t.font-size-desc;
+        ComboBox {
+            accessible-label: root.t.font-size;
+            width: 200px;
+            model: [root.t.font-xs, root.t.font-small, root.t.font-normal, root.t.font-large, root.t.font-xl];
+            current-index: root.font-scale-index;
+            selected(v) => { root.set-font-scale(self.current-index); }
+        }
+    }
+
+    SettingsRow {
+        title: root.t.tray-icon-style;
+        description: root.t.tray-icon-style-desc;
+        ComboBox {
+            accessible-label: root.t.tray-icon-style;
+            width: 200px;
+            model: [root.t.tray-icon-digits, root.t.tray-icon-dial];
+            current-index: root.tray-icon-style-index;
+            selected(v) => { root.set-tray-icon-style(self.current-index); }
+        }
+    }
+
+    Rectangle { }
+}

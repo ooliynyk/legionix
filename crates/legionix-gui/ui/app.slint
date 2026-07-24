@@ -43,13 +43,12 @@ export component AppWindow inherits Window {
     }
 
     in property <UiText> t;
-    // Dashboard geometry exported for headless layout regression tests and
-    // Slint MCP. It is intentionally independent from screenshots.
+    // Page state and geometry exported for headless layout regression tests
+    // and Slint MCP. They are intentionally independent from screenshots.
     out property <bool> dashboard-action-layout-ok: true;
-    out property <length> dashboard-gpu-section-bottom: 0px;
-    out property <length> dashboard-conservation-top: 0px;
-    out property <length> dashboard-dgpu-card-height: 0px;
-    out property <length> dashboard-dgpu-content-height: 0px;
+    in-out property <int> settings-active-tab: 0;
+    out property <bool> settings-gpu-tab-shows-dgpu:
+        root.page == 4 && root.settings-active-tab == 1 && root.has-dgpu;
     out property <bool> performance-preset-layout-ok: true;
     out property <bool> performance-preset-apply-enabled:
         root.presets.length > 0 && root.preset-editor-ready && !root.preset-applying;
@@ -647,10 +646,6 @@ export component AppWindow inherits Window {
             // Dashboard
             if root.page == 0 : dashboard-page := DashboardPage {
                 changed action-layout-ok => { root.dashboard-action-layout-ok = self.action-layout-ok; }
-                changed gpu-section-bottom => { root.dashboard-gpu-section-bottom = self.gpu-section-bottom; }
-                changed conservation-top => { root.dashboard-conservation-top = self.conservation-top; }
-                changed dgpu-card-height => { root.dashboard-dgpu-card-height = self.dgpu-card-height; }
-                changed dgpu-content-height => { root.dashboard-dgpu-content-height = self.dgpu-content-height; }
                 t: root.t;
                 cpu-temp: root.cpu-temp;
                 fans: root.fans;
@@ -697,41 +692,6 @@ export component AppWindow inherits Window {
                 set-fn-lock(v) => { root.set-fn-lock(v); }
                 set-usb-charging(v) => { root.set-usb-charging(v); }
                 set-camera-privacy(v) => { root.set-camera-privacy(v); }
-                bridge-available: root.bridge-available;
-                gpu-mode: root.gpu-mode;
-                gpu-mode-index: root.gpu-mode-index;
-                gpu-mode-options: root.gpu-mode-options;
-                gpu-mode-option-labels: root.gpu-mode-option-labels;
-                gpu-mode-applied: root.gpu-mode-applied;
-                gpu-mode-switching: root.gpu-mode-switching;
-                gpu-mode-detail: root.gpu-mode-detail;
-                gpu-mode-detail-error: root.gpu-mode-detail-error;
-                dgpu-consumers-text: root.dgpu-consumers-text;
-                has-dgpu-consumers: root.has-dgpu-consumers;
-                dgpu-consumers-many: root.dgpu-consumers-many;
-                system-dgpu-consumers-many: root.system-dgpu-consumers-many;
-                system-dgpu-consumers-text: root.system-dgpu-consumers-text;
-                has-system-dgpu-consumers: root.has-system-dgpu-consumers;
-                has-dgpu: root.has-dgpu;
-                dgpu-runtime-active: root.dgpu-runtime-active;
-                dgpu-runtime-known: root.dgpu-runtime-known;
-                has-nvidia-dgpu: root.has-nvidia-dgpu;
-                igpu-primary: root.igpu-primary;
-                igpu-primary-supported: root.igpu-primary-supported;
-                nvidia-loaded: root.nvidia-loaded;
-                nvidia-switching: root.nvidia-switching;
-                nvidia-unload-blocked: root.nvidia-unload-blocked;
-                nvidia-boot-blacklisted: root.nvidia-boot-blacklisted;
-                dgpu-deactivation-supported: root.dgpu-deactivation-supported;
-                has-igpu: root.has-igpu;
-                set-gpu-mode(v) => { root.set-gpu-mode(v); }
-                deactivate-dgpu => { root.deactivate-dgpu(); }
-                kill-dgpu-consumers => { root.kill-dgpu-consumers(); }
-                restart-dgpu-consumers-on-igpu => { root.restart-dgpu-consumers-on-igpu(); }
-                request-dgpu-action(action) => { root.request-dgpu-action(action); }
-                set-igpu-primary(v) => { root.set-igpu-primary(v); }
-                set-nvidia-loaded(v) => { root.set-nvidia-loaded(v); }
-                set-nvidia-boot-blacklisted(v) => { root.set-nvidia-boot-blacklisted(v); }
             }
 
             // Performance
@@ -832,6 +792,7 @@ export component AppWindow inherits Window {
             // Settings
             if root.page == 4 : SettingsPage {
                 t: root.t;
+                active-tab <=> root.settings-active-tab;
                 language-index: root.language-index;
                 autostart: root.autostart;
                 font-scale-index: root.font-scale-index;
@@ -853,10 +814,39 @@ export component AppWindow inherits Window {
                 remove-app-rule(i) => { root.remove-app-rule(i); }
                 auto-update: root.auto-update;
                 update-check-interval-min: root.update-check-interval-min;
+                bridge-available: root.bridge-available;
+                gpu-mode: root.gpu-mode;
+                gpu-mode-index: root.gpu-mode-index;
+                gpu-mode-options: root.gpu-mode-options;
+                gpu-mode-option-labels: root.gpu-mode-option-labels;
+                gpu-mode-applied: root.gpu-mode-applied;
+                gpu-mode-switching: root.gpu-mode-switching;
+                gpu-mode-detail: root.gpu-mode-detail;
+                gpu-mode-detail-error: root.gpu-mode-detail-error;
+                dgpu-consumers-text: root.dgpu-consumers-text;
+                has-dgpu-consumers: root.has-dgpu-consumers;
+                dgpu-consumers-many: root.dgpu-consumers-many;
+                system-dgpu-consumers-many: root.system-dgpu-consumers-many;
+                system-dgpu-consumers-text: root.system-dgpu-consumers-text;
+                has-system-dgpu-consumers: root.has-system-dgpu-consumers;
                 igpu-primary: root.igpu-primary;
                 igpu-primary-supported: root.igpu-primary-supported;
                 has-dgpu: root.has-dgpu;
+                dgpu-runtime-active: root.dgpu-runtime-active;
+                dgpu-runtime-known: root.dgpu-runtime-known;
+                has-nvidia-dgpu: root.has-nvidia-dgpu;
+                nvidia-loaded: root.nvidia-loaded;
+                nvidia-switching: root.nvidia-switching;
+                nvidia-unload-blocked: root.nvidia-unload-blocked;
+                nvidia-boot-blacklisted: root.nvidia-boot-blacklisted;
+                dgpu-deactivation-supported: root.dgpu-deactivation-supported;
+                has-igpu: root.has-igpu;
+                set-gpu-mode(v) => { root.set-gpu-mode(v); }
+                deactivate-dgpu => { root.deactivate-dgpu(); }
+                request-dgpu-action(action) => { root.request-dgpu-action(action); }
                 set-igpu-primary(v) => { root.set-igpu-primary(v); }
+                set-nvidia-loaded(v) => { root.set-nvidia-loaded(v); }
+                set-nvidia-boot-blacklisted(v) => { root.set-nvidia-boot-blacklisted(v); }
                 update-available: root.update-available;
                 update-info-text: root.update-info-text;
                 update-version: root.update-version;

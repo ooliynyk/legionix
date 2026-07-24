@@ -5,7 +5,6 @@ import { Tooltip } from "../tooltip.slint";
 import { Icon } from "../components/icon.slint";
 import { QuickActionCard, CenteredIcon } from "../components/quick-action-card.slint";
 import { DashboardTelemetry } from "../components/dashboard-telemetry.slint";
-import { DashboardGpuSection } from "../components/dashboard-gpu-section.slint";
 import { DashboardQuickToggles } from "../components/dashboard-quick-toggles.slint";
 
 export component DashboardPage inherits VerticalLayout {
@@ -48,56 +47,8 @@ export component DashboardPage inherits VerticalLayout {
     in property <bool> has-camera-privacy;
     in property <bool> camera-privacy;
     in property <bool> camera-privacy-enabled: true;
-    // GPU working modes are listed only when firmware advertises them.
-    in property <bool> bridge-available: false;
-    in property <int> gpu-mode: 0;
-    in property <int> gpu-mode-index: 0;
-    in property <[int]> gpu-mode-options: [];
-    in property <[string]> gpu-mode-option-labels: [];
-    in property <bool> gpu-mode-applied: true;
-    in property <bool> gpu-mode-switching: false;
-    in property <string> gpu-mode-detail: "";
-    in property <bool> gpu-mode-detail-error: false;
-    in property <string> dgpu-consumers-text: "";
-    in property <bool> has-dgpu-consumers: false;
-    in property <bool> dgpu-consumers-many: false;
-    in property <bool> system-dgpu-consumers-many: false;
-    in-out property <bool> dgpu-consumers-expanded: false;
-    in property <string> system-dgpu-consumers-text: "";
-    in property <bool> has-system-dgpu-consumers: false;
-    in property <bool> has-dgpu: false;
-    in property <bool> dgpu-runtime-active: false;
-    in property <bool> dgpu-runtime-known: false;
-    in property <bool> has-nvidia-dgpu: false;
-    // iGPU-primary session — surfaced here (and in Settings) so the
-    // Deactivate menu can offer the permanent path in-flow.
-    in property <bool> igpu-primary: false;
-    in property <bool> igpu-primary-supported: false;
-    in property <bool> nvidia-loaded: true;
-    in property <bool> nvidia-switching: false;
-    in property <bool> nvidia-unload-blocked: false;
-    in property <bool> nvidia-boot-blacklisted: false;
-    in property <bool> dgpu-deactivation-supported: false;
-    in property <bool> has-igpu: true;
-    // The dGPU status/consumer group must not disappear merely because one
-    // firmware mode endpoint is unavailable. Each control is gated by its
-    // own capability/read-back below.
-    property <bool> gpu-section-visible:
-        root.gpu-mode-options.length > 0
-        || root.igpu-primary-supported
-        || root.has-dgpu;
-    // Read-only geometry contract for cheap headless/MCP layout tests.
-    // These are logical pixels; the test matrix changes both the physical
-    // display scale and the application's text scale independently.
-    out property <bool> action-layout-ok:
-        !root.gpu-section-visible
-        || (root.gpu-section-bottom + 8px <= root.conservation-top
-            && root.dgpu-content-height <= root.dgpu-card-height
-            && telemetry.gpu-cards-fit);
-    out property <length> gpu-section-bottom: 0px;
-    out property <length> conservation-top: 0px;
-    out property <length> dgpu-card-height: 0px;
-    out property <length> dgpu-content-height: 0px;
+    // Read-only geometry contract for cheap headless/MCP telemetry tests.
+    out property <bool> action-layout-ok: telemetry.gpu-cards-fit;
     callback set-profile(string);
     callback apply-preset(string);
     callback set-conservation(bool);
@@ -105,14 +56,6 @@ export component DashboardPage inherits VerticalLayout {
     callback set-fn-lock(bool);
     callback set-usb-charging(bool);
     callback set-camera-privacy(bool);
-    callback set-gpu-mode(int);
-    callback deactivate-dgpu();
-    callback kill-dgpu-consumers();
-    callback restart-dgpu-consumers-on-igpu();
-    callback request-dgpu-action(int);
-    callback set-igpu-primary(bool);
-    callback set-nvidia-loaded(bool);
-    callback set-nvidia-boot-blacklisted(bool);
 
     padding: Theme.page-padding;
     spacing: Theme.page-spacing;
@@ -266,55 +209,8 @@ export component DashboardPage inherits VerticalLayout {
         }
     }
 
-    // GPU is a shared area: firmware mode and iGPU session policy affect the
-    // whole graphics stack. dGPU-specific controls are deliberately grouped
-    // below so the card never implies that Legionix manages only Nvidia.
-    if root.gpu-section-visible : gpu-section := DashboardGpuSection {
-        changed y => { root.gpu-section-bottom = self.y + self.height; }
-        changed height => { root.gpu-section-bottom = self.y + self.height; }
-        changed dgpu-card-height => { root.dgpu-card-height = self.dgpu-card-height; }
-        changed dgpu-content-height => { root.dgpu-content-height = self.dgpu-content-height; }
-        t: root.t;
-        bridge-available: root.bridge-available;
-        gpu-mode: root.gpu-mode;
-        gpu-mode-index: root.gpu-mode-index;
-        gpu-mode-options: root.gpu-mode-options;
-        gpu-mode-option-labels: root.gpu-mode-option-labels;
-        gpu-mode-applied: root.gpu-mode-applied;
-        gpu-mode-switching: root.gpu-mode-switching;
-        gpu-mode-detail: root.gpu-mode-detail;
-        gpu-mode-detail-error: root.gpu-mode-detail-error;
-        dgpu-consumers-text: root.dgpu-consumers-text;
-        has-dgpu-consumers: root.has-dgpu-consumers;
-        dgpu-consumers-many: root.dgpu-consumers-many;
-        system-dgpu-consumers-many: root.system-dgpu-consumers-many;
-        dgpu-consumers-expanded <=> root.dgpu-consumers-expanded;
-        system-dgpu-consumers-text: root.system-dgpu-consumers-text;
-        has-system-dgpu-consumers: root.has-system-dgpu-consumers;
-        has-dgpu: root.has-dgpu;
-        dgpu-runtime-active: root.dgpu-runtime-active;
-        dgpu-runtime-known: root.dgpu-runtime-known;
-        has-nvidia-dgpu: root.has-nvidia-dgpu;
-        igpu-primary: root.igpu-primary;
-        igpu-primary-supported: root.igpu-primary-supported;
-        nvidia-loaded: root.nvidia-loaded;
-        nvidia-switching: root.nvidia-switching;
-        nvidia-unload-blocked: root.nvidia-unload-blocked;
-        nvidia-boot-blacklisted: root.nvidia-boot-blacklisted;
-        dgpu-deactivation-supported: root.dgpu-deactivation-supported;
-        has-igpu: root.has-igpu;
-        set-gpu-mode(v) => { root.set-gpu-mode(v); }
-        deactivate-dgpu => { root.deactivate-dgpu(); }
-        request-dgpu-action(action) => { root.request-dgpu-action(action); }
-        set-igpu-primary(v) => { root.set-igpu-primary(v); }
-        set-nvidia-loaded(v) => { root.set-nvidia-loaded(v); }
-        set-nvidia-boot-blacklisted(v) => { root.set-nvidia-boot-blacklisted(v); }
-    }
-
     // ── Quick-action toggle cards ─────────────────────────────────────
     quick-toggles := DashboardQuickToggles {
-        changed y => { root.conservation-top = self.y + self.conservation-top-local; }
-        changed conservation-top-local => { root.conservation-top = self.y + self.conservation-top-local; }
         t: root.t;
         conservation: root.conservation;
         has-rapid-charge: root.has-rapid-charge;

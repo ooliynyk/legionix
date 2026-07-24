@@ -1,11 +1,11 @@
-// Dashboard GPU section: firmware working-mode selector, iGPU-primary
-// session policy and the dGPU status / consumers / power-management card.
+// Settings GPU tab: firmware working-mode selector, iGPU-primary session
+// policy and the dGPU status / consumers / power-management card.
 import { ComboBox, Switch, Button } from "std-widgets.slint";
 import { UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { QuickActionCard, CenteredIcon } from "quick-action-card.slint";
 
-export component DashboardGpuSection inherits VerticalLayout {
+export component SettingsGpu inherits VerticalLayout {
     in property <UiText> t;
     // GPU working modes are listed only when firmware advertises them.
     in property <bool> bridge-available: false;
@@ -36,10 +36,6 @@ export component DashboardGpuSection inherits VerticalLayout {
     in property <bool> nvidia-boot-blacklisted: false;
     in property <bool> dgpu-deactivation-supported: false;
     in property <bool> has-igpu: true;
-    // dGPU card geometry re-exported so the page can keep serving its
-    // read-only layout contract for the headless tests.
-    out property <length> dgpu-card-height: 0px;
-    out property <length> dgpu-content-height: 0px;
     callback set-gpu-mode(int);
     callback deactivate-dgpu();
     callback request-dgpu-action(int);
@@ -48,7 +44,6 @@ export component DashboardGpuSection inherits VerticalLayout {
     callback set-nvidia-boot-blacklisted(bool);
 
     spacing: 8px;
-    Text { text: root.t.gpu; color: Theme.text-primary; font-size: Theme.font-nav; font-weight: 700; overflow: elide; }
     QuickActionCard {
         VerticalLayout {
             padding: 14px;
@@ -70,7 +65,9 @@ export component DashboardGpuSection inherits VerticalLayout {
                 }
                 Text { text: root.t.gpu-mode-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
             }
-            if root.igpu-primary-supported : VerticalLayout {
+            // Keep an already-enabled pin removable even if the current
+            // compositor no longer advertises support for creating one.
+            if root.igpu-primary-supported || root.igpu-primary : VerticalLayout {
                 spacing: 5px;
                 HorizontalLayout {
                     spacing: 10px;
@@ -79,7 +76,7 @@ export component DashboardGpuSection inherits VerticalLayout {
                     Switch {
                         accessible-label: root.t.igpu-primary;
                         checked: root.igpu-primary;
-                        enabled: root.has-igpu;
+                        enabled: root.igpu-primary || (root.igpu-primary-supported && root.has-igpu);
                         toggled => { root.set-igpu-primary(self.checked); }
                     }
                 }
@@ -90,11 +87,17 @@ export component DashboardGpuSection inherits VerticalLayout {
                     font-size: Theme.font-small;
                     wrap: word-wrap;
                 }
+                if !root.igpu-primary-supported : Text {
+                    text: root.t.igpu-primary-unsupported;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
             }
             if root.gpu-mode-switching : Text { text: root.t.gpu-mode-pending; color: Theme.text-error; font-size: Theme.font-small; wrap: word-wrap; }
             if root.gpu-mode-detail != "" : Text { text: root.gpu-mode-detail; color: root.gpu-mode-detail-error ? Theme.text-error : Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
             if root.has-dgpu
-                && (root.gpu-mode-options.length > 0 || root.igpu-primary-supported)
+                && (root.gpu-mode-options.length > 0 || root.igpu-primary-supported || root.igpu-primary)
                 : Rectangle {
                 background: Theme.border;
                 height: 1px;
@@ -107,11 +110,9 @@ export component DashboardGpuSection inherits VerticalLayout {
                 background: Theme.bg-hover;
                 border-radius: 8px;
                 min-height: dgpu-content.preferred-height;
-                changed height => { root.dgpu-card-height = self.height; }
                 dgpu-content := VerticalLayout {
                     padding: 12px;
                     spacing: 8px;
-                    changed height => { root.dgpu-content-height = self.height; }
                     VerticalLayout {
                         spacing: 4px;
                         HorizontalLayout {

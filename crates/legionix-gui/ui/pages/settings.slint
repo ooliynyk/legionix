@@ -1,11 +1,40 @@
-import { ComboBox, Switch, ScrollView, LineEdit } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
 import { AppRuleRow, UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
-import { ActionButton } from "../components/action-button.slint";
-import { SettingsRow } from "../components/settings-row.slint";
+import { SettingsGeneral } from "../components/settings-general.slint";
+import { SettingsGpu } from "../components/settings-gpu.slint";
+import { SettingsAppearance } from "../components/settings-appearance.slint";
+
+component SettingsTab inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    callback clicked;
+
+    height: 38px;
+    border-radius: 8px;
+    background: root.selected ? Theme.bg-card : (tab-touch.has-hover ? Theme.bg-hover : transparent);
+
+    Text {
+        text: root.label;
+        color: root.selected ? Theme.text-primary : Theme.text-secondary;
+        font-size: Theme.font-body;
+        font-weight: root.selected ? 700 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    tab-touch := TouchArea {
+        accessible-role: button;
+        accessible-label: root.label;
+        clicked => { root.clicked(); }
+    }
+}
 
 export component SettingsPage inherits VerticalLayout {
     in property <UiText> t;
+    in-out property <int> active-tab: 0;
+
     in property <int> language-index;
     in property <bool> autostart;
     in property <int> font-scale-index;
@@ -25,14 +54,9 @@ export component SettingsPage inherits VerticalLayout {
     callback set-profile-on-battery(int);
     callback add-app-rule(string, int);
     callback remove-app-rule(int);
+
     in property <bool> auto-update: true;
     in property <int> update-check-interval-min: 1440;
-    in property <bool> igpu-primary: false;
-    in property <bool> igpu-primary-supported: false;
-    // Session pinning is meaningless without a discrete GPU; the card stays
-    // visible while pinning is active so the user can always undo it.
-    in property <bool> has-dgpu: false;
-    callback set-igpu-primary(bool);
     in property <bool> update-available: false;
     in property <string> update-info-text: "";
     in property <string> update-version: "";
@@ -42,333 +66,147 @@ export component SettingsPage inherits VerticalLayout {
     callback check-updates();
     callback apply-update();
 
+    in property <bool> bridge-available: false;
+    in property <int> gpu-mode: 0;
+    in property <int> gpu-mode-index: 0;
+    in property <[int]> gpu-mode-options: [];
+    in property <[string]> gpu-mode-option-labels: [];
+    in property <bool> gpu-mode-applied: true;
+    in property <bool> gpu-mode-switching: false;
+    in property <string> gpu-mode-detail: "";
+    in property <bool> gpu-mode-detail-error: false;
+    in property <string> dgpu-consumers-text: "";
+    in property <bool> has-dgpu-consumers: false;
+    in property <bool> dgpu-consumers-many: false;
+    in property <bool> system-dgpu-consumers-many: false;
+    in-out property <bool> dgpu-consumers-expanded: false;
+    in property <string> system-dgpu-consumers-text: "";
+    in property <bool> has-system-dgpu-consumers: false;
+    in property <bool> has-dgpu: false;
+    in property <bool> dgpu-runtime-active: false;
+    in property <bool> dgpu-runtime-known: false;
+    in property <bool> has-nvidia-dgpu: false;
+    in property <bool> igpu-primary: false;
+    in property <bool> igpu-primary-supported: false;
+    in property <bool> nvidia-loaded: true;
+    in property <bool> nvidia-switching: false;
+    in property <bool> nvidia-unload-blocked: false;
+    in property <bool> nvidia-boot-blacklisted: false;
+    in property <bool> dgpu-deactivation-supported: false;
+    in property <bool> has-igpu: true;
+    callback set-gpu-mode(int);
+    callback deactivate-dgpu();
+    callback request-dgpu-action(int);
+    callback set-igpu-primary(bool);
+    callback set-nvidia-loaded(bool);
+    callback set-nvidia-boot-blacklisted(bool);
+
     padding: Theme.page-padding;
     spacing: Theme.page-spacing;
 
-    Text { text: root.t.settings; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 700; overflow: elide; }
+    Text {
+        text: root.t.settings;
+        color: Theme.text-primary;
+        font-size: Theme.font-heading;
+        font-weight: 700;
+        overflow: elide;
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        general-tab := SettingsTab {
+            label: root.t.settings-general;
+            selected: root.active-tab == 0;
+            clicked => { root.active-tab = 0; }
+        }
+        gpu-tab := SettingsTab {
+            label: root.t.settings-gpu;
+            selected: root.active-tab == 1;
+            clicked => { root.active-tab = 1; }
+        }
+        appearance-tab := SettingsTab {
+            label: root.t.settings-appearance;
+            selected: root.active-tab == 2;
+            clicked => { root.active-tab = 2; }
+        }
+    }
 
     ScrollView {
-    vertical-stretch: 1;
-    VerticalLayout {
-    spacing: Theme.control-gap;
+        vertical-stretch: 1;
 
-    SettingsRow {
-        title: root.t.language;
-        description: root.t.language-desc;
-        ComboBox {
-            accessible-label: root.t.language;
-            width: 200px;
-            model: [root.t.automatic, "English", "Українська"];
-            current-index: root.language-index;
-            selected(v) => { root.set-language(self.current-index); }
+        if root.active-tab == 0 : SettingsGeneral {
+            t: root.t;
+            language-index: root.language-index;
+            autostart: root.autostart;
+            auto-profile-options: root.auto-profile-options;
+            profile-on-ac-index: root.profile-on-ac-index;
+            profile-on-battery-index: root.profile-on-battery-index;
+            app-rules: root.app-rules;
+            rule-profile-options: root.rule-profile-options;
+            set-language(i) => { root.set-language(i); }
+            set-autostart(v) => { root.set-autostart(v); }
+            set-profile-on-ac(i) => { root.set-profile-on-ac(i); }
+            set-profile-on-battery(i) => { root.set-profile-on-battery(i); }
+            add-app-rule(p, i) => { root.add-app-rule(p, i); }
+            remove-app-rule(i) => { root.remove-app-rule(i); }
+            auto-update: root.auto-update;
+            update-check-interval-min: root.update-check-interval-min;
+            update-available: root.update-available;
+            update-info-text: root.update-info-text;
+            update-version: root.update-version;
+            update-published: root.update-published;
+            set-auto-update(v) => { root.set-auto-update(v); }
+            set-update-check-interval(m) => { root.set-update-check-interval(m); }
+            check-updates => { root.check-updates(); }
+            apply-update => { root.apply-update(); }
         }
-    }
 
-    SettingsRow {
-        title: root.t.theme;
-        description: root.t.theme-desc;
-        ComboBox {
-            accessible-label: root.t.theme;
-            width: 200px;
-            model: [root.t.theme-auto, root.t.theme-dark, root.t.theme-light];
-            current-index: root.theme-index;
-            selected(v) => { root.set-theme(self.current-index); }
+        if root.active-tab == 1 : SettingsGpu {
+            t: root.t;
+            bridge-available: root.bridge-available;
+            gpu-mode: root.gpu-mode;
+            gpu-mode-index: root.gpu-mode-index;
+            gpu-mode-options: root.gpu-mode-options;
+            gpu-mode-option-labels: root.gpu-mode-option-labels;
+            gpu-mode-applied: root.gpu-mode-applied;
+            gpu-mode-switching: root.gpu-mode-switching;
+            gpu-mode-detail: root.gpu-mode-detail;
+            gpu-mode-detail-error: root.gpu-mode-detail-error;
+            dgpu-consumers-text: root.dgpu-consumers-text;
+            has-dgpu-consumers: root.has-dgpu-consumers;
+            dgpu-consumers-many: root.dgpu-consumers-many;
+            system-dgpu-consumers-many: root.system-dgpu-consumers-many;
+            dgpu-consumers-expanded <=> root.dgpu-consumers-expanded;
+            system-dgpu-consumers-text: root.system-dgpu-consumers-text;
+            has-system-dgpu-consumers: root.has-system-dgpu-consumers;
+            has-dgpu: root.has-dgpu;
+            dgpu-runtime-active: root.dgpu-runtime-active;
+            dgpu-runtime-known: root.dgpu-runtime-known;
+            has-nvidia-dgpu: root.has-nvidia-dgpu;
+            igpu-primary: root.igpu-primary;
+            igpu-primary-supported: root.igpu-primary-supported;
+            nvidia-loaded: root.nvidia-loaded;
+            nvidia-switching: root.nvidia-switching;
+            nvidia-unload-blocked: root.nvidia-unload-blocked;
+            nvidia-boot-blacklisted: root.nvidia-boot-blacklisted;
+            dgpu-deactivation-supported: root.dgpu-deactivation-supported;
+            has-igpu: root.has-igpu;
+            set-gpu-mode(v) => { root.set-gpu-mode(v); }
+            deactivate-dgpu => { root.deactivate-dgpu(); }
+            request-dgpu-action(action) => { root.request-dgpu-action(action); }
+            set-igpu-primary(v) => { root.set-igpu-primary(v); }
+            set-nvidia-loaded(v) => { root.set-nvidia-loaded(v); }
+            set-nvidia-boot-blacklisted(v) => { root.set-nvidia-boot-blacklisted(v); }
         }
-    }
 
-    SettingsRow {
-        title: root.t.tray-icon-style;
-        description: root.t.tray-icon-style-desc;
-        ComboBox {
-            accessible-label: root.t.tray-icon-style;
-            width: 200px;
-            model: [root.t.tray-icon-digits, root.t.tray-icon-dial];
-            current-index: root.tray-icon-style-index;
-            selected(v) => { root.set-tray-icon-style(self.current-index); }
+        if root.active-tab == 2 : SettingsAppearance {
+            t: root.t;
+            font-scale-index: root.font-scale-index;
+            theme-index: root.theme-index;
+            tray-icon-style-index: root.tray-icon-style-index;
+            set-font-scale(i) => { root.set-font-scale(i); }
+            set-theme(i) => { root.set-theme(i); }
+            set-tray-icon-style(i) => { root.set-tray-icon-style(i); }
         }
-    }
-
-    SettingsRow {
-        title: root.t.auto-profile-ac;
-        description: root.t.auto-profile-desc;
-        ComboBox {
-            accessible-label: root.t.auto-profile-ac;
-            width: 200px;
-            model: root.auto-profile-options;
-            current-index: root.profile-on-ac-index;
-            selected(v) => { root.set-profile-on-ac(self.current-index); }
-        }
-    }
-
-    SettingsRow {
-        title: root.t.auto-profile-battery;
-        description: root.t.auto-profile-desc;
-        ComboBox {
-            accessible-label: root.t.auto-profile-battery;
-            width: 200px;
-            model: root.auto-profile-options;
-            current-index: root.profile-on-battery-index;
-            selected(v) => { root.set-profile-on-battery(self.current-index); }
-        }
-    }
-
-    // App-triggered rules: a list card rather than a single SettingsRow —
-    // each rule is pattern + profile + remove, plus one entry row to add.
-    Rectangle {
-        background: Theme.bg-card;
-        border-radius: Theme.card-radius;
-        VerticalLayout {
-            padding: 16px;
-            spacing: 8px;
-            Text {
-                text: root.t.app-rules;
-                color: Theme.text-primary;
-                font-size: Theme.font-body;
-                font-weight: 600;
-                overflow: elide;
-            }
-            Text {
-                text: root.t.app-rules-desc;
-                color: Theme.text-muted;
-                font-size: Theme.font-small;
-                wrap: word-wrap;
-            }
-            for r[i] in root.app-rules : HorizontalLayout {
-                spacing: 12px;
-                Text {
-                    text: r.pattern;
-                    color: Theme.text-primary;
-                    font-size: Theme.font-body;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                    overflow: elide;
-                }
-                Text {
-                    text: r.profile;
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-body;
-                    vertical-alignment: center;
-                    horizontal-stretch: 0;
-                    overflow: elide;
-                }
-                remove-area := TouchArea {
-                    width: 28px;
-                    height: 28px;
-                    clicked => { root.remove-app-rule(i); }
-                    Text {
-                        text: "✕";
-                        color: remove-area.has-hover ? Theme.text-primary : Theme.text-muted;
-                        font-size: Theme.font-body;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                        accessible-label: root.t.app-rules-remove;
-                    }
-                }
-            }
-            HorizontalLayout {
-                spacing: 12px;
-                new-rule := LineEdit {
-                    placeholder-text: root.t.app-rules-placeholder;
-                    horizontal-stretch: 1;
-                }
-                new-rule-profile := ComboBox {
-                    width: 200px;
-                    model: root.rule-profile-options;
-                }
-                ActionButton {
-                    label: root.t.app-rules-add;
-                    enabled: new-rule.text != "";
-                    clicked => {
-                        root.add-app-rule(new-rule.text, new-rule-profile.current-index);
-                        new-rule.text = "";
-                    }
-                }
-            }
-        }
-    }
-
-    SettingsRow {
-        title: root.t.font-size;
-        description: root.t.font-size-desc;
-        ComboBox {
-            accessible-label: root.t.font-size;
-            width: 200px;
-            model: [root.t.font-xs, root.t.font-small, root.t.font-normal, root.t.font-large, root.t.font-xl];
-            current-index: root.font-scale-index;
-            selected(v) => { root.set-font-scale(self.current-index); }
-        }
-    }
-
-    SettingsRow {
-        title: root.t.start-on-login;
-        description: root.t.start-desc;
-        Switch { accessible-label: root.t.start-on-login; checked: root.autostart; toggled => { root.set-autostart(self.checked); } }
-    }
-
-    Rectangle {
-        background: Theme.bg-card;
-        border-radius: 12px;
-        VerticalLayout {
-            padding: 18px;
-            spacing: 10px;
-            Text { text: root.t.updates; color: Theme.text-primary; font-size: Theme.font-nav; overflow: elide; }
-            Text { text: root.t.updates-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
-
-            HorizontalLayout {
-                spacing: 12px;
-                VerticalLayout {
-                    spacing: 2px;
-                    alignment: center;
-                    Text { text: root.t.auto-update; color: Theme.text-primary; font-size: Theme.font-body; overflow: elide; }
-                }
-                Switch { accessible-label: root.t.auto-update; checked: root.auto-update; toggled => { root.set-auto-update(self.checked); } }
-            }
-            HorizontalLayout {
-                spacing: 12px;
-                VerticalLayout {
-                    spacing: 2px;
-                    alignment: center;
-                    Text { text: root.t.update-interval; color: Theme.text-primary; font-size: Theme.font-body; overflow: elide; }
-                }
-                Rectangle { horizontal-stretch: 1; }
-                ComboBox {
-                    accessible-label: root.t.update-interval;
-                    width: 180px;
-                    enabled: root.auto-update;
-                    model: [
-                        "15 " + root.t.time-min,
-                        "30 " + root.t.time-min,
-                        "1 " + root.t.time-hour,
-                        "3 " + root.t.time-hour,
-                        "6 " + root.t.time-hour,
-                        "12 " + root.t.time-hour,
-                        "24 " + root.t.time-hour,
-                    ];
-                    current-index: root.update-check-interval-min == 15  ? 0
-                                 : root.update-check-interval-min == 30  ? 1
-                                 : root.update-check-interval-min == 60  ? 2
-                                 : root.update-check-interval-min == 180 ? 3
-                                 : root.update-check-interval-min == 360 ? 4
-                                 : root.update-check-interval-min == 720 ? 5
-                                 : 6;
-                    selected(v) => {
-                        root.set-update-check-interval(
-                            self.current-index == 0 ? 15
-                          : self.current-index == 1 ? 30
-                          : self.current-index == 2 ? 60
-                          : self.current-index == 3 ? 180
-                          : self.current-index == 4 ? 360
-                          : self.current-index == 5 ? 720
-                          : 1440);
-                    }
-                }
-            }
-            HorizontalLayout {
-                spacing: 8px;
-                ActionButton {
-                    width: 180px;
-                    label: root.t.check-now;
-                    clicked => { root.check-updates(); }
-                }
-                Rectangle { horizontal-stretch: 1; }
-            }
-            if !root.update-available && root.update-info-text != "" : Text {
-                text: root.t.update-none;
-                color: Theme.text-muted;
-                font-size: Theme.font-caption;
-                overflow: elide;
-            }
-            if root.update-available : HorizontalLayout {
-                spacing: 8px;
-                VerticalLayout {
-                    alignment: center;
-                    horizontal-stretch: 1;
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Text {
-                            text: root.t.update-available-label;
-                            color: Theme.text-secondary;
-                            font-size: Theme.font-body;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        Text {
-                            text: root.update-version;
-                            color: Theme.accent;
-                            font-size: Theme.font-body;
-                            font-weight: 700;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                    }
-                    Text {
-                        text: root.update-published;
-                        color: Theme.text-muted;
-                        font-size: Theme.font-caption;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                }
-                ActionButton {
-                    width: 180px;
-                    label: root.t.apply-update;
-                    clicked => { root.apply-update(); }
-                }
-            }
-        }
-    }
-
-    // iGPU-primary session — pins the compositor to the integrated GPU
-    // on next login so the dGPU can go to D3cold. Writes a systemd
-    // user-env file; takes effect after logout + login.
-    if root.has-dgpu || root.igpu-primary : Rectangle {
-        background: Theme.bg-card;
-        border-radius: 12px;
-        min-height: 72px;
-        VerticalLayout {
-            padding: 18px;
-            spacing: 6px;
-            HorizontalLayout {
-                spacing: 12px;
-                VerticalLayout {
-                    spacing: 2px;
-                    alignment: center;
-                    Text {
-                        text: root.t.igpu-primary;
-                        color: Theme.text-primary;
-                        font-size: Theme.font-nav;
-                        overflow: elide;
-                    }
-                    Text {
-                        text: root.t.igpu-primary-desc;
-                        color: Theme.text-muted;
-                        font-size: Theme.font-small;
-                        wrap: word-wrap;
-                    }
-                }
-                Switch {
-                    accessible-label: root.t.igpu-primary;
-                    checked: root.igpu-primary;
-                    enabled: root.igpu-primary-supported;
-                    toggled => { root.set-igpu-primary(self.checked); }
-                }
-            }
-            if root.igpu-primary && root.igpu-primary-supported : Text {
-                text: root.t.igpu-primary-needs-relogin;
-                color: Theme.accent;
-                font-size: Theme.font-small;
-                wrap: word-wrap;
-            }
-            if !root.igpu-primary-supported : Text {
-                text: root.t.igpu-primary-unsupported;
-                color: Theme.text-muted;
-                font-size: Theme.font-small;
-                wrap: word-wrap;
-            }
-        }
-    }
-
-    Rectangle { }
-    }
     }
 }

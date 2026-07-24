@@ -90,6 +90,9 @@ battery:
   tech_li_ion: Літій-іонна
 
 settings:
+  general: Загальні
+  gpu: Відеокарта
+  appearance: Оформлення
   language: Мова
   language_desc: Мова інтерфейсу.
   automatic: Автоматично

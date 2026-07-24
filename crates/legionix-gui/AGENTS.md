@@ -8,6 +8,9 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
 - `app.slint` — window shell, navigation, page switching.
 - `pages/` — one file per page (dashboard, performance, battery, settings, system).
 - `components/` — reusable widgets; a widget used by 2+ pages lives here.
+- Settings has three stable tabs: General, Graphics and Appearance. GPU policy
+  and dGPU lifecycle controls belong to Graphics; app theme, font scale and
+  tray artwork belong to Appearance; Dashboard keeps GPU telemetry only.
 - `theme.slint` — ALL design tokens: colors, radii, spacing, typography.
 - `types.slint`, `tooltip.slint` — shared structs/helpers.
 

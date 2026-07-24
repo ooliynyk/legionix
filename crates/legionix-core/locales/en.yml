@@ -90,6 +90,9 @@ battery:
   model: Model
 
 settings:
+  general: General
+  gpu: Graphics
+  appearance: Appearance
   language: Language
   language_desc: Interface language.
   automatic: Automatic

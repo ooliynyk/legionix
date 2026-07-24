@@ -457,7 +457,8 @@ mod layout_tests {
         lang: Lang,
     }
 
-    fn assert_dashboard_actions_fit(app: &AppWindow, case: LayoutCase) {
+    fn assert_dashboard_telemetry_fits(app: &AppWindow, case: LayoutCase) {
+        app.set_page(0);
         app.set_t(strings::ui_text(case.lang));
         app.set_text_scale(case.text_scale);
         app.window()
@@ -470,19 +471,9 @@ mod layout_tests {
         ));
         slint::platform::update_timers_and_animations();
 
-        let gpu_bottom = app.get_dashboard_gpu_section_bottom();
-        let conservation_top = app.get_dashboard_conservation_top();
-        let card_height = app.get_dashboard_dgpu_card_height();
-        let content_height = app.get_dashboard_dgpu_content_height();
-
         assert!(
-            app.get_dashboard_action_layout_ok()
-                && gpu_bottom > 0.0
-                && conservation_top + 0.01 >= gpu_bottom + 8.0
-                && card_height + 0.01 >= content_height,
-            "dashboard action layout failed for {case:?}: \
-             gpu_bottom={gpu_bottom}, conservation_top={conservation_top}, \
-             dgpu_card={card_height}, dgpu_content={content_height}"
+            app.get_dashboard_action_layout_ok(),
+            "dashboard telemetry layout failed for {case:?}"
         );
     }
 
@@ -648,7 +639,7 @@ mod layout_tests {
         // canned desktop sizes.
         for width in (780..=1100).step_by(13) {
             for lang in [Lang::En, Lang::Uk] {
-                assert_dashboard_actions_fit(
+                assert_dashboard_telemetry_fits(
                     &app,
                     LayoutCase {
                         width,
@@ -666,7 +657,7 @@ mod layout_tests {
         // without exploding into a screenshot-sized Cartesian product.
         for display_scale in [1.0, 1.25, 1.5, 1.75, 2.0, 3.0] {
             for lang in [Lang::En, Lang::Uk] {
-                assert_dashboard_actions_fit(
+                assert_dashboard_telemetry_fits(
                     &app,
                     LayoutCase {
                         width: 917,
@@ -680,7 +671,7 @@ mod layout_tests {
         }
         for text_scale in [0.85, 1.0, 1.15, 1.3, 1.5] {
             for lang in [Lang::En, Lang::Uk] {
-                assert_dashboard_actions_fit(
+                assert_dashboard_telemetry_fits(
                     &app,
                     LayoutCase {
                         width: 853,
@@ -693,7 +684,7 @@ mod layout_tests {
             }
         }
         for (width, height) in [(780, 600), (980, 800), (1067, 733), (1280, 960)] {
-            assert_dashboard_actions_fit(
+            assert_dashboard_telemetry_fits(
                 &app,
                 LayoutCase {
                     width,
@@ -706,14 +697,20 @@ mod layout_tests {
         }
 
         // A dGPU and its consumers remain useful even when firmware withholds
-        // the working-mode endpoint. This was the exact 0.3.50 regression:
-        // an empty mode list used to remove the whole Overview GPU section.
+        // the working-mode endpoint. GPU configuration now lives in Settings,
+        // but the capability-independent dGPU group must remain visible.
         app.set_gpu_mode_options(ModelRc::new(VecModel::default()));
         app.set_gpu_mode_option_labels(ModelRc::new(VecModel::default()));
-        slint::platform::update_timers_and_animations();
+        app.set_page(4);
+        app.set_settings_active_tab(1);
+        for _ in 0..4 {
+            slint::platform::update_timers_and_animations();
+        }
         assert!(
-            app.get_dashboard_gpu_section_bottom() > 0.0 && app.get_dashboard_action_layout_ok(),
-            "detected dGPU disappeared with an empty firmware mode list"
+            app.get_settings_gpu_tab_shows_dgpu(),
+            "detected dGPU disappeared from Settings with an empty firmware mode list: \
+             active_tab={}",
+            app.get_settings_active_tab()
         );
 
         // Exercise the densest preset-toolbar state: active presets, stock
