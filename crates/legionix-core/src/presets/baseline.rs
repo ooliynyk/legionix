@@ -188,7 +188,7 @@ fn capdata_shape_valid(record: &wmi_bridge::Capdata01) -> bool {
     record.min <= record.default
         && record.default <= record.max
         && record.step > 0
-        && (record.default - record.min) % record.step == 0
+        && (record.default - record.min).is_multiple_of(record.step)
 }
 
 pub fn capture() -> Result<BaselineCapture> {

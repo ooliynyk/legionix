@@ -1,0 +1,164 @@
+// Dashboard quick-action toggle cards: battery conservation, rapid charge,
+// Fn lock, USB charging and camera privacy.
+import { Switch } from "std-widgets.slint";
+import { UiText } from "../types.slint";
+import { Theme } from "../theme.slint";
+import { QuickActionCard, CenteredIcon } from "quick-action-card.slint";
+
+export component DashboardQuickToggles inherits VerticalLayout {
+    in property <UiText> t;
+    in property <bool> conservation;
+    in property <bool> has-rapid-charge;
+    in property <bool> rapid-charge;
+    in property <bool> has-fn-lock;
+    in property <bool> fn-lock;
+    in property <bool> has-usb-charging;
+    in property <bool> usb-charging;
+    in property <bool> has-camera-privacy;
+    in property <bool> camera-privacy;
+    in property <bool> camera-privacy-enabled: true;
+    // Local y of the conservation card so the page can re-export the
+    // absolute conservation-top position for the headless layout contract.
+    out property <length> conservation-top-local: 0px;
+    callback set-conservation(bool);
+    callback set-rapid-charge(bool);
+    callback set-fn-lock(bool);
+    callback set-usb-charging(bool);
+    callback set-camera-privacy(bool);
+
+    spacing: 14px;
+
+    // Battery Conservation
+    conservation-card := QuickActionCard {
+        changed y => { root.conservation-top-local = self.y; }
+        HorizontalLayout {
+            padding: 14px;
+            spacing: 14px;
+            CenteredIcon { source: @image-url("../../assets/icons/battery.svg"); tint: Theme.text-secondary; size: 18px; }
+            VerticalLayout {
+                spacing: 2px;
+                alignment: center;
+                horizontal-stretch: 1;
+                Text { text: root.t.conservation; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; overflow: elide; }
+                Text {
+                    text: root.t.conservation-desc;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                Switch { accessible-label: root.t.conservation; checked: root.conservation; toggled => { root.set-conservation(self.checked); } }
+            }
+        }
+    }
+
+    if root.has-rapid-charge : QuickActionCard {
+        HorizontalLayout {
+            padding: 14px;
+            spacing: 14px;
+            CenteredIcon { source: @image-url("../../assets/icons/plug-zap.svg"); tint: Theme.text-secondary; size: 18px; }
+            VerticalLayout {
+                spacing: 2px;
+                alignment: center;
+                horizontal-stretch: 1;
+                Text { text: root.t.rapid-charge; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; overflow: elide; }
+                Text {
+                    text: root.t.rapid-charge-desc;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                Switch { accessible-label: root.t.rapid-charge; checked: root.rapid-charge; toggled => { root.set-rapid-charge(self.checked); } }
+            }
+        }
+    }
+
+    if root.has-fn-lock : QuickActionCard {
+        HorizontalLayout {
+            padding: 14px;
+            spacing: 14px;
+            CenteredIcon { source: @image-url("../../assets/icons/settings.svg"); tint: Theme.text-secondary; size: 18px; }
+            VerticalLayout {
+                spacing: 2px;
+                alignment: center;
+                horizontal-stretch: 1;
+                Text { text: root.t.fn-lock; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; overflow: elide; }
+                Text {
+                    text: root.t.fn-lock-desc;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                Switch { accessible-label: root.t.fn-lock; checked: root.fn-lock; toggled => { root.set-fn-lock(self.checked); } }
+            }
+        }
+    }
+
+    if root.has-usb-charging : QuickActionCard {
+        HorizontalLayout {
+            padding: 14px;
+            spacing: 14px;
+            CenteredIcon { source: @image-url("../../assets/icons/plug-zap.svg"); tint: Theme.text-secondary; size: 18px; }
+            VerticalLayout {
+                spacing: 2px;
+                alignment: center;
+                horizontal-stretch: 1;
+                Text { text: root.t.usb-charging; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; overflow: elide; }
+                Text {
+                    text: root.t.usb-charging-desc;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                Switch { accessible-label: root.t.usb-charging; checked: root.usb-charging; toggled => { root.set-usb-charging(self.checked); } }
+            }
+        }
+    }
+
+    if root.has-camera-privacy : QuickActionCard {
+        HorizontalLayout {
+            padding: 14px;
+            spacing: 14px;
+            CenteredIcon { source: @image-url("../../assets/icons/eye-off.svg"); tint: Theme.text-secondary; size: 18px; }
+            VerticalLayout {
+                spacing: 2px;
+                alignment: center;
+                horizontal-stretch: 1;
+                Text { text: root.t.camera-privacy; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; overflow: elide; }
+                Text {
+                    text: root.camera-privacy-enabled
+                        ? root.t.camera-privacy-desc
+                        : root.t.camera-privacy-unsupported;
+                    color: root.camera-privacy-enabled ? Theme.text-muted : Theme.text-warn;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                Switch {
+                    accessible-label: root.t.camera-privacy;
+                    checked: root.camera-privacy;
+                    enabled: root.camera-privacy-enabled;
+                    toggled => { root.set-camera-privacy(self.checked); }
+                }
+            }
+        }
+    }
+}

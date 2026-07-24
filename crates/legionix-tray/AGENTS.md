@@ -1,0 +1,43 @@
+# legionix-tray — contract
+
+Standalone SNI tray process. No Slint — ksni + tiny-skia, a few MB resident.
+
+## Owns
+
+- `render.rs` — "digits" style (default): full-height temperature digits +
+  profile-coloured fan underline; `IconStyle` enum + dispatch.
+- `dial.rs` — "dial" style: digits inside a flat fan-speed ring.
+- `segdigits.rs` — shared glyph drawing (7-segment + integer pixel font).
+- Icon style persists as `tray_icon_style` in core's `GuiConfig`; the tray
+  re-reads it every refresh tick, the context menu writes it.
+
+## Local contracts
+
+- **Panel parity**: at 16–24px the artwork must read at the same visual
+  height as neighbouring status icons — that is the reason the digits style
+  exists; don't reintroduce chrome that shrinks the glyphs.
+- **Native sizes**: every size in `render::SIZES` is drawn at its final
+  resolution; no bitmap is scaled into another size.
+- **Pixel discipline at panel sizes**: strokes snap to the pixel grid
+  (integer widths, parity-correct centre lines); thin strokes use butt caps
+  and flush joints. Gradients are banned in tray artwork — they smear at
+  16–24px. The one allowed depth device is the pixel-snapped glyph shadow
+  (`render::glyph_shadow_*`): a single solid dark copy offset by whole
+  pixels, which stays crisp and doubles as contrast backing.
+- **State colour**: digits and the fan indicator share
+  `render::state_color` — profile accent normally, blending into alarm red
+  between 80–92°C. Never colour one without the other.
+- **Both styles stay in sync**: a new signal (e.g. a new profile accent)
+  lands in `render.rs` and `dial.rs` in the same change; shared bits go
+  through `render::accent` / `segdigits`.
+- **Visual changes ship with proof**: regenerate the preview sheets
+  (`cargo test -p legionix-tray --release -- --ignored writes_visual_preview_sheet`,
+  outputs `/tmp/legionix-tray-preview-{digits,dial}.png`) and look at them
+  before committing.
+- Unknown `tray_icon_style` values fall back to digits — never panic on
+  hand-edited config.
+
+## Verification
+
+`cargo check -p legionix-tray && cargo test -p legionix-tray` + the preview
+sheets above.

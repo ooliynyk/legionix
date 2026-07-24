@@ -1,0 +1,347 @@
+// Performance fan-curve editor: the interactive firmware fan-table chart,
+// its apply / reset actions and the unsupported-firmware fallback card.
+import { UiText } from "../types.slint";
+import { Theme } from "../theme.slint";
+import { ActionButton } from "action-button.slint";
+
+export component FanCurveEditor inherits VerticalLayout {
+    in property <UiText> t;
+    // Fan curve is rendered only when firmware exposes a complete editable
+    // curve; all thresholds and RPM values come from that runtime table.
+    in-out property <[int]> fan-curve: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    in property <[int]> fan-curve-temps: [];
+    in property <[int]> fan-curve-rpms: [];
+    in property <int> fan-curve-max-rpm: 0;
+    in-out property <bool> fan-curve-editing: false;
+    in-out property <bool> fan-curve-dirty: false;
+    in-out property <bool> fan-curve-applying: false;
+    in property <bool> fan-curve-supported: false;
+    callback edit-fan-curve-point(int, int);
+    callback set-fan-curve([int]);
+
+    spacing: 10px;
+
+    // Fan-curve chart. Thresholds and RPM values are supplied by
+    // LENOVO_FAN_TABLE_DATA at runtime; neither axis is guessed
+    // from a laptop model or a fixed fan ceiling.
+    if root.fan-curve-supported : Rectangle { height: 6px; }
+    if root.fan-curve-supported : Text {
+        text: root.t.fan-curve;
+        color: Theme.accent;
+        font-size: Theme.font-body;
+        font-weight: 700;
+        overflow: elide;
+    }
+    if root.fan-curve-supported : chart := Rectangle {
+        background: Theme.bg-card;
+        border-radius: 10px;
+        min-height: 240px;
+        max-height: 240px;
+        property <length> chart-margin-left: 44px;
+        property <length> chart-margin-right: 18px;
+        property <length> chart-margin-top: 30px;
+        property <length> chart-margin-bottom: 16px;
+        // Keep the 16px handles within the plot instead of letting
+        // their centres sit on (and overflow) the physical axes.
+        property <length> point-inset: 8px;
+        property <length> chart-w: self.width - self.chart-margin-left - self.chart-margin-right;
+        property <length> chart-h: self.height - self.chart-margin-top - self.chart-margin-bottom;
+        property <int> point-count: 10;
+        // RPM levels and temperature thresholds are separate evidence.
+        // Firmware may expose a trustworthy L1..L10 speed vector while
+        // its temperature values belong to an internal controller
+        // sensor that is not the CPU package temperature shown above.
+        property <bool> has-rpm-table: root.fan-curve-rpms.length == root.fan-curve.length && root.fan-curve-rpms.length > 0 && root.fan-curve-max-rpm > 0;
+        property <bool> has-temp-table: root.fan-curve-temps.length == root.fan-curve.length && root.fan-curve-temps.length > 0;
+        property <bool> curve-dirty: false;
+
+        // Actual RPM scale: each label derives from the firmware
+        // table's highest advertised speed.
+        for step[j] in [1, 2, 3, 4, 5] : Text {
+            text: chart.has-rpm-table ? Math.round(root.fan-curve-max-rpm * step / 5) + " RPM" : "";
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+            width: parent.chart-margin-left - 10px;
+            horizontal-alignment: right;
+            x: 0px;
+            y: parent.chart-margin-top
+                + parent.chart-h * (5 - step) / 5
+                - self.preferred-height / 2;
+        }
+        Text {
+            text: chart.has-rpm-table ? "0 RPM" : "Levels";
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+            width: parent.chart-margin-left - 10px;
+            horizontal-alignment: right;
+            x: 0px;
+            y: parent.chart-margin-top + parent.chart-h - self.preferred-height / 2 + 8px;
+        }
+        // One column per firmware temperature threshold. This keeps
+        // duplicate thresholds editable while every displayed label
+        // remains the exact value firmware returned.
+        for tick[k] in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] : Rectangle {
+            width: 1px;
+            background: Theme.border;
+            x: parent.chart-margin-left + parent.chart-w * tick / 9;
+            y: parent.chart-margin-top;
+            height: parent.chart-h;
+        }
+        // Baseline at bottom.
+        Rectangle {
+            background: Theme.border;
+            height: 1px;
+            x: parent.chart-margin-left;
+            y: parent.chart-margin-top + parent.chart-h;
+            width: parent.chart-w;
+        }
+        // Horizontal guides make the physical RPM scale readable at
+        // a glance without turning the editor into a spreadsheet.
+        for guide[j] in [1, 2, 3, 4] : Rectangle {
+            background: Theme.border;
+            opacity: 0.55;
+            height: 1px;
+            x: parent.chart-margin-left;
+            y: parent.chart-margin-top + parent.chart-h * (5 - guide) / 5;
+            width: parent.chart-w;
+        }
+        // Never manufacture °C labels. Without an authoritative
+        // controller-sensor association these are firmware stages.
+        for tick[k] in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] : Text {
+            text: chart.has-temp-table ? root.fan-curve-temps[k] + "°C" : "#" + (k + 1);
+            opacity: 1;
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+            horizontal-alignment: center;
+            width: 54px;
+            x: parent.chart-margin-left + parent.chart-w * tick / 9 - self.width / 2;
+            y: 5px;
+        }
+
+        // Physical-speed stems make the table's actual RPM mapping
+        // legible even when the user intentionally creates a
+        // non-monotonic curve. The interaction runs through the
+        // single TouchArea below. Per-dot TouchAreas were losing
+        // pointer capture whenever the dot moved out from under
+        // the cursor on drag, making the curve fight the user.
+        for level[i] in root.fan-curve : Rectangle {
+            width: 10px;
+            border-radius: 5px;
+            background: Theme.accent;
+            opacity: 0.28;
+            x: chart.chart-margin-left + chart.point-inset
+                + (chart.chart-w - 2 * chart.point-inset) * i / 9 - self.width / 2;
+            y: chart.chart-margin-top + chart.point-inset + (chart.chart-h - 2 * chart.point-inset)
+                * (chart.has-rpm-table
+                    ? (root.fan-curve-max-rpm - root.fan-curve-rpms[level - 1]) / root.fan-curve-max-rpm
+                    : (10 - level) / 10);
+            height: chart.chart-margin-top + chart.chart-h - self.y;
+        }
+        for level[i] in root.fan-curve : Rectangle {
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            background: Theme.accent;
+            x: chart.chart-margin-left + chart.point-inset
+                + (chart.chart-w - 2 * chart.point-inset) * i / 9
+                - self.width / 2;
+            y: chart.chart-margin-top + chart.point-inset + (chart.chart-h - 2 * chart.point-inset)
+                * (chart.has-rpm-table
+                    ? (root.fan-curve-max-rpm - root.fan-curve-rpms[level - 1]) / root.fan-curve-max-rpm
+                    : (10 - level) / 10)
+                - self.height / 2;
+            border-width: chart.active-index == i ? 3px : 1px;
+            border-color: chart.active-index == i ? Theme.text-primary : Theme.bg-card;
+        }
+
+        // One TouchArea covers the entire plot region. On press
+        // we pick the point index closest to mouse-x; while the
+        // pointer is down we update THAT point's level from
+        // mouse-y — no dot-position feedback loop, so dots stay
+        // pinned to the cursor for the whole gesture.
+        property <int> active-index: -1;
+        property <int> selected-index: 0;
+        property <int> tooltip-index: chart.active-index >= 0
+            ? chart.active-index
+            : curve-hit.hover-index;
+        property <bool> tooltip-visible: curve-hit.has-hover || curve-hit.pressed;
+        property <length> tooltip-width: 214px;
+        property <length> tooltip-point-x: chart.tooltip-index >= 0
+            ? chart.chart-margin-left + chart.point-inset
+                + (chart.chart-w - 2 * chart.point-inset) * chart.tooltip-index / 9
+            : 0px;
+        property <length> tooltip-point-y: chart.tooltip-index >= 0
+            ? chart.chart-margin-top + chart.point-inset
+                + (chart.chart-h - 2 * chart.point-inset)
+                * (chart.has-rpm-table
+                    ? (root.fan-curve-max-rpm - root.fan-curve-rpms[root.fan-curve[chart.tooltip-index] - 1])
+                        / root.fan-curve-max-rpm
+                    : (10 - root.fan-curve[chart.tooltip-index]) / 10)
+            : 0px;
+        curve-hit := TouchArea {
+            accessible-role: slider;
+            accessible-label: root.t.fan-curve + " · Stage " + (chart.selected-index + 1);
+            accessible-value: root.fan-curve[chart.selected-index];
+            accessible-value-minimum: 1;
+            accessible-value-maximum: 10;
+            accessible-value-step: 1;
+            accessible-action-set-value(v) => {
+                if (v.is-float()) {
+                    let level = max(1, min(10, Math.round(v.to-float())));
+                    if (root.fan-curve[chart.selected-index] != level) {
+                        root.edit-fan-curve-point(chart.selected-index, level);
+                        root.fan-curve-dirty = true;
+                    }
+                }
+            }
+            accessible-action-increment => {
+                let i = chart.selected-index;
+                if (root.fan-curve[i] < 10) {
+                    root.edit-fan-curve-point(i, root.fan-curve[i] + 1);
+                    root.fan-curve-dirty = true;
+                }
+            }
+            accessible-action-decrement => {
+                let i = chart.selected-index;
+                if (root.fan-curve[i] > 1) {
+                    root.edit-fan-curve-point(i, root.fan-curve[i] - 1);
+                    root.fan-curve-dirty = true;
+                }
+            }
+            x: chart.chart-margin-left;
+            y: chart.chart-margin-top;
+            width: chart.chart-w;
+            height: chart.chart-h;
+            // A hover-only index keeps the tooltip useful before a
+            // drag starts; active-index takes precedence while held.
+            property <int> hover-index: self.has-hover
+                ? max(0, min(9, Math.round(self.mouse-x / chart.chart-w * 9)))
+                : -1;
+            pointer-event(ev) => {
+                if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) {
+                    // Pick the nearest column tick (0..9).
+                    let raw-idx = Math.round(self.mouse-x / chart.chart-w * 9);
+                    chart.active-index = max(0, min(9, raw-idx));
+                    chart.selected-index = chart.active-index;
+                    root.fan-curve-editing = true;
+                } else if (ev.kind == PointerEventKind.up) {
+                    chart.active-index = -1;
+                    if (chart.curve-dirty) {
+                        chart.curve-dirty = false;
+                        // Dragging is local-only. Save explicitly.
+                        root.fan-curve-dirty = true;
+                    }
+                    root.fan-curve-editing = false;
+                }
+            }
+            moved => {
+                if (self.pressed && chart.active-index >= 0) {
+                    let frac = 1.0 - (self.mouse-y / chart.chart-h);
+                    // Use the same nonlinear firmware RPM scale that
+                    // positions the dots. Midpoints select the nearest
+                    // displayed L1..L10 speed.
+                    let target-rpm = max(0, min(root.fan-curve-max-rpm,
+                        frac * root.fan-curve-max-rpm));
+                    let raw = !chart.has-rpm-table ? Math.round(frac * 10)
+                        : target-rpm < (root.fan-curve-rpms[0] + root.fan-curve-rpms[1]) / 2 ? 1
+                        : target-rpm < (root.fan-curve-rpms[1] + root.fan-curve-rpms[2]) / 2 ? 2
+                        : target-rpm < (root.fan-curve-rpms[2] + root.fan-curve-rpms[3]) / 2 ? 3
+                        : target-rpm < (root.fan-curve-rpms[3] + root.fan-curve-rpms[4]) / 2 ? 4
+                        : target-rpm < (root.fan-curve-rpms[4] + root.fan-curve-rpms[5]) / 2 ? 5
+                        : target-rpm < (root.fan-curve-rpms[5] + root.fan-curve-rpms[6]) / 2 ? 6
+                        : target-rpm < (root.fan-curve-rpms[6] + root.fan-curve-rpms[7]) / 2 ? 7
+                        : target-rpm < (root.fan-curve-rpms[7] + root.fan-curve-rpms[8]) / 2 ? 8
+                        : target-rpm < (root.fan-curve-rpms[8] + root.fan-curve-rpms[9]) / 2 ? 9
+                        : 10;
+                    let clamped = max(1, min(10, raw));
+                    let i = chart.active-index;
+                    if (clamped != root.fan-curve[i]) {
+                        root.edit-fan-curve-point(i, clamped);
+                        chart.curve-dirty = true;
+                    }
+                }
+            }
+        }
+
+        // Contextual readout: keep the plot and physical scale clear
+        // until a point is hovered or dragged. Its placement flips
+        // below points near the top and clamps horizontally so it
+        // never covers the axis labels or escapes the chart.
+        if chart.tooltip-visible : Rectangle {
+            x: max(chart.chart-margin-left,
+                min(chart.width - chart.chart-margin-right - chart.tooltip-width,
+                    chart.tooltip-point-x - chart.tooltip-width / 2));
+            y: chart.tooltip-point-y < chart.chart-margin-top + 50px
+                ? chart.tooltip-point-y + 18px
+                : chart.tooltip-point-y - 42px;
+            width: chart.tooltip-width;
+            height: 30px;
+            border-radius: 6px;
+            background: #101722dd;
+            border-width: 1px;
+            border-color: #8aa4c4aa;
+            Text {
+                x: 8px;
+                y: (parent.height - self.preferred-height) / 2;
+                text: chart.has-rpm-table
+                    ? "L" + root.fan-curve[chart.tooltip-index] + " · "
+                        + root.fan-curve-rpms[root.fan-curve[chart.tooltip-index] - 1] + " RPM · "
+                        + "#" + (chart.tooltip-index + 1)
+                    : "L" + root.fan-curve[chart.tooltip-index] + " · #"
+                        + (chart.tooltip-index + 1);
+                color: Theme.text-secondary;
+                font-size: Theme.font-small;
+            }
+        }
+
+    }
+    // Explanation + reset in a separate row under the chart so
+    // the plot itself keeps its clean visual weight and the
+    // button doesn't overlap the axis. Description first, then
+    // the button right-aligned. A trailing spacer stops the last
+    // Apply-changes ActionButton from touching this row.
+    if root.fan-curve-supported : Text {
+        text: root.t.fan-curve-desc;
+        color: Theme.text-muted;
+        font-size: Theme.font-small;
+        wrap: word-wrap;
+    }
+    if root.fan-curve-supported : HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        ActionButton {
+            width: 180px;
+            label: root.t.fan-curve-apply;
+            enabled: root.fan-curve-dirty && !root.fan-curve-applying;
+            clicked => { root.set-fan-curve(root.fan-curve); }
+        }
+        ActionButton {
+            width: 180px;
+            label: root.t.fan-curve-reset;
+            secondary: true;
+            enabled: !root.fan-curve-applying;
+            clicked => {
+                root.fan-curve = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+                root.fan-curve-dirty = true;
+            }
+        }
+    }
+    if !root.fan-curve-supported : Rectangle {
+        height: 84px;
+        border-radius: 8px;
+        background: Theme.bg-card;
+        border-width: 1px;
+        border-color: Theme.border;
+        Text {
+            text: root.t.fan-curve-unsupported;
+            color: Theme.text-muted;
+            font-size: Theme.font-body;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            width: parent.width;
+            height: parent.height;
+            overflow: elide;
+        }
+    }
+    if root.fan-curve-supported : Rectangle { height: 12px; }
+}

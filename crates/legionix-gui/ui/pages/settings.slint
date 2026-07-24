@@ -10,14 +10,24 @@ export component SettingsPage inherits VerticalLayout {
     in property <bool> autostart;
     in property <int> font-scale-index;
     in property <int> theme-index;
+    in property <int> tray-icon-style-index;
+    in property <[string]> auto-profile-options;
+    in property <int> profile-on-ac-index;
+    in property <int> profile-on-battery-index;
     callback set-language(int);
     callback set-autostart(bool);
     callback set-font-scale(int);
     callback set-theme(int);
+    callback set-tray-icon-style(int);
+    callback set-profile-on-ac(int);
+    callback set-profile-on-battery(int);
     in property <bool> auto-update: true;
     in property <int> update-check-interval-min: 1440;
     in property <bool> igpu-primary: false;
     in property <bool> igpu-primary-supported: false;
+    // Session pinning is meaningless without a discrete GPU; the card stays
+    // visible while pinning is active so the user can always undo it.
+    in property <bool> has-dgpu: false;
     callback set-igpu-primary(bool);
     in property <bool> update-available: false;
     in property <string> update-info-text: "";
@@ -31,7 +41,7 @@ export component SettingsPage inherits VerticalLayout {
     padding: Theme.page-padding;
     spacing: Theme.page-spacing;
 
-    Text { text: root.t.settings; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 700; }
+    Text { text: root.t.settings; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 700; overflow: elide; }
 
     ScrollView {
     vertical-stretch: 1;
@@ -63,6 +73,42 @@ export component SettingsPage inherits VerticalLayout {
     }
 
     SettingsRow {
+        title: root.t.tray-icon-style;
+        description: root.t.tray-icon-style-desc;
+        ComboBox {
+            accessible-label: root.t.tray-icon-style;
+            width: 200px;
+            model: [root.t.tray-icon-digits, root.t.tray-icon-dial];
+            current-index: root.tray-icon-style-index;
+            selected(v) => { root.set-tray-icon-style(self.current-index); }
+        }
+    }
+
+    SettingsRow {
+        title: root.t.auto-profile-ac;
+        description: root.t.auto-profile-desc;
+        ComboBox {
+            accessible-label: root.t.auto-profile-ac;
+            width: 200px;
+            model: root.auto-profile-options;
+            current-index: root.profile-on-ac-index;
+            selected(v) => { root.set-profile-on-ac(self.current-index); }
+        }
+    }
+
+    SettingsRow {
+        title: root.t.auto-profile-battery;
+        description: root.t.auto-profile-desc;
+        ComboBox {
+            accessible-label: root.t.auto-profile-battery;
+            width: 200px;
+            model: root.auto-profile-options;
+            current-index: root.profile-on-battery-index;
+            selected(v) => { root.set-profile-on-battery(self.current-index); }
+        }
+    }
+
+    SettingsRow {
         title: root.t.font-size;
         description: root.t.font-size-desc;
         ComboBox {
@@ -86,7 +132,7 @@ export component SettingsPage inherits VerticalLayout {
         VerticalLayout {
             padding: 18px;
             spacing: 10px;
-            Text { text: root.t.updates; color: Theme.text-primary; font-size: Theme.font-nav; }
+            Text { text: root.t.updates; color: Theme.text-primary; font-size: Theme.font-nav; overflow: elide; }
             Text { text: root.t.updates-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
 
             HorizontalLayout {
@@ -94,7 +140,7 @@ export component SettingsPage inherits VerticalLayout {
                 VerticalLayout {
                     spacing: 2px;
                     alignment: center;
-                    Text { text: root.t.auto-update; color: Theme.text-primary; font-size: Theme.font-body; }
+                    Text { text: root.t.auto-update; color: Theme.text-primary; font-size: Theme.font-body; overflow: elide; }
                 }
                 Switch { accessible-label: root.t.auto-update; checked: root.auto-update; toggled => { root.set-auto-update(self.checked); } }
             }
@@ -103,7 +149,7 @@ export component SettingsPage inherits VerticalLayout {
                 VerticalLayout {
                     spacing: 2px;
                     alignment: center;
-                    Text { text: root.t.update-interval; color: Theme.text-primary; font-size: Theme.font-body; }
+                    Text { text: root.t.update-interval; color: Theme.text-primary; font-size: Theme.font-body; overflow: elide; }
                 }
                 Rectangle { horizontal-stretch: 1; }
                 ComboBox {
@@ -151,6 +197,7 @@ export component SettingsPage inherits VerticalLayout {
                 text: root.t.update-none;
                 color: Theme.text-muted;
                 font-size: Theme.font-caption;
+                overflow: elide;
             }
             if root.update-available : HorizontalLayout {
                 spacing: 8px;
@@ -164,6 +211,7 @@ export component SettingsPage inherits VerticalLayout {
                             color: Theme.text-secondary;
                             font-size: Theme.font-body;
                             vertical-alignment: center;
+                            overflow: elide;
                         }
                         Text {
                             text: root.update-version;
@@ -171,6 +219,7 @@ export component SettingsPage inherits VerticalLayout {
                             font-size: Theme.font-body;
                             font-weight: 700;
                             vertical-alignment: center;
+                            overflow: elide;
                         }
                     }
                     Text {
@@ -178,6 +227,7 @@ export component SettingsPage inherits VerticalLayout {
                         color: Theme.text-muted;
                         font-size: Theme.font-caption;
                         vertical-alignment: center;
+                        overflow: elide;
                     }
                 }
                 ActionButton {
@@ -192,7 +242,7 @@ export component SettingsPage inherits VerticalLayout {
     // iGPU-primary session — pins the compositor to the integrated GPU
     // on next login so the dGPU can go to D3cold. Writes a systemd
     // user-env file; takes effect after logout + login.
-    Rectangle {
+    if root.has-dgpu || root.igpu-primary : Rectangle {
         background: Theme.bg-card;
         border-radius: 12px;
         min-height: 72px;
@@ -208,6 +258,7 @@ export component SettingsPage inherits VerticalLayout {
                         text: root.t.igpu-primary;
                         color: Theme.text-primary;
                         font-size: Theme.font-nav;
+                        overflow: elide;
                     }
                     Text {
                         text: root.t.igpu-primary-desc;

@@ -150,6 +150,8 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
     app.set_rapid_charge(snap.rapid_charge.unwrap_or(false));
     app.set_has_fn_lock(snap.fn_lock.is_some());
     app.set_fn_lock(snap.fn_lock.unwrap_or(false));
+    app.set_has_usb_charging(snap.usb_charging.is_some());
+    app.set_usb_charging(snap.usb_charging.unwrap_or(false));
     app.set_has_camera_privacy(snap.camera_power.is_some());
     // UI: "Camera Privacy" = camera OFF, so we invert the raw camera_power state.
     app.set_camera_privacy(snap.camera_power.map(|v| !v).unwrap_or(false));
@@ -389,12 +391,17 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
             .unwrap_or_else(|| "—".into())
             .into(),
     );
-    app.set_bat_tech(
-        snap.battery_technology
-            .clone()
-            .unwrap_or_else(|| "—".into())
+    app.set_bat_tech(match snap.battery_technology.as_deref() {
+        // Kernel power_supply "technology" values; anything unknown shows raw.
+        Some("lithium-polymer" | "Li-poly") => t!("battery.tech_li_poly", locale = lang.code())
+            .as_ref()
             .into(),
-    );
+        Some("lithium-ion" | "Li-ion") => t!("battery.tech_li_ion", locale = lang.code())
+            .as_ref()
+            .into(),
+        Some(other) => other.into(),
+        None => "—".into(),
+    });
     match (
         snap.battery_energy_full_wh,
         snap.battery_energy_full_design_wh,
@@ -436,9 +443,9 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
         _ => 0.0,
     };
     app.set_mem_frac(mem_frac);
-    // Overall fan gauge = HIGHEST per-fan fraction (each fan against its
-    // own max). At peak, arc always fills to 100% regardless of asymmetric
-    // firmware maxes between CPU and GPU fans.
+    // Overall fan gauge = HIGHEST per-fan fraction. Firmware exposes one
+    // cross-record ceiling (fan_max_rpm has a single element), so every
+    // channel is normalised against that shared max.
     let peak_frac = snap
         .fans
         .iter()
@@ -447,7 +454,7 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
         .fold(0.0_f32, f32::max);
     app.set_fan_frac(peak_frac);
 
-    // Per-fan model — each entry normalised against ITS own firmware max.
+    // Per-fan model — every entry normalised against the shared firmware max.
     let fan_entries: Vec<FanEntry> = snap
         .fans
         .iter()
@@ -478,6 +485,8 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
             return t!("temp.drive_n", locale = lang.code(), n = n).into_owned();
         }
         match key {
+            "acpi" => t!("temp.acpi", locale = lang.code()).into_owned(),
+            // Older daemons still send "chassis" for the ACPI zone.
             "chassis" => t!("temp.chassis", locale = lang.code()).into_owned(),
             "wifi" => t!("temp.wifi", locale = lang.code()).into_owned(),
             other => other.to_string(),
@@ -570,6 +579,29 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
             .iter()
             .map(|c| translate_profile(c, lang).into())
             .collect();
+        // Power-source automation UI: option 0 disables, the rest mirror the
+        // profile choices; stored values resolve back to an index so a stale
+        // config entry (profile no longer offered) degrades to "off".
+        let config = legionix_core::GuiConfig::load();
+        let profile_index_of = |value: &str| -> i32 {
+            if value.is_empty() {
+                0
+            } else {
+                iface
+                    .choices
+                    .iter()
+                    .position(|c| c == value)
+                    .map(|p| p as i32 + 1)
+                    .unwrap_or(0)
+            }
+        };
+        app.set_profile_on_ac_index(profile_index_of(&config.profile_on_ac));
+        app.set_profile_on_battery_index(profile_index_of(&config.profile_on_battery));
+        app.set_tray_icon_style_index(i32::from(config.tray_icon_style == "dial"));
+        let mut auto_profile_options: Vec<SharedString> = vec![app.get_t().auto_profile_off];
+        auto_profile_options.extend(choices_display.iter().cloned());
+        app.set_auto_profile_options(ModelRc::new(VecModel::from(auto_profile_options)));
+
         app.set_choices(ModelRc::new(VecModel::from(choices)));
         app.set_choices_display(ModelRc::new(VecModel::from(choices_display)));
     }

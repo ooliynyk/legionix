@@ -1370,18 +1370,28 @@ static void legionix_discover_capabilities(void)
 
 		support = legionix_wmi_capdata00_support(
 			LEGIONIX_ATTR_DYNAMIC_DISPLAY);
+		/*
+		 * A complete CapData table whose DYNAMIC_DISPLAY row is absent
+		 * OR declared with the VALID bit clear (16APH8 reports
+		 * support=0x6) is an authoritative "no usable dynamic-display
+		 * route"; raw policy 0/1/2 stays exposed. Only a failed or
+		 * partial CapData query remains UNKNOWN.
+		 */
 		legionix_caps.dynamic_display_unsupported =
-			legionix_caps.capdata00_complete && support == 0;
+			legionix_caps.capdata00_complete &&
+			!(support & LEGIONIX_SUPPORT_VALID);
 		legionix_caps.dynamic_display_get =
 			legionix_supports(support, LEGIONIX_SUPPORT_GET);
 		legionix_caps.dynamic_display_set =
 			legionix_supports(support,
 				LEGIONIX_SUPPORT_GET | LEGIONIX_SUPPORT_SET);
-		if (!legionix_caps.capdata00_present)
-			legionix_caps.dynamic_display_get =
-				!legionix_wmi_get_feature(
-					LEGIONIX_ATTR_DYNAMIC_DISPLAY, &value) &&
-				value <= 1;
+		/*
+		 * No probe fallback for DYNAMIC_DISPLAY: firmware answers Get
+		 * on unimplemented attributes with the CapData default
+		 * (observed 1 on 16APH8), so a successful unknown read is not
+		 * evidence of a live display route and must never enable
+		 * combined-mode inference (docs/knowledge/03).
+		 */
 
 		support = legionix_wmi_capdata00_support(
 			LEGIONIX_ATTR_DGPU_NOTIFY);

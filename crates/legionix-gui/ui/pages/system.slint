@@ -9,7 +9,7 @@ export component SystemPage inherits VerticalLayout {
     padding: Theme.page-padding;
     spacing: Theme.page-spacing;
 
-    Text { text: root.t.system; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 700; }
+    Text { text: root.t.system; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 700; overflow: elide; }
     ScrollView {
         VerticalLayout {
             spacing: 8px;
@@ -21,7 +21,7 @@ export component SystemPage inherits VerticalLayout {
                     padding-left: 16px;
                     padding-right: 16px;
                     spacing: 12px;
-                    Text { width: 200px; text: r.key; color: Theme.text-secondary; font-size: Theme.font-body; vertical-alignment: center; }
+                    Text { width: 200px; text: r.key; color: Theme.text-secondary; font-size: Theme.font-body; vertical-alignment: center; overflow: elide; }
                     Text { text: r.value; color: Theme.text-primary; font-size: Theme.font-body; vertical-alignment: center; wrap: word-wrap; }
                 }
             }

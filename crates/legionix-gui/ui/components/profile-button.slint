@@ -12,5 +12,5 @@ export component ProfileButton inherits Rectangle {
         accessible-label: root.label;
         clicked => { root.clicked(); }
     }
-    Text { text: root.label; color: root.active ? Theme.text-on-accent : Theme.text-inactive; font-size: Theme.font-body; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+    Text { width: parent.width; text: root.label; color: root.active ? Theme.text-on-accent : Theme.text-inactive; font-size: Theme.font-body; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
 }

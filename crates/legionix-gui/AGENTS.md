@@ -1,0 +1,36 @@
+# legionix-gui — contract
+
+Slint desktop app. Owns the window UI, settings, updater flow and the tray
+process lifecycle (spawns `legionix-tray`, never renders the tray itself).
+
+## Layout of `ui/`
+
+- `app.slint` — window shell, navigation, page switching.
+- `pages/` — one file per page (dashboard, performance, battery, settings, system).
+- `components/` — reusable widgets; a widget used by 2+ pages lives here.
+- `theme.slint` — ALL design tokens: colors, radii, spacing, typography.
+- `types.slint`, `tooltip.slint` — shared structs/helpers.
+
+## Local contracts
+
+- **Tokens only**: pages/components take colors, spacing, radii and font
+  sizes from `theme.slint`. No hardcoded hex/px values in pages — a new
+  visual value starts life as a token.
+- **Dark/light**: both palettes live in `theme.slint`, switched by the
+  portal-driven preference. A new color is added to both palettes at once.
+- **Text never overflows**: any `Text` whose content is dynamic (i18n,
+  telemetry, preset names) gets `overflow: elide` and a container that can
+  actually shrink (`min-width: 0` in the flex direction). Verify with the
+  longest locale (Ukrainian) at font scale 1.3.
+- **i18n**: no user-visible literals in `.slint` or Rust; keys go through
+  `t!` and land in both `en.yml` and `uk.yml`.
+- **Component size**: a page/component approaching ~400 lines gets split
+  along visual-section boundaries into `components/`.
+- **No DE branches** in look (root rule); capability checks (tray host
+  presence) may branch on the environment, styling may not.
+
+## Verification
+
+`cargo check -p legionix-gui && cargo test -p legionix-gui`
+(needs `pkg-config`, `libfontconfig-dev`, `libxkbcommon-dev`).
+Visual check: run `target/release/legionix-gui` on the live session.

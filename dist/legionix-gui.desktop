@@ -1,9 +1,15 @@
 [Desktop Entry]
 Type=Application
-Name=legionix
+Name=Legionix
+GenericName=Legion Control Center
+GenericName[uk]=Центр керування Legion
 Comment=Lenovo Legion control: profiles, limits, telemetry
+Comment[uk]=Керування Lenovo Legion: профілі, ліміти, телеметрія
 Exec=/usr/local/bin/legionix-gui
 Icon=legionix
-Categories=System;Settings;HardwareSettings;
+Categories=Settings;HardwareSettings;
+Keywords=legion;lenovo;fan;cooling;tdp;power;profile;battery;performance;
+Keywords[uk]=легіон;леново;кулер;охолодження;живлення;профіль;батарея;продуктивність;
 StartupNotify=true
 StartupWMClass=legionix-gui
+SingleMainWindow=true

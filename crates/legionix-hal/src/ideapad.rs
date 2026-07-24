@@ -165,12 +165,10 @@ fn parse_charge_types(raw: &str) -> Result<ChargeTypes> {
         if !available.contains(&mode) {
             available.push(mode);
         }
-        if selected {
-            if current.replace(mode).is_some() {
-                return Err(Error::NotSupported(format!(
-                    "multiple active battery charge types in {raw:?}"
-                )));
-            }
+        if selected && current.replace(mode).is_some() {
+            return Err(Error::NotSupported(format!(
+                "multiple active battery charge types in {raw:?}"
+            )));
         }
     }
     let current = current.ok_or_else(|| {
@@ -247,9 +245,7 @@ fn set_charge_mode_verified(path: &Path, target: ChargeMode) -> Result<()> {
     if before.current == target {
         return Ok(());
     }
-    if let Err(error) = write_str(path, target.token()) {
-        return Err(error);
-    }
+    write_str(path, target.token())?;
     const READBACK_ATTEMPTS: u8 = 8;
     const READBACK_DELAY: Duration = Duration::from_millis(125);
     let mut observed = read_charge_types(path);
@@ -364,13 +360,83 @@ pub fn set_fn_lock(enabled: bool) -> Result<()> {
     set_bool_verified("fn_lock", &p, enabled)
 }
 
-// ── camera_power ──────────────────────────────────────────────────────────
+// ── usb_charging ──────────────────────────────────────────────────────────
+// Always-on USB: keep the powered USB port charging phones while the
+// laptop sleeps or is off. Plain VPC boolean, same shape as fn_lock.
 
-pub fn camera_power() -> Result<Option<bool>> {
-    let Some(p) = node("camera_power")? else {
+pub fn usb_charging() -> Result<Option<bool>> {
+    let Some(p) = node("usb_charging")? else {
         return Ok(None);
     };
     Ok(Some(read_i64(&p)? == 1))
+}
+
+pub fn set_usb_charging(enabled: bool) -> Result<()> {
+    let _guard = MUTATION_LOCK
+        .lock()
+        .map_err(|_| Error::NotSupported("ideapad mutation lock poisoned".into()))?;
+    let p = node("usb_charging")?.ok_or(Error::NotFound("usb_charging"))?;
+    set_bool_verified("usb_charging", &p, enabled)
+}
+
+// ── camera_power ──────────────────────────────────────────────────────────
+//
+// Two backends. Preferred: the VPC `camera_power` node. Newer firmware/
+// kernels drop it (CFG bit 19 unset on 2023+ AMD Legions), yet the machine
+// still ships a fixed UVC webcam — for those the kernel-standard software
+// kill is the per-device USB `authorized` flag: 0 detaches the camera,
+// 1 re-probes it, and a reboot always restores the default (authorized).
+
+const USB_DEVICES: &str = "/sys/bus/usb/devices";
+
+/// The built-in webcam's device directory, if any. Only devices that are
+/// both fixed (`removable == "fixed"`) and video-class qualify — external
+/// webcams are never touched. A deauthorized camera loses its interface
+/// subdirs, so a fixed device with `authorized == 0` and a camera-ish
+/// product string still counts (otherwise the toggle would vanish the
+/// moment it is switched off).
+fn usb_camera_dir_in(root: &Path) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(root).ok()?;
+    let mut candidates: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.join("idVendor").exists() && path.join("authorized").exists())
+        .filter(|path| {
+            read_trimmed(&path.join("removable")).is_ok_and(|removable| removable == "fixed")
+        })
+        .filter(|path| {
+            has_video_interface(path)
+                || (read_i64(&path.join("authorized")).is_ok_and(|a| a == 0)
+                    && read_trimmed(&path.join("product"))
+                        .is_ok_and(|product| product.to_lowercase().contains("cam")))
+        })
+        .collect();
+    candidates.sort();
+    candidates.into_iter().next()
+}
+
+fn usb_camera_dir() -> Option<PathBuf> {
+    usb_camera_dir_in(Path::new(USB_DEVICES))
+}
+
+fn has_video_interface(device: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(device) else {
+        return false;
+    };
+    entries
+        .flatten()
+        .map(|entry| entry.path())
+        .any(|iface| read_trimmed(&iface.join("bInterfaceClass")).is_ok_and(|class| class == "0e"))
+}
+
+pub fn camera_power() -> Result<Option<bool>> {
+    if let Some(p) = node("camera_power")? {
+        return Ok(Some(read_i64(&p)? == 1));
+    }
+    let Some(dir) = usb_camera_dir() else {
+        return Ok(None);
+    };
+    Ok(Some(read_i64(&dir.join("authorized"))? == 1))
 }
 
 pub fn set_camera_power(enabled: bool) -> Result<()> {
@@ -378,8 +444,24 @@ pub fn set_camera_power(enabled: bool) -> Result<()> {
         .lock()
         .map_err(|_| Error::NotSupported("ideapad mutation lock poisoned".into()))?;
     ensure_camera_wmi_driver();
-    let p = node("camera_power")?.ok_or(Error::NotFound("camera_power"))?;
-    set_bool_verified("camera_power", &p, enabled)
+    if let Some(p) = node("camera_power")? {
+        return set_bool_verified("camera_power", &p, enabled);
+    }
+    let dir = usb_camera_dir().ok_or(Error::NotFound("camera_power"))?;
+    let path = dir.join("authorized");
+    write_str(&path, if enabled { "1" } else { "0" })?;
+    let read_back = read_i64(&path)? == 1;
+    if read_back != enabled {
+        return Err(Error::NotSupported(format!(
+            "usb camera authorized read-back mismatch: wanted {enabled}, got {read_back}"
+        )));
+    }
+    log::info!(
+        "camera_power via usb fallback: {} authorized={}",
+        dir.display(),
+        enabled as u8
+    );
+    Ok(())
 }
 
 // ── conservation_mode ─────────────────────────────────────────────────────
@@ -451,6 +533,45 @@ mod tests {
         ));
         std::fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn usb_camera_fallback_selects_only_fixed_video_devices() {
+        let root = fixture("usbcam");
+        let write = |dir: &Path, name: &str, value: &str| {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join(name), value).unwrap();
+        };
+
+        // External webcam: video class but removable — must never match.
+        let external = root.join("2-1");
+        write(&external, "idVendor", "046d");
+        write(&external, "authorized", "1");
+        write(&external, "removable", "removable");
+        write(&external.join("2-1:1.0"), "bInterfaceClass", "0e");
+
+        // Fixed non-video device (HID hub) — must never match.
+        let hid = root.join("1-4");
+        write(&hid, "idVendor", "048d");
+        write(&hid, "authorized", "1");
+        write(&hid, "removable", "fixed");
+        write(&hid.join("1-4:1.0"), "bInterfaceClass", "03");
+
+        // The built-in camera: fixed + UVC interface.
+        let cam = root.join("1-3");
+        write(&cam, "idVendor", "30c9");
+        write(&cam, "authorized", "1");
+        write(&cam, "removable", "fixed");
+        write(&cam, "product", "Integrated Camera");
+        write(&cam.join("1-3:1.0"), "bInterfaceClass", "0e");
+
+        assert_eq!(usb_camera_dir_in(&root), Some(cam.clone()));
+
+        // Deauthorized: interfaces vanish, but the fixed camera-ish product
+        // keeps the device discoverable so the toggle can switch it back on.
+        std::fs::remove_dir_all(cam.join("1-3:1.0")).unwrap();
+        std::fs::write(cam.join("authorized"), "0").unwrap();
+        assert_eq!(usb_camera_dir_in(&root), Some(cam));
     }
 
     #[test]

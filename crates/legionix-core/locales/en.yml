@@ -7,6 +7,9 @@ nav:
   system: System
   settings: Settings
 
+app:
+  open_logs: Open diagnostics logs
+
 card:
   cpu: CPU
   gpu: GPU
@@ -16,8 +19,6 @@ card:
   gpu_igpu_only: NVIDIA driver is not bound to this GPU
   gpu_igpu_only_active: "Active now — iGPU-only policy selected"
   nvme: NVMe
-  fan1: Fan 1
-  fan2: Fan 2
   power: Power
   charge: Charge
   power_source: Power source
@@ -35,6 +36,7 @@ card:
   fans_unavailable: Fan RPM not detectable on this model.
 
 temp:
+  acpi: ACPI
   chassis: Chassis
   wifi: Wi-Fi
   nvme_n: "NVMe %{n}"
@@ -78,6 +80,8 @@ battery:
   system_power: System power
   voltage: Voltage
   technology: Technology
+  tech_li_poly: Li-polymer
+  tech_li_ion: Li-ion
   temp: Temperature
   cycles: Cycles
   model: Model
@@ -102,6 +106,14 @@ settings:
   theme_light: Light
   fn_lock: Fn Lock
   fn_lock_desc: "When enabled, Fn keys act as function keys (F1–F12) without pressing Fn."
+  usb_charging: Always-on USB
+  usb_charging_desc: "Keep the powered USB port charging devices while the laptop sleeps or is off."
+  tray_icon_style: Tray icon style
+  tray_icon_style_desc: "Artwork of the tray icon — also switchable from the tray's right-click menu."
+  auto_profile_desc: "Switch the power mode automatically when the charger is plugged or unplugged. Fires on the transition only, so manual choices stick until the next plug/unplug."
+  auto_profile_ac: Power mode on AC
+  auto_profile_battery: Power mode on battery
+  auto_profile_off: "Don't switch"
   camera_privacy: Camera Privacy
   camera_privacy_desc: "Disable the built-in camera at the hardware level."
   igpu_primary: Start desktop session on iGPU
@@ -198,6 +210,9 @@ tray:
   quit: Quit
   fan: Fan
   preset: Preset
+  icon_style: Icon style
+  icon_style_digits: Temperature digits
+  icon_style_dial: Fan dial
   no_host_gnome: 'No system tray detected. Install the GNOME "AppIndicator and KStatusNotifierItem Support" extension to get the tray icon.'
   no_host_generic: No system tray detected — the tray icon is unavailable in this environment.
   install_extension: Install extension

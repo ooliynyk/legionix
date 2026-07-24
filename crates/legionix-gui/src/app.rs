@@ -18,6 +18,18 @@ use legionix_core::preset::Preset;
 use crate::{AppWindow, autostart, i18n, service};
 use service::Resolution;
 
+/// Map a power-source-automation ComboBox index back to the raw profile
+/// name; index 0 is the "don't switch" option and clears the setting.
+fn profile_choice_at(app: &AppWindow, index: i32) -> String {
+    if index <= 0 {
+        return String::new();
+    }
+    app.get_choices()
+        .row_data(index as usize - 1)
+        .map(|choice| choice.to_string())
+        .unwrap_or_default()
+}
+
 fn normalized_fan_curve_edit(current: &[i32], index: usize, level: i32) -> Option<Vec<i32>> {
     if current.len() != 10 || index >= current.len() {
         return None;
@@ -218,9 +230,10 @@ impl AppState {
         }
 
         // Firmware routinely resets tunables after reboot. If the machine
-        // starts in Custom/Max-Power, restore the active preset by default.
+        // starts in Custom, restore the active preset by default. Not in
+        // max-power: attribute writes there return EBUSY (verified 16APH8).
         let active = app.get_active_preset_name().to_string();
-        if matches!(app.get_profile().as_str(), "custom" | "max-power") {
+        if legionix_core::profile::allows_attribute_writes(app.get_profile().as_str()) {
             std::thread::spawn(move || startup_reapply_preset(active));
         }
     }
@@ -238,7 +251,8 @@ impl AppState {
                     // firmware-visible curve on both sides so the UI never
                     // silently leaves the user with a different curve.
                     let curve_before = service::snapshot().fan_curve;
-                    let custom_family = matches!(profile.as_str(), "custom" | "max-power");
+                    let custom_family =
+                        legionix_core::profile::is_custom_family(profile.as_str());
                     // Only an explicitly user-applied, read-back-verified
                     // curve may be restored. Do not turn a stock profile's
                     // passively observed table into an override.
@@ -546,6 +560,25 @@ impl AppState {
                 std::thread::spawn(move || {
                     let result = match client::connect() {
                         Some(proxy) => proxy.set_rapid_charge(enabled).map_err(|e| e.to_string()),
+                        None => Err(t!("status.daemon_not_running").into_owned()),
+                    };
+                    let _ = weak.upgrade_in_event_loop(move |app| {
+                        if let Err(e) = result {
+                            service::status_line(&app, t!("status.error", detail = e).into_owned());
+                        }
+                        service::refresh_sensors(&app);
+                    });
+                });
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_set_usb_charging(move |enabled| {
+                use legionix_core::t;
+                let weak = weak.clone();
+                std::thread::spawn(move || {
+                    let result = match client::connect() {
+                        Some(proxy) => proxy.set_usb_charging(enabled).map_err(|e| e.to_string()),
                         None => Err(t!("status.daemon_not_running").into_owned()),
                     };
                     let _ = weak.upgrade_in_event_loop(move |app| {
@@ -1196,6 +1229,8 @@ impl AppState {
         }
         {
             let weak = self.weak.clone();
+            // (profile_choice_at maps a settings ComboBox index back to the
+            // raw profile name; 0 = automation disabled.)
             app.on_set_theme(move |index| {
                 let pref = match index {
                     1 => "dark",
@@ -1205,6 +1240,39 @@ impl AppState {
                 if let Some(app) = weak.upgrade() {
                     crate::theme::apply_preference(&app, pref);
                     app.set_theme_index(index);
+                }
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_set_tray_icon_style(move |index| {
+                let mut config = legionix_core::GuiConfig::load();
+                config.tray_icon_style = if index == 1 { "dial" } else { "digits" }.to_string();
+                config.save();
+                if let Some(app) = weak.upgrade() {
+                    app.set_tray_icon_style_index(index);
+                }
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_set_profile_on_ac(move |index| {
+                if let Some(app) = weak.upgrade() {
+                    let mut config = legionix_core::GuiConfig::load();
+                    config.profile_on_ac = profile_choice_at(&app, index);
+                    config.save();
+                    app.set_profile_on_ac_index(index);
+                }
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_set_profile_on_battery(move |index| {
+                if let Some(app) = weak.upgrade() {
+                    let mut config = legionix_core::GuiConfig::load();
+                    config.profile_on_battery = profile_choice_at(&app, index);
+                    config.save();
+                    app.set_profile_on_battery_index(index);
                 }
             });
         }
@@ -1518,7 +1586,7 @@ fn startup_reapply_preset(preset_name: String) {
         }
     };
     let current = iface.current().unwrap_or_default();
-    if !matches!(current.as_str(), "custom" | "max-power") {
+    if !legionix_core::profile::allows_attribute_writes(current.as_str()) {
         return;
     }
     let store = match preset::Store::load() {

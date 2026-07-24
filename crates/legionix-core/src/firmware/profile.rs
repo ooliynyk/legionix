@@ -93,6 +93,11 @@ impl ProfileInterface {
                 log::info!(
                     "platform profile verified={profile}; attempt={attempt}/{READBACK_ATTEMPTS}"
                 );
+                // Best-effort companion: bias the CPU governor's EPP the way
+                // the firmware profile biases the platform. One chokepoint —
+                // daemon and root-CLI writes both land here. No-op on
+                // machines without EPP; `custom` leaves user tuning alone.
+                legionix_hal::cpufreq::follow_profile(profile);
                 return Ok(());
             }
             if attempt < READBACK_ATTEMPTS {
@@ -109,4 +114,19 @@ impl ProfileInterface {
         log::warn!("platform profile write did not verify; {detail}");
         Err(Error::NotApplied(detail))
     }
+}
+
+/// Profile *family* used for presentation grouping (tray accent, fan-curve
+/// bookkeeping). Kept in one place so GUI, tray and daemon cannot diverge.
+pub fn is_custom_family(profile: &str) -> bool {
+    matches!(profile, "custom" | "max-power")
+}
+
+/// Profiles in which firmware-attribute writes actually apply. Verified live
+/// on 16APH8 (M3CN49WW, kernel 7.0 lenovo-wmi-other): writing
+/// `ppt_pl1_spl` in `max-power` returns EBUSY with an unchanged read-back,
+/// while the same write in `custom` applies and reads back. Every
+/// slider/apply/reapply path must gate on this, not on `is_custom_family`.
+pub fn allows_attribute_writes(profile: &str) -> bool {
+    profile == "custom"
 }

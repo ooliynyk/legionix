@@ -32,6 +32,19 @@ pub struct GuiConfig {
     /// Balanced/Quiet must not become a custom override.
     #[serde(default)]
     pub verified_custom_fan_curve: Option<Vec<u8>>,
+    /// Tray icon artwork: "digits" (full-height temperature, fan underline)
+    /// or "dial" (temperature inside a fan-speed ring). Unknown values fall
+    /// back to "digits" at the render site.
+    #[serde(default = "default_tray_icon_style")]
+    pub tray_icon_style: String,
+    /// Platform profile to apply when AC is plugged in; "" disables the
+    /// automation. Applied by the tray on the transition, not continuously,
+    /// so manual switches always stick until the next plug/unplug.
+    #[serde(default)]
+    pub profile_on_ac: String,
+    /// Platform profile to apply when running on battery; "" disables.
+    #[serde(default)]
+    pub profile_on_battery: String,
 }
 
 fn default_language() -> String {
@@ -48,6 +61,10 @@ fn default_font_scale() -> f32 {
 
 fn default_auto_update() -> bool {
     true
+}
+
+fn default_tray_icon_style() -> String {
+    "digits".to_string()
 }
 
 /// Bounds keep the update-check polite even if someone hand-edits gui.json.
@@ -76,56 +93,6 @@ impl GuiConfig {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::GuiConfig;
-
-    #[test]
-    fn new_and_legacy_configs_default_to_daily_update_checks() {
-        assert_eq!(
-            GuiConfig::default().effective_update_interval_min(),
-            24 * 60
-        );
-
-        let mut legacy: GuiConfig = serde_json::from_str(
-            r#"{
-                "language": "auto",
-                "theme_preference": "auto",
-                "font_scale": 1.0,
-                "auto_update_check": true
-            }"#,
-        )
-        .expect("deserialize config without interval");
-        assert!(legacy.migrate());
-        assert_eq!(legacy.effective_update_interval_min(), 24 * 60);
-
-        let mut pre_release_choice: GuiConfig = serde_json::from_str(
-            r#"{
-                "language": "uk",
-                "theme_preference": "auto",
-                "font_scale": 1.0,
-                "auto_update_check": true,
-                "update_check_interval_min": 15
-            }"#,
-        )
-        .expect("deserialize pre-release saved interval");
-        assert!(pre_release_choice.migrate());
-        assert_eq!(pre_release_choice.effective_update_interval_min(), 24 * 60);
-        assert!(!pre_release_choice.migrate());
-    }
-
-    #[test]
-    fn saved_fan_curves_must_be_nondecreasing() {
-        let mut config = GuiConfig::default();
-        assert!(config.remember_verified_custom_fan_curve(&[1, 2, 2, 4, 5, 6, 7, 8, 9, 10]));
-        assert_eq!(
-            config.verified_custom_fan_curve(),
-            Some([1, 2, 2, 4, 5, 6, 7, 8, 9, 10])
-        );
-        assert!(!config.remember_verified_custom_fan_curve(&[1, 2, 3, 4, 3, 6, 7, 8, 9, 10]));
-    }
-}
-
 impl Default for GuiConfig {
     fn default() -> Self {
         Self {
@@ -136,6 +103,9 @@ impl Default for GuiConfig {
             update_check_interval_min: default_update_interval_min(),
             update_interval_revision: CURRENT_UPDATE_INTERVAL_REVISION,
             verified_custom_fan_curve: None,
+            tray_icon_style: default_tray_icon_style(),
+            profile_on_ac: String::new(),
+            profile_on_battery: String::new(),
         }
     }
 }
@@ -215,5 +185,55 @@ impl GuiConfig {
             }
             Err(e) => log::warn!("gui_config: serialize failed: {e}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GuiConfig;
+
+    #[test]
+    fn new_and_legacy_configs_default_to_daily_update_checks() {
+        assert_eq!(
+            GuiConfig::default().effective_update_interval_min(),
+            24 * 60
+        );
+
+        let mut legacy: GuiConfig = serde_json::from_str(
+            r#"{
+                "language": "auto",
+                "theme_preference": "auto",
+                "font_scale": 1.0,
+                "auto_update_check": true
+            }"#,
+        )
+        .expect("deserialize config without interval");
+        assert!(legacy.migrate());
+        assert_eq!(legacy.effective_update_interval_min(), 24 * 60);
+
+        let mut pre_release_choice: GuiConfig = serde_json::from_str(
+            r#"{
+                "language": "uk",
+                "theme_preference": "auto",
+                "font_scale": 1.0,
+                "auto_update_check": true,
+                "update_check_interval_min": 15
+            }"#,
+        )
+        .expect("deserialize pre-release saved interval");
+        assert!(pre_release_choice.migrate());
+        assert_eq!(pre_release_choice.effective_update_interval_min(), 24 * 60);
+        assert!(!pre_release_choice.migrate());
+    }
+
+    #[test]
+    fn saved_fan_curves_must_be_nondecreasing() {
+        let mut config = GuiConfig::default();
+        assert!(config.remember_verified_custom_fan_curve(&[1, 2, 2, 4, 5, 6, 7, 8, 9, 10]));
+        assert_eq!(
+            config.verified_custom_fan_curve(),
+            Some([1, 2, 2, 4, 5, 6, 7, 8, 9, 10])
+        );
+        assert!(!config.remember_verified_custom_fan_curve(&[1, 2, 3, 4, 3, 6, 7, 8, 9, 10]));
     }
 }

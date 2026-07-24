@@ -74,6 +74,11 @@ impl Service {
         let _mutation = self.lock_mutations()?;
         log::info!("D-Bus SetProfile request: profile={profile}");
         let iface = ProfileInterface::discover().map_err(to_fdo)?;
+        // AC is pre-checked only for "custom" — a known firmware constraint,
+        // and the only profile where attribute writes apply at all
+        // (profile::allows_attribute_writes; max-power returns EBUSY,
+        // verified on 16APH8). max-power itself is not blocked here: a
+        // refused switch still surfaces as a read-back NotApplied error.
         if profile == "custom" {
             let snap = sensors::snapshot().map_err(to_fdo)?;
             if snap.ac_online == Some(false) {
@@ -162,6 +167,26 @@ impl Service {
             Ok(()) => log::info!("D-Bus SetFnLock result: enabled={enabled}; applied=true"),
             Err(e) => {
                 log::warn!("D-Bus SetFnLock result: enabled={enabled}; applied=false; error={e}")
+            }
+        }
+        result
+    }
+
+    async fn set_usb_charging(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        enabled: bool,
+    ) -> fdo::Result<()> {
+        self.authorize(&header).await?;
+        let _mutation = self.lock_mutations()?;
+        log::info!("D-Bus SetUsbCharging request: enabled={enabled}");
+        let result = legionix_core::ideapad::set_usb_charging(enabled).map_err(to_fdo);
+        match &result {
+            Ok(()) => log::info!("D-Bus SetUsbCharging result: enabled={enabled}; applied=true"),
+            Err(e) => {
+                log::warn!(
+                    "D-Bus SetUsbCharging result: enabled={enabled}; applied=false; error={e}"
+                )
             }
         }
         result

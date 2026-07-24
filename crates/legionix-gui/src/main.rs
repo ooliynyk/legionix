@@ -492,8 +492,20 @@ mod layout_tests {
         app.set_installer_ok(false);
         app.set_installer_shown(true);
         app.set_installer_log(first_log.clone().into());
-        slint::platform::update_timers_and_animations();
-        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(2));
+        // Pump until the exported geometry settles instead of a fixed two
+        // iterations: the `changed` re-export callbacks fire one binding
+        // generation after layout, and how many generations that takes
+        // shifts whenever unrelated dashboard content changes the scene's
+        // dirty-binding order.
+        for _ in 0..8 {
+            slint::platform::update_timers_and_animations();
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(2));
+            let viewport = app.get_installer_log_viewport_y();
+            let bottom = app.get_installer_log_bottom_y();
+            if bottom < -1.0 && (viewport - bottom).abs() < 1.0 {
+                break;
+            }
+        }
         slint::platform::update_timers_and_animations();
 
         let bottom = app.get_installer_log_bottom_y();

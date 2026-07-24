@@ -1,55 +1,51 @@
-# Legionix handoff — 2026-07-24
+# Legionix handoff — 2026-07-24 (16APH8 compatibility batch)
 
 ## Baseline
 
-- `main`/`origin/main` end at `932e3ad` (`0.3.51`).
-- The current working tree contains one bounded GPU state/safety/layout batch.
-- Do not create a release merely to test ordinary changes.
+- Branch `gnome-ui`; `f673628` landed the GPU/EPP/USB batch plus the first
+  half of the 16APH8 compatibility fixes; the follow-up commit adds
+  custom-only tunable gating and the model knowledge pages.
+- Second test machine in play: Legion Slim 5 16APH8 (82Y9, M3CN49WW,
+  Debian 13 GNOME Wayland). Full report:
+  `docs/knowledge/models/16aph8-82y9.md`. Machine facts must not be
+  generalized from the 14APH8 reference.
 
-## GPU findings
+## Key 16APH8 findings (all fixed, verified live)
 
-- Firmware policy is `gpu_working_mode=1` (iGPU-only), but NVIDIA
-  `0000:01:00.0` is bound to `nvidia`, runtime `active`, PCI D0.
-- NVIDIA owns connected+enabled `HDMI-A-1`; AMD owns internal `eDP-2`.
-- Runtime bridge exposes modes `0/1/2`, but no `deactivate_dgpu`,
-  dynamic-display, or dGPU-notify endpoint. Static BIOS `_WDG` inventory must
-  not override this runtime capability evidence.
-- LenovoLegionToolkit and LenovoLegionLinux both separate firmware policy from
-  runtime state; LLL explicitly avoids using `nvidia-smi` as a passive probe.
+- Bridge treated CapData `DYNAMIC_DISPLAY support=0x6` (VALID clear) as
+  unknown and hid raw GPU policy; now declared-invalid ⇒ authoritatively
+  unsupported ⇒ `gpu_working_modes = 0 1 2` exposed. DYNAMIC_DISPLAY probe
+  fallback removed (firmware echoes CapData defaults).
+- Firmware-attribute writes apply ONLY in `custom`: `max-power` returns
+  EBUSY with unchanged read-back (live write-test). New
+  `profile::allows_attribute_writes()` gates every editor/reapply path;
+  `is_custom_family()` stays for presentation grouping only.
+- AMD `kind()` decodes the `gpu_metrics` header (v1 discrete, v2/v3 APU);
+  VRAM heuristic is fallback only. `acpitz` label is now honest `acpi`.
+  fan_table parser tolerates the DKMS startup race. Capability flap logs
+  damp to debug after 4 transitions.
 
-## Implemented batch
+## Verification state
 
-- Snapshot separates firmware policy, vendor-driver binding, module set,
-  display ownership, runtime PM/D-state, consumers, and optional metrics.
-- `nvidia-smi` is never queried in iGPU-only or unknown firmware policy and is
-  queried otherwise only for real workloads/active NVIDIA displays.
-- Runtime state is tri-state; `resuming` is active and transitional/unknown
-  values are not labelled suspended.
-- NVIDIA unload is fail-closed on incomplete DRM, `/proc`, module, display,
-  topology, service, or consumer evidence. It never kills applications;
-  rollback verifies the exact pre-operation module set.
-- Load/remove-blacklist remain recovery actions; unload/enable-blacklist retain
-  safety gates.
-- GUI distinguishes the live iGPU-policy mismatch, uses explicit action names,
-  hides unsupported firmware deactivation, and has separate CPU/GPU rows plus
-  wrapped vertical action layouts.
-- E2E rules and launcher now allow stopping exact Legionix GUI/tray processes
-  after resolving `/proc/<pid>/exe`; compositor/display manager/session remain
-  out of bounds.
+- cargo check/test clean across hal/core/daemon/gui/tray (14+9+17+6 tests).
+- Bridge .ko builds clean against kernel 7.0.13 headers; installed via DKMS
+  and confirmed on firmware: `gpu_raw_policy_rw=1`, read-back mode 0.
+- Live write-tests: profile round-trip OK on all three layers
+  (daemon/gamezone-node/acpi); attribute EBUSY matrix recorded.
+- E2E (Slint MCP): en+uk, five pages, zero text overlaps.
 
-## Verification
+## Open items
 
-- Passed: `cargo check -p legionix-gui -p legionixd`.
-- Passed: 12 HAL tests, 2 targeted NVIDIA telemetry tests, 9 GUI tests.
-- Passed: `cargo fmt --check`, `git diff --check`, and launcher `bash -n`.
-- Live Slint MCP confirmed the NVIDIA card says the policy mismatch rather than
-  “unavailable”; semantic geometry and one screenshot showed no overlap.
-- No GPU mode, firmware, module, service, compositor, or session mutation was
-  used for validation.
+- Fn+Q physical keypress check (needs a human).
+- Layout pass on the fractional-1.5 internal panel (window sat on the
+  scale-1.0 external display during E2E); uk + font-scale-1.3 pass covers
+  the layout-stress contract meanwhile.
+- Slint duplicates of the custom-only condition live in
+  `pages/dashboard.slint` and `app.slint` (string compares) — fold into a
+  single exported property if they grow.
 
 ## Context economy
 
-- Start from this handoff plus the latest diff.
+- Start from this handoff plus `docs/knowledge/models/16aph8-82y9.md`.
 - Default to at most two narrow read-only subagents and 1–3 turn forks.
-- Query exact semantic IDs/log patterns and reuse passed checks while source is
-  unchanged.
+- Reuse passed checks while source is unchanged.

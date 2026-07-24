@@ -6,6 +6,7 @@
 //! idle, so it can autostart on login without punishing the memory budget
 //! that the GUI would otherwise cost 24/7.
 
+mod dial;
 mod gui;
 mod render;
 mod segdigits;
@@ -16,7 +17,11 @@ use std::time::Duration;
 
 use legionix_core::i18n::Lang;
 use legionix_core::t;
-use legionix_core::{GuiConfig, attributes, client, preset, profile::ProfileInterface, sensors};
+use legionix_core::{
+    GuiConfig, attributes, client, preset,
+    profile::{ProfileInterface, allows_attribute_writes},
+    sensors,
+};
 
 legionix_core::init!();
 
@@ -24,7 +29,7 @@ struct LegionixTray {
     temp: i64,
     /// Primary exposed fan only. The tray is a thermal-load summary, not a
     /// full telemetry dashboard; the main UI shows every fan channel.
-    cpu_rpm: i64,
+    fan_rpm: i64,
     fan_frac: f32,
     cpu_freq_mhz: Option<i64>,
     cpu_power_w: Option<f32>,
@@ -32,6 +37,7 @@ struct LegionixTray {
     choices: Vec<String>,
     lang: Lang,
     active_preset: String,
+    icon_style: render::IconStyle,
 }
 
 impl ksni::Tray for LegionixTray {
@@ -54,7 +60,16 @@ impl ksni::Tray for LegionixTray {
         let light_scheme = theme::current_scheme() == 1;
         render::SIZES
             .iter()
-            .map(|&s| render::render_icon(s, self.temp, self.fan_frac, &self.profile, light_scheme))
+            .map(|&s| {
+                render::render_icon(
+                    self.icon_style,
+                    s,
+                    self.temp,
+                    self.fan_frac,
+                    &self.profile,
+                    light_scheme,
+                )
+            })
             .collect()
     }
 
@@ -70,8 +85,8 @@ impl ksni::Tray for LegionixTray {
             }
         };
         let label = t!("card.platform_profile", locale = code);
-        let show_preset = !self.active_preset.is_empty()
-            && matches!(self.profile.as_str(), "custom" | "max-power");
+        let show_preset =
+            !self.active_preset.is_empty() && allows_attribute_writes(self.profile.as_str());
         let profile_line = if show_preset {
             format!("{label}: {}", self.active_preset)
         } else {
@@ -84,7 +99,14 @@ impl ksni::Tray for LegionixTray {
         if let Some(pw) = self.cpu_power_w {
             cpu_bits.push(format!("{pw:.0} W"));
         }
-        let stats_line = format!("CPU {} · {} RPM", cpu_bits.join(" · "), self.cpu_rpm);
+        // The first RPM channel is not necessarily the CPU fan (raw firmware
+        // fan IDs are not CPU/GPU labels) — use the neutral fan label.
+        let fan_label = t!("card.fan_n", locale = code, n = 1);
+        let stats_line = format!(
+            "CPU {} · {fan_label} {} RPM",
+            cpu_bits.join(" · "),
+            self.fan_rpm
+        );
         let description = format!("{profile_line}\nv{}", env!("CARGO_PKG_VERSION"));
         ksni::ToolTip {
             title: stats_line,
@@ -147,6 +169,46 @@ impl ksni::Tray for LegionixTray {
         }
 
         items.push(MenuItem::Separator);
+        let code = self.lang.code();
+        let style_item = |label_key: &str, style: render::IconStyle, current: render::IconStyle| {
+            let display = t!(label_key, locale = code).into_owned();
+            let label = if style == current {
+                format!("● {display}")
+            } else {
+                format!("   {display}")
+            };
+            StandardItem {
+                label,
+                activate: Box::new(move |tray: &mut Self| {
+                    tray.icon_style = style;
+                    let mut config = GuiConfig::load();
+                    config.tray_icon_style = style.config_value().to_string();
+                    config.save();
+                }),
+                ..Default::default()
+            }
+            .into()
+        };
+        items.push(
+            SubMenu {
+                label: t!("tray.icon_style", locale = self.lang.code()).into_owned(),
+                submenu: vec![
+                    style_item(
+                        "tray.icon_style_digits",
+                        render::IconStyle::Digits,
+                        self.icon_style,
+                    ),
+                    style_item(
+                        "tray.icon_style_dial",
+                        render::IconStyle::Dial,
+                        self.icon_style,
+                    ),
+                ],
+                ..Default::default()
+            }
+            .into(),
+        );
+        items.push(MenuItem::Separator);
         items.push(
             StandardItem {
                 label: t!("tray.quit", locale = self.lang.code()).into_owned(),
@@ -162,9 +224,10 @@ impl ksni::Tray for LegionixTray {
     }
 }
 
-/// Ask the daemon to switch profile; when the new profile is custom/max-power,
+/// Ask the daemon to switch profile; when the new profile is custom,
 /// immediately follow with `apply_tunables` using the active preset's attrs.
 /// Firmware can revert tunables on this transition, so this is unconditional.
+/// Not in max-power: attribute writes there return EBUSY (verified 16APH8).
 fn switch_profile(profile: String, active_preset: String) {
     let Some(proxy) = client::connect() else {
         log::warn!("tray: daemon unreachable, cannot switch profile");
@@ -174,8 +237,7 @@ fn switch_profile(profile: String, active_preset: String) {
         log::warn!("tray: set_profile {profile:?} failed: {e}");
         return;
     }
-    let is_custom = matches!(profile.as_str(), "custom" | "max-power");
-    if !is_custom {
+    if !allows_attribute_writes(profile.as_str()) {
         return;
     }
     let store = match preset::Store::load() {
@@ -215,8 +277,8 @@ fn switch_profile(profile: String, active_preset: String) {
 /// Same resolution the GUI uses: honor the user override in gui.json first,
 /// fall back to the system locale detector shipped in legionix-core. This
 /// keeps the tray in the same language as the app the user configured.
-fn effective_lang() -> Lang {
-    let lang = match GuiConfig::load().language.as_str() {
+fn effective_lang(config: &GuiConfig) -> Lang {
+    let lang = match config.language.as_str() {
         "uk" => Lang::Uk,
         "en" => Lang::En,
         _ => legionix_core::i18n::detect(),
@@ -301,16 +363,18 @@ fn main() {
 
     use ksni::TrayMethods;
     async_io::block_on(async {
+        let config = GuiConfig::load();
         let tray = LegionixTray {
             temp: 0,
-            cpu_rpm: 0,
+            fan_rpm: 0,
             fan_frac: 0.0,
             cpu_freq_mhz: None,
             cpu_power_w: None,
             profile: String::from("?"),
             choices: vec![],
-            lang: effective_lang(),
+            lang: effective_lang(&config),
             active_preset: String::new(),
+            icon_style: render::IconStyle::from_config(&config.tray_icon_style),
         };
         let handle = match tray.spawn().await {
             Ok(h) => h,
@@ -322,6 +386,9 @@ fn main() {
 
         let mut active_preset = String::new();
         let mut slow_tick = 0u8;
+        // Power-source automation baseline: the first sample only records
+        // the current state, so a tray (re)start never flips the profile.
+        let mut last_ac: Option<bool> = None;
         loop {
             let snap = sensors::tray_sample().unwrap_or_default();
             let (profile, choices) = match ProfileInterface::discover() {
@@ -331,7 +398,36 @@ fn main() {
                 ),
                 Err(_) => ("?".into(), vec![]),
             };
-            let lang = effective_lang();
+            // One config read per tick feeds language and icon style; the
+            // GUI writes the same gui.json, so external changes land within
+            // one refresh interval.
+            let config = GuiConfig::load();
+            let lang = effective_lang(&config);
+            let icon_style = render::IconStyle::from_config(&config.tray_icon_style);
+
+            // Power-source automation: apply the configured profile on an
+            // AC plug/unplug TRANSITION only — manual choices stay in force
+            // until the next transition, and an unset ("") side disables it.
+            if let Some(ac) = snap.ac_online {
+                if let Some(previous) = last_ac
+                    && previous != ac
+                {
+                    let target = if ac {
+                        &config.profile_on_ac
+                    } else {
+                        &config.profile_on_battery
+                    };
+                    if !target.is_empty() && *target != profile && choices.contains(target) {
+                        log::info!(
+                            "power-source automation: ac={ac}; switching profile {profile} -> {target}"
+                        );
+                        let target = target.clone();
+                        let preset = active_preset.clone();
+                        std::thread::spawn(move || switch_profile(target, preset));
+                    }
+                }
+                last_ac = Some(ac);
+            }
             if slow_tick == 0 {
                 active_preset = preset::Store::load()
                     .ok()
@@ -350,13 +446,13 @@ fn main() {
                     tray.temp = snap.cpu_temp_c.unwrap_or(0);
                     // Tray tracks the primary exposed fan channel only.
                     // A fraction exists only with a firmware-declared max.
-                    tray.cpu_rpm = snap.fans.first().copied().unwrap_or(0);
+                    tray.fan_rpm = snap.fans.first().copied().unwrap_or(0);
                     tray.fan_frac = snap
                         .fan_max_rpm
                         .first()
                         .copied()
                         .filter(|&v| v > 0)
-                        .map(|max| (tray.cpu_rpm as f32 / max as f32).clamp(0.0, 1.0))
+                        .map(|max| (tray.fan_rpm as f32 / max as f32).clamp(0.0, 1.0))
                         .unwrap_or(0.0);
                     tray.cpu_freq_mhz = snap.cpu_freq_mhz;
                     tray.cpu_power_w = snap.cpu_power_w;
@@ -364,6 +460,7 @@ fn main() {
                     tray.choices = choices_for_update.clone();
                     tray.lang = lang;
                     tray.active_preset = active_preset_for_update.clone();
+                    tray.icon_style = icon_style;
                 })
                 .await;
             if updated.is_none() {

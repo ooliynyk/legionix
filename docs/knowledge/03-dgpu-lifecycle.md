@@ -245,8 +245,12 @@ in dev machines / eGPU setups). Turning off the discrete GPU there
 would leave the system with no display device — pure paperweight.
 
 `snap.has_igpu` = `snap.gpus.iter().any(|g| g.kind == "Integrated")`.
-That `GpuKind` value is presentation only: AMD's VRAM-size classification is
-not allowed to authorize hardware writes. Before deactivation, NVIDIA module
+That `GpuKind` value is presentation only and is not allowed to authorize
+hardware writes. AMD kind now decodes the documented `gpu_metrics` header
+(kgd_pp_interface.h: format_revision 1 = discrete ASIC, 2/3 = APU) first;
+the VRAM-size heuristic remains only as a fallback for cards without
+`gpu_metrics`, because UMA carve size is a BIOS knob (a >2 GiB carve made a
+Phoenix APU read as Discrete). Before deactivation, NVIDIA module
 unload, iGPU-only mode, or enabling the boot blacklist, HAL instead requires
 all of this runtime topology evidence: a bound `amdgpu`/`i915`/`xe`/`radeon`
 DRM card, `boot_vga=1`, and an enabled connected eDP/LVDS/DSI panel owned by

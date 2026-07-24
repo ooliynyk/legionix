@@ -1,11 +1,29 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect x="0" y="0" width="64" height="64" rx="12" fill="#141419"/>
-  <g transform="translate(6 6) scale(2.6)"
-     fill="none" stroke="#E2231A" stroke-width="2"
-     stroke-linecap="round" stroke-linejoin="round">
-    <path d="M3.34 19 A10 10 0 1 1 20.66 19"/>
-    <g transform="translate(6.4 8.6) scale(0.5)" fill="#E2231A" stroke="none">
-      <path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>
-    </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- GNOME HIG app-icon grid: 128px canvas, rounded square 104x104 at
+       (12,12) with 24px corners, content centred inside it. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b2e36"/>
+      <stop offset="1" stop-color="#15161b"/>
+    </linearGradient>
+    <linearGradient id="arc" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff5348"/>
+      <stop offset="1" stop-color="#c81e15"/>
+    </linearGradient>
+    <linearGradient id="bolt" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff6a5e"/>
+      <stop offset="1" stop-color="#e2231a"/>
+    </linearGradient>
+  </defs>
+  <rect x="12" y="12" width="104" height="104" rx="24" fill="url(#tile)"/>
+  <!-- top rim light so the tile does not read as a flat black hole -->
+  <rect x="12.5" y="12.5" width="103" height="103" rx="23.5" fill="none"
+        stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+  <!-- speedometer arc, open at the bottom -->
+  <path d="M 33.9 90 A 38 38 0 1 1 94.1 90"
+        fill="none" stroke="url(#arc)" stroke-width="9" stroke-linecap="round"/>
+  <!-- lightning bolt, centred on the dial -->
+  <g transform="translate(38.6 40.5) scale(2.15)" fill="url(#bolt)">
+    <path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>
   </g>
 </svg>

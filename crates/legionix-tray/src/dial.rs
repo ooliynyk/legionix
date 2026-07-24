@@ -1,0 +1,258 @@
+//! Dial icon style — the temperature inside a flat fan-speed ring.
+//!
+//! This is the classic legionix tray look, repainted flat: no gradients,
+//! shadows or backing disc (painterly depth just smears at panel sizes).
+//! The ring inscribes the digits in a circle, so they render smaller than
+//! the digits style; users who prefer the gauge silhouette pick this via
+//! `tray_icon_style`.
+
+use tiny_skia::{Color, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke, Transform};
+
+use crate::render::{glyph_shadow_color, glyph_shadow_offset, state_color};
+use crate::segdigits;
+
+#[derive(Clone, Copy)]
+struct Layout {
+    center: f32,
+    radius: f32,
+    stroke_w: f32,
+    digit_h: f32,
+    recipe: Recipe,
+}
+
+#[derive(Clone, Copy)]
+struct Recipe {
+    padding: f32,
+    stroke: f32,
+    safe_gap: f32,
+    digit_scale: f32,
+    digit_width: f32,
+    digit_gap: f32,
+    segment_stroke: f32,
+}
+
+/// Geometry scales linearly with size; the `max()` floors keep hairlines
+/// from vanishing at 16px. Flat paint needs no per-size hand tuning.
+fn recipe(size: u32) -> Recipe {
+    let s = size as f32;
+    Recipe {
+        padding: (s * 0.055).max(0.8),
+        stroke: (s * 0.09).max(1.7),
+        safe_gap: (s * 0.045).max(0.8),
+        digit_scale: 0.95,
+        digit_width: 0.58,
+        digit_gap: 0.26,
+        segment_stroke: 0.26,
+    }
+}
+
+fn width_per_h(temp: u32, recipe: Recipe) -> f32 {
+    let count = match temp {
+        100..=999 => 3,
+        10..=99 => 2,
+        _ => 1,
+    };
+    count as f32 * recipe.digit_width + (count as f32 - 1.0) * recipe.digit_width * recipe.digit_gap
+}
+
+impl Layout {
+    fn new(size: u32, temp: u32) -> Self {
+        let mut recipe = recipe(size);
+        // Three digits need a slightly compacted glyph recipe just above the
+        // panel sizes; at 24px and below the compact pixel-font path takes
+        // over entirely, so no seven-segment tuning is needed there.
+        if temp >= 100 && (25..=32).contains(&size) {
+            recipe.digit_width = 0.54;
+            recipe.digit_gap = 0.19;
+            recipe.segment_stroke = 0.24;
+            recipe.digit_scale = 0.92;
+        }
+        let s = size as f32;
+        let center = s / 2.0;
+        let stroke_w = recipe.stroke;
+        let radius = center - recipe.padding - stroke_w * 0.5;
+
+        // The complete digit bounding box, including all of its corners, must
+        // fit inside a circle that is separated from the ring's inner edge by
+        // safe_gap. This is stricter than width-only sizing and guarantees
+        // that 1/2/3-digit temperatures never touch or overlap the gauge.
+        // The glyph shadow extends one snapped pixel down-right, so its
+        // reach is reserved too.
+        let safe_radius =
+            radius - stroke_w * 0.5 - recipe.safe_gap - crate::render::glyph_shadow_offset(size);
+        let width_per_h = width_per_h(temp, recipe);
+        let digit_h =
+            2.0 * safe_radius / (width_per_h * width_per_h + 1.0).sqrt() * recipe.digit_scale;
+
+        Self {
+            center,
+            radius,
+            stroke_w,
+            digit_h,
+            recipe,
+        }
+    }
+}
+
+fn circle(cx: f32, cy: f32, radius: f32) -> tiny_skia::Path {
+    let mut pb = PathBuilder::new();
+    pb.push_circle(cx, cy, radius);
+    pb.finish().expect("circle")
+}
+
+pub fn render_pixmap(
+    size: u32,
+    temp: i64,
+    fan_frac: f32,
+    profile: &str,
+    light_scheme: bool,
+) -> Pixmap {
+    let mut pixmap = Pixmap::new(size, size).expect("pixmap");
+    let temp = temp.clamp(0, 999) as u32;
+    let Layout {
+        center,
+        radius,
+        stroke_w,
+        digit_h,
+        recipe,
+    } = Layout::new(size, temp);
+
+    let stroke = Stroke {
+        width: stroke_w,
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        ..Stroke::default()
+    };
+
+    // Faint full-circle track so the gauge reads as a dial even at 0% fan.
+    let mut track = Paint::default();
+    track.set_color(if light_scheme {
+        Color::from_rgba8(0x1F, 0x29, 0x37, 80)
+    } else {
+        Color::from_rgba8(0xFF, 0xFF, 0xFF, 70)
+    });
+    track.anti_alias = true;
+    pixmap.as_mut().stroke_path(
+        &circle(center, center, radius),
+        &track,
+        &stroke,
+        Transform::identity(),
+        None,
+    );
+
+    // Fan-speed arc, clockwise from 12 o'clock, in the flat profile accent.
+    let fraction = fan_frac.clamp(0.0, 1.0);
+    if fraction > 0.0 {
+        let steps = ((fraction * 96.0).ceil() as usize).max(2);
+        let mut pb = PathBuilder::new();
+        for i in 0..=steps {
+            let angle = -90.0_f32.to_radians()
+                + fraction * std::f32::consts::TAU * (i as f32 / steps as f32);
+            let (sin, cos) = angle.sin_cos();
+            let (x, y) = (center + radius * cos, center + radius * sin);
+            if i == 0 {
+                pb.move_to(x, y);
+            } else {
+                pb.line_to(x, y);
+            }
+        }
+        if let Some(path) = pb.finish() {
+            let mut arc = Paint::default();
+            arc.set_color(state_color(profile, temp, light_scheme));
+            arc.anti_alias = true;
+            pixmap
+                .as_mut()
+                .stroke_path(&path, &arc, &stroke, Transform::identity(), None);
+        }
+    }
+
+    // Digits share the state colour with the arc, over a pixel-snapped
+    // shadow pass (the tray's one allowed depth device).
+    let digit_color = state_color(profile, temp, light_scheme);
+    let shadow = glyph_shadow_offset(size);
+    let shadow_color = glyph_shadow_color(light_scheme);
+    // 16px always uses the integer pixel font; 17–24px falls back to it for
+    // three-digit temperatures, where pixel-snapped seven-segment rails
+    // collide inside the ring and the glyphs smear together.
+    if size == 16 || (size <= 24 && temp >= 100) {
+        segdigits::draw_compact_number(
+            &mut pixmap.as_mut(),
+            temp,
+            center + shadow,
+            center + shadow,
+            1.0,
+            shadow_color,
+        );
+        segdigits::draw_compact_number(
+            &mut pixmap.as_mut(),
+            temp,
+            center,
+            center,
+            1.0,
+            digit_color,
+        );
+    } else {
+        segdigits::draw_number_styled(
+            &mut pixmap.as_mut(),
+            temp,
+            center + shadow,
+            center + shadow,
+            digit_h,
+            shadow_color,
+            recipe.digit_width,
+            recipe.digit_gap,
+            recipe.segment_stroke,
+        );
+        segdigits::draw_number_styled(
+            &mut pixmap.as_mut(),
+            temp,
+            center,
+            center,
+            digit_h,
+            digit_color,
+            recipe.digit_width,
+            recipe.digit_gap,
+            recipe.segment_stroke,
+        );
+    }
+
+    pixmap
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::SIZES;
+
+    #[test]
+    fn digits_never_touch_the_ring() {
+        for &size in SIZES {
+            for temp in [8, 88, 188] {
+                let layout = Layout::new(size, temp);
+                let width_per_h = width_per_h(temp, layout.recipe);
+                let digit_half_diagonal =
+                    layout.digit_h * (width_per_h * width_per_h + 1.0).sqrt() / 2.0;
+                let ring_inner_edge = layout.radius - layout.stroke_w * 0.5;
+                let visible_gap = ring_inner_edge - digit_half_diagonal;
+                assert!(
+                    visible_gap >= layout.recipe.safe_gap,
+                    "{temp} at {size}px leaves only {visible_gap:.2}px; required {:.2}px",
+                    layout.recipe.safe_gap
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn dial_renders_and_tracks_temperature_at_every_size() {
+        for &size in SIZES {
+            let hot = render_pixmap(size, 88, 0.75, "balanced", false);
+            let cold = render_pixmap(size, 11, 0.75, "balanced", false);
+            assert_ne!(
+                hot.data(),
+                cold.data(),
+                "{size}px dial lost its temperature glyphs"
+            );
+        }
+    }
+}

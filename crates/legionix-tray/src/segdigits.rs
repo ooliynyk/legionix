@@ -55,16 +55,31 @@ fn segment(pixmap: &mut PixmapMut, from: (f32, f32), to: (f32, f32), thickness: 
     paint.anti_alias = true;
     let stroke = Stroke {
         width: thickness,
-        line_cap: LineCap::Round,
+        // Thin strokes keep butt caps: a round cap on a 1–2px segment ends
+        // exactly on the neighbouring snapped row and anti-aliases into a
+        // grey smear across the digit's waist.
+        line_cap: if thickness < 3.0 {
+            LineCap::Butt
+        } else {
+            LineCap::Round
+        },
         ..Stroke::default()
     };
     pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
 }
 
-/// Native 3×5 glyphs for the 16px recipe. Rounded seven-segment geometry
-/// cannot keep three digits inside the circular safe area; 100°C and above
-/// use the honest `HI` indicator while the tooltip retains the exact value.
-pub fn draw_compact_number(pixmap: &mut PixmapMut, value: u32, cx: f32, cy: f32, color: Color) {
+/// Native 3×5 glyphs, drawn at an integer `pixel` scale so every cell lands
+/// exactly on the grid. Three digits cannot fit a 16px canvas at a legible
+/// scale; 100°C and above use the honest `HI` indicator while the tooltip
+/// retains the exact value.
+pub fn draw_compact_number(
+    pixmap: &mut PixmapMut,
+    value: u32,
+    cx: f32,
+    cy: f32,
+    pixel: f32,
+    color: Color,
+) {
     const HIGH: [[u8; 5]; 2] = [
         [0b101, 0b101, 0b111, 0b101, 0b101],
         [0b111, 0b010, 0b010, 0b010, 0b111],
@@ -78,7 +93,7 @@ pub fn draw_compact_number(pixmap: &mut PixmapMut, value: u32, cx: f32, cy: f32,
             .map(|ch| COMPACT_DIGITS[(ch - b'0') as usize])
             .collect::<Vec<_>>()
     };
-    let pixel = 1.0_f32;
+    let pixel = pixel.max(1.0).round();
     let glyph_w = 3.0 * pixel;
     let gap = pixel;
     let total = patterns.len() as f32 * glyph_w + (patterns.len() as f32 - 1.0) * gap;
@@ -153,14 +168,28 @@ fn draw_digit_styled(
     color: Color,
     stroke_ratio: f32,
 ) {
-    let t = w * stroke_ratio;
+    // Segments are all axis-aligned, so snap the stroke to whole pixels and
+    // its centre line to the grid (integer for even widths, half-integer for
+    // odd) — edges then land exactly on pixel boundaries and the digits stay
+    // crisp at 20–24px panel sizes instead of smearing into anti-aliasing.
+    let t = (w * stroke_ratio).round().max(1.0);
+    let snap = |v: f32| {
+        if (t as i32) % 2 == 0 {
+            v.round()
+        } else {
+            (v - 0.5).round() + 0.5
+        }
+    };
     let seg = DIGITS[digit as usize % 10];
-    let left = x + t * 0.55;
-    let right = x + w - t * 0.55;
-    let top = y + t * 0.55;
-    let middle = y + h * 0.5;
-    let bottom = y + h - t * 0.55;
-    let joint_gap = t * 0.52;
+    let left = snap(x + t * 0.55);
+    let right = snap(x + w - t * 0.55);
+    let top = snap(y + t * 0.55);
+    let middle = snap(y + h * 0.5);
+    let bottom = snap(y + h - t * 0.55);
+    // The airy joint break is a large-size nicety; at 1–2px strokes it
+    // shreds digits into dashes (a thin "1" reads as a colon), so thin
+    // segments join flush instead.
+    let joint_gap = if t < 3.0 { 0.0 } else { t * 0.52 };
 
     if seg & A != 0 {
         segment(pixmap, (left, top), (right, top), t, color);

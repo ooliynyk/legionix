@@ -14,7 +14,7 @@ export component StatCard inherits Rectangle {
         HorizontalLayout {
             spacing: 4px;
             alignment: start;
-            Text { text: root.value; color: Theme.text-primary; font-size: Theme.font-big; font-weight: 600; }
+            Text { text: root.value; color: Theme.text-primary; font-size: Theme.font-big; font-weight: 600; overflow: elide; }
             Text { text: root.unit; color: Theme.text-secondary; font-size: Theme.font-body; vertical-alignment: bottom; }
         }
     }

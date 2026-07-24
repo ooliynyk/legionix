@@ -70,8 +70,13 @@ static NO_CPU_POWER_SOURCE_LOGGED: OnceLock<()> = OnceLock::new();
 /// Firmware capability reads run with every telemetry snapshot. Keep their
 /// exact failure visible for support, but only when it changes/recoveres so a
 /// missing optional endpoint cannot flood the persistent daemon log.
-static FIRMWARE_PROBE_STATES: LazyLock<Mutex<BTreeMap<&'static str, String>>> =
+static FIRMWARE_PROBE_STATES: LazyLock<Mutex<BTreeMap<&'static str, (String, u32)>>> =
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
+
+/// After this many state transitions a capability is considered flapping
+/// (e.g. a DKMS module reloading underneath a running daemon) and further
+/// transitions log at debug instead of churning WARN/INFO.
+const PROBE_LOG_TRANSITION_LIMIT: u32 = 4;
 static FAN_SOURCE_STATE: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| Mutex::new(None));
 static TRAY_FAN_MAX_CACHE: LazyLock<Mutex<FanMaxCache>> =
     LazyLock::new(|| Mutex::new(FanMaxCache::default()));
@@ -97,21 +102,59 @@ fn note_fan_source(source: &str, count: usize) {
     }
 }
 
+/// Record a probe state; `Some(n)` means the state changed for the n-th time.
+fn probe_transition(name: &'static str, state: &str) -> Option<u32> {
+    let mut states = FIRMWARE_PROBE_STATES.lock().ok()?;
+    match states.get_mut(name) {
+        Some((previous, _)) if previous == state => None,
+        Some((previous, transitions)) => {
+            *previous = state.to_owned();
+            *transitions += 1;
+            Some(*transitions)
+        }
+        None => {
+            states.insert(name, (state.to_owned(), 1));
+            Some(1)
+        }
+    }
+}
+
+fn log_probe_transition(name: &'static str, transitions: u32, warn: bool, message: &str) {
+    if transitions > PROBE_LOG_TRANSITION_LIMIT {
+        log::debug!("{message}");
+        return;
+    }
+    let tail = if transitions == PROBE_LOG_TRANSITION_LIMIT {
+        format!("; {name} keeps flapping, further transitions log at debug")
+    } else {
+        String::new()
+    };
+    if warn {
+        log::warn!("{message}{tail}");
+    } else {
+        log::info!("{message}{tail}");
+    }
+}
+
 fn observe_firmware_probe<T>(name: &'static str, result: Result<T>) -> Option<T> {
     let state = match &result {
         Ok(_) => "available".to_owned(),
         Err(error) => format!("unavailable: {error}"),
     };
-    let changed = FIRMWARE_PROBE_STATES
-        .lock()
-        .map(|mut states| states.insert(name, state.clone()).as_deref() != Some(state.as_str()))
-        .unwrap_or(false);
-    if changed {
+    if let Some(transitions) = probe_transition(name, &state) {
         match &result {
-            Ok(_) => log::info!("telemetry: firmware capability recovered: {name}"),
-            Err(error) => {
-                log::warn!("telemetry: firmware capability unavailable: {name}; error={error}")
-            }
+            Ok(_) => log_probe_transition(
+                name,
+                transitions,
+                false,
+                &format!("telemetry: firmware capability recovered: {name}"),
+            ),
+            Err(error) => log_probe_transition(
+                name,
+                transitions,
+                true,
+                &format!("telemetry: firmware capability unavailable: {name}; error={error}"),
+            ),
         }
     }
     result.ok()
@@ -123,17 +166,26 @@ fn observe_optional_firmware_probe<T>(name: &'static str, result: Result<Option<
         Ok(None) => "not exposed".to_owned(),
         Err(error) => format!("unavailable: {error}"),
     };
-    let changed = FIRMWARE_PROBE_STATES
-        .lock()
-        .map(|mut states| states.insert(name, state.clone()).as_deref() != Some(state.as_str()))
-        .unwrap_or(false);
-    if changed {
+    if let Some(transitions) = probe_transition(name, &state) {
         match &result {
-            Ok(Some(_)) => log::info!("telemetry: firmware capability available: {name}"),
-            Ok(None) => log::info!("telemetry: firmware capability not exposed: {name}"),
-            Err(error) => {
-                log::warn!("telemetry: firmware capability unavailable: {name}; error={error}")
-            }
+            Ok(Some(_)) => log_probe_transition(
+                name,
+                transitions,
+                false,
+                &format!("telemetry: firmware capability available: {name}"),
+            ),
+            Ok(None) => log_probe_transition(
+                name,
+                transitions,
+                false,
+                &format!("telemetry: firmware capability not exposed: {name}"),
+            ),
+            Err(error) => log_probe_transition(
+                name,
+                transitions,
+                true,
+                &format!("telemetry: firmware capability unavailable: {name}; error={error}"),
+            ),
         }
     }
     result.ok().flatten()
@@ -287,6 +339,9 @@ pub struct Snapshot {
     pub fn_lock: Option<bool>,
     #[serde(default)]
     pub camera_power: Option<bool>,
+    /// Always-on USB charging (ideapad `usb_charging`); `None` when absent.
+    #[serde(default)]
+    pub usb_charging: Option<bool>,
     /// Current firmware GPU working mode (0=Hybrid, 1=iGPU-only, 2=Auto,
     /// 3=dGPU-only). `None` when the bridge is absent or firmware does not
     /// implement this protocol.
@@ -363,6 +418,8 @@ pub struct TraySample {
     pub fan_max_rpm: Vec<i64>,
     pub cpu_freq_mhz: Option<i64>,
     pub cpu_power_w: Option<f32>,
+    /// AC adapter state — the tray's power-source automation trigger.
+    pub ac_online: Option<bool>,
 }
 
 #[derive(Debug, Default)]
@@ -680,20 +737,22 @@ fn sample_gpus(query_nvidia_metrics: bool) -> Vec<GpuSnapshot> {
 }
 
 /// Pick out "interesting" temperatures the top-of-dashboard cards don't
-/// already surface: chassis skin, Wi-Fi module, SSDs (both NVMe extras
+/// already surface: the ACPI thermal zone, Wi-Fi module, SSDs (both NVMe extras
 /// beyond the top-level nvme_temp_c, and any SATA drives via drivetemp).
 /// We deliberately skip k10temp / coretemp / amdgpu / nvidia / yogafan /
 /// legionix — they belong to the CPU / GPU / fan panels.
 fn sample_extra_temps(hwmons: &[&Hwmon]) -> Vec<TempEntry> {
     let mut out = Vec::new();
-    // Chassis skin — this is what the user feels under their palms.
-    // Labels are i18n keys resolved on the GUI side, so the daemon
-    // stays locale-agnostic (systemd runs it under C locale by default).
+    // ACPI thermal zone. Its meaning is firmware-defined and varies per
+    // model (skin sensor on some chassis, CPU-tracking on 16APH8), so the
+    // label stays "acpi" rather than guessing "chassis". Labels are i18n
+    // keys resolved on the GUI side, so the daemon stays locale-agnostic
+    // (systemd runs it under C locale by default).
     if let Some(h) = hwmon_by_name(hwmons, "acpitz")
         && let Some(c) = temp1_c(h)
     {
         out.push(TempEntry {
-            label: "chassis".into(),
+            label: "acpi".into(),
             c,
         });
     }
@@ -979,6 +1038,7 @@ pub fn tray_sample() -> Result<TraySample> {
         fan_max_rpm,
         cpu_freq_mhz: read_cpu_freq_mhz(),
         cpu_power_w,
+        ac_online: sample_ac_online(),
     })
 }
 
@@ -1035,6 +1095,10 @@ pub fn snapshot() -> Result<Snapshot> {
     snap.camera_power = observe_optional_firmware_probe(
         "ideapad_laptop.camera_power",
         crate::firmware::ideapad::camera_power(),
+    );
+    snap.usb_charging = observe_optional_firmware_probe(
+        "ideapad_laptop.usb_charging",
+        crate::firmware::ideapad::usb_charging(),
     );
 
     match legionix_hal::gpu::dgpu_consumers_checked() {

@@ -1,0 +1,288 @@
+// Performance preset toolbar: preset selector plus the create / delete /
+// export / reset / save actions and the import & export-all menu.
+import { ComboBox, LineEdit } from "std-widgets.slint";
+import { UiText } from "../types.slint";
+import { Theme } from "../theme.slint";
+import { Tooltip } from "../tooltip.slint";
+import { ActionButton } from "action-button.slint";
+import { Icon } from "icon.slint";
+
+// Icon button with hover-driven Tooltip global — no per-icon PopupWindow so
+// no focus grab or flicker of neighbouring widgets.
+component IconButton inherits Rectangle {
+    in property <image> source;
+    in property <color> tint;
+    in property <string> hint;
+    in property <bool> enabled: true;
+    callback clicked;
+
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    background: ta.has-hover ? Theme.bg-hover : transparent;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    Icon {
+        source: root.source;
+        tint: root.tint;
+        size: 18px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+    ta := TouchArea {
+        accessible-role: button;
+        accessible-label: root.hint;
+        accessible-enabled: root.enabled;
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+        changed has-hover => {
+            if (self.has-hover && root.hint != "") {
+                Tooltip.pending-text = root.hint;
+                Tooltip.danger = false;
+                Tooltip.anchor-x = root.absolute-position.x;
+                Tooltip.anchor-y = root.absolute-position.y;
+                Tooltip.anchor-w = root.width;
+                Tooltip.anchor-h = root.height;
+            } else {
+                Tooltip.pending-text = "";
+            }
+        }
+    }
+}
+
+export component PerfPresetToolbar inherits HorizontalLayout {
+    in property <UiText> t;
+    in property <[string]> presets;
+    in property <int> active-preset-index: -1;
+    in property <bool> has-dirty: false;
+    callback preset-selected(string);
+    callback create-preset(string);
+    callback delete-preset(string);
+    callback export-preset(string);
+    callback export-all-presets();
+    callback reset-changes();
+    callback save-preset(string);
+    callback import-file();
+    callback import-llt();
+
+    spacing: 8px;
+    alignment: start;
+
+    combo := ComboBox {
+        accessible-label: root.t.preset-active;
+        width: 220px;
+        model: root.presets;
+        current-index: root.active-preset-index >= 0 ? root.active-preset-index : 0;
+        selected(v) => { root.preset-selected(v); }
+    }
+
+    // New preset — opens a name-input popup.
+    new-preset-btn := IconButton {
+        source: @image-url("../../assets/icons/plus.svg");
+        tint: Theme.text-primary;
+        hint: root.t.preset-new;
+        clicked => { new-popup.show(); }
+    }
+    new-popup := PopupWindow {
+        close-policy: close-on-click-outside;
+        x: 0;
+        y: 44px;
+        width: 300px;
+        height: 116px;
+        Rectangle {
+            width: 300px;
+            height: 116px;
+            background: Theme.bg-card;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 14px;
+            drop-shadow-color: #000000a0;
+            VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+                Text {
+                    text: root.t.preset-new;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-body;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                name-input := LineEdit {
+                    accessible-label: root.t.preset-new;
+                    placeholder-text: root.t.preset-new-placeholder;
+                    accepted(v) => {
+                        if (v != "") {
+                            root.create-preset(v);
+                            self.text = "";
+                            new-popup.close();
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    ActionButton {
+                        label: root.t.preset-cancel;
+                        width: 90px;
+                        clicked => {
+                            name-input.text = "";
+                            new-popup.close();
+                        }
+                    }
+                    ActionButton {
+                        label: root.t.preset-create;
+                        width: 100px;
+                        enabled: name-input.text != "";
+                        clicked => {
+                            root.create-preset(name-input.text);
+                            name-input.text = "";
+                            new-popup.close();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Delete selected preset.
+    if root.presets.length > 0 : IconButton {
+        source: @image-url("../../assets/icons/trash-2.svg");
+        tint: Theme.text-error;
+        hint: root.t.preset-delete;
+        clicked => { root.delete-preset(combo.current-value); }
+    }
+
+    Rectangle { horizontal-stretch: 1; }
+
+    // Export selected preset — kept next to Import on the right so the
+    // paired actions live together.
+    if root.presets.length > 0 : IconButton {
+        source: @image-url("../../assets/icons/upload.svg");
+        tint: Theme.text-primary;
+        hint: root.t.preset-export-one;
+        clicked => { root.export-preset(combo.current-value); }
+    }
+
+    // Reset + Save — paired dirty-only icons at the right edge. Reset
+    // reverts sliders to the row references; Save persists them into
+    // the selected preset. Neither is meaningful without unsaved
+    // changes, so both share the has-dirty visibility rule.
+    if root.has-dirty : IconButton {
+        source: @image-url("../../assets/icons/undo-2.svg");
+        tint: Theme.text-primary;
+        hint: root.t.reset-changes;
+        clicked => { root.reset-changes(); }
+    }
+    if root.has-dirty && root.presets.length > 0 : IconButton {
+        source: @image-url("../../assets/icons/save.svg");
+        tint: Theme.text-primary;
+        hint: root.t.preset-save + ": " + combo.current-value;
+        clicked => { root.save-preset(combo.current-value); }
+    }
+    // Import / Export-All click menu.
+    import-menu-btn := Rectangle {
+        width: 36px;
+        height: 36px;
+        border-radius: 8px;
+        background: import-ta.has-hover ? Theme.bg-hover : transparent;
+        border-width: 1px;
+        border-color: Theme.border;
+        Icon {
+            source: @image-url("../../assets/icons/download.svg");
+            tint: Theme.text-primary;
+            size: 18px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+        }
+        import-ta := TouchArea {
+            accessible-role: button;
+            accessible-label: root.t.preset-import-file;
+            clicked => { import-menu.show(); }
+            changed has-hover => {
+                if (self.has-hover) {
+                    Tooltip.pending-text = root.t.preset-import-file;
+                    Tooltip.danger = false;
+                    Tooltip.anchor-x = import-menu-btn.absolute-position.x;
+                    Tooltip.anchor-y = import-menu-btn.absolute-position.y;
+                    Tooltip.anchor-w = import-menu-btn.width;
+                    Tooltip.anchor-h = import-menu-btn.height;
+                } else {
+                    Tooltip.pending-text = "";
+                }
+            }
+        }
+        import-menu := PopupWindow {
+            width: 240px;
+            close-policy: close-on-click-outside;
+            Rectangle {
+                background: Theme.bg-card;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: Theme.border;
+                VerticalLayout {
+                    padding: 4px;
+                    spacing: 0px;
+                    Rectangle {
+                        height: 32px;
+                        background: ta3.has-hover ? Theme.bg-hover : transparent;
+                        border-radius: 6px;
+                        Text {
+                            x: 12px;
+                            width: parent.width - 24px;
+                            text: root.t.preset-import-file;
+                            color: Theme.text-primary;
+                            font-size: Theme.font-body;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        ta3 := TouchArea {
+                            accessible-role: button;
+                            accessible-label: root.t.preset-import-file;
+                            clicked => { root.import-file(); }
+                        }
+                    }
+                    Rectangle {
+                        height: 32px;
+                        background: ta4.has-hover ? Theme.bg-hover : transparent;
+                        border-radius: 6px;
+                        Text {
+                            x: 12px;
+                            width: parent.width - 24px;
+                            text: root.t.preset-import-llt;
+                            color: Theme.text-primary;
+                            font-size: Theme.font-body;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        ta4 := TouchArea {
+                            accessible-role: button;
+                            accessible-label: root.t.preset-import-llt;
+                            clicked => { root.import-llt(); }
+                        }
+                    }
+                    Rectangle {
+                        height: 32px;
+                        background: ta5.has-hover ? Theme.bg-hover : transparent;
+                        border-radius: 6px;
+                        Text {
+                            x: 12px;
+                            width: parent.width - 24px;
+                            text: root.t.preset-export-all;
+                            color: Theme.text-primary;
+                            font-size: Theme.font-body;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        ta5 := TouchArea {
+                            accessible-role: button;
+                            accessible-label: root.t.preset-export-all;
+                            clicked => { root.export-all-presets(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
