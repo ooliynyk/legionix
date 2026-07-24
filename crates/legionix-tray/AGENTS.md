@@ -20,8 +20,13 @@ Standalone SNI tray process. No Slint — ksni + tiny-skia, a few MB resident.
   resolution; no bitmap is scaled into another size.
 - **Pixel discipline at panel sizes**: strokes snap to the pixel grid
   (integer widths, parity-correct centre lines); thin strokes use butt caps
-  and flush joints. Gradients/shadows are banned in tray artwork — they
-  smear at 16–24px.
+  and flush joints. Gradients are banned in tray artwork — they smear at
+  16–24px. The one allowed depth device is the pixel-snapped glyph shadow
+  (`render::glyph_shadow_*`): a single solid dark copy offset by whole
+  pixels, which stays crisp and doubles as contrast backing.
+- **State colour**: digits and the fan indicator share
+  `render::state_color` — profile accent normally, blending into alarm red
+  between 80–92°C. Never colour one without the other.
 - **Both styles stay in sync**: a new signal (e.g. a new profile accent)
   lands in `render.rs` and `dial.rs` in the same change; shared bits go
   through `render::accent` / `segdigits`.

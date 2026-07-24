@@ -8,7 +8,7 @@
 
 use tiny_skia::{Color, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
-use crate::render::accent;
+use crate::render::{glyph_shadow_color, glyph_shadow_offset, state_color};
 use crate::segdigits;
 
 #[derive(Clone, Copy)]
@@ -76,7 +76,10 @@ impl Layout {
         // fit inside a circle that is separated from the ring's inner edge by
         // safe_gap. This is stricter than width-only sizing and guarantees
         // that 1/2/3-digit temperatures never touch or overlap the gauge.
-        let safe_radius = radius - stroke_w * 0.5 - recipe.safe_gap;
+        // The glyph shadow extends one snapped pixel down-right, so its
+        // reach is reserved too.
+        let safe_radius =
+            radius - stroke_w * 0.5 - recipe.safe_gap - crate::render::glyph_shadow_offset(size);
         let width_per_h = width_per_h(temp, recipe);
         let digit_h =
             2.0 * safe_radius / (width_per_h * width_per_h + 1.0).sqrt() * recipe.digit_scale;
@@ -155,7 +158,7 @@ pub fn render_pixmap(
         }
         if let Some(path) = pb.finish() {
             let mut arc = Paint::default();
-            arc.set_color(accent(profile, light_scheme));
+            arc.set_color(state_color(profile, temp, light_scheme));
             arc.anti_alias = true;
             pixmap
                 .as_mut()
@@ -163,15 +166,23 @@ pub fn render_pixmap(
         }
     }
 
-    let digit_color = if light_scheme {
-        Color::from_rgba8(0x14, 0x18, 0x20, 255)
-    } else {
-        Color::from_rgba8(0xFF, 0xFF, 0xFF, 255)
-    };
+    // Digits share the state colour with the arc, over a pixel-snapped
+    // shadow pass (the tray's one allowed depth device).
+    let digit_color = state_color(profile, temp, light_scheme);
+    let shadow = glyph_shadow_offset(size);
+    let shadow_color = glyph_shadow_color(light_scheme);
     // 16px always uses the integer pixel font; 17–24px falls back to it for
     // three-digit temperatures, where pixel-snapped seven-segment rails
     // collide inside the ring and the glyphs smear together.
     if size == 16 || (size <= 24 && temp >= 100) {
+        segdigits::draw_compact_number(
+            &mut pixmap.as_mut(),
+            temp,
+            center + shadow,
+            center + shadow,
+            1.0,
+            shadow_color,
+        );
         segdigits::draw_compact_number(
             &mut pixmap.as_mut(),
             temp,
@@ -181,6 +192,17 @@ pub fn render_pixmap(
             digit_color,
         );
     } else {
+        segdigits::draw_number_styled(
+            &mut pixmap.as_mut(),
+            temp,
+            center + shadow,
+            center + shadow,
+            digit_h,
+            shadow_color,
+            recipe.digit_width,
+            recipe.digit_gap,
+            recipe.segment_stroke,
+        );
         segdigits::draw_number_styled(
             &mut pixmap.as_mut(),
             temp,

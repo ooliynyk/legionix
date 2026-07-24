@@ -65,6 +65,56 @@ pub(crate) fn accent(profile: &str, light_scheme: bool) -> Color {
     Color::from_rgba8(r, g, b, 255)
 }
 
+/// One state colour drives both the digits and the fan indicator: the
+/// profile accent normally, blending into alarm red as the CPU heats up
+/// (from BLEND_FROM °C, fully red at BLEND_TO °C). Temperature is the load
+/// signal a glance should catch, and both glyph and bar shifting together
+/// reads as one instrument rather than two.
+const BLEND_FROM: f32 = 80.0;
+const BLEND_TO: f32 = 92.0;
+
+pub(crate) fn state_color(profile: &str, temp: u32, light_scheme: bool) -> Color {
+    let base = accent(profile, light_scheme);
+    let red = if light_scheme {
+        Color::from_rgba8(0xD3, 0x1F, 0x16, 255)
+    } else {
+        Color::from_rgba8(0xFF, 0x45, 0x3A, 255)
+    };
+    let t = ((temp as f32 - BLEND_FROM) / (BLEND_TO - BLEND_FROM)).clamp(0.0, 1.0);
+    // Exact endpoints: float mixing at t=1.0 is not bit-identical to the
+    // target colour, and the endpoints are what tests and users compare.
+    if t <= 0.0 {
+        return base;
+    }
+    if t >= 1.0 {
+        return red;
+    }
+    let mix = |a: f32, b: f32| a + (b - a) * t;
+    Color::from_rgba(
+        mix(base.red(), red.red()),
+        mix(base.green(), red.green()),
+        mix(base.blue(), red.blue()),
+        1.0,
+    )
+    .expect("blended state colour")
+}
+
+/// Pixel-snapped glyph shadow: one solid dark copy offset by a whole pixel.
+/// This is the only depth device the tray allows itself — it stays crisp at
+/// panel sizes (unlike gradients) and doubles as contrast backing for the
+/// coloured digits on busy panels.
+pub(crate) fn glyph_shadow_offset(size: u32) -> f32 {
+    (size as f32 * 0.045).round().max(1.0)
+}
+
+pub(crate) fn glyph_shadow_color(light_scheme: bool) -> Color {
+    if light_scheme {
+        Color::from_rgba8(0x00, 0x00, 0x00, 70)
+    } else {
+        Color::from_rgba8(0x00, 0x00, 0x00, 150)
+    }
+}
+
 /// Vertical split of the canvas: digits above, fan underline below, one
 /// pixel-snapped gap between. Returns (digit_area_h, gap, underline_h).
 fn bands(size: u32) -> (f32, f32, f32) {
@@ -80,22 +130,30 @@ fn render_pixmap(size: u32, temp: i64, fan_frac: f32, profile: &str, light_schem
     let temp = temp.clamp(0, 999) as u32;
     let (area_h, _gap, underline_h) = bands(size);
 
-    let digit_color = if light_scheme {
-        Color::from_rgba8(0x14, 0x18, 0x20, 255)
-    } else {
-        Color::from_rgba8(0xFF, 0xFF, 0xFF, 255)
-    };
+    let digit_color = state_color(profile, temp, light_scheme);
+    let shadow = glyph_shadow_offset(size);
+    let shadow_color = glyph_shadow_color(light_scheme);
 
-    // Digits, centred in the band above the underline.
+    // Digits, centred in the band above the underline; a pixel-snapped
+    // shadow pass first, the state-coloured glyphs on top.
     if size <= 17 {
         // The integer pixel font is the only thing that stays legible here;
         // ≥100°C shows the honest HI marker (exact value in the tooltip).
+        let pixel = (size / 8).max(1) as f32;
+        segdigits::draw_compact_number(
+            &mut pixmap.as_mut(),
+            temp,
+            s / 2.0 + shadow,
+            area_h / 2.0 + shadow,
+            pixel,
+            shadow_color,
+        );
         segdigits::draw_compact_number(
             &mut pixmap.as_mut(),
             temp,
             s / 2.0,
             area_h / 2.0,
-            (size / 8).max(1) as f32,
+            pixel,
             digit_color,
         );
     } else {
@@ -115,6 +173,17 @@ fn render_pixmap(size: u32, temp: i64, fan_frac: f32, profile: &str, light_schem
         };
         let width_per_h = count * width_ratio + (count - 1.0) * width_ratio * gap_ratio;
         let digit_h = (s * 0.98 / width_per_h).min(area_h);
+        segdigits::draw_number_styled(
+            &mut pixmap.as_mut(),
+            temp,
+            s / 2.0 + shadow,
+            area_h / 2.0 + shadow,
+            digit_h,
+            shadow_color,
+            width_ratio,
+            gap_ratio,
+            stroke_ratio,
+        );
         segdigits::draw_number_styled(
             &mut pixmap.as_mut(),
             temp,
@@ -145,7 +214,7 @@ fn render_pixmap(size: u32, temp: i64, fan_frac: f32, profile: &str, light_schem
     let fill_w = (s * fan_frac.clamp(0.0, 1.0)).round();
     if fill_w >= 1.0 {
         let mut fill = Paint::default();
-        fill.set_color(accent(profile, light_scheme));
+        fill.set_color(state_color(profile, temp, light_scheme));
         pixmap.fill_rect(
             Rect::from_xywh(0.0, y, fill_w, underline_h).expect("fill"),
             &fill,
@@ -266,6 +335,30 @@ mod tests {
     }
 
     #[test]
+    fn state_color_blends_accent_into_red_with_temperature() {
+        for light in [false, true] {
+            let cool = state_color("balanced", 60, light);
+            let mid = state_color("balanced", 86, light);
+            let hot = state_color("balanced", 99, light);
+            assert_eq!(
+                cool,
+                accent("balanced", light),
+                "cool digits keep the accent"
+            );
+            assert_eq!(
+                hot,
+                state_color("performance", 99, light),
+                "full red is profile-independent"
+            );
+            assert!(
+                mid.red() > cool.red() && mid.red() < hot.red(),
+                "mid-range blends"
+            );
+            assert!(mid.green() < cool.green(), "green fades on the way to red");
+        }
+    }
+
+    #[test]
     fn digits_fill_most_of_the_glyph_band() {
         // The whole point of the flat layout: panel-size digits must span
         // nearly the full canvas height like neighbouring status glyphs.
@@ -302,7 +395,9 @@ mod tests {
         let preview_sizes = [16_u32, 20, 22, 24, 32, 40, 44, 48, 64];
         let cell_w = 128;
         let row_h = 152;
-        let variants = [(false, 88), (false, 100), (true, 88), (true, 100)];
+        // Rows cover the colour states: cool (profile accent), mid-blend,
+        // and full alarm red, on both panel schemes.
+        let variants = [(false, 55), (false, 88), (true, 55), (true, 100)];
         let mut sheet = Pixmap::new(
             cell_w * preview_sizes.len() as u32,
             row_h * variants.len() as u32,
