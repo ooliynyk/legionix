@@ -178,6 +178,39 @@ else
     install_dkms_module
 fi
 
+# The tray is an SNI/StatusNotifierItem icon; KDE and most other DEs host
+# those natively, but GNOME only shows them through the AppIndicator
+# extension. Best-effort: when GNOME is running and no known SNI extension
+# is present (system-wide, per-user, or Ubuntu's preinstalled fork), pull
+# the distro package so the tray isn't silently invisible after install.
+ensure_gnome_tray_host() {
+    pgrep -x gnome-shell >/dev/null 2>&1 || return 0
+    uuid="appindicatorsupport@rgcjonas.gmail.com"
+    uid="${PKEXEC_UID:-${SUDO_UID:-}}"
+    user_home=""
+    [ -n "$uid" ] && user_home=$(getent passwd "$uid" | cut -d: -f6)
+    for d in \
+        "/usr/share/gnome-shell/extensions/$uuid" \
+        "/usr/share/gnome-shell/extensions/ubuntu-appindicator@ubuntu.com" \
+        "$user_home/.local/share/gnome-shell/extensions/$uuid"; do
+        [ -d "$d" ] && return 0
+    done
+    echo "-> GNOME without the AppIndicator extension: the tray icon would be invisible"
+    if command -v apt-get >/dev/null 2>&1; then
+        apt-get install -y gnome-shell-extension-appindicator || true
+    elif command -v dnf >/dev/null 2>&1; then
+        dnf install -y gnome-shell-extension-appindicator || true
+    elif command -v pacman >/dev/null 2>&1; then
+        pacman -S --noconfirm gnome-shell-extension-appindicator || true
+    else
+        echo "   no known package manager; install it from https://extensions.gnome.org/extension/615/"
+        return 0
+    fi
+    echo "   installed. After your next login enable it with:"
+    echo "     gnome-extensions enable $uuid"
+}
+ensure_gnome_tray_host
+
 step 7 step_caches
 # GNOME (and some other DEs) cache the hicolor icon set and the .desktop
 # database; skip these on systems that don't provide the tools.

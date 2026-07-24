@@ -1,14 +1,14 @@
-//! Icon rendering — a flat, panel-native temperature gauge drawn with
-//! `tiny-skia`.
+//! Icon rendering — panel-native temperature digits drawn with `tiny-skia`.
 //!
-//! The artwork is deliberately flat: no gradients, shadows or backing disc.
-//! GNOME's top bar (and most other panels) composites small flat symbolic
-//! icons; painterly depth at 16–24 px just reads as blur. A transparent
-//! centre with high-contrast digits and a single accent-coloured arc stays
-//! crisp at every advertised size and blends with the panel like a native
-//! indicator.
+//! The artwork is a flat metric readout: the temperature fills the canvas at
+//! the same visual height as neighbouring panel glyphs, with a thin
+//! accent-coloured underline showing fan speed (its colour encodes the power
+//! profile). No dial, gradients or shadows — a ring inscribes the digits in
+//! a circle and shrinks them to half the height of every other icon in a
+//! 16px GNOME panel slot, which reads as a speck next to full-height
+//! symbolic icons.
 
-use tiny_skia::{Color, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke, Transform};
+use tiny_skia::{Color, Paint, Pixmap, Rect, Transform};
 #[cfg(test)]
 use tiny_skia::{FilterQuality, PixmapPaint};
 
@@ -22,8 +22,8 @@ use crate::segdigits;
 pub const SIZES: &[u32] = &[16, 20, 22, 24, 32, 40, 44, 48, 64, 96, 128, 192, 256];
 
 /// Flat accent colour per power profile. The light-scheme variants are the
-/// deeper shades so the arc keeps contrast on light panels; dark panels get
-/// the brighter ones.
+/// deeper shades so the underline keeps contrast on light panels; dark
+/// panels get the brighter ones.
 fn accent(profile: &str, light_scheme: bool) -> Color {
     let (r, g, b) = match (profile, light_scheme) {
         ("low-power" | "quiet", true) => (0x25, 0x63, 0xEB),
@@ -40,179 +40,92 @@ fn accent(profile: &str, light_scheme: bool) -> Color {
     Color::from_rgba8(r, g, b, 255)
 }
 
-#[derive(Clone, Copy)]
-struct Layout {
-    center: f32,
-    radius: f32,
-    stroke_w: f32,
-    digit_h: f32,
-    recipe: Recipe,
-}
-
-#[derive(Clone, Copy)]
-struct Recipe {
-    padding: f32,
-    stroke: f32,
-    safe_gap: f32,
-    digit_scale: f32,
-    digit_width: f32,
-    digit_gap: f32,
-    segment_stroke: f32,
-}
-
-/// Geometry scales linearly with size; the `max()` floors keep hairlines
-/// from vanishing at 16 px. Flat paint needs no per-size hand tuning.
-fn recipe(size: u32) -> Recipe {
+/// Vertical split of the canvas: digits above, fan underline below, one
+/// pixel-snapped gap between. Returns (digit_area_h, gap, underline_h).
+fn bands(size: u32) -> (f32, f32, f32) {
     let s = size as f32;
-    Recipe {
-        padding: (s * 0.055).max(0.8),
-        stroke: (s * 0.09).max(1.7),
-        safe_gap: (s * 0.045).max(0.8),
-        digit_scale: 0.95,
-        digit_width: 0.58,
-        digit_gap: 0.26,
-        segment_stroke: 0.26,
-    }
-}
-
-fn width_per_h(temp: i64, recipe: Recipe) -> f32 {
-    let count = match temp.clamp(0, 999) {
-        100..=999 => 3,
-        10..=99 => 2,
-        _ => 1,
-    };
-    count as f32 * recipe.digit_width + (count as f32 - 1.0) * recipe.digit_width * recipe.digit_gap
-}
-
-impl Layout {
-    fn new(size: u32, temp: i64) -> Self {
-        let mut recipe = recipe(size);
-        // Three digits need a slightly compacted glyph recipe just above the
-        // panel sizes; at 24px and below the compact pixel-font path takes
-        // over entirely, so no 7-segment tuning is needed there.
-        if temp.clamp(0, 999) >= 100 && (25..=32).contains(&size) {
-            recipe.digit_width = 0.54;
-            recipe.digit_gap = 0.19;
-            recipe.segment_stroke = 0.24;
-            recipe.digit_scale = 0.92;
-        }
-        let s = size as f32;
-        let center = s / 2.0;
-        let stroke_w = recipe.stroke;
-        let radius = center - recipe.padding - stroke_w * 0.5;
-
-        // The complete digit bounding box, including all of its corners, must
-        // fit inside a circle that is separated from the ring's inner edge by
-        // safe_gap. This is stricter than width-only sizing and guarantees
-        // that 1/2/3-digit temperatures never touch or overlap the gauge.
-        let safe_radius = radius - stroke_w * 0.5 - recipe.safe_gap;
-        let width_per_h = width_per_h(temp, recipe);
-        let digit_h =
-            2.0 * safe_radius / (width_per_h * width_per_h + 1.0).sqrt() * recipe.digit_scale;
-
-        Self {
-            center,
-            radius,
-            stroke_w,
-            digit_h,
-            recipe,
-        }
-    }
-}
-
-fn circle(cx: f32, cy: f32, radius: f32) -> tiny_skia::Path {
-    let mut pb = PathBuilder::new();
-    pb.push_circle(cx, cy, radius);
-    pb.finish().expect("circle")
+    let underline = (s * 0.10).round().max(1.0);
+    let gap = (s * 0.08).round().max(1.0);
+    (s - underline - gap, gap, underline)
 }
 
 fn render_pixmap(size: u32, temp: i64, fan_frac: f32, profile: &str, light_scheme: bool) -> Pixmap {
     let mut pixmap = Pixmap::new(size, size).expect("pixmap");
-    let layout = Layout::new(size, temp);
-    let Layout {
-        center,
-        radius,
-        stroke_w,
-        digit_h,
-        recipe,
-    } = layout;
-
-    let stroke = Stroke {
-        width: stroke_w,
-        line_cap: LineCap::Round,
-        line_join: LineJoin::Round,
-        ..Stroke::default()
-    };
-
-    // Faint full-circle track so the gauge reads as a dial even at 0% fan.
-    let mut track = Paint::default();
-    track.set_color(if light_scheme {
-        Color::from_rgba8(0x1F, 0x29, 0x37, 80)
-    } else {
-        Color::from_rgba8(0xFF, 0xFF, 0xFF, 70)
-    });
-    track.anti_alias = true;
-    pixmap.as_mut().stroke_path(
-        &circle(center, center, radius),
-        &track,
-        &stroke,
-        Transform::identity(),
-        None,
-    );
-
-    // Fan-speed arc, clockwise from 12 o'clock, in the flat profile accent.
-    let fraction = fan_frac.clamp(0.0, 1.0);
-    if fraction > 0.0 {
-        let steps = ((fraction * 96.0).ceil() as usize).max(2);
-        let mut pb = PathBuilder::new();
-        for i in 0..=steps {
-            let angle = -90.0_f32.to_radians()
-                + fraction * std::f32::consts::TAU * (i as f32 / steps as f32);
-            let (sin, cos) = angle.sin_cos();
-            let (x, y) = (center + radius * cos, center + radius * sin);
-            if i == 0 {
-                pb.move_to(x, y);
-            } else {
-                pb.line_to(x, y);
-            }
-        }
-        if let Some(path) = pb.finish() {
-            let mut arc = Paint::default();
-            arc.set_color(accent(profile, light_scheme));
-            arc.anti_alias = true;
-            pixmap
-                .as_mut()
-                .stroke_path(&path, &arc, &stroke, Transform::identity(), None);
-        }
-    }
+    let s = size as f32;
+    let temp = temp.clamp(0, 999) as u32;
+    let (area_h, _gap, underline_h) = bands(size);
 
     let digit_color = if light_scheme {
         Color::from_rgba8(0x14, 0x18, 0x20, 255)
     } else {
         Color::from_rgba8(0xFF, 0xFF, 0xFF, 255)
     };
-    // 16px always uses the integer pixel font; 17–24px falls back to it for
-    // three-digit temperatures, where pixel-snapped seven-segment rails
-    // collide and the glyphs smear together.
-    if size == 16 || (size <= 24 && temp.clamp(0, 999) >= 100) {
+
+    // Digits, centred in the band above the underline.
+    if size <= 17 {
+        // The integer pixel font is the only thing that stays legible here;
+        // ≥100°C shows the honest HI marker (exact value in the tooltip).
         segdigits::draw_compact_number(
             &mut pixmap.as_mut(),
-            temp.clamp(0, 999) as u32,
-            center,
-            center,
+            temp,
+            s / 2.0,
+            area_h / 2.0,
+            (size / 8).max(1) as f32,
             digit_color,
         );
     } else {
+        // Seven-segment metrics: regular for 1–2 digits, compacted for 3 so
+        // the extra digit trades stroke air rather than glyph height.
+        let (width_ratio, gap_ratio, stroke_ratio) = if temp >= 100 {
+            (0.52, 0.16, 0.24)
+        } else {
+            (0.58, 0.26, 0.26)
+        };
+        let count = if temp >= 100 {
+            3.0
+        } else if temp >= 10 {
+            2.0
+        } else {
+            1.0
+        };
+        let width_per_h = count * width_ratio + (count - 1.0) * width_ratio * gap_ratio;
+        let digit_h = (s * 0.98 / width_per_h).min(area_h);
         segdigits::draw_number_styled(
             &mut pixmap.as_mut(),
-            temp.clamp(0, 999) as u32,
-            center,
-            center,
+            temp,
+            s / 2.0,
+            area_h / 2.0,
             digit_h,
             digit_color,
-            recipe.digit_width,
-            recipe.digit_gap,
-            recipe.segment_stroke,
+            width_ratio,
+            gap_ratio,
+            stroke_ratio,
+        );
+    }
+
+    // Fan underline: faint full-width track, accent fill from the left.
+    let y = s - underline_h;
+    let mut track = Paint::default();
+    track.set_color(if light_scheme {
+        Color::from_rgba8(0x1F, 0x29, 0x37, 60)
+    } else {
+        Color::from_rgba8(0xFF, 0xFF, 0xFF, 55)
+    });
+    pixmap.fill_rect(
+        Rect::from_xywh(0.0, y, s, underline_h).expect("track"),
+        &track,
+        Transform::identity(),
+        None,
+    );
+    let fill_w = (s * fan_frac.clamp(0.0, 1.0)).round();
+    if fill_w >= 1.0 {
+        let mut fill = Paint::default();
+        fill.set_color(accent(profile, light_scheme));
+        pixmap.fill_rect(
+            Rect::from_xywh(0.0, y, fill_w, underline_h).expect("fill"),
+            &fill,
+            Transform::identity(),
+            None,
         );
     }
 
@@ -254,91 +167,89 @@ pub fn render_icon(
 mod tests {
     use super::*;
 
-    fn centre_pixels(icon: &ksni::Icon) -> Vec<u8> {
+    /// Pixels of the digit band (everything above the gap + underline).
+    fn digit_band(icon: &ksni::Icon) -> Vec<u8> {
         let size = icon.width as usize;
-        // The middle 3/8 is well inside the ring at every advertised size.
-        // This is the area reserved for the temperature glyphs.
-        let start = size * 5 / 16;
-        let end = size * 11 / 16;
-        icon.data
-            .chunks_exact(4)
-            .enumerate()
-            .filter_map(|(index, pixel)| {
-                let x = index % size;
-                let y = index / size;
-                (x >= start && x < end && y >= start && y < end).then_some(pixel)
-            })
-            .flatten()
-            .copied()
-            .collect()
+        let (area_h, ..) = bands(size as u32);
+        let rows = area_h as usize;
+        icon.data[..size * rows * 4].to_vec()
+    }
+
+    fn underline_band(icon: &ksni::Icon) -> Vec<u8> {
+        let size = icon.width as usize;
+        let (_, _, underline) = bands(size as u32);
+        let from = size * (size - underline as usize) * 4;
+        icon.data[from..].to_vec()
     }
 
     #[test]
-    fn renders_temperature_in_the_centre_at_every_advertised_size() {
-        for size in SIZES {
-            let icon = render_icon(*size, 88, 0.75, "balanced", false);
-            assert_eq!(icon.width, *size as i32);
-            assert_eq!(icon.height, *size as i32);
-            assert_eq!(icon.data.len(), (*size * *size * 4) as usize);
+    fn renders_temperature_at_every_advertised_size() {
+        for &size in SIZES {
+            let icon = render_icon(size, 88, 0.75, "balanced", false);
+            assert_eq!(icon.width, size as i32);
+            assert_eq!(icon.height, size as i32);
+            assert_eq!(icon.data.len(), (size * size * 4) as usize);
             assert!(
-                centre_pixels(&icon)
-                    != centre_pixels(&render_icon(*size, 11, 0.75, "balanced", false)),
+                digit_band(&icon) != digit_band(&render_icon(size, 11, 0.75, "balanced", false)),
                 "{size}px icon lost its temperature glyphs"
             );
         }
     }
 
     #[test]
-    fn sixteen_pixel_icon_keeps_temperature_separate_from_the_outer_gauge() {
-        let no_fan = render_icon(16, 88, 0.0, "balanced", false);
-        let full_fan = render_icon(16, 88, 1.0, "balanced", false);
-        // The centre stays unchanged while the fan gauge animates around it.
-        // This covers the GNOME/AppIndicator 16px path where the old
-        // implementation omitted the temperature outright.
-        assert_eq!(centre_pixels(&no_fan), centre_pixels(&full_fan));
-    }
-
-    #[test]
-    fn compact_icon_keeps_a_soft_unclipped_outer_edge() {
-        for light_scheme in [false, true] {
-            let icon = render_icon(16, 88, 1.0, "performance", light_scheme);
-            let size = icon.width as usize;
-            let max_edge_alpha = icon
-                .data
-                .chunks_exact(4)
-                .enumerate()
-                .filter_map(|(index, pixel)| {
-                    let x = index % size;
-                    let y = index / size;
-                    (x == 0 || y == 0 || x + 1 == size || y + 1 == size).then_some(pixel[0])
-                })
-                .max()
-                .unwrap_or_default();
-            assert!(
-                max_edge_alpha < 250,
-                "16px icon reaches the canvas edge opaquely ({max_edge_alpha})"
+    fn digits_stay_fixed_while_the_fan_gauge_animates() {
+        for &size in SIZES {
+            let no_fan = render_icon(size, 88, 0.0, "balanced", false);
+            let full_fan = render_icon(size, 88, 1.0, "balanced", false);
+            assert_eq!(
+                digit_band(&no_fan),
+                digit_band(&full_fan),
+                "{size}px digit band changes with fan speed"
             );
         }
     }
 
     #[test]
-    fn every_temperature_keeps_a_hard_gap_from_the_ring() {
+    fn underline_tracks_fan_fraction_and_profile() {
         for &size in SIZES {
-            for temp in [8, 88, 188] {
-                let layout = Layout::new(size, temp);
-                let width_per_h = width_per_h(temp, layout.recipe);
-                let digit_half_diagonal =
-                    layout.digit_h * (width_per_h * width_per_h + 1.0).sqrt() / 2.0;
-                let ring_inner_edge = layout.radius - layout.stroke_w * 0.5;
-                let visible_gap = ring_inner_edge - digit_half_diagonal;
-                let safe_gap = layout.recipe.safe_gap;
+            let low = render_icon(size, 88, 0.25, "balanced", false);
+            let high = render_icon(size, 88, 1.0, "balanced", false);
+            assert_ne!(
+                underline_band(&low),
+                underline_band(&high),
+                "{size}px underline ignores fan fraction"
+            );
+            let other_profile = render_icon(size, 88, 1.0, "performance", false);
+            assert_ne!(
+                underline_band(&high),
+                underline_band(&other_profile),
+                "{size}px underline ignores the profile accent"
+            );
+        }
+    }
 
-                assert!(
-                    visible_gap >= safe_gap,
-                    "{temp} at {size}px leaves only {visible_gap:.2}px; required {:.2}px",
-                    safe_gap
-                );
+    #[test]
+    fn digits_fill_most_of_the_glyph_band() {
+        // The whole point of the flat layout: panel-size digits must span
+        // nearly the full canvas height like neighbouring status glyphs.
+        for &size in &[16_u32, 20, 22, 24, 32, 44, 48] {
+            let icon = render_icon(size, 88, 0.0, "balanced", false);
+            let s = size as usize;
+            let mut min_y = s;
+            let mut max_y = 0;
+            for (index, px) in icon.data.chunks_exact(4).enumerate() {
+                if px[0] > 128 {
+                    let y = index / s;
+                    min_y = min_y.min(y);
+                    max_y = max_y.max(y);
+                }
             }
+            let (area_h, ..) = bands(size as u32);
+            let coverage = (max_y - min_y + 1) as f32 / area_h;
+            assert!(
+                coverage >= 0.55,
+                "{size}px digits cover only {coverage:.2} of the glyph band"
+            );
         }
     }
 
