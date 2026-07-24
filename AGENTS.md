@@ -33,6 +33,12 @@
 - For every non-trivial task with an independent read-heavy slice, explicitly
   route that slice to the narrowest read-only agent before implementation;
   announce its task, model, and scope in commentary.
+- Immediately before each subagent spawn, name its task, model, and whether
+  its scope is read-only or permits edits. While subagents are active, append
+  one compact status line to each substantive commentary update:
+  `Subagents: 1/2 — task_name (Model, effort); 2/2 — task_name (Model, effort)`.
+  Keep all active agents on that single line; do not create an update solely
+  for the status, and omit it when no subagents remain active.
 - Keep architecture, firmware safety decisions, cross-module changes, and final integration in the primary agent.
 - Ask delegated agents for findings only; they should not create overlapping commits.
 - Run independent audits in parallel when they do not touch the same files.
