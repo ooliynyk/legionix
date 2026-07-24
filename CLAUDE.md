@@ -1,0 +1,66 @@
+# legionix — root contract
+
+Control app for Lenovo Legion laptops on Linux: platform profiles, firmware
+tunables, telemetry. Rust workspace; GNOME-first UI polish happens on the
+`gnome-ui` branch (upstream: github.com/ooliynyk/legionix, remote `upstream`).
+
+## DOX chain
+
+For any edit: read this file, then the `AGENTS.md` of every crate you touch
+(each crate dir has `CLAUDE.md` symlinked to its `AGENTS.md`). Nearest doc
+controls local details; no crate doc may weaken a rule here. After a
+meaningful change, update the closest owning `AGENTS.md` — docs are stable
+contracts, not changelogs. Dated design records go to `docs/plans/`.
+
+## Architecture (one line each)
+
+- `crates/legionix-core` — sysfs/firmware access, presets, config, i18n. No UI.
+- `crates/legionix` — thin CLI over core.
+- `crates/legionixd` — D-Bus system daemon (`dev.legionix`), polkit-gated writes.
+- `crates/legionix-gui` — Slint desktop app; owns tray lifecycle.
+- `crates/legionix-tray` — standalone SNI tray process (no Slint).
+- `crates/legionix-hal` — session/compositor/GPU tuning helpers.
+- `dist/` — packaging: installer, desktop files, icons, DKMS bridge module.
+
+Dependency rule: UI crates depend on core; core depends on nothing in-repo.
+Never the reverse. Cross-crate features route writes through `legionixd`.
+
+## Hardware safety (hard rules)
+
+- Every firmware/sysfs write: clamp to the firmware-reported range, verify by
+  read-back, stay reversible. No guessed WMI/EC methods or buffers, ever.
+- Never restart the display manager, compositor, or user session from code,
+  tests, or shell commands.
+
+## Cross-DE rule
+
+No `if GNOME` / `if KDE` branches in UI or rendering code. Theme, accent and
+dark/light come from xdg-desktop-portal; tray goes through SNI; icons through
+hicolor. DE-conditional code is allowed only for capability detection
+(tray-host warning text, installer bootstrap) — never for look.
+
+## Commands
+
+Allowed without asking: `cargo check/test/build/clippy` (add
+`export PATH="$HOME/.cargo/bin:$PATH"` first), tray preview
+(`cargo test -p legionix-tray --release -- --ignored writes_visual_preview_sheet`
+→ `/tmp/legionix-tray-preview-{digits,dial}.png`), SVG preview via
+`gdk-pixbuf-thumbnailer`. Needs explicit approval: anything under `sudo`
+(installs to `/usr/local/bin`), `git push`, killing user processes other than
+`legionix-gui`/`legionix-tray`.
+
+## User preferences
+
+- Answer in Ukrainian; code, comments, commit messages stay English.
+- Commit style follows upstream: `feat(scope):`, `fix:`, `chore:` + body
+  explaining the why.
+
+## Child DOX index
+
+- `crates/legionix-core/AGENTS.md` — sysfs contracts, config, locales.
+- `crates/legionix/AGENTS.md` — CLI surface.
+- `crates/legionixd/AGENTS.md` — D-Bus interface + polkit invariants.
+- `crates/legionix-gui/AGENTS.md` — Slint structure, theming, i18n, layout rules.
+- `crates/legionix-tray/AGENTS.md` — icon styles, pixel rules, preview flow.
+- `crates/legionix-hal/AGENTS.md` — GPU/compositor tuning limits.
+- `AGENTS.md` (root) — upstream agent workflow (delegation, e2e, context economy).

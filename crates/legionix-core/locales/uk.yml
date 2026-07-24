@@ -199,6 +199,9 @@ tray:
   quit: Вийти
   fan: Кулер
   preset: Пресет
+  icon_style: Стиль іконки
+  icon_style_digits: Цифри температури
+  icon_style_dial: Циферблат кулера
   no_host_gnome: 'Системний трей не виявлено. Встановіть розширення GNOME «AppIndicator and KStatusNotifierItem Support», щоб бачити іконку в треї.'
   no_host_generic: Системний трей не виявлено — іконка трею недоступна у цьому середовищі.
   install_extension: Встановити розширення

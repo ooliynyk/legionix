@@ -21,10 +21,35 @@ use crate::segdigits;
 // to simpler hosts; 256px is retained for extra-large non-GNOME panels.
 pub const SIZES: &[u32] = &[16, 20, 22, 24, 32, 40, 44, 48, 64, 96, 128, 192, 256];
 
+/// Which artwork the tray renders; persisted as `tray_icon_style` in
+/// gui.json ("digits" / "dial").
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum IconStyle {
+    #[default]
+    Digits,
+    Dial,
+}
+
+impl IconStyle {
+    pub fn from_config(value: &str) -> Self {
+        match value {
+            "dial" => Self::Dial,
+            _ => Self::Digits,
+        }
+    }
+
+    pub fn config_value(self) -> &'static str {
+        match self {
+            Self::Digits => "digits",
+            Self::Dial => "dial",
+        }
+    }
+}
+
 /// Flat accent colour per power profile. The light-scheme variants are the
-/// deeper shades so the underline keeps contrast on light panels; dark
-/// panels get the brighter ones.
-fn accent(profile: &str, light_scheme: bool) -> Color {
+/// deeper shades so the accent keeps contrast on light panels; dark
+/// panels get the brighter ones. Shared by both icon styles.
+pub(crate) fn accent(profile: &str, light_scheme: bool) -> Color {
     let (r, g, b) = match (profile, light_scheme) {
         ("low-power" | "quiet", true) => (0x25, 0x63, 0xEB),
         ("low-power" | "quiet", false) => (0x60, 0xA5, 0xFA),
@@ -133,13 +158,17 @@ fn render_pixmap(size: u32, temp: i64, fan_frac: f32, profile: &str, light_schem
 }
 
 pub fn render_icon(
+    style: IconStyle,
     size: u32,
     temp: i64,
     fan_frac: f32,
     profile: &str,
     light_scheme: bool,
 ) -> ksni::Icon {
-    let pixmap = render_pixmap(size, temp, fan_frac, profile, light_scheme);
+    let pixmap = match style {
+        IconStyle::Digits => render_pixmap(size, temp, fan_frac, profile, light_scheme),
+        IconStyle::Dial => crate::dial::render_pixmap(size, temp, fan_frac, profile, light_scheme),
+    };
 
     // tiny-skia stores premultiplied RGBA; SNI wants ARGB32 network byte
     // order — alpha first, then unpremultiplied R/G/B big-endian.
@@ -185,12 +214,12 @@ mod tests {
     #[test]
     fn renders_temperature_at_every_advertised_size() {
         for &size in SIZES {
-            let icon = render_icon(size, 88, 0.75, "balanced", false);
+            let icon = render_icon(IconStyle::Digits, size, 88, 0.75, "balanced", false);
             assert_eq!(icon.width, size as i32);
             assert_eq!(icon.height, size as i32);
             assert_eq!(icon.data.len(), (size * size * 4) as usize);
             assert!(
-                digit_band(&icon) != digit_band(&render_icon(size, 11, 0.75, "balanced", false)),
+                digit_band(&icon) != digit_band(&render_icon(IconStyle::Digits, size, 11, 0.75, "balanced", false)),
                 "{size}px icon lost its temperature glyphs"
             );
         }
@@ -199,8 +228,8 @@ mod tests {
     #[test]
     fn digits_stay_fixed_while_the_fan_gauge_animates() {
         for &size in SIZES {
-            let no_fan = render_icon(size, 88, 0.0, "balanced", false);
-            let full_fan = render_icon(size, 88, 1.0, "balanced", false);
+            let no_fan = render_icon(IconStyle::Digits, size, 88, 0.0, "balanced", false);
+            let full_fan = render_icon(IconStyle::Digits, size, 88, 1.0, "balanced", false);
             assert_eq!(
                 digit_band(&no_fan),
                 digit_band(&full_fan),
@@ -212,14 +241,14 @@ mod tests {
     #[test]
     fn underline_tracks_fan_fraction_and_profile() {
         for &size in SIZES {
-            let low = render_icon(size, 88, 0.25, "balanced", false);
-            let high = render_icon(size, 88, 1.0, "balanced", false);
+            let low = render_icon(IconStyle::Digits, size, 88, 0.25, "balanced", false);
+            let high = render_icon(IconStyle::Digits, size, 88, 1.0, "balanced", false);
             assert_ne!(
                 underline_band(&low),
                 underline_band(&high),
                 "{size}px underline ignores fan fraction"
             );
-            let other_profile = render_icon(size, 88, 1.0, "performance", false);
+            let other_profile = render_icon(IconStyle::Digits, size, 88, 1.0, "performance", false);
             assert_ne!(
                 underline_band(&high),
                 underline_band(&other_profile),
@@ -233,7 +262,7 @@ mod tests {
         // The whole point of the flat layout: panel-size digits must span
         // nearly the full canvas height like neighbouring status glyphs.
         for &size in &[16_u32, 20, 22, 24, 32, 44, 48] {
-            let icon = render_icon(size, 88, 0.0, "balanced", false);
+            let icon = render_icon(IconStyle::Digits, size, 88, 0.0, "balanced", false);
             let s = size as usize;
             let mut min_y = s;
             let mut max_y = 0;
@@ -254,8 +283,14 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "developer aid: writes /tmp/legionix-tray-preview.png"]
+    #[ignore = "developer aid: writes /tmp/legionix-tray-preview-{digits,dial}.png"]
     fn writes_visual_preview_sheet() {
+        for style in [IconStyle::Digits, IconStyle::Dial] {
+            write_preview_sheet(style);
+        }
+    }
+
+    fn write_preview_sheet(style: IconStyle) {
         let preview_sizes = [16_u32, 20, 22, 24, 32, 40, 44, 48, 64];
         let cell_w = 128;
         let row_h = 152;
@@ -284,7 +319,14 @@ mod tests {
             sheet.fill_rect(rect, &background_paint, Transform::identity(), None);
 
             for (column, size) in preview_sizes.into_iter().enumerate() {
-                let icon = render_pixmap(size, temp, 0.72, "performance", light_scheme);
+                let icon = match style {
+                    IconStyle::Digits => {
+                        render_pixmap(size, temp, 0.72, "performance", light_scheme)
+                    }
+                    IconStyle::Dial => {
+                        crate::dial::render_pixmap(size, temp, 0.72, "performance", light_scheme)
+                    }
+                };
                 let zoom = (96.0 / size as f32).max(1.0);
                 let x = column as f32 * cell_w as f32 + (cell_w as f32 - size as f32 * zoom) / 2.0;
                 let y = row as f32 * row_h as f32 + (row_h as f32 - size as f32 * zoom) / 2.0;
@@ -315,7 +357,10 @@ mod tests {
         }
 
         sheet
-            .save_png("/tmp/legionix-tray-preview.png")
+            .save_png(format!(
+                "/tmp/legionix-tray-preview-{}.png",
+                style.config_value()
+            ))
             .expect("save tray preview");
     }
 }

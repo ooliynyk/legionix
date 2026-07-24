@@ -6,6 +6,7 @@
 //! idle, so it can autostart on login without punishing the memory budget
 //! that the GUI would otherwise cost 24/7.
 
+mod dial;
 mod gui;
 mod render;
 mod segdigits;
@@ -32,6 +33,7 @@ struct LegionixTray {
     choices: Vec<String>,
     lang: Lang,
     active_preset: String,
+    icon_style: render::IconStyle,
 }
 
 impl ksni::Tray for LegionixTray {
@@ -54,7 +56,16 @@ impl ksni::Tray for LegionixTray {
         let light_scheme = theme::current_scheme() == 1;
         render::SIZES
             .iter()
-            .map(|&s| render::render_icon(s, self.temp, self.fan_frac, &self.profile, light_scheme))
+            .map(|&s| {
+                render::render_icon(
+                    self.icon_style,
+                    s,
+                    self.temp,
+                    self.fan_frac,
+                    &self.profile,
+                    light_scheme,
+                )
+            })
             .collect()
     }
 
@@ -147,6 +158,46 @@ impl ksni::Tray for LegionixTray {
         }
 
         items.push(MenuItem::Separator);
+        let code = self.lang.code();
+        let style_item = |label_key: &str, style: render::IconStyle, current: render::IconStyle| {
+            let display = t!(label_key, locale = code).into_owned();
+            let label = if style == current {
+                format!("● {display}")
+            } else {
+                format!("   {display}")
+            };
+            StandardItem {
+                label,
+                activate: Box::new(move |tray: &mut Self| {
+                    tray.icon_style = style;
+                    let mut config = GuiConfig::load();
+                    config.tray_icon_style = style.config_value().to_string();
+                    config.save();
+                }),
+                ..Default::default()
+            }
+            .into()
+        };
+        items.push(
+            SubMenu {
+                label: t!("tray.icon_style", locale = self.lang.code()).into_owned(),
+                submenu: vec![
+                    style_item(
+                        "tray.icon_style_digits",
+                        render::IconStyle::Digits,
+                        self.icon_style,
+                    ),
+                    style_item(
+                        "tray.icon_style_dial",
+                        render::IconStyle::Dial,
+                        self.icon_style,
+                    ),
+                ],
+                ..Default::default()
+            }
+            .into(),
+        );
+        items.push(MenuItem::Separator);
         items.push(
             StandardItem {
                 label: t!("tray.quit", locale = self.lang.code()).into_owned(),
@@ -215,8 +266,8 @@ fn switch_profile(profile: String, active_preset: String) {
 /// Same resolution the GUI uses: honor the user override in gui.json first,
 /// fall back to the system locale detector shipped in legionix-core. This
 /// keeps the tray in the same language as the app the user configured.
-fn effective_lang() -> Lang {
-    let lang = match GuiConfig::load().language.as_str() {
+fn effective_lang(config: &GuiConfig) -> Lang {
+    let lang = match config.language.as_str() {
         "uk" => Lang::Uk,
         "en" => Lang::En,
         _ => legionix_core::i18n::detect(),
@@ -301,6 +352,7 @@ fn main() {
 
     use ksni::TrayMethods;
     async_io::block_on(async {
+        let config = GuiConfig::load();
         let tray = LegionixTray {
             temp: 0,
             cpu_rpm: 0,
@@ -309,8 +361,9 @@ fn main() {
             cpu_power_w: None,
             profile: String::from("?"),
             choices: vec![],
-            lang: effective_lang(),
+            lang: effective_lang(&config),
             active_preset: String::new(),
+            icon_style: render::IconStyle::from_config(&config.tray_icon_style),
         };
         let handle = match tray.spawn().await {
             Ok(h) => h,
@@ -331,7 +384,12 @@ fn main() {
                 ),
                 Err(_) => ("?".into(), vec![]),
             };
-            let lang = effective_lang();
+            // One config read per tick feeds language and icon style; the
+            // GUI writes the same gui.json, so external changes land within
+            // one refresh interval.
+            let config = GuiConfig::load();
+            let lang = effective_lang(&config);
+            let icon_style = render::IconStyle::from_config(&config.tray_icon_style);
             if slow_tick == 0 {
                 active_preset = preset::Store::load()
                     .ok()
@@ -364,6 +422,7 @@ fn main() {
                     tray.choices = choices_for_update.clone();
                     tray.lang = lang;
                     tray.active_preset = active_preset_for_update.clone();
+                    tray.icon_style = icon_style;
                 })
                 .await;
             if updated.is_none() {

@@ -32,6 +32,11 @@ pub struct GuiConfig {
     /// Balanced/Quiet must not become a custom override.
     #[serde(default)]
     pub verified_custom_fan_curve: Option<Vec<u8>>,
+    /// Tray icon artwork: "digits" (full-height temperature, fan underline)
+    /// or "dial" (temperature inside a fan-speed ring). Unknown values fall
+    /// back to "digits" at the render site.
+    #[serde(default = "default_tray_icon_style")]
+    pub tray_icon_style: String,
 }
 
 fn default_language() -> String {
@@ -48,6 +53,10 @@ fn default_font_scale() -> f32 {
 
 fn default_auto_update() -> bool {
     true
+}
+
+fn default_tray_icon_style() -> String {
+    "digits".to_string()
 }
 
 /// Bounds keep the update-check polite even if someone hand-edits gui.json.
@@ -136,6 +145,7 @@ impl Default for GuiConfig {
             update_check_interval_min: default_update_interval_min(),
             update_interval_revision: CURRENT_UPDATE_INTERVAL_REVISION,
             verified_custom_fan_curve: None,
+            tray_icon_style: default_tray_icon_style(),
         }
     }
 }
