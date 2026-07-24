@@ -1,5 +1,18 @@
 # Legionix agent workflow
 
+## Contract precedence
+
+- This file is the primary Codex contract for the repository. Before editing,
+  also read the nearest `AGENTS.md` for every crate or subtree in scope; the
+  nearest contract controls local details and may not weaken this root one.
+- Read root `CLAUDE.md` once before the first edit in a task. It remains a
+  compatibility contract for other tools, and its stable repository invariants
+  apply to Codex too; when the two files overlap, keep them aligned and use the
+  stricter safety rule.
+- After a meaningful behavior change, update the closest owning `AGENTS.md`
+  when its stable contract changed. Put dated design history in `docs/plans/`,
+  not in agent contracts.
+
 ## Working agreement
 
 - Read the relevant `docs/knowledge/` page and nearby code before changing behavior.
@@ -65,3 +78,13 @@
 - Refresh `.codex/HANDOFF.md` at a meaningful milestone and start a new session
   from that compact handoff when the active conversation has accumulated
   several unrelated investigations.
+
+## Build-cache hygiene
+
+- At the end of a build-heavy session, remove repository-local
+  `target/debug` and `target/flycheck*`, then remove
+  `~/.cargo/registry/src`; Cargo re-extracts registry sources on demand.
+- Keep `target/release` while iterating. Remove it too only when handing the
+  machine back or when the user explicitly asks for a full cache cleanup.
+- Resolve and validate every cleanup target before deletion; never broaden
+  these paths to a workspace root, home directory, or unresolved variable.
