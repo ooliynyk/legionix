@@ -45,9 +45,9 @@ pub struct GuiConfig {
     /// Platform profile to apply when running on battery; "" disables.
     #[serde(default)]
     pub profile_on_battery: String,
-    /// Process-triggered profile rules, first match wins. Evaluated by the
-    /// tray against `/proc/*/comm` names (kernel-truncated to 15 chars, so
-    /// patterns match case-insensitive substrings).
+    /// Process-triggered profile rules, first match wins. The tray matches
+    /// case-insensitive substrings against stable same-UID `/proc` snapshots:
+    /// full `exe` basename first, argv[0] fallback, plus `comm` as an alias.
     #[serde(default)]
     pub app_profile_rules: Vec<AppProfileRule>,
 }
@@ -158,46 +158,104 @@ impl GuiConfig {
         true
     }
 
-    pub fn load() -> Self {
-        let p = path();
-        let raw = match std::fs::read_to_string(&p) {
+    fn load_unlocked(p: &std::path::Path) -> (Self, bool) {
+        let raw = match std::fs::read_to_string(p) {
             Ok(s) => s,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Self::default(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return (Self::default(), false);
+            }
             Err(e) => {
                 log::warn!("gui_config: read {p:?} failed: {e}");
-                return Self::default();
+                return (Self::default(), false);
             }
         };
         let mut config = serde_json::from_str(&raw).unwrap_or_else(|e| {
             log::warn!("gui_config: parse {p:?} failed: {e}");
             Self::default()
         });
-        if config.migrate() {
-            config.save();
-        }
-        config
+        let migrated = config.migrate();
+        (config, migrated)
     }
 
-    pub fn save(&self) {
+    fn save_unlocked(&self, p: &std::path::Path) -> Result<(), String> {
+        static TEMP_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let raw = serde_json::to_string_pretty(self)
+            .map_err(|error| format!("serialize failed: {error}"))?;
+        let sequence = TEMP_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = p.with_extension(format!("json.{}.{sequence}.tmp", std::process::id()));
+        std::fs::write(&tmp, &raw).map_err(|error| format!("write {tmp:?} failed: {error}"))?;
+        std::fs::rename(&tmp, p).map_err(|error| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("rename {tmp:?} -> {p:?} failed: {error}")
+        })
+    }
+
+    fn lock_for(p: &std::path::Path) -> Result<std::fs::File, String> {
+        let lock_path = p.with_extension("json.lock");
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+            .map_err(|error| format!("open lock {lock_path:?} failed: {error}"))?;
+        file.lock()
+            .map_err(|error| format!("lock {lock_path:?} failed: {error}"))?;
+        Ok(file)
+    }
+
+    fn ensure_parent(p: &std::path::Path) -> Result<(), String> {
+        if let Some(dir) = p.parent() {
+            std::fs::create_dir_all(dir)
+                .map_err(|error| format!("mkdir {dir:?} failed: {error}"))?;
+        }
+        Ok(())
+    }
+
+    pub fn load() -> Self {
         let p = path();
-        if let Some(dir) = p.parent()
-            && let Err(e) = std::fs::create_dir_all(dir)
-        {
-            log::warn!("gui_config: mkdir {dir:?} failed: {e}");
+        let (config, migrated) = Self::load_unlocked(&p);
+        if !migrated {
+            return config;
         }
-        match serde_json::to_string_pretty(self) {
-            Ok(raw) => {
-                // Atomic write: tmp file + rename. Concurrent readers (the
-                // must not see a half-written blob.
-                let tmp = p.with_extension("json.tmp");
-                if let Err(e) = std::fs::write(&tmp, &raw) {
-                    log::warn!("gui_config: write {tmp:?} failed: {e}");
-                } else if let Err(e) = std::fs::rename(&tmp, &p) {
-                    log::warn!("gui_config: rename {tmp:?} -> {p:?} failed: {e}");
-                }
+        // Migration is a read-modify-write too. Acquire the lock and re-read
+        // so a concurrent update cannot be overwritten by the stale snapshot.
+        let persisted = (|| -> Result<Self, String> {
+            Self::ensure_parent(&p)?;
+            let _lock = Self::lock_for(&p)?;
+            let (latest, needs_persist) = Self::load_unlocked(&p);
+            if needs_persist {
+                latest.save_unlocked(&p)?;
             }
-            Err(e) => log::warn!("gui_config: serialize failed: {e}"),
+            Ok(latest)
+        })();
+        match persisted {
+            Ok(config) => config,
+            Err(error) => {
+                log::warn!("gui_config: migration persistence failed: {error}");
+                config
+            }
         }
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let p = path();
+        Self::ensure_parent(&p)?;
+        let _lock = Self::lock_for(&p)?;
+        self.save_unlocked(&p)
+    }
+
+    /// Cross-process read-modify-write. GUI and tray share this file, so
+    /// mutation callbacks must use this instead of loading a stale copy and
+    /// calling `save`.
+    pub fn update(mutator: impl FnOnce(&mut Self)) -> Result<Self, String> {
+        let p = path();
+        Self::ensure_parent(&p)?;
+        let _lock = Self::lock_for(&p)?;
+        let (mut config, _) = Self::load_unlocked(&p);
+        mutator(&mut config);
+        config.save_unlocked(&p)?;
+        Ok(config)
     }
 }
 

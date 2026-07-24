@@ -8,23 +8,24 @@ Standalone SNI tray process. No Slint — ksni + tiny-skia, a few MB resident.
   profile-coloured fan underline; `IconStyle` enum + dispatch.
 - `dial.rs` — "dial" style: digits inside a flat fan-speed ring.
 - `segdigits.rs` — shared glyph drawing (7-segment + integer pixel font).
-- `automation.rs` — session-side profile automation: AC-transition rules and
-  process-triggered rules (`app_profile_rules`), evaluated every tick. The
+- `automation.rs` — process-triggered rules (`app_profile_rules`), evaluated
+  every tick. `main.rs` owns AC-transition state and the shared executor. The
   state machine must stay: transition-only (never continuously enforcing),
   manual-override-wins (suppress until the process exits), revert-on-exit,
   confirm-before-commit (a rule is "in force" only after the executor
   confirms its switch — a failed or slow D-Bus call is never read as a
   manual override; reverts use the same confirm cycle and retry while the
   automation's profile is still in place). EVERY switch — menu click, AC,
-  app rule — goes through the single executor thread in `main.rs`, strictly
-  in request order, and confirmations are drained before the profile
-  snapshot is taken. App rules outrank AC transitions: the AC target
-  becomes the (pinned) revert profile while a rule is engaged and survives
-  a failed engage. Automation engages resolve the active preset from live
-  attributes at execution time — no fallback, and a failed/partial
-  tunables apply is a failed switch. The `/proc` scan is UID-filtered
-  (current user only); names are exe basenames (argv0 fallback) with
-  `comm` kept as an alias.
+  app rule — goes through the single executor thread in `main.rs`. A manual
+  click advances an epoch before enqueueing, so every automatic request from
+  an older tick is cancelled even if it entered the FIFO later. App rules
+  outrank AC transitions: the AC target becomes the (pinned) revert profile
+  while a rule is engaged and survives a failed engage. Custom transitions
+  name an exact preset and verified curve; no first-preset fallback is
+  allowed. The daemon applies profile + tunables + curve under one mutation
+  lock, rejects incomplete outcome sets, and rolls back best-effort. The
+  `/proc` scan is UID-filtered and starttime-revalidated against PID reuse;
+  names are exe basenames (argv0 fallback) with `comm` kept as an alias.
 - Icon style persists as `tray_icon_style` in core's `GuiConfig`; the tray
   re-reads it every refresh tick, the context menu writes it.
 

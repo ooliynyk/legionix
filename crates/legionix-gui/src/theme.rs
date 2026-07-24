@@ -44,9 +44,9 @@ pub fn init(app: &AppWindow) {
 }
 
 pub fn apply_preference(app: &AppWindow, pref: &str) {
-    let mut cfg = GuiConfig::load();
-    cfg.theme_preference = pref.to_string();
-    cfg.save();
+    if let Err(error) = GuiConfig::update(|cfg| cfg.theme_preference = pref.to_string()) {
+        log::warn!("theme preference persistence failed: {error}");
+    }
     match pref {
         "dark" => set_scheme(app, 0),
         "light" => set_scheme(app, 1),

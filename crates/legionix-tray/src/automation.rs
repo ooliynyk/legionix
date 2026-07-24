@@ -14,6 +14,7 @@
 //! long as the automation's own profile is still in place.
 
 use legionix_core::gui_config::AppProfileRule;
+use std::os::unix::fs::MetadataExt;
 
 /// Running process names of the current user, lowercased and deduplicated.
 /// Other users' processes and system services are excluded: they must not
@@ -26,10 +27,29 @@ use legionix_core::gui_config::AppProfileRule;
 /// alias: existing rules were written against it, and it is the only name
 /// some processes expose.
 pub fn running_process_names() -> Vec<String> {
-    use std::os::unix::fs::MetadataExt;
     let my_uid = std::fs::metadata("/proc/self").map(|m| m.uid()).ok();
+    running_process_names_in(std::path::Path::new("/proc"), my_uid)
+}
+
+fn process_identity(path: &std::path::Path) -> Option<(u32, String)> {
+    use std::os::unix::fs::MetadataExt;
+
+    let uid = path.metadata().ok()?.uid();
+    let stat = std::fs::read_to_string(path.join("stat")).ok()?;
+    // `comm` is parenthesized and may itself contain spaces or `)`, so split
+    // after the final close paren. Field 22 (starttime) is index 19 in the
+    // remaining field list that begins with field 3 (`state`).
+    let (_, tail) = stat.rsplit_once(") ")?;
+    let starttime = tail.split_whitespace().nth(19)?.to_owned();
+    Some((uid, starttime))
+}
+
+fn running_process_names_in(root: &std::path::Path, my_uid: Option<u32>) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
-    let Ok(entries) = std::fs::read_dir("/proc") else {
+    let Some(my_uid) = my_uid else {
+        return names;
+    };
+    let Ok(entries) = std::fs::read_dir(root) else {
         return names;
     };
     for entry in entries.flatten() {
@@ -41,11 +61,14 @@ pub fn running_process_names() -> Vec<String> {
         if !numeric {
             continue;
         }
-        let owned = entry.metadata().map(|meta| Some(meta.uid()) == my_uid);
-        if !owned.unwrap_or(false) {
+        let path = entry.path();
+        let Some(identity_before) = process_identity(&path) else {
+            continue;
+        };
+        if identity_before.0 != my_uid {
             continue;
         }
-        let path = entry.path();
+        let mut process_names = Vec::new();
         let exe = std::fs::read_link(path.join("exe"))
             .ok()
             .and_then(|target| {
@@ -62,13 +85,19 @@ pub fn running_process_names() -> Vec<String> {
                 (!base.is_empty()).then_some(base)
             });
         if let Some(name) = exe {
-            names.push(name);
+            process_names.push(name);
         }
         if let Ok(comm) = std::fs::read_to_string(path.join("comm")) {
             let comm = comm.trim().to_lowercase();
             if !comm.is_empty() {
-                names.push(comm);
+                process_names.push(comm);
             }
+        }
+        // A PID can be recycled between directory enumeration and the reads
+        // above. Never attribute names to a different process that inherited
+        // the same numeric path.
+        if process_identity(&path).as_ref() == Some(&identity_before) {
+            names.extend(process_names);
         }
     }
     names.sort();
@@ -84,9 +113,27 @@ fn rule_matches(rule: &AppProfileRule, running: &[String]) -> bool {
 /// A switch handed to the executor, awaiting its outcome.
 enum Flight {
     /// Forward switch into a rule's profile.
-    Engage { pattern: String, profile: String },
+    Engage {
+        request_id: u64,
+        pattern: String,
+        profile: String,
+    },
     /// Restoring the pre-automation (or deferred power-source) profile.
-    Revert { profile: String },
+    Revert {
+        request_id: u64,
+        profile: String,
+        from_profile: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SwitchOutcome {
+    Applied,
+    /// The platform profile landed, but its complete preset/curve state did
+    /// not. Keep ownership and retry or revert; never call it successful.
+    ProfileOnly,
+    Failed,
+    Cancelled,
 }
 
 /// State machine deciding when to switch and when to revert.
@@ -94,6 +141,12 @@ enum Flight {
 pub struct ProcessAutomation {
     /// Pattern + profile of the rule currently in force (switch confirmed).
     active: Option<(String, String)>,
+    /// The profile landed but its strict Custom state did not. A still
+    /// matching rule must retry even though the profile name already agrees.
+    active_incomplete: bool,
+    /// A revert reached its target profile but did not restore the complete
+    /// Custom state. Retry before interpreting the profile change as manual.
+    revert_incomplete: Option<String>,
     /// Switch handed to the executor but not yet confirmed. While set, the
     /// observed profile is stale and no decisions are taken from it.
     in_flight: Option<Flight>,
@@ -103,6 +156,9 @@ pub struct ProcessAutomation {
     /// an engaged rule — it must still be applied even if the rule's own
     /// switch fails, because the AC transition that produced it is gone.
     revert_pinned: bool,
+    /// Profile observed before a failed idle pinned revert. If a later tick
+    /// sees a third profile, an external manual action superseded the retry.
+    pinned_retry_from: Option<String>,
     /// Rules the user overrode manually; they must not re-fire until their
     /// processes have actually exited (otherwise the automation would flip
     /// the profile right back one tick after the manual choice).
@@ -122,6 +178,28 @@ impl ProcessAutomation {
             // A switch is still executing; wait for `confirm` before
             // trusting `current_profile` again.
             return None;
+        }
+        if let Some(target) = self.revert_incomplete.clone() {
+            if current_profile == target && choices.contains(&target) {
+                self.in_flight = Some(Flight::Revert {
+                    request_id: 0,
+                    profile: target.clone(),
+                    from_profile: current_profile.to_owned(),
+                });
+                return Some(target);
+            }
+            // Rollback landed on the automation-owned profile: resume the
+            // ordinary decision path. Any third profile is a newer external
+            // manual choice and must win.
+            if !self
+                .active
+                .as_ref()
+                .is_some_and(|(_, expected)| expected == current_profile)
+            {
+                self.manual_override(rules, running);
+                return None;
+            }
+            self.revert_incomplete = None;
         }
         self.suppressed.retain(|pattern| {
             rules
@@ -143,8 +221,10 @@ impl ProcessAutomation {
                 }
             }
             self.active = None;
+            self.active_incomplete = false;
             self.revert_to = None;
             self.revert_pinned = false;
+            self.pinned_retry_from = None;
             return None;
         }
 
@@ -159,7 +239,16 @@ impl ProcessAutomation {
             (Some((pattern, expected)), Some(rule))
                 if *pattern == rule.pattern && *expected == rule.profile =>
             {
-                None
+                if self.active_incomplete {
+                    self.in_flight = Some(Flight::Engage {
+                        request_id: 0,
+                        pattern: rule.pattern.clone(),
+                        profile: rule.profile.clone(),
+                    });
+                    Some(rule.profile.clone())
+                } else {
+                    None
+                }
             }
             // A different rule now wins — a higher-priority app appeared,
             // or the rule's target profile was edited while it runs.
@@ -168,14 +257,16 @@ impl ProcessAutomation {
                 if self.active.is_none() && !self.revert_pinned {
                     self.revert_to = Some(current_profile.to_string());
                 }
-                if current_profile == rule.profile {
+                if current_profile == rule.profile && rule.profile != "custom" {
                     // Nothing to switch; the rule is trivially in force.
                     self.active = Some((rule.pattern.clone(), rule.profile.clone()));
+                    self.active_incomplete = false;
                     None
                 } else {
                     // `active` keeps the previous rule until the executor
                     // confirms, so a failed handover keeps its revert state.
                     self.in_flight = Some(Flight::Engage {
+                        request_id: 0,
                         pattern: rule.pattern.clone(),
                         profile: rule.profile.clone(),
                     });
@@ -196,13 +287,17 @@ impl ProcessAutomation {
                     // override guard above.
                     let profile = self.revert_to.clone().unwrap();
                     self.in_flight = Some(Flight::Revert {
+                        request_id: 0,
                         profile: profile.clone(),
+                        from_profile: current_profile.to_owned(),
                     });
                     Some(profile)
                 } else {
                     self.active = None;
+                    self.active_incomplete = false;
                     self.revert_to = None;
                     self.revert_pinned = false;
+                    self.pinned_retry_from = None;
                     None
                 }
             }
@@ -214,13 +309,24 @@ impl ProcessAutomation {
                 if self.revert_pinned
                     && let Some(target) = self.revert_to.clone()
                 {
+                    if self.pinned_retry_from.as_ref().is_some_and(|before| {
+                        before != current_profile && target != current_profile
+                    }) {
+                        self.revert_to = None;
+                        self.revert_pinned = false;
+                        self.pinned_retry_from = None;
+                        return None;
+                    }
                     if target == current_profile || !choices.contains(&target) {
                         self.revert_to = None;
                         self.revert_pinned = false;
+                        self.pinned_retry_from = None;
                         None
                     } else {
                         self.in_flight = Some(Flight::Revert {
+                            request_id: 0,
                             profile: target.clone(),
+                            from_profile: current_profile.to_owned(),
                         });
                         Some(target)
                     }
@@ -232,10 +338,46 @@ impl ProcessAutomation {
     }
 
     /// Report the outcome of the switch last requested by `evaluate`.
-    pub fn confirm(&mut self, ok: bool) {
+    pub fn bind_request(&mut self, request_id: u64) {
+        match self.in_flight.as_mut() {
+            Some(Flight::Engage {
+                request_id: bound, ..
+            })
+            | Some(Flight::Revert {
+                request_id: bound, ..
+            }) => *bound = request_id,
+            None => {}
+        }
+    }
+
+    /// Ignore completions from an older flight. Manual intent can clear a
+    /// long-running request and a fresh process launch can create another
+    /// same-profile flight before the old executor result arrives.
+    pub fn confirm(&mut self, request_id: u64, outcome: SwitchOutcome) {
+        let awaited = match self.in_flight.as_ref() {
+            Some(Flight::Engage {
+                request_id: bound, ..
+            })
+            | Some(Flight::Revert {
+                request_id: bound, ..
+            }) => *bound,
+            None => return,
+        };
+        if awaited != request_id {
+            return;
+        }
         match self.in_flight.take() {
-            Some(Flight::Engage { pattern, profile }) if ok => {
+            Some(Flight::Engage {
+                pattern, profile, ..
+            }) if outcome == SwitchOutcome::Applied => {
                 self.active = Some((pattern, profile));
+                self.active_incomplete = false;
+            }
+            Some(Flight::Engage {
+                pattern, profile, ..
+            }) if outcome == SwitchOutcome::ProfileOnly => {
+                self.active = Some((pattern, profile));
+                self.active_incomplete = true;
             }
             Some(Flight::Engage { .. }) => {
                 // The switch never happened; the rule re-fires next tick
@@ -246,8 +388,11 @@ impl ProcessAutomation {
                     self.revert_to = None;
                 }
             }
-            Some(Flight::Revert { profile }) if ok => {
+            Some(Flight::Revert { profile, .. }) if outcome == SwitchOutcome::Applied => {
                 self.active = None;
+                self.active_incomplete = false;
+                self.revert_incomplete = None;
+                self.pinned_retry_from = None;
                 // A power-source transition during the revert may have
                 // pinned a newer target; only clear what was applied.
                 if self.revert_to.as_deref() == Some(profile.as_str()) {
@@ -255,13 +400,14 @@ impl ProcessAutomation {
                     self.revert_pinned = false;
                 }
             }
-            // With `active` still held the exit path retries the revert
-            // next tick. An idle pinned revert gets a single attempt —
-            // retrying without an `active` anchor could fight a manual
-            // switch it has no way to detect.
-            Some(Flight::Revert { .. }) if self.active.is_none() => {
-                self.revert_to = None;
-                self.revert_pinned = false;
+            Some(Flight::Revert { profile, .. }) if outcome == SwitchOutcome::ProfileOnly => {
+                self.revert_incomplete = Some(profile);
+            }
+            // With `active` still held the exit path retries normally. An
+            // idle pinned revert also retries while the observed profile is
+            // unchanged; a third profile is treated as external manual intent.
+            Some(Flight::Revert { from_profile, .. }) if self.active.is_none() => {
+                self.pinned_retry_from = Some(from_profile);
             }
             _ => {}
         }
@@ -288,7 +434,27 @@ impl ProcessAutomation {
         if self.engaged() {
             self.revert_to = Some(profile);
             self.revert_pinned = true;
+            self.pinned_retry_from = None;
         }
+    }
+
+    /// Explicit tray-menu intent outranks every queued automation request.
+    /// Suppress currently matching rules until their process exits and drop
+    /// any stale restore target; the executor independently cancels requests
+    /// tagged with an older manual epoch.
+    pub fn manual_override(&mut self, rules: &[AppProfileRule], running: &[String]) {
+        for rule in rules {
+            if rule_matches(rule, running) && !self.suppressed.contains(&rule.pattern) {
+                self.suppressed.push(rule.pattern.clone());
+            }
+        }
+        self.active = None;
+        self.active_incomplete = false;
+        self.in_flight = None;
+        self.revert_to = None;
+        self.revert_pinned = false;
+        self.revert_incomplete = None;
+        self.pinned_retry_from = None;
     }
 }
 
@@ -322,7 +488,7 @@ mod tests {
             auto.evaluate(&rules, &running(&["steam"]), "balanced", &choices()),
             Some("performance".into())
         );
-        auto.confirm(true);
+        auto.confirm(0, SwitchOutcome::Applied);
         // Still running: no repeated switching.
         assert_eq!(
             auto.evaluate(&rules, &running(&["steam"]), "performance", &choices()),
@@ -333,7 +499,7 @@ mod tests {
             auto.evaluate(&rules, &running(&[]), "performance", &choices()),
             Some("balanced".into())
         );
-        auto.confirm(true);
+        auto.confirm(0, SwitchOutcome::Applied);
         // Stays quiet afterwards.
         assert_eq!(
             auto.evaluate(&rules, &running(&[]), "balanced", &choices()),
@@ -346,7 +512,7 @@ mod tests {
         let rules = [rule("steam", "performance")];
         let mut auto = ProcessAutomation::default();
         auto.evaluate(&rules, &running(&["steam"]), "balanced", &choices());
-        auto.confirm(true);
+        auto.confirm(0, SwitchOutcome::Applied);
 
         // User picked low-power by hand while the game runs.
         assert_eq!(
@@ -384,19 +550,92 @@ mod tests {
             auto.evaluate(&rules, &running(&["steam"]), "balanced", &choices()),
             None
         );
-        auto.confirm(false);
+        auto.confirm(0, SwitchOutcome::Failed);
         // The daemon call failed — the rule fires again instead of
         // standing down until process exit.
         assert_eq!(
             auto.evaluate(&rules, &running(&["steam"]), "balanced", &choices()),
             Some("performance".into())
         );
-        auto.confirm(false);
+        auto.confirm(0, SwitchOutcome::Failed);
         // Process exits with the switch never applied: nothing to revert.
         assert_eq!(
             auto.evaluate(&rules, &running(&[]), "balanced", &choices()),
             None
         );
+    }
+
+    #[test]
+    fn partial_custom_engage_is_owned_and_retried() {
+        let rules = [rule("steam", "custom")];
+        let choices = ["low-power", "balanced", "performance", "custom"]
+            .map(String::from)
+            .to_vec();
+        let mut auto = ProcessAutomation::default();
+
+        assert_eq!(
+            auto.evaluate(&rules, &running(&["steam"]), "balanced", &choices),
+            Some("custom".into())
+        );
+        auto.confirm(0, SwitchOutcome::ProfileOnly);
+        assert_eq!(
+            auto.evaluate(&rules, &running(&["steam"]), "custom", &choices),
+            Some("custom".into())
+        );
+        auto.confirm(0, SwitchOutcome::ProfileOnly);
+        // If the process exits while Custom is only partially configured,
+        // the original profile still has to be restored.
+        assert_eq!(
+            auto.evaluate(&rules, &running(&[]), "custom", &choices),
+            Some("balanced".into())
+        );
+    }
+
+    #[test]
+    fn explicit_manual_intent_cancels_queued_engage_and_suppresses_rule() {
+        let rules = [rule("steam", "performance")];
+        let steam_running = running(&["steam"]);
+        let mut auto = ProcessAutomation::default();
+        assert_eq!(
+            auto.evaluate(&rules, &steam_running, "balanced", &choices()),
+            Some("performance".into())
+        );
+        auto.manual_override(&rules, &steam_running);
+        // A stale executor completion must not resurrect the cleared flight.
+        auto.confirm(0, SwitchOutcome::Cancelled);
+        assert_eq!(
+            auto.evaluate(&rules, &steam_running, "balanced", &choices()),
+            None
+        );
+        // Exit clears suppression; a fresh launch re-arms the rule.
+        assert_eq!(
+            auto.evaluate(&rules, &running(&[]), "balanced", &choices()),
+            None
+        );
+        assert_eq!(
+            auto.evaluate(&rules, &running(&["steam"]), "balanced", &choices()),
+            Some("performance".into())
+        );
+    }
+
+    #[test]
+    fn stale_completion_cannot_confirm_a_new_same_profile_flight() {
+        let rules = [rule("steam", "performance")];
+        let steam = running(&["steam"]);
+        let mut auto = ProcessAutomation::default();
+        auto.evaluate(&rules, &steam, "balanced", &choices());
+        auto.bind_request(10);
+        auto.manual_override(&rules, &steam);
+
+        // Exit clears suppression, then a new launch creates the same target
+        // with a different request identity.
+        auto.evaluate(&rules, &running(&[]), "balanced", &choices());
+        auto.evaluate(&rules, &steam, "balanced", &choices());
+        auto.bind_request(11);
+        auto.confirm(10, SwitchOutcome::Applied);
+        assert!(auto.awaiting_engage(), "old completion must be ignored");
+        auto.confirm(11, SwitchOutcome::Applied);
+        assert!(!auto.awaiting_engage());
     }
 
     #[test]
@@ -409,7 +648,7 @@ mod tests {
             auto.evaluate(&rules, &running(&[]), "balanced", &choices()),
             None
         );
-        auto.confirm(true);
+        auto.confirm(0, SwitchOutcome::Applied);
         // The late success left the forced profile behind — revert it.
         assert_eq!(
             auto.evaluate(&rules, &running(&[]), "performance", &choices()),
@@ -422,22 +661,47 @@ mod tests {
         let rules = [rule("steam", "performance")];
         let mut auto = ProcessAutomation::default();
         auto.evaluate(&rules, &running(&["steam"]), "balanced", &choices());
-        auto.confirm(true);
+        auto.confirm(0, SwitchOutcome::Applied);
 
         assert_eq!(
             auto.evaluate(&rules, &running(&[]), "performance", &choices()),
             Some("balanced".into())
         );
-        auto.confirm(false);
+        auto.confirm(0, SwitchOutcome::Failed);
         // The revert write failed and the forced profile is still in
         // place — try again instead of abandoning it.
         assert_eq!(
             auto.evaluate(&rules, &running(&[]), "performance", &choices()),
             Some("balanced".into())
         );
-        auto.confirm(true);
+        auto.confirm(0, SwitchOutcome::Applied);
         assert_eq!(
             auto.evaluate(&rules, &running(&[]), "balanced", &choices()),
+            None
+        );
+    }
+
+    #[test]
+    fn partial_custom_revert_retries_instead_of_becoming_manual_override() {
+        let rules = [rule("steam", "performance")];
+        let choices = ["low-power", "balanced", "performance", "custom"]
+            .map(String::from)
+            .to_vec();
+        let mut auto = ProcessAutomation::default();
+        auto.evaluate(&rules, &running(&["steam"]), "custom", &choices);
+        auto.confirm(0, SwitchOutcome::Applied);
+        assert_eq!(
+            auto.evaluate(&rules, &running(&[]), "performance", &choices),
+            Some("custom".into())
+        );
+        auto.confirm(0, SwitchOutcome::ProfileOnly);
+        assert_eq!(
+            auto.evaluate(&rules, &running(&[]), "custom", &choices),
+            Some("custom".into())
+        );
+        auto.confirm(0, SwitchOutcome::Applied);
+        assert_eq!(
+            auto.evaluate(&rules, &running(&[]), "custom", &choices),
             None
         );
     }
@@ -447,9 +711,9 @@ mod tests {
         let rules = [rule("steam", "performance")];
         let mut auto = ProcessAutomation::default();
         auto.evaluate(&rules, &running(&["steam"]), "balanced", &choices());
-        auto.confirm(true);
+        auto.confirm(0, SwitchOutcome::Applied);
         auto.evaluate(&rules, &running(&[]), "performance", &choices());
-        auto.confirm(false);
+        auto.confirm(0, SwitchOutcome::Failed);
         // The user picked low-power while the revert was failing: the
         // retry must stop — their choice is newer.
         assert_eq!(
@@ -467,7 +731,7 @@ mod tests {
         let rules = [rule("steam", "performance")];
         let mut auto = ProcessAutomation::default();
         auto.evaluate(&rules, &running(&["steam"]), "balanced", &choices());
-        auto.confirm(true);
+        auto.confirm(0, SwitchOutcome::Applied);
         // The user removed every rule while one was in force.
         assert_eq!(
             auto.evaluate(&[], &running(&["steam"]), "performance", &choices()),
@@ -484,14 +748,14 @@ mod tests {
             "balanced",
             &choices(),
         );
-        auto.confirm(true);
+        auto.confirm(0, SwitchOutcome::Applied);
         // Same pattern re-added with a different profile.
         let edited = [rule("steam", "low-power")];
         assert_eq!(
             auto.evaluate(&edited, &running(&["steam"]), "performance", &choices()),
             Some("low-power".into())
         );
-        auto.confirm(true);
+        auto.confirm(0, SwitchOutcome::Applied);
         // Exit still reverts to the original pre-automation profile.
         assert_eq!(
             auto.evaluate(&edited, &running(&[]), "low-power", &choices()),
@@ -504,7 +768,7 @@ mod tests {
         let rules = [rule("steam", "performance")];
         let mut auto = ProcessAutomation::default();
         auto.evaluate(&rules, &running(&["steam"]), "balanced", &choices());
-        auto.confirm(true);
+        auto.confirm(0, SwitchOutcome::Applied);
         // Unplugged mid-game: the rule keeps the profile for now, but the
         // exit must land on the battery profile, not the pre-rule one.
         auto.set_revert("low-power".into());
@@ -525,15 +789,40 @@ mod tests {
         // AC transition arrives while the engage is in flight...
         auto.set_revert("low-power".into());
         // ...and the engage then fails, with the process already gone.
-        auto.confirm(false);
+        auto.confirm(0, SwitchOutcome::Failed);
         // The AC edge was consumed — its target must still be applied.
         assert_eq!(
             auto.evaluate(&rules, &running(&[]), "balanced", &choices()),
             Some("low-power".into())
         );
-        auto.confirm(true);
+        auto.confirm(0, SwitchOutcome::Applied);
         assert_eq!(
             auto.evaluate(&rules, &running(&[]), "low-power", &choices()),
+            None
+        );
+    }
+
+    #[test]
+    fn failed_idle_ac_revert_retries_but_a_third_profile_wins() {
+        let rules = [rule("steam", "performance")];
+        let mut auto = ProcessAutomation::default();
+        auto.evaluate(&rules, &running(&["steam"]), "balanced", &choices());
+        auto.set_revert("low-power".into());
+        auto.confirm(0, SwitchOutcome::Failed);
+
+        assert_eq!(
+            auto.evaluate(&rules, &running(&[]), "balanced", &choices()),
+            Some("low-power".into())
+        );
+        auto.confirm(0, SwitchOutcome::Failed);
+        assert_eq!(
+            auto.evaluate(&rules, &running(&[]), "balanced", &choices()),
+            Some("low-power".into())
+        );
+        auto.confirm(0, SwitchOutcome::Failed);
+        // A GUI/CLI manual switch to a third profile supersedes the retry.
+        assert_eq!(
+            auto.evaluate(&rules, &running(&[]), "performance", &choices()),
             None
         );
     }
@@ -543,7 +832,7 @@ mod tests {
         let rules = [rule("blender", "performance"), rule("steam", "low-power")];
         let mut auto = ProcessAutomation::default();
         auto.evaluate(&rules, &running(&["steam"]), "balanced", &choices());
-        auto.confirm(true);
+        auto.confirm(0, SwitchOutcome::Applied);
         // Blender appears in the same tick the user manually picks
         // balanced — every matching rule stands down.
         assert_eq!(
@@ -609,6 +898,37 @@ mod tests {
     }
 
     #[test]
+    fn proc_fixture_uses_exe_and_comm_only_for_a_stable_owned_pid() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!(
+            "legionix-proc-fixture-{}-{}",
+            std::process::id(),
+            std::thread::current().name().unwrap_or("test")
+        ));
+        let pid = root.join("123");
+        std::fs::create_dir_all(&pid).unwrap();
+        // Tail starts at stat field 3. Eighteen placeholders put 4242 at
+        // field 22 (`starttime`), which is the PID-reuse identity.
+        let stat_tail = std::iter::once("S")
+            .chain(std::iter::repeat_n("0", 18))
+            .chain(std::iter::once("4242"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        std::fs::write(pid.join("stat"), format!("123 (game client) {stat_tail}\n")).unwrap();
+        std::fs::write(pid.join("comm"), "GameClient\n").unwrap();
+        std::fs::write(pid.join("cmdline"), b"/opt/GameClient\0--flag\0").unwrap();
+        symlink("/opt/GameClient", pid.join("exe")).unwrap();
+
+        let uid = pid.metadata().unwrap().uid();
+        let names = running_process_names_in(&root, Some(uid));
+        assert_eq!(names, vec!["gameclient"]);
+        assert!(running_process_names_in(&root, None).is_empty());
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn unknown_profiles_and_empty_patterns_never_fire() {
         let rules = [rule("", "performance"), rule("steam", "turbo-nonsense")];
         let mut auto = ProcessAutomation::default();
@@ -627,7 +947,7 @@ mod tests {
             auto.evaluate(&rules, &running(&["steam"]), "balanced", &choices()),
             Some("low-power".into())
         );
-        auto.confirm(true);
+        auto.confirm(0, SwitchOutcome::Applied);
         // Higher-priority app appears: switch again...
         assert_eq!(
             auto.evaluate(
@@ -638,7 +958,7 @@ mod tests {
             ),
             Some("performance".into())
         );
-        auto.confirm(true);
+        auto.confirm(0, SwitchOutcome::Applied);
         // ...both gone: revert to the ORIGINAL pre-automation profile.
         assert_eq!(
             auto.evaluate(&rules, &running(&[]), "performance", &choices()),
