@@ -11,6 +11,14 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
 - Settings has three stable tabs: General, Graphics and Appearance. GPU policy
   and dGPU lifecycle controls belong to Graphics; app theme, font scale and
   tray artwork belong to Appearance; Dashboard keeps GPU telemetry only.
+- Settings owns one page-level `ScrollView` with a `VerticalLayout` viewport;
+  tab components must not be direct conditional children of the scroll view,
+  and switching tabs resets the document offset to the top.
+- Graphics is a vertical list of separate policy/runtime cards: firmware mode,
+  session routing, dGPU status/consumers, runtime power and boot policy. Do not
+  collapse these concerns back into one nested card or fixed-width table.
+- The installer journal declares its viewport height from wrapped log content.
+  Manual review suspends bottom-follow until the reader scrolls back down.
 - `theme.slint` — ALL design tokens: colors, radii, spacing, typography.
 - `types.slint`, `tooltip.slint` — shared structs/helpers.
 

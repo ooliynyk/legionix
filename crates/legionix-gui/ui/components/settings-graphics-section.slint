@@ -1,0 +1,40 @@
+import { Theme } from "../theme.slint";
+
+// Shared chrome for the independent policy/runtime sections on the Graphics
+// settings tab. The supplied controls remain owned by SettingsGpu.
+export component GraphicsSection inherits Rectangle {
+    in property <string> title;
+    in property <string> description;
+
+    accessible-role: region;
+    accessible-label: root.title;
+    background: Theme.bg-card;
+    border-radius: Theme.card-radius;
+    min-width: 0px;
+    min-height: section-content.preferred-height;
+
+    section-content := VerticalLayout {
+        min-width: 0px;
+        padding: Theme.card-padding;
+        spacing: Theme.control-gap;
+        Text {
+            text: root.title;
+            color: Theme.text-primary;
+            font-size: Theme.font-nav;
+            font-weight: 700;
+            overflow: elide;
+        }
+        Text {
+            text: root.description;
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+        @children
+    }
+}
+
+export component SectionRule inherits Rectangle {
+    height: Theme.border-width;
+    background: Theme.border;
+}

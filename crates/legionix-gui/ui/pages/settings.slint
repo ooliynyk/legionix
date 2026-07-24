@@ -101,6 +101,17 @@ export component SettingsPage inherits VerticalLayout {
     callback set-nvidia-loaded(bool);
     callback set-nvidia-boot-blacklisted(bool);
 
+    // Export the scroll contract for semantic/headless regression tests.
+    out property <length> scroll-viewport-y: settings-scroll.viewport-y;
+    out property <length> scroll-bottom-y:
+        min(0px, settings-scroll.visible-height - settings-content.height);
+
+    changed active-tab => {
+        // Each tab is a separate document; never inherit the previous tab's
+        // scroll offset when its content is replaced.
+        settings-scroll.viewport-y = 0px;
+    }
+
     padding: Theme.page-padding;
     spacing: Theme.page-spacing;
 
@@ -131,82 +142,91 @@ export component SettingsPage inherits VerticalLayout {
         }
     }
 
-    ScrollView {
+    settings-scroll := ScrollView {
         vertical-stretch: 1;
+        horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
 
-        if root.active-tab == 0 : SettingsGeneral {
-            t: root.t;
-            language-index: root.language-index;
-            autostart: root.autostart;
-            auto-profile-options: root.auto-profile-options;
-            profile-on-ac-index: root.profile-on-ac-index;
-            profile-on-battery-index: root.profile-on-battery-index;
-            app-rules: root.app-rules;
-            rule-profile-options: root.rule-profile-options;
-            set-language(i) => { root.set-language(i); }
-            set-autostart(v) => { root.set-autostart(v); }
-            set-profile-on-ac(i) => { root.set-profile-on-ac(i); }
-            set-profile-on-battery(i) => { root.set-profile-on-battery(i); }
-            add-app-rule(p, i) => { root.add-app-rule(p, i); }
-            remove-app-rule(i) => { root.remove-app-rule(i); }
-            auto-update: root.auto-update;
-            update-check-interval-min: root.update-check-interval-min;
-            update-available: root.update-available;
-            update-info-text: root.update-info-text;
-            update-version: root.update-version;
-            update-published: root.update-published;
-            set-auto-update(v) => { root.set-auto-update(v); }
-            set-update-check-interval(m) => { root.set-update-check-interval(m); }
-            check-updates => { root.check-updates(); }
-            apply-update => { root.apply-update(); }
-        }
+        // ScrollView derives its viewport size reliably from a layout. The
+        // conditional tab component alone has no stable minimum-height
+        // contract and caused the settings viewport to stop overflowing.
+        settings-content := VerticalLayout {
+            width: settings-scroll.visible-width;
+            spacing: Theme.control-gap;
 
-        if root.active-tab == 1 : SettingsGpu {
-            t: root.t;
-            bridge-available: root.bridge-available;
-            gpu-mode: root.gpu-mode;
-            gpu-mode-index: root.gpu-mode-index;
-            gpu-mode-options: root.gpu-mode-options;
-            gpu-mode-option-labels: root.gpu-mode-option-labels;
-            gpu-mode-applied: root.gpu-mode-applied;
-            gpu-mode-switching: root.gpu-mode-switching;
-            gpu-mode-detail: root.gpu-mode-detail;
-            gpu-mode-detail-error: root.gpu-mode-detail-error;
-            dgpu-consumers-text: root.dgpu-consumers-text;
-            has-dgpu-consumers: root.has-dgpu-consumers;
-            dgpu-consumers-many: root.dgpu-consumers-many;
-            system-dgpu-consumers-many: root.system-dgpu-consumers-many;
-            dgpu-consumers-expanded <=> root.dgpu-consumers-expanded;
-            system-dgpu-consumers-text: root.system-dgpu-consumers-text;
-            has-system-dgpu-consumers: root.has-system-dgpu-consumers;
-            has-dgpu: root.has-dgpu;
-            dgpu-runtime-active: root.dgpu-runtime-active;
-            dgpu-runtime-known: root.dgpu-runtime-known;
-            has-nvidia-dgpu: root.has-nvidia-dgpu;
-            igpu-primary: root.igpu-primary;
-            igpu-primary-supported: root.igpu-primary-supported;
-            nvidia-loaded: root.nvidia-loaded;
-            nvidia-switching: root.nvidia-switching;
-            nvidia-unload-blocked: root.nvidia-unload-blocked;
-            nvidia-boot-blacklisted: root.nvidia-boot-blacklisted;
-            dgpu-deactivation-supported: root.dgpu-deactivation-supported;
-            has-igpu: root.has-igpu;
-            set-gpu-mode(v) => { root.set-gpu-mode(v); }
-            deactivate-dgpu => { root.deactivate-dgpu(); }
-            request-dgpu-action(action) => { root.request-dgpu-action(action); }
-            set-igpu-primary(v) => { root.set-igpu-primary(v); }
-            set-nvidia-loaded(v) => { root.set-nvidia-loaded(v); }
-            set-nvidia-boot-blacklisted(v) => { root.set-nvidia-boot-blacklisted(v); }
-        }
+            if root.active-tab == 0 : SettingsGeneral {
+                t: root.t;
+                language-index: root.language-index;
+                autostart: root.autostart;
+                auto-profile-options: root.auto-profile-options;
+                profile-on-ac-index: root.profile-on-ac-index;
+                profile-on-battery-index: root.profile-on-battery-index;
+                app-rules: root.app-rules;
+                rule-profile-options: root.rule-profile-options;
+                set-language(i) => { root.set-language(i); }
+                set-autostart(v) => { root.set-autostart(v); }
+                set-profile-on-ac(i) => { root.set-profile-on-ac(i); }
+                set-profile-on-battery(i) => { root.set-profile-on-battery(i); }
+                add-app-rule(p, i) => { root.add-app-rule(p, i); }
+                remove-app-rule(i) => { root.remove-app-rule(i); }
+                auto-update: root.auto-update;
+                update-check-interval-min: root.update-check-interval-min;
+                update-available: root.update-available;
+                update-info-text: root.update-info-text;
+                update-version: root.update-version;
+                update-published: root.update-published;
+                set-auto-update(v) => { root.set-auto-update(v); }
+                set-update-check-interval(m) => { root.set-update-check-interval(m); }
+                check-updates => { root.check-updates(); }
+                apply-update => { root.apply-update(); }
+            }
 
-        if root.active-tab == 2 : SettingsAppearance {
-            t: root.t;
-            font-scale-index: root.font-scale-index;
-            theme-index: root.theme-index;
-            tray-icon-style-index: root.tray-icon-style-index;
-            set-font-scale(i) => { root.set-font-scale(i); }
-            set-theme(i) => { root.set-theme(i); }
-            set-tray-icon-style(i) => { root.set-tray-icon-style(i); }
+            if root.active-tab == 1 : SettingsGpu {
+                t: root.t;
+                bridge-available: root.bridge-available;
+                gpu-mode: root.gpu-mode;
+                gpu-mode-index: root.gpu-mode-index;
+                gpu-mode-options: root.gpu-mode-options;
+                gpu-mode-option-labels: root.gpu-mode-option-labels;
+                gpu-mode-applied: root.gpu-mode-applied;
+                gpu-mode-switching: root.gpu-mode-switching;
+                gpu-mode-detail: root.gpu-mode-detail;
+                gpu-mode-detail-error: root.gpu-mode-detail-error;
+                dgpu-consumers-text: root.dgpu-consumers-text;
+                has-dgpu-consumers: root.has-dgpu-consumers;
+                dgpu-consumers-many: root.dgpu-consumers-many;
+                system-dgpu-consumers-many: root.system-dgpu-consumers-many;
+                dgpu-consumers-expanded <=> root.dgpu-consumers-expanded;
+                system-dgpu-consumers-text: root.system-dgpu-consumers-text;
+                has-system-dgpu-consumers: root.has-system-dgpu-consumers;
+                has-dgpu: root.has-dgpu;
+                dgpu-runtime-active: root.dgpu-runtime-active;
+                dgpu-runtime-known: root.dgpu-runtime-known;
+                has-nvidia-dgpu: root.has-nvidia-dgpu;
+                igpu-primary: root.igpu-primary;
+                igpu-primary-supported: root.igpu-primary-supported;
+                nvidia-loaded: root.nvidia-loaded;
+                nvidia-switching: root.nvidia-switching;
+                nvidia-unload-blocked: root.nvidia-unload-blocked;
+                nvidia-boot-blacklisted: root.nvidia-boot-blacklisted;
+                dgpu-deactivation-supported: root.dgpu-deactivation-supported;
+                has-igpu: root.has-igpu;
+                set-gpu-mode(v) => { root.set-gpu-mode(v); }
+                deactivate-dgpu => { root.deactivate-dgpu(); }
+                request-dgpu-action(action) => { root.request-dgpu-action(action); }
+                set-igpu-primary(v) => { root.set-igpu-primary(v); }
+                set-nvidia-loaded(v) => { root.set-nvidia-loaded(v); }
+                set-nvidia-boot-blacklisted(v) => { root.set-nvidia-boot-blacklisted(v); }
+            }
+
+            if root.active-tab == 2 : SettingsAppearance {
+                t: root.t;
+                font-scale-index: root.font-scale-index;
+                theme-index: root.theme-index;
+                tray-icon-style-index: root.tray-icon-style-index;
+                set-font-scale(i) => { root.set-font-scale(i); }
+                set-theme(i) => { root.set-theme(i); }
+                set-tray-icon-style(i) => { root.set-tray-icon-style(i); }
+            }
         }
     }
 }

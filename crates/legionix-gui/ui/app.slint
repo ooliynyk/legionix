@@ -49,6 +49,8 @@ export component AppWindow inherits Window {
     in-out property <int> settings-active-tab: 0;
     out property <bool> settings-gpu-tab-shows-dgpu:
         root.page == 4 && root.settings-active-tab == 1 && root.has-dgpu;
+    out property <length> settings-scroll-viewport-y: 0px;
+    out property <length> settings-scroll-bottom-y: 0px;
     out property <bool> performance-preset-layout-ok: true;
     out property <bool> performance-preset-apply-enabled:
         root.presets.length > 0 && root.preset-editor-ready && !root.preset-applying;
@@ -791,6 +793,12 @@ export component AppWindow inherits Window {
 
             // Settings
             if root.page == 4 : SettingsPage {
+                changed scroll-viewport-y => {
+                    root.settings-scroll-viewport-y = self.scroll-viewport-y;
+                }
+                changed scroll-bottom-y => {
+                    root.settings-scroll-bottom-y = self.scroll-bottom-y;
+                }
                 t: root.t;
                 active-tab <=> root.settings-active-tab;
                 language-index: root.language-index;

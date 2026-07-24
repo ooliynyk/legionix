@@ -575,6 +575,49 @@ mod layout_tests {
         app.set_installer_shown(false);
     }
 
+    fn assert_settings_page_scrolls(app: &AppWindow) {
+        app.set_page(4);
+        app.set_settings_active_tab(0);
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: 1.0 });
+        app.window().set_size(PhysicalSize::new(780, 600));
+        for _ in 0..8 {
+            slint::platform::update_timers_and_animations();
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(2));
+            if app.get_settings_scroll_bottom_y() < -1.0 {
+                break;
+            }
+        }
+
+        let bottom = app.get_settings_scroll_bottom_y();
+        assert!(
+            bottom < -1.0,
+            "settings content did not establish an overflowing viewport: bottom={bottom}"
+        );
+        // The right-side page gutter is inside the ScrollView but outside
+        // settings controls, so child widgets cannot consume the wheel event.
+        let position = LogicalPosition::new(740.0, 300.0);
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+                position,
+                delta_x: 0.0,
+                delta_y: -120.0,
+            });
+        slint::platform::update_timers_and_animations();
+        let scrolled = app.get_settings_scroll_viewport_y();
+        assert!(
+            scrolled < -1.0 && scrolled >= bottom,
+            "settings wheel did not move its viewport: viewport={scrolled}, bottom={bottom}, position={position:?}"
+        );
+
+        app.set_settings_active_tab(2);
+        slint::platform::update_timers_and_animations();
+        assert!(
+            app.get_settings_scroll_viewport_y().abs() < 1.0,
+            "settings tab change inherited the previous tab's scroll offset"
+        );
+    }
+
     #[test]
     fn headless_layout_and_installer_journal_regressions() {
         i_slint_backend_testing::init_no_event_loop();
@@ -783,6 +826,7 @@ mod layout_tests {
             }
         }
 
+        assert_settings_page_scrolls(&app);
         assert_installer_journal_scrolls(&app);
     }
 }
