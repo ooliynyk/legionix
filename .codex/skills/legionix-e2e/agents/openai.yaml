@@ -1,0 +1,4 @@
+interface:
+  display_name: "Legionix E2E"
+  short_description: "Test live Legionix UI and firmware state"
+  default_prompt: "Use $legionix-e2e to run a focused live desktop scenario and verify the UI, daemon logs, and firmware read-back."
