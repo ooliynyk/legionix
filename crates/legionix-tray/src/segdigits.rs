@@ -153,13 +153,24 @@ fn draw_digit_styled(
     color: Color,
     stroke_ratio: f32,
 ) {
-    let t = w * stroke_ratio;
+    // Segments are all axis-aligned, so snap the stroke to whole pixels and
+    // its centre line to the grid (integer for even widths, half-integer for
+    // odd) — edges then land exactly on pixel boundaries and the digits stay
+    // crisp at 20–24px panel sizes instead of smearing into anti-aliasing.
+    let t = (w * stroke_ratio).round().max(1.0);
+    let snap = |v: f32| {
+        if (t as i32) % 2 == 0 {
+            v.round()
+        } else {
+            (v - 0.5).round() + 0.5
+        }
+    };
     let seg = DIGITS[digit as usize % 10];
-    let left = x + t * 0.55;
-    let right = x + w - t * 0.55;
-    let top = y + t * 0.55;
-    let middle = y + h * 0.5;
-    let bottom = y + h - t * 0.55;
+    let left = snap(x + t * 0.55);
+    let right = snap(x + w - t * 0.55);
+    let top = snap(y + t * 0.55);
+    let middle = snap(y + h * 0.5);
+    let bottom = snap(y + h - t * 0.55);
     let joint_gap = t * 0.52;
 
     if seg & A != 0 {
