@@ -97,6 +97,7 @@ export component InstallerProgressDialog inherits Rectangle {
                     font-size: Theme.font-heading;
                     font-weight: 600;
                     vertical-alignment: center;
+                    overflow: elide;
                 }
             }
 
@@ -115,6 +116,8 @@ export component InstallerProgressDialog inherits Rectangle {
                     font-size: Theme.font-body;
                     font-weight: 500;
                     vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
                 }
             }
 
@@ -146,6 +149,7 @@ export component InstallerProgressDialog inherits Rectangle {
                 text: root.t.installer-log-tail;
                 color: Theme.text-muted;
                 font-size: Theme.font-small;
+                overflow: elide;
             }
             Rectangle {
                 background: #0a0d12;

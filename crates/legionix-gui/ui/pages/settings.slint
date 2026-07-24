@@ -31,7 +31,7 @@ export component SettingsPage inherits VerticalLayout {
     padding: Theme.page-padding;
     spacing: Theme.page-spacing;
 
-    Text { text: root.t.settings; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 700; }
+    Text { text: root.t.settings; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 700; overflow: elide; }
 
     ScrollView {
     vertical-stretch: 1;
@@ -86,7 +86,7 @@ export component SettingsPage inherits VerticalLayout {
         VerticalLayout {
             padding: 18px;
             spacing: 10px;
-            Text { text: root.t.updates; color: Theme.text-primary; font-size: Theme.font-nav; }
+            Text { text: root.t.updates; color: Theme.text-primary; font-size: Theme.font-nav; overflow: elide; }
             Text { text: root.t.updates-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
 
             HorizontalLayout {
@@ -94,7 +94,7 @@ export component SettingsPage inherits VerticalLayout {
                 VerticalLayout {
                     spacing: 2px;
                     alignment: center;
-                    Text { text: root.t.auto-update; color: Theme.text-primary; font-size: Theme.font-body; }
+                    Text { text: root.t.auto-update; color: Theme.text-primary; font-size: Theme.font-body; overflow: elide; }
                 }
                 Switch { accessible-label: root.t.auto-update; checked: root.auto-update; toggled => { root.set-auto-update(self.checked); } }
             }
@@ -103,7 +103,7 @@ export component SettingsPage inherits VerticalLayout {
                 VerticalLayout {
                     spacing: 2px;
                     alignment: center;
-                    Text { text: root.t.update-interval; color: Theme.text-primary; font-size: Theme.font-body; }
+                    Text { text: root.t.update-interval; color: Theme.text-primary; font-size: Theme.font-body; overflow: elide; }
                 }
                 Rectangle { horizontal-stretch: 1; }
                 ComboBox {
@@ -151,6 +151,7 @@ export component SettingsPage inherits VerticalLayout {
                 text: root.t.update-none;
                 color: Theme.text-muted;
                 font-size: Theme.font-caption;
+                overflow: elide;
             }
             if root.update-available : HorizontalLayout {
                 spacing: 8px;
@@ -164,6 +165,7 @@ export component SettingsPage inherits VerticalLayout {
                             color: Theme.text-secondary;
                             font-size: Theme.font-body;
                             vertical-alignment: center;
+                            overflow: elide;
                         }
                         Text {
                             text: root.update-version;
@@ -171,6 +173,7 @@ export component SettingsPage inherits VerticalLayout {
                             font-size: Theme.font-body;
                             font-weight: 700;
                             vertical-alignment: center;
+                            overflow: elide;
                         }
                     }
                     Text {
@@ -178,6 +181,7 @@ export component SettingsPage inherits VerticalLayout {
                         color: Theme.text-muted;
                         font-size: Theme.font-caption;
                         vertical-alignment: center;
+                        overflow: elide;
                     }
                 }
                 ActionButton {
@@ -208,6 +212,7 @@ export component SettingsPage inherits VerticalLayout {
                         text: root.t.igpu-primary;
                         color: Theme.text-primary;
                         font-size: Theme.font-nav;
+                        overflow: elide;
                     }
                     Text {
                         text: root.t.igpu-primary-desc;

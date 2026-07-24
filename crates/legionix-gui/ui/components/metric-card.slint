@@ -28,6 +28,8 @@ export component MetricCard inherits Rectangle {
                 text: root.label;
                 color: Theme.text-secondary;
                 font-size: Theme.font-caption;
+                horizontal-stretch: 1;
+                overflow: elide;
             }
         }
 
@@ -39,6 +41,7 @@ export component MetricCard inherits Rectangle {
                 color: Theme.text-primary;
                 font-size: Theme.font-big;
                 font-weight: 600;
+                overflow: elide;
             }
             Text {
                 text: root.unit;
@@ -54,11 +57,13 @@ export component MetricCard inherits Rectangle {
                 text: root.sub-label;
                 color: Theme.text-muted;
                 font-size: Theme.font-small;
+                overflow: elide;
             }
             Text {
                 text: root.sub-value;
                 color: Theme.text-secondary;
                 font-size: Theme.font-small;
+                overflow: elide;
             }
         }
     }

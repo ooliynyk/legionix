@@ -91,7 +91,7 @@ export component PerformancePage inherits VerticalLayout {
     padding: Theme.page-padding;
     spacing: Theme.page-spacing;
 
-    Text { text: root.t.performance; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 700; }
+    Text { text: root.t.performance; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 700; overflow: elide; }
     Text { text: root.t.perf-hint; color: Theme.text-secondary; font-size: Theme.font-caption; wrap: word-wrap; }
 
     // Debounce combo selection: rapid cycling shouldn't spawn an apply-preset
@@ -155,6 +155,7 @@ export component PerformancePage inherits VerticalLayout {
                         color: Theme.text-primary;
                         font-size: Theme.font-body;
                         font-weight: 600;
+                        overflow: elide;
                     }
                     name-input := LineEdit {
                         accessible-label: root.t.preset-new;
@@ -277,10 +278,12 @@ export component PerformancePage inherits VerticalLayout {
                             border-radius: 6px;
                             Text {
                                 x: 12px;
+                                width: parent.width - 24px;
                                 text: root.t.preset-import-file;
                                 color: Theme.text-primary;
                                 font-size: Theme.font-body;
                                 vertical-alignment: center;
+                                overflow: elide;
                             }
                             ta3 := TouchArea {
                                 accessible-role: button;
@@ -294,10 +297,12 @@ export component PerformancePage inherits VerticalLayout {
                             border-radius: 6px;
                             Text {
                                 x: 12px;
+                                width: parent.width - 24px;
                                 text: root.t.preset-import-llt;
                                 color: Theme.text-primary;
                                 font-size: Theme.font-body;
                                 vertical-alignment: center;
+                                overflow: elide;
                             }
                             ta4 := TouchArea {
                                 accessible-role: button;
@@ -311,10 +316,12 @@ export component PerformancePage inherits VerticalLayout {
                             border-radius: 6px;
                             Text {
                                 x: 12px;
+                                width: parent.width - 24px;
                                 text: root.t.preset-export-all;
                                 color: Theme.text-primary;
                                 font-size: Theme.font-body;
                                 vertical-alignment: center;
+                                overflow: elide;
                             }
                             ta5 := TouchArea {
                                 accessible-role: button;
@@ -330,7 +337,7 @@ export component PerformancePage inherits VerticalLayout {
     ScrollView {
         VerticalLayout {
             spacing: 10px;
-            Text { text: root.t.cpu; color: Theme.accent; font-size: Theme.font-body; font-weight: 700; }
+            Text { text: root.t.cpu; color: Theme.accent; font-size: Theme.font-body; font-weight: 700; overflow: elide; }
             for a[i] in root.cpu-attrs : AttrCard {
                 a: a;
                 applied-label: root.t.applied;
@@ -338,7 +345,7 @@ export component PerformancePage inherits VerticalLayout {
                 edited(name, v) => { root.attr-edited(name, v); }
             }
             Rectangle { height: 6px; }
-            Text { text: root.t.gpu; color: Theme.accent; font-size: Theme.font-body; font-weight: 700; }
+            Text { text: root.t.gpu; color: Theme.accent; font-size: Theme.font-body; font-weight: 700; overflow: elide; }
             for a[i] in root.gpu-attrs : AttrCard {
                 a: a;
                 applied-label: root.t.applied;
@@ -355,6 +362,7 @@ export component PerformancePage inherits VerticalLayout {
                 color: Theme.accent;
                 font-size: Theme.font-body;
                 font-weight: 700;
+                overflow: elide;
             }
             if root.fan-curve-supported : chart := Rectangle {
                 background: Theme.bg-card;
@@ -664,6 +672,7 @@ export component PerformancePage inherits VerticalLayout {
                     vertical-alignment: center;
                     width: parent.width;
                     height: parent.height;
+                    overflow: elide;
                 }
             }
             if root.fan-curve-supported : Rectangle { height: 12px; }

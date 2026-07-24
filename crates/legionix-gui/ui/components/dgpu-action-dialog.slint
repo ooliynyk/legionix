@@ -31,7 +31,7 @@ export component DgpuActionDialog inherits Rectangle {
         VerticalLayout {
             padding: 20px;
             spacing: 12px;
-            Text { text: root.t.dgpu-confirm-title; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 600; }
+            Text { text: root.t.dgpu-confirm-title; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 600; overflow: elide; }
             Text {
                 text: root.action == 2 ? root.t.dgpu-confirm-restart-message : root.t.dgpu-confirm-close-message;
                 color: Theme.text-secondary;

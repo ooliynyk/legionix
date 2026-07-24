@@ -339,6 +339,7 @@ export component AppWindow inherits Window {
                                 color: Theme.text-muted;
                                 font-size: Theme.font-caption;
                                 horizontal-stretch: 0;
+                                overflow: elide;
                             }
                         }
                         // Logs icon lives on the LEFT next to the version
@@ -425,6 +426,7 @@ export component AppWindow inherits Window {
                                     color: Theme.text-primary;
                                     font-size: Theme.font-body;
                                     font-weight: 600;
+                                    overflow: elide;
                                 }
                             }
                         }
@@ -472,6 +474,7 @@ export component AppWindow inherits Window {
                                                 font-weight: (i == root.profile-index) ? 600 : 400;
                                                 vertical-alignment: center;
                                                 horizontal-stretch: 1;
+                                                overflow: elide;
                                             }
                                             if i == root.profile-index : Icon {
                                                 source: @image-url("../assets/icons/check.svg");
@@ -582,11 +585,13 @@ export component AppWindow inherits Window {
                             border-radius: 6px;
                             background: btn-ta.has-hover ? Theme.accent-hover : Theme.accent;
                             Text {
+                                width: parent.width;
                                 text: root.t.tray-install-extension;
                                 color: Theme.text-on-accent;
                                 font-size: Theme.font-caption;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
+                                overflow: elide;
                             }
                             btn-ta := TouchArea { clicked => { root.open-tray-extension-page(); } }
                         }

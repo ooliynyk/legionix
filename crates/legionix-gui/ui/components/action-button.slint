@@ -21,6 +21,9 @@ export component ActionButton inherits Rectangle {
         clicked => { root.clicked(); }
     }
     Text {
+        // Bind the width so `overflow: elide` can actually engage — an
+        // auto-sized Text in a plain Rectangle never elides.
+        width: parent.width;
         text: root.label;
         color: root.enabled
             ? (root.secondary ? Theme.text-primary : Theme.text-on-accent)
@@ -28,5 +31,6 @@ export component ActionButton inherits Rectangle {
         font-size: Theme.font-body;
         horizontal-alignment: center;
         vertical-alignment: center;
+        overflow: elide;
     }
 }

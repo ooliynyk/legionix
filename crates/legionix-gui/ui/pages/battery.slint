@@ -61,7 +61,7 @@ export component BatteryPage inherits VerticalLayout {
     padding: Theme.page-padding;
     spacing: Theme.page-spacing;
 
-    Text { text: root.t.battery; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 700; }
+    Text { text: root.t.battery; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 700; overflow: elide; }
     ScrollView {
         vertical-stretch: 1;
         VerticalLayout {
@@ -135,6 +135,7 @@ export component BatteryPage inherits VerticalLayout {
                                     text: root.bat-status;
                                     color: Theme.text-secondary;
                                     font-size: Theme.font-nav;
+                                    overflow: elide;
                                 }
                             }
                         }
@@ -145,16 +146,19 @@ export component BatteryPage inherits VerticalLayout {
                                 text: root.t.bat-rate + ": " + root.bat-power;
                                 color: Theme.text-secondary;
                                 font-size: Theme.font-caption;
+                                overflow: elide;
                             }
                             if root.has-system-power : Text {
                                 text: root.t.system-power + ": " + root.system-power;
                                 color: Theme.text-secondary;
                                 font-size: Theme.font-caption;
+                                overflow: elide;
                             }
                             Text {
                                 text: root.t.power-source + ": " + root.ac-state;
                                 color: Theme.text-secondary;
                                 font-size: Theme.font-caption;
+                                overflow: elide;
                             }
                         }
                     }
@@ -193,7 +197,7 @@ export component BatteryPage inherits VerticalLayout {
                     VerticalLayout {
                         spacing: 2px;
                         alignment: center;
-                        Text { text: root.t.conservation; color: Theme.text-primary; font-size: Theme.font-nav; }
+                        Text { text: root.t.conservation; color: Theme.text-primary; font-size: Theme.font-nav; overflow: elide; }
                         Text { text: root.t.conservation-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
                     }
                     Switch { accessible-label: root.t.conservation; checked: root.conservation; toggled => { root.set-conservation(self.checked); } }
@@ -209,7 +213,7 @@ export component BatteryPage inherits VerticalLayout {
                     VerticalLayout {
                         spacing: 2px;
                         alignment: center;
-                        Text { text: root.t.rapid-charge; color: Theme.text-primary; font-size: Theme.font-nav; }
+                        Text { text: root.t.rapid-charge; color: Theme.text-primary; font-size: Theme.font-nav; overflow: elide; }
                         Text { text: root.t.rapid-charge-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
                     }
                     Switch { accessible-label: root.t.rapid-charge; checked: root.rapid-charge; toggled => { root.set-rapid-charge(self.checked); } }

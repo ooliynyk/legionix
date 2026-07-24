@@ -47,6 +47,7 @@ export component InstallUpdateDialog inherits Rectangle {
                     color: Theme.text-secondary;
                     font-size: Theme.font-body;
                     vertical-alignment: center;
+                    overflow: elide;
                 }
                 Text {
                     text: root.version;
@@ -54,6 +55,7 @@ export component InstallUpdateDialog inherits Rectangle {
                     font-size: Theme.font-body;
                     font-weight: 700;
                     vertical-alignment: center;
+                    overflow: elide;
                 }
                 Rectangle { horizontal-stretch: 1; }
             }
@@ -61,6 +63,7 @@ export component InstallUpdateDialog inherits Rectangle {
                 text: root.published;
                 color: Theme.text-muted;
                 font-size: Theme.font-caption;
+                overflow: elide;
             }
             Rectangle { }
             HorizontalLayout {

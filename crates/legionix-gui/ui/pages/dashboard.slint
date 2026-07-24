@@ -32,6 +32,7 @@ component MetricRow inherits VerticalLayout {
             font-weight: 600;
             vertical-alignment: center;
             horizontal-alignment: right;
+            overflow: elide;
         }
     }
 
@@ -75,6 +76,7 @@ component DomainHeader inherits HorizontalLayout {
         font-size: Theme.font-nav;
         font-weight: 700;
         vertical-alignment: center;
+        overflow: elide;
     }
     Rectangle { horizontal-stretch: 1; }
     Text {
@@ -210,7 +212,7 @@ export component DashboardPage inherits VerticalLayout {
     spacing: Theme.page-spacing;
 
     // ── Heading + active preset badge ─────────────────────────────────
-    Text { text: root.t.dashboard; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 700; }
+    Text { text: root.t.dashboard; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 700; overflow: elide; }
 
     ScrollView {
     vertical-stretch: 1;
@@ -376,6 +378,7 @@ export component DashboardPage inherits VerticalLayout {
                             font-size: Theme.font-body;
                             font-weight: 700;
                             vertical-alignment: center;
+                            overflow: elide;
                         }
                         HorizontalLayout {
                             Text {
@@ -411,6 +414,7 @@ export component DashboardPage inherits VerticalLayout {
                                 font-weight: 600;
                                 vertical-alignment: center;
                                 horizontal-alignment: right;
+                                overflow: elide;
                             }
                         }
                     }
@@ -420,7 +424,7 @@ export component DashboardPage inherits VerticalLayout {
     }
 
     // ── Power section — full-width stacked action rows ────────────────
-    Text { text: root.t.power; color: Theme.text-primary; font-size: Theme.font-nav; font-weight: 700; }
+    Text { text: root.t.power; color: Theme.text-primary; font-size: Theme.font-nav; font-weight: 700; overflow: elide; }
 
     // Power Mode
     QuickActionCard {
@@ -432,7 +436,7 @@ export component DashboardPage inherits VerticalLayout {
                 spacing: 3px;
                 alignment: center;
                 horizontal-stretch: 1;
-                Text { text: root.t.platform-profile; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; }
+                Text { text: root.t.platform-profile; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; overflow: elide; }
                 Text { text: root.t.platform-profile-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
             }
             // Gear button: visible only when the current profile is "custom",
@@ -493,7 +497,7 @@ export component DashboardPage inherits VerticalLayout {
         spacing: 8px;
         changed y => { root.gpu-section-bottom = self.y + self.height; }
         changed height => { root.gpu-section-bottom = self.y + self.height; }
-        Text { text: root.t.gpu; color: Theme.text-primary; font-size: Theme.font-nav; font-weight: 700; }
+        Text { text: root.t.gpu; color: Theme.text-primary; font-size: Theme.font-nav; font-weight: 700; overflow: elide; }
         QuickActionCard {
             VerticalLayout {
                 padding: 14px;
@@ -503,7 +507,7 @@ export component DashboardPage inherits VerticalLayout {
                     HorizontalLayout {
                         spacing: 10px;
                         CenteredIcon { source: @image-url("../../assets/icons/gpu.svg"); tint: Theme.text-secondary; size: 18px; }
-                        Text { text: root.t.gpu-mode; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                        Text { text: root.t.gpu-mode; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                         ComboBox {
                             accessible-label: root.t.gpu-mode;
                             width: 160px;
@@ -520,7 +524,7 @@ export component DashboardPage inherits VerticalLayout {
                     HorizontalLayout {
                         spacing: 10px;
                         CenteredIcon { source: @image-url("../../assets/icons/layout-dashboard.svg"); tint: Theme.text-secondary; size: 18px; }
-                        Text { text: root.t.igpu-primary; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                        Text { text: root.t.igpu-primary; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                         Switch {
                             accessible-label: root.t.igpu-primary;
                             checked: root.igpu-primary;
@@ -562,22 +566,23 @@ export component DashboardPage inherits VerticalLayout {
                             HorizontalLayout {
                             spacing: 10px;
                             CenteredIcon { source: @image-url("../../assets/icons/gpu.svg"); tint: Theme.accent; size: 18px; }
-                            Text { text: root.t.dgpu-group; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+                            Text { text: root.t.dgpu-group; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                             Text { text: !root.dgpu-runtime-known ? root.t.gpu-state-unknown : (root.dgpu-runtime-active ? root.t.dgpu-runtime-active : root.t.dgpu-runtime-suspended); color: root.dgpu-runtime-known && root.dgpu-runtime-active ? #36d399 : Theme.text-muted; font-size: Theme.font-small; font-weight: 600; vertical-alignment: center; overflow: elide; }
                             }
                             Text { text: root.t.dgpu-group-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
                         }
                         VerticalLayout {
                             spacing: 4px;
-                            Text { text: root.t.dgpu-consumers + ":"; color: Theme.text-secondary; font-size: Theme.font-small; font-weight: 500; vertical-alignment: top; }
+                            Text { text: root.t.dgpu-consumers + ":"; color: Theme.text-secondary; font-size: Theme.font-small; font-weight: 500; vertical-alignment: top; overflow: elide; }
                             VerticalLayout {
                                 spacing: 3px;
                                 horizontal-stretch: 1;
-                                Text { text: root.has-dgpu-consumers ? root.dgpu-consumers-text : root.t.dgpu-no-consumers; color: root.has-dgpu-consumers ? Theme.text-primary : Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; height: root.dgpu-consumers-expanded ? self.preferred-height : 18px; }
-                                if root.has-system-dgpu-consumers : Text { text: root.t.dgpu-system-consumers + ": " + root.system-dgpu-consumers-text; color: #e6c36a; font-size: Theme.font-small; wrap: word-wrap; height: root.dgpu-consumers-expanded ? self.preferred-height : 18px; }
+                                Text { text: root.has-dgpu-consumers ? root.dgpu-consumers-text : root.t.dgpu-no-consumers; color: root.has-dgpu-consumers ? Theme.text-primary : Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; overflow: elide; height: root.dgpu-consumers-expanded ? self.preferred-height : 18px; }
+                                if root.has-system-dgpu-consumers : Text { text: root.t.dgpu-system-consumers + ": " + root.system-dgpu-consumers-text; color: #e6c36a; font-size: Theme.font-small; wrap: word-wrap; overflow: elide; height: root.dgpu-consumers-expanded ? self.preferred-height : 18px; }
                                 if (root.has-dgpu-consumers && root.dgpu-consumers-many) || (root.has-system-dgpu-consumers && root.system-dgpu-consumers-many) : Text {
                                     text: root.dgpu-consumers-expanded ? root.t.dgpu-show-less : root.t.dgpu-show-all;
                                     color: Theme.accent; font-size: Theme.font-small; font-weight: 600; horizontal-alignment: right;
+                                    overflow: elide;
                                     TouchArea { accessible-role: button; accessible-label: root.dgpu-consumers-expanded ? root.t.dgpu-show-less : root.t.dgpu-show-all; clicked => { root.dgpu-consumers-expanded = !root.dgpu-consumers-expanded; } }
                                 }
                             }
@@ -589,7 +594,7 @@ export component DashboardPage inherits VerticalLayout {
                             property <bool> action-enabled: root.gpu-mode-applied && !deactivate-btn.dgpu-off && !deactivate-btn.no-safe-fallback && !root.gpu-mode-switching;
                             border-radius: 6px; border-width: 1px; border-color: deactivate-btn.action-enabled ? Theme.border : Theme.bg-disabled;
                             background: !deactivate-btn.action-enabled ? Theme.bg-disabled : (deactivate-hit.has-hover ? Theme.bg-button-hover : Theme.bg-button);
-                            Text { text: root.t.dgpu-deactivate-menu; color: deactivate-btn.action-enabled ? Theme.text-primary : Theme.text-muted; font-size: Theme.font-small; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                            Text { width: parent.width; text: root.t.dgpu-deactivate-menu; color: deactivate-btn.action-enabled ? Theme.text-primary : Theme.text-muted; font-size: Theme.font-small; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
                             deactivate-hit := TouchArea {
                                 accessible-role: button; accessible-label: root.t.dgpu-deactivate-menu; accessible-enabled: deactivate-btn.action-enabled;
                                 clicked => { if (deactivate-btn.action-enabled) { deactivate-menu.show(); } }
@@ -614,7 +619,7 @@ export component DashboardPage inherits VerticalLayout {
                         }
                         if root.has-nvidia-dgpu : VerticalLayout {
                             spacing: 5px;
-                            Text { text: root.t.dgpu-power; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 600; }
+                            Text { text: root.t.dgpu-power; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 600; overflow: elide; }
                             Text { text: root.t.dgpu-power-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
                             Button {
                                 text: root.nvidia-loaded ? root.t.dgpu-unload-modules : root.t.dgpu-load-modules;
@@ -639,7 +644,7 @@ export component DashboardPage inherits VerticalLayout {
                             spacing: 5px;
                             HorizontalLayout {
                                 spacing: 10px;
-                                Text { text: root.t.dgpu-blacklist; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                                Text { text: root.t.dgpu-blacklist; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                                 Switch {
                                     accessible-label: root.t.dgpu-blacklist;
                                     checked: root.nvidia-boot-blacklisted;
@@ -674,7 +679,7 @@ export component DashboardPage inherits VerticalLayout {
                 spacing: 2px;
                 alignment: center;
                 horizontal-stretch: 1;
-                Text { text: root.t.conservation; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; }
+                Text { text: root.t.conservation; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; overflow: elide; }
                 Text {
                     text: root.t.conservation-desc;
                     color: Theme.text-muted;
@@ -699,7 +704,7 @@ export component DashboardPage inherits VerticalLayout {
                 spacing: 2px;
                 alignment: center;
                 horizontal-stretch: 1;
-                Text { text: root.t.rapid-charge; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; }
+                Text { text: root.t.rapid-charge; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; overflow: elide; }
                 Text {
                     text: root.t.rapid-charge-desc;
                     color: Theme.text-muted;
@@ -724,7 +729,7 @@ export component DashboardPage inherits VerticalLayout {
                 spacing: 2px;
                 alignment: center;
                 horizontal-stretch: 1;
-                Text { text: root.t.fn-lock; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; }
+                Text { text: root.t.fn-lock; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; overflow: elide; }
                 Text {
                     text: root.t.fn-lock-desc;
                     color: Theme.text-muted;
@@ -749,7 +754,7 @@ export component DashboardPage inherits VerticalLayout {
                 spacing: 2px;
                 alignment: center;
                 horizontal-stretch: 1;
-                Text { text: root.t.camera-privacy; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; }
+                Text { text: root.t.camera-privacy; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; overflow: elide; }
                 Text {
                     text: root.camera-privacy-enabled
                         ? root.t.camera-privacy-desc
