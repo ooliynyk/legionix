@@ -58,3 +58,8 @@ Stock profile memory is stored separately from mutable presets:
 - Missing data produces a partial baseline, never zeros or inferred values.
 
 No profile switch or firmware write is needed to capture these declarations.
+The GUI may offer validated known defaults from the exact
+`provider|product|BIOS` capture as a source for new or existing user presets.
+Partial captures remain usable only for their known attributes and must be
+labelled as partial. Fan table RPM/threshold evidence is never translated into
+editable method-5 curve levels.

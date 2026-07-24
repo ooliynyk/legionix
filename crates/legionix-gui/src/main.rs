@@ -483,6 +483,24 @@ mod layout_tests {
         );
     }
 
+    fn assert_performance_toolbar_fits(app: &AppWindow, case: LayoutCase) {
+        app.set_t(strings::ui_text(case.lang));
+        app.set_text_scale(case.text_scale);
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged {
+                scale_factor: case.display_scale,
+            });
+        app.window().set_size(PhysicalSize::new(
+            (case.width as f32 * case.display_scale).round() as u32,
+            (case.height as f32 * case.display_scale).round() as u32,
+        ));
+        slint::platform::update_timers_and_animations();
+        assert!(
+            app.get_performance_preset_layout_ok(),
+            "performance preset toolbar overflowed for {case:?}"
+        );
+    }
+
     fn assert_installer_journal_scrolls(app: &AppWindow) {
         let first_log = (0..80)
             .map(|line| format!("installer output line {line:02} with enough text to wrap"))
@@ -687,6 +705,63 @@ mod layout_tests {
             app.get_dashboard_gpu_section_bottom() > 0.0 && app.get_dashboard_action_layout_ok(),
             "detected dGPU disappeared with an empty firmware mode list"
         );
+
+        // Exercise the densest preset-toolbar state: active presets, stock
+        // sources, and dirty-only actions all visible. This is the state that
+        // previously overflowed first at GNOME's minimum window width.
+        app.set_page(1);
+        app.set_presets(ModelRc::new(VecModel::from(vec![
+            "Balanced custom".into(),
+            "Long performance preset name".into(),
+        ])));
+        app.set_preset_source_labels(ModelRc::new(VecModel::from(vec![
+            "Current slider values".into(),
+            "Balanced (known firmware values only)".into(),
+            "Performance".into(),
+        ])));
+        app.set_selected_preset_name("Balanced custom".into());
+        app.set_editor_preset_name("Balanced custom".into());
+        app.set_preset_baseline_source("balanced".into());
+        app.set_preset_baseline_target("Balanced custom".into());
+        assert!(
+            app.get_preset_baseline_pending() && app.get_preset_editor_ready(),
+            "matching source, selected preset and loaded editor did not become saveable"
+        );
+        app.set_selected_preset_name("Long performance preset name".into());
+        assert!(
+            !app.get_preset_baseline_pending() && !app.get_preset_editor_ready(),
+            "pending selection remained saveable with the previous preset's editor rows"
+        );
+        app.set_selected_preset_name("Balanced custom".into());
+        assert!(app.get_preset_editor_ready());
+        app.set_has_dirty(false);
+        // One explicit worst-case assertion for a hidden-only baseline
+        // update; the matrix below still covers every shipped language.
+        assert_performance_toolbar_fits(
+            &app,
+            LayoutCase {
+                width: 780,
+                height: 600,
+                display_scale: 1.5,
+                text_scale: 1.5,
+                lang: Lang::Uk,
+            },
+        );
+        app.set_has_dirty(true);
+        for text_scale in [1.0, 1.3, 1.5] {
+            for lang in [Lang::En, Lang::Uk] {
+                assert_performance_toolbar_fits(
+                    &app,
+                    LayoutCase {
+                        width: 780,
+                        height: 600,
+                        display_scale: 1.5,
+                        text_scale,
+                        lang,
+                    },
+                );
+            }
+        }
 
         assert_installer_journal_scrolls(&app);
     }

@@ -52,8 +52,11 @@ perf:
   fan_curve_temperature: Стадія firmware
   fan_curve_unsupported: "Крива кулерів не підтримується: firmware bridge Legionix недоступний."
   fan_curve_apply: Застосувати криву
-  fan_curve_reset: За замовчуванням
+  fan_curve_reset: Початкова крива
   fan_curve_y_label: Швидкість кулерів
+  fan_curve_custom_required: "Для власної кривої кулерів потрібен профіль Custom. Застосування перемкне профіль на Custom і залишить його активним."
+  fan_curve_switch_apply: Перейти в Custom і застосувати
+  fan_curve_custom_unavailable: "Ця прошивка не надає профіль Custom, тому активувати власну криву кулерів неможливо."
 
 profile:
   performance: Продуктивність
@@ -247,10 +250,15 @@ status:
   no_changes: немає змін
   daemon_not_running: legionixd не запущений
   profile: "профіль: %{name}"
+  profile_preset_restore_warning: "Профіль %{name} активний, але пресет відновлено лише частково: %{detail}"
   error: "помилка: %{detail}"
   errors: "помилки: %{detail}"
   applied: застосовано (%{total})
   no_preset: "немає пресету '%{name}'"
+  fan_curve_applied: Криву кулерів застосовано й перевірено.
+  fan_curve_switched_applied: Перемкнено на Custom; криву кулерів застосовано й перевірено.
+  fan_curve_switched_applied_preset_warning: "Перемкнено на Custom і криву кулерів застосовано, але активний пресет відновлено лише частково: %{detail}"
+  fan_curve_switched_failed: "Перемкнено на Custom, але криву кулерів не застосовано: %{detail}"
 
 preset:
   conflict_title: Ім'я пресету вже існує
@@ -268,6 +276,17 @@ preset:
   create: Створити
   cancel: Скасувати
   created: "Створено пресет '%{name}'"
+  clone: Клонувати пресет
+  clone_placeholder: Назва копії
+  clone_action: Клонувати
+  cloned: "Пресет '%{source}' клоновано як '%{name}'"
+  source: Параметри продуктивності
+  source_current: Поточні значення слайдерів
+  load_builtin: Використати параметри вбудованого профілю
+  partial_source: "%{profile} (лише відомі значення прошивки)"
+  baseline_loaded: "Завантажено параметри вбудованого профілю %{profile} — перевірте їх, потім збережіть або створіть пресет."
+  baseline_missing: "Для профілю %{profile} немає сумісних вбудованих параметрів."
+  editor_not_ready: "Зачекайте, доки пресет «%{name}» завантажиться."
   exists: "Пресет '%{name}' вже існує"
   export_success: "Експортовано у %{path}"
   export_all: Експортувати всі…

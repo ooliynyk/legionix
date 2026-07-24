@@ -359,9 +359,9 @@ impl Service {
         Ok(pids)
     }
 
-    /// Write the 10-point fan curve (levels 1..10). Persists in EC across
-    /// profile switches (this is the same WMI path Windows Vantage uses
-    /// for its Custom preset fan-curve). Read-only endpoint sits on
+    /// Write the 10-point fan curve (levels 1..10) while the exact Custom
+    /// profile is active. Profile transitions may replace the EC curve, so
+    /// callers must not assume it persists. Read-only endpoint sits on
     /// `sensors::snapshot()->fan_curve` for symmetry.
     async fn set_fan_curve(
         &self,
@@ -383,6 +383,11 @@ impl Service {
         if let Err(error) = legionix_core::wmi_bridge::validate_fan_curve(&arr) {
             return Err(fdo::Error::InvalidArgs(error.to_string()));
         }
+        let iface = ProfileInterface::discover().map_err(to_fdo)?;
+        let current = iface.current().map_err(to_fdo)?;
+        if !fan_curve_profile_allowed(&current) {
+            return Err(fdo::Error::Failed(fan_curve_profile_error(&current)));
+        }
         let result = legionix_core::wmi_bridge::set_fan_curve(&arr).map_err(to_fdo);
         match &result {
             Ok(()) => log::info!("D-Bus SetFanCurve result: applied=true; levels={levels:?}"),
@@ -394,10 +399,9 @@ impl Service {
     }
 
     /// Apply a map of tunables (JSON object: attribute -> value). Requires
-    /// the platform profile to already be `custom`/`max-power` — caller
-    /// switches first if needed. We deliberately do NOT auto-switch here,
-    /// because every `set_profile("custom")` write invalidates the Vantage-
-    /// configured fan curve in the EC on Legion Slim generations.
+    /// the exact `custom` profile — caller switches first if needed. We
+    /// deliberately do NOT auto-switch here, because every
+    /// `set_profile("custom")` write can invalidate the configured fan curve.
     async fn apply_tunables(
         &self,
         #[zbus(header)] header: Header<'_>,
@@ -413,9 +417,9 @@ impl Service {
 
         let iface = ProfileInterface::discover().map_err(to_fdo)?;
         let current = iface.current().map_err(to_fdo)?;
-        if !matches!(current.as_str(), "custom" | "max-power") {
+        if !tunables_profile_allowed(&current) {
             return Err(fdo::Error::Failed(format!(
-                "tunables apply only in custom/max-power (current: {current})"
+                "tunables apply only in custom (current: {current})"
             )));
         }
 
@@ -448,8 +452,46 @@ impl Service {
     }
 }
 
+fn fan_curve_profile_allowed(current: &str) -> bool {
+    // Fan curves are a Custom-profile feature, independent of the broader
+    // attribute-write policy. Keep this exact if another profile later gains
+    // writable performance attributes.
+    current == "custom"
+}
+
+fn tunables_profile_allowed(current: &str) -> bool {
+    legionix_core::profile::allows_attribute_writes(current)
+}
+
+fn fan_curve_profile_error(current: &str) -> String {
+    format!("fan curve requires the custom profile (current: {current})")
+}
+
 fn to_fdo(e: legionix_core::Error) -> fdo::Error {
     fdo::Error::Failed(e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{fan_curve_profile_allowed, fan_curve_profile_error, tunables_profile_allowed};
+
+    #[test]
+    fn fan_curve_accepts_only_exact_custom_profile() {
+        assert!(fan_curve_profile_allowed("custom"));
+        assert!(!fan_curve_profile_allowed("max-power"));
+        assert!(!fan_curve_profile_allowed("performance"));
+
+        let message = fan_curve_profile_error("performance");
+        assert!(message.contains("custom"));
+        assert!(message.contains("performance"));
+    }
+
+    #[test]
+    fn tunables_follow_the_verified_exact_custom_policy() {
+        assert!(tunables_profile_allowed("custom"));
+        assert!(!tunables_profile_allowed("max-power"));
+        assert!(!tunables_profile_allowed("performance"));
+    }
 }
 
 /// Root-owned operations must not disappear into the transient journal: this

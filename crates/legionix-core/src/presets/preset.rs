@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::firmware::attributes::{self, Attribute};
+use crate::presets::baseline::PerformanceDefaults;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Preset {
@@ -161,6 +162,27 @@ impl Store {
         }
     }
 
+    /// Deep-copy a preset under a new name. This is config-only: active
+    /// selection and hardware state remain unchanged.
+    pub fn clone_preset(&mut self, source: &str, new_name: &str) -> Result<()> {
+        let new_name = new_name.trim();
+        if new_name.is_empty() {
+            return Err(Error::NotSupported("preset name cannot be empty".into()));
+        }
+        if self.presets.iter().any(|preset| preset.name == new_name) {
+            return Err(Error::NotSupported(format!(
+                "preset {new_name:?} already exists"
+            )));
+        }
+        let mut cloned = self
+            .find(source)
+            .cloned()
+            .ok_or_else(|| Error::NotSupported(format!("preset {source:?} does not exist")))?;
+        cloned.name = new_name.to_owned();
+        self.presets.push(cloned);
+        Ok(())
+    }
+
     /// Explicit active preset — the one the user chose. Value-matching in
     /// `find_active` is only a heuristic used when nothing is chosen yet;
     /// this field is the source of truth otherwise.
@@ -232,6 +254,28 @@ impl Store {
             Err(_) => serde_json::from_str::<Preset>(json).map(|p| vec![p]),
         }
     }
+}
+
+/// Create a mutable user preset from immutable firmware-declared defaults.
+/// Fan-table baseline records are intentionally not converted: they are RPM
+/// evidence, not writable method-5 curve levels.
+pub fn from_performance_defaults(name: &str, source: &PerformanceDefaults) -> Result<Preset> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(Error::NotSupported("preset name cannot be empty".into()));
+    }
+    if source.attrs.is_empty() {
+        return Err(Error::NotSupported(format!(
+            "profile {:?} has no known performance defaults",
+            source.profile
+        )));
+    }
+    Ok(Preset {
+        name: name.to_owned(),
+        attrs: source.attrs.clone(),
+        fan_table: None,
+        fan_full_speed: None,
+    })
 }
 
 /// Apply every attribute of the preset, continuing on individual failures.
@@ -421,5 +465,43 @@ mod tests {
             ..attribute
         };
         assert_eq!(normalized_target(99, &uneven_max), 90);
+    }
+
+    #[test]
+    fn clone_preserves_payload_without_changing_active() {
+        let original = Preset {
+            name: "Original".into(),
+            attrs: [("ppt_pl1_spl".into(), 45)].into(),
+            fan_table: Some(vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+            fan_full_speed: Some(false),
+        };
+        let mut store = Store {
+            active: Some("Original".into()),
+            presets: vec![original.clone()],
+        };
+
+        store.clone_preset("Original", "Copy").unwrap();
+
+        assert_eq!(store.active.as_deref(), Some("Original"));
+        let copy = store.find("Copy").unwrap();
+        assert_eq!(copy.attrs, original.attrs);
+        assert_eq!(copy.fan_table, original.fan_table);
+        assert_eq!(copy.fan_full_speed, original.fan_full_speed);
+        assert!(store.clone_preset("Original", "Copy").is_err());
+    }
+
+    #[test]
+    fn baseline_defaults_create_tunable_only_preset() {
+        let source = PerformanceDefaults {
+            profile: "balanced".into(),
+            attrs: [("ppt_pl1_spl".into(), 45)].into(),
+            complete: false,
+        };
+
+        let preset = from_performance_defaults("Balanced copy", &source).unwrap();
+
+        assert_eq!(preset.attrs, source.attrs);
+        assert!(preset.fan_table.is_none());
+        assert!(preset.fan_full_speed.is_none());
     }
 }

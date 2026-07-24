@@ -202,14 +202,58 @@ temperature zone. Exact temperature tuples are available from
 `LENOVO_FAN_TABLE_DATA`; the UI must select them only by a documented
 mode/fan/sensor relation, never by assuming raw IDs equal hwmon indices.
 
-Debounce: dragging a dot fires many events per second. We use a
-`Timer { interval: 500ms; running: dirty; triggered => save }`
-debouncer so writes to firmware only happen after the user stops
-dragging.
+Dragging edits only the local preview. Firmware writes happen after an
+explicit Apply action. A custom curve is valid only in the exact `custom`
+platform profile: outside it, the editor explains the requirement and the
+button says that it will switch to Custom and apply. The GUI performs the
+verified profile transition first, restores the complete active preset because
+the transition may reset tunables, then applies the curve. Partial preset
+restoration is surfaced instead of silently leaving stale UI state. The daemon
+re-checks the exact profile under the hardware-mutation lock before method 5.
+A failed profile switch must not attempt the curve write. If the switch
+succeeds but the curve write fails, the dirty preview is preserved for retry
+and the UI re-reads the authoritative current profile.
 
-Reset-to-default button writes `[3, 3, 4, 4, 5, 5, 6, 6, 7, 8]` — a
-reasonable neutral curve. NOT firmware's default (we don't know
-firmware's default), just a sane starting point.
+The starter-curve action changes the preview to
+`[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]`. It is NOT firmware's default (we don't
+know firmware's default) and still requires Apply.
+
+### Why Legionix requires Custom
+
+Lenovo Legion Toolkit is the closest public analogue for the newer Lenovo
+WMI/GodMode path. It explicitly limits fan customization to Custom, and its
+Apply flow switches to `GodMode` before writing `FanTableInfo`
+([FAQ](https://github.com/BartoszCichecki/LenovoLegionToolkit/blob/63c173024495bae37283e247f11953a09f79ba11/README.md#L471-L473),
+[Apply implementation](https://github.com/BartoszCichecki/LenovoLegionToolkit/blob/63c173024495bae37283e247f11953a09f79ba11/LenovoLegionToolkit.WPF/Windows/Dashboard/GodModeSettingsWindow.xaml.cs#L102-L138)).
+
+LenovoLegionLinux can overlay custom curves on Quiet, Balanced and Performance
+through its different direct EC/hwmon path. Those curves are not native parts
+of the stock profiles: firmware reloads its defaults on a mode change, so its
+daemon keeps per-mode presets and writes them again
+([write path](https://github.com/johnfanv2/LenovoLegionLinux/blob/7c19579d13ce686cf1e237699b9a78e80d03c977/python/legion_linux/legion_linux/legion.py#L940-L963),
+[daemon presets](https://github.com/johnfanv2/LenovoLegionLinux/blob/7c19579d13ce686cf1e237699b9a78e80d03c977/README.md#L678-L693)).
+Do not generalize that behavior to method 5. A future non-Custom path needs a
+separate model capability, verified write/read-back in every advertised mode,
+and explicit reapply semantics after every profile transition.
+
+## Performance preset editor
+
+Creating a preset can use either the current slider values or validated
+firmware-declared defaults from a stock platform profile. The same stock
+source picker can load values into the current editor; Save then updates the
+selected preset. Save merges the full selected baseline first, including
+temporarily hidden dGPU attributes, then lets visible manual slider edits win.
+The editor tracks which preset actually owns the loaded rows separately from
+the ComboBox selection: Save, Reset, stock-source loading and Apply stay
+unavailable during the 300 ms selection debounce, and Rust validates the same
+target before persisting. This prevents values from preset A being written
+into a newly selected preset B.
+Partial captures expose only known validated attributes and are labelled
+accordingly. Baseline fan RPM/threshold tables are evidence, not editable
+method-5 levels, and are never converted into a preset curve.
+
+Preset cloning deep-copies tunables and optional user fan settings under a new
+name. It does not change the active preset and performs no hardware write.
 
 ## Installer flow (`dist/install.sh` + `legionix-gui`)
 

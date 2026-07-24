@@ -601,6 +601,7 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
         let mut auto_profile_options: Vec<SharedString> = vec![app.get_t().auto_profile_off];
         auto_profile_options.extend(choices_display.iter().cloned());
         app.set_auto_profile_options(ModelRc::new(VecModel::from(auto_profile_options)));
+        app.set_custom_profile_available(iface.choices.iter().any(|choice| choice == "custom"));
 
         app.set_choices(ModelRc::new(VecModel::from(choices)));
         app.set_choices_display(ModelRc::new(VecModel::from(choices_display)));
@@ -757,16 +758,21 @@ pub fn load_sysinfo(app: &AppWindow, lang: Lang) {
 pub fn load_presets(app: &AppWindow) {
     static BASELINE_CAPTURE_STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     if BASELINE_CAPTURE_STARTED.set(()).is_ok() {
-        std::thread::spawn(|| match baseline::refresh_store() {
-            Ok(store) => log::info!(
-                "firmware baseline inventory refreshed: {} compatibility capture(s)",
-                store.captures.len()
-            ),
+        let weak = app.as_weak();
+        std::thread::spawn(move || match baseline::refresh_store() {
+            Ok(store) => {
+                log::info!(
+                    "firmware baseline inventory refreshed: {} compatibility capture(s)",
+                    store.captures.len()
+                );
+                let _ = weak.upgrade_in_event_loop(|app| load_baseline_sources(&app));
+            }
             Err(error) => log::debug!(
                 "firmware baseline inventory unavailable; preserving any prior capture: {error}"
             ),
         });
     }
+    load_baseline_sources(app);
     let store = preset::Store::load().unwrap_or_default();
     let names: Vec<SharedString> = store
         .presets
@@ -797,7 +803,60 @@ pub fn load_presets(app: &AppWindow) {
         .unwrap_or_default();
     app.set_presets(ModelRc::new(VecModel::from(names)));
     app.set_active_preset_index(active_idx.map(|i| i as i32).unwrap_or(-1));
-    app.set_active_preset_name(active_name);
+    app.set_active_preset_name(active_name.clone());
+    app.set_selected_preset_name(active_name.clone());
+    if app.get_editor_preset_name().is_empty() {
+        app.set_editor_preset_name(active_name);
+    }
+}
+
+pub fn load_baseline_sources(app: &AppWindow) {
+    let lang = crate::i18n::effective_lang();
+    let sources = baseline::BaselineStore::load()
+        .and_then(|store| {
+            Ok(store
+                .current_capture()?
+                .map(|capture| capture.performance_defaults())
+                .unwrap_or_default())
+        })
+        .unwrap_or_default()
+        .into_iter();
+    let mut keys = vec![SharedString::default()];
+    let mut labels = vec![
+        t!("preset.source_current", locale = lang.code())
+            .as_ref()
+            .into(),
+    ];
+    for source in sources {
+        let profile = translate_profile(&source.profile, lang);
+        let label = if source.complete {
+            profile
+        } else {
+            t!(
+                "preset.partial_source",
+                locale = lang.code(),
+                profile = profile
+            )
+            .into_owned()
+        };
+        keys.push(source.profile.into());
+        labels.push(label.into());
+    }
+    app.set_preset_source_keys(ModelRc::new(VecModel::from(keys)));
+    app.set_preset_source_labels(ModelRc::new(VecModel::from(labels)));
+}
+
+pub fn baseline_defaults(profile: &str) -> Result<baseline::PerformanceDefaults, String> {
+    let store = baseline::BaselineStore::load().map_err(|error| error.to_string())?;
+    let capture = store
+        .current_capture()
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "no firmware baseline matches this machine and BIOS".to_owned())?;
+    capture
+        .performance_defaults()
+        .into_iter()
+        .find(|source| source.profile == profile)
+        .ok_or_else(|| format!("no known firmware performance defaults for {profile}"))
 }
 
 pub fn status_line(app: &AppWindow, text: impl Into<SharedString>) {

@@ -50,6 +50,7 @@ export component AppWindow inherits Window {
     out property <length> dashboard-conservation-top: 0px;
     out property <length> dashboard-dgpu-card-height: 0px;
     out property <length> dashboard-dgpu-content-height: 0px;
+    out property <bool> performance-preset-layout-ok: true;
     // Installer journal state exported for semantic headless tests.
     out property <length> installer-log-viewport-y: 0px;
     out property <length> installer-log-bottom-y: 0px;
@@ -112,6 +113,12 @@ export component AppWindow inherits Window {
     in property <bool> camera-privacy-enabled: true;
     in property <bool> camera-privacy: false;
     in property <[string]> presets: [];
+    in property <[string]> preset-source-keys: [];
+    in property <[string]> preset-source-labels: [];
+    // Non-empty while a stock baseline is previewed for Save. Rust uses it
+    // to merge attributes that are currently hidden or unavailable.
+    in-out property <string> preset-baseline-source;
+    in-out property <string> preset-baseline-target;
     in property <[InfoRow]> sysinfo: [];
     in property <int> language-index: 0;
     in property <bool> autostart: false;
@@ -129,6 +136,7 @@ export component AppWindow inherits Window {
     in property <int> profile-on-battery-index: 0;
     in property <int> active-preset-index: -1;
     in property <string> active-preset-name: "";
+    in property <bool> custom-profile-available: false;
     in property <string> device-model: "";
     in property <string> app-version: "";
     // True when the active preset's stored attrs differ from live values —
@@ -155,7 +163,9 @@ export component AppWindow inherits Window {
     callback export-all-presets();
     callback delete-preset(string);
     callback save-preset(string);
-    callback create-preset(string);
+    callback create-preset(string, int);
+    callback clone-preset(string, string);
+    callback load-preset-source(int);
     callback import-file();
     callback import-llt();
     in-out property <bool> conflict-shown: false;
@@ -166,6 +176,19 @@ export component AppWindow inherits Window {
     // Set by PerformancePage's ComboBox so Rust callbacks know the current
     // target preset without having to reach into the Slint tree.
     in-out property <string> selected-preset-name;
+    // Preset whose values are actually loaded into the slider rows. This can
+    // briefly differ from selected-preset-name while selection is debounced.
+    in-out property <string> editor-preset-name;
+    property <string> preset-editor-target:
+        root.selected-preset-name != ""
+            ? root.selected-preset-name
+            : root.active-preset-name;
+    out property <bool> preset-editor-ready:
+        root.editor-preset-name != ""
+            && root.editor-preset-name == root.preset-editor-target;
+    out property <bool> preset-baseline-pending:
+        root.preset-baseline-source != ""
+            && root.preset-baseline-target == root.preset-editor-target;
     // Clamp confirmation shown when Apply is clicked with out-of-range values.
     in-out property <bool> clamp-shown: false;
     in-out property <bool> install-update-shown: false;
@@ -698,27 +721,47 @@ export component AppWindow inherits Window {
             }
 
             // Performance
-            if root.page == 1 : PerformancePage {
+            if root.page == 1 : performance-page := PerformancePage {
+                changed preset-toolbar-layout-ok => {
+                    root.performance-preset-layout-ok = self.preset-toolbar-layout-ok;
+                }
                 t: root.t;
                 profile: root.profile;
                 cpu-attrs: root.cpu-attrs;
                 gpu-attrs: root.gpu-attrs;
                 presets: root.presets;
+                preset-source-labels: root.preset-source-labels;
                 active-preset-index: root.active-preset-index;
                 active-preset-name: root.active-preset-name;
                 has-dirty: root.has-dirty;
                 has-writes: root.has-writes;
                 preset-live-dirty: root.preset-live-dirty;
+                baseline-source-pending: root.preset-baseline-pending;
+                preset-editor-ready: root.preset-editor-ready;
                 attr-edited(n, v) => { root.attr-edited(n, v); }
                 apply-preset(name) => { root.apply-preset(name); }
                 apply-tunables => { root.apply-tunables(); }
                 reset-changes => { root.reset-changes(); }
                 export-preset(n) => { root.export-preset(n); }
                 export-all-presets => { root.export-all-presets(); }
-                delete-preset(n) => { root.delete-preset(n); }
+                delete-preset(n) => {
+                    if (root.preset-baseline-target == n) {
+                        root.preset-baseline-source = "";
+                        root.preset-baseline-target = "";
+                    }
+                    root.delete-preset(n);
+                }
                 save-preset(n) => { root.save-preset(n); }
-                create-preset(n) => { root.create-preset(n); }
-                combo-changed(n) => { root.selected-preset-name = n; }
+                create-preset(n, source) => { root.create-preset(n, source); }
+                clone-preset(source, n) => { root.clone-preset(source, n); }
+                load-preset-source(source) => { root.load-preset-source(source); }
+                combo-changed(n) => {
+                    root.selected-preset-name = n;
+                    if (root.preset-baseline-target != n) {
+                        root.preset-baseline-source = "";
+                        root.preset-baseline-target = "";
+                    }
+                }
                 import-file => { root.import-file(); }
                 import-llt => { root.import-llt(); }
                 bridge-available: root.bridge-available;
@@ -730,6 +773,7 @@ export component AppWindow inherits Window {
                 fan-curve-dirty: root.fan-curve-dirty;
                 fan-curve-applying: root.fan-curve-applying;
                 fan-curve-supported: root.fan-curve-supported;
+                custom-profile-available: root.custom-profile-available;
                 edit-fan-curve-point(i, level) => { root.edit-fan-curve-point(i, level); }
                 set-fan-curve(c) => { root.set-fan-curve(c); }
             }

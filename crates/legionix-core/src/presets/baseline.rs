@@ -78,6 +78,17 @@ pub struct BaselineCapture {
     pub unmapped_modes: BTreeMap<u8, ProfileBaseline>,
 }
 
+/// Validated firmware-declared performance defaults that can seed a user
+/// preset without changing the active platform profile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PerformanceDefaults {
+    pub profile: String,
+    pub attrs: BTreeMap<String, i64>,
+    /// False means the known attributes are safe to use, but the firmware
+    /// capture also contained unknown or malformed records.
+    pub complete: bool,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct BaselineStore {
     #[serde(default = "schema_version")]
@@ -103,6 +114,26 @@ fn read(path: &str) -> String {
     std::fs::read_to_string(path)
         .map(|value| value.trim().to_owned())
         .unwrap_or_default()
+}
+
+fn compatibility_key() -> Result<String> {
+    let interface = ProfileInterface::discover()?;
+    let product_name = read("/sys/class/dmi/id/product_name");
+    let bios_version = read("/sys/class/dmi/id/bios_version");
+    compatibility_key_from(interface.provider(), &product_name, &bios_version)
+}
+
+fn compatibility_key_from(
+    provider: &str,
+    product_name: &str,
+    bios_version: &str,
+) -> Result<String> {
+    if provider.is_empty() || product_name.is_empty() || bios_version.is_empty() {
+        return Err(Error::NotSupported(
+            "firmware baseline identity requires provider, product and BIOS".into(),
+        ));
+    }
+    Ok(format!("{provider}|{product_name}|{bios_version}"))
 }
 
 fn user_home() -> PathBuf {
@@ -191,6 +222,15 @@ fn capdata_shape_valid(record: &wmi_bridge::Capdata01) -> bool {
         && (record.default - record.min).is_multiple_of(record.step)
 }
 
+fn performance_capture_complete(
+    profile: &ProfileBaseline,
+    incomplete_performance: &BTreeSet<u8>,
+) -> bool {
+    !profile.attrs.is_empty()
+        && profile.unknown_attrs.is_empty()
+        && !incomplete_performance.contains(&profile.raw_mode)
+}
+
 pub fn capture() -> Result<BaselineCapture> {
     let interface = ProfileInterface::discover()?;
     let observed_before = interface.current()?;
@@ -255,16 +295,20 @@ pub fn capture() -> Result<BaselineCapture> {
 
     for profile in by_mode.values_mut() {
         profile.performance_complete =
-            !profile.attrs.is_empty() && !incomplete_performance.contains(&profile.raw_mode);
+            performance_capture_complete(profile, &incomplete_performance);
         profile.fan_curve_complete = !profile.fan_tables.is_empty()
             && profile
                 .fan_tables
                 .iter()
                 .all(|table| table.speeds_rpm.len() == 10 && table.thresholds.len() == 10);
-        if !profile.performance_complete {
+        if profile.attrs.is_empty() {
             profile
                 .missing
                 .push("no known mode-specific performance defaults".into());
+        } else if !profile.performance_complete {
+            profile
+                .missing
+                .push("performance defaults contain unknown or invalid records".into());
         }
         if !profile.fan_curve_complete {
             profile
@@ -317,7 +361,7 @@ pub fn capture() -> Result<BaselineCapture> {
     let bios_version = read("/sys/class/dmi/id/bios_version");
     let product_name = read("/sys/class/dmi/id/product_name");
     let provider = interface.provider().to_owned();
-    let compatibility_key = format!("{provider}|{product_name}|{bios_version}");
+    let compatibility_key = compatibility_key_from(&provider, &product_name, &bios_version)?;
     Ok(BaselineCapture {
         compatibility_key,
         captured_at_unix: SystemTime::now()
@@ -388,6 +432,48 @@ impl BaselineStore {
         self.save()?;
         Ok(&self.captures[index])
     }
+
+    /// Capture matching the currently booted provider, model and BIOS.
+    /// Baselines from another machine or firmware revision must never seed
+    /// presets on this one.
+    pub fn current_capture(&self) -> Result<Option<&BaselineCapture>> {
+        let key = compatibility_key()?;
+        Ok(self
+            .captures
+            .iter()
+            .find(|capture| capture.compatibility_key == key))
+    }
+}
+
+impl BaselineCapture {
+    /// Known per-mode defaults in stable platform-profile order. Partial
+    /// captures remain useful when they contain validated known attributes;
+    /// callers surface `complete=false` instead of hiding the evidence.
+    pub fn performance_defaults(&self) -> Vec<PerformanceDefaults> {
+        [
+            "low-power",
+            "quiet",
+            "balanced",
+            "performance",
+            "max-power",
+            "custom",
+        ]
+        .into_iter()
+        .filter_map(|profile| {
+            let baseline = self.profiles.get(profile)?;
+            let attrs = baseline
+                .attrs
+                .iter()
+                .map(|(name, attr)| (name.clone(), i64::from(attr.default)))
+                .collect::<BTreeMap<_, _>>();
+            (!attrs.is_empty()).then(|| PerformanceDefaults {
+                profile: profile.to_owned(),
+                attrs,
+                complete: baseline.performance_complete,
+            })
+        })
+        .collect()
+    }
 }
 
 pub fn refresh_store() -> Result<BaselineStore> {
@@ -436,5 +522,91 @@ mod tests {
         record.default = 45;
         record.step = 0;
         assert!(!capdata_shape_valid(&record));
+    }
+
+    #[test]
+    fn known_partial_profile_defaults_are_safe_preset_sources() {
+        let mut profiles = BTreeMap::new();
+        let mut balanced = blank_profile(0x02);
+        balanced.attrs.insert(
+            "ppt_pl1_spl".into(),
+            AttrBaseline {
+                raw_id: 0x0102_0200,
+                support: SUPPORT_VALID,
+                default: 45,
+                step: 5,
+                min: 20,
+                max: 80,
+            },
+        );
+        balanced.performance_complete = false;
+        balanced.fan_tables.push(FanTableBaseline {
+            instance: 0,
+            raw_mode: 0x02,
+            raw_fan_id: 0,
+            raw_sensor_id: 0,
+            speeds_rpm: vec![1000; 10],
+            thresholds: vec![40; 10],
+        });
+        profiles.insert("balanced".into(), balanced);
+        let capture = BaselineCapture {
+            compatibility_key: "test".into(),
+            captured_at_unix: 0,
+            provenance: Provenance {
+                provider: "lenovo-wmi-gamezone".into(),
+                provider_node: "/test".into(),
+                advertised_profiles: vec!["balanced".into()],
+                observed_profile: "balanced".into(),
+                kernel_release: String::new(),
+                bios_version: String::new(),
+                product_name: String::new(),
+                bridge_capabilities: String::new(),
+            },
+            profiles,
+            unmapped_modes: BTreeMap::new(),
+        };
+
+        let sources = capture.performance_defaults();
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].profile, "balanced");
+        assert_eq!(sources[0].attrs.get("ppt_pl1_spl"), Some(&45));
+        assert!(!sources[0].complete);
+        assert_eq!(sources[0].attrs.len(), 1, "fan evidence is never converted");
+    }
+
+    #[test]
+    fn compatibility_identity_must_be_complete() {
+        assert_eq!(
+            compatibility_key_from("lenovo-wmi-gamezone", "82Y9", "M3CN49WW").unwrap(),
+            "lenovo-wmi-gamezone|82Y9|M3CN49WW"
+        );
+        assert!(compatibility_key_from("lenovo-wmi-gamezone", "82Y9", "").is_err());
+        assert!(compatibility_key_from("lenovo-wmi-gamezone", "", "M3CN49WW").is_err());
+    }
+
+    #[test]
+    fn valid_unknown_capdata_keeps_a_source_partial() {
+        let mut profile = blank_profile(0x02);
+        profile.attrs.insert(
+            "ppt_pl1_spl".into(),
+            AttrBaseline {
+                raw_id: 0x0102_0200,
+                support: SUPPORT_VALID,
+                default: 45,
+                step: 5,
+                min: 20,
+                max: 80,
+            },
+        );
+        assert!(performance_capture_complete(&profile, &BTreeSet::new()));
+        profile.unknown_attrs.push(AttrBaseline {
+            raw_id: 0x0199_0200,
+            support: SUPPORT_VALID,
+            default: 1,
+            step: 1,
+            min: 0,
+            max: 2,
+        });
+        assert!(!performance_capture_complete(&profile, &BTreeSet::new()));
     }
 }

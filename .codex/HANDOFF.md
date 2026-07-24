@@ -1,51 +1,55 @@
-# Legionix handoff — 2026-07-24 (16APH8 compatibility batch)
+# Legionix handoff — 2026-07-24 (preset and fan-curve UX)
 
 ## Baseline
 
-- Branch `gnome-ui`; `f673628` landed the GPU/EPP/USB batch plus the first
-  half of the 16APH8 compatibility fixes; the follow-up commit adds
-  custom-only tunable gating and the model knowledge pages.
-- Second test machine in play: Legion Slim 5 16APH8 (82Y9, M3CN49WW,
-  Debian 13 GNOME Wayland). Full report:
-  `docs/knowledge/models/16aph8-82y9.md`. Machine facts must not be
-  generalized from the 14APH8 reference.
+- Branch `main`, based on `9311306` (`gnome-ui (#7)`).
+- Current batch makes the Custom-profile requirement explicit for fan curves,
+  adds stock-profile performance defaults as preset sources, and adds
+  config-only preset cloning.
+- Hardware facts remain model-specific. Reference pages:
+  `docs/knowledge/models/16aph8-82y9.md` and the repository knowledge index.
 
-## Key 16APH8 findings (all fixed, verified live)
+## Current behavior
 
-- Bridge treated CapData `DYNAMIC_DISPLAY support=0x6` (VALID clear) as
-  unknown and hid raw GPU policy; now declared-invalid ⇒ authoritatively
-  unsupported ⇒ `gpu_working_modes = 0 1 2` exposed. DYNAMIC_DISPLAY probe
-  fallback removed (firmware echoes CapData defaults).
-- Firmware-attribute writes apply ONLY in `custom`: `max-power` returns
-  EBUSY with unchanged read-back (live write-test). New
-  `profile::allows_attribute_writes()` gates every editor/reapply path;
-  `is_custom_family()` stays for presentation grouping only.
-- AMD `kind()` decodes the `gpu_metrics` header (v1 discrete, v2/v3 APU);
-  VRAM heuristic is fallback only. `acpitz` label is now honest `acpi`.
-  fan_table parser tolerates the DKMS startup race. Capability flap logs
-  damp to debug after 4 transitions.
+- Fan curve edits stay local until Apply. Outside exact `custom`, the action
+  says it will switch to Custom first. GUI sequencing is verified
+  `SetProfile(custom)` then `SetFanCurve`; daemon re-checks exact `custom`
+  under the mutation lock. Failed curve writes preserve the dirty draft.
+- Stock parameters come only from the exact `provider|product|BIOS` baseline.
+  Known attributes from partial captures remain usable and visibly partial;
+  baseline RPM/threshold tables are never converted to method-5 curve levels.
+- New presets can start from current sliders or a stock profile. Loading a
+  stock source previews it for Save into the selected preset. The pending
+  source is bound to that preset, includes hidden attrs, and cannot leak across
+  a selector race. Clone deep-copies tunables and optional fan fields without
+  changing active state or hardware.
+- LLT confirms the newer WMI/GodMode curve is Custom-only. LLL can overlay
+  curves on stock modes through a different direct EC/hwmon path, but must
+  reapply them after mode changes; see `docs/knowledge/05-ui-and-installer.md`.
 
 ## Verification state
 
-- cargo check/test clean across hal/core/daemon/gui/tray (14+9+17+6 tests).
-- Bridge .ko builds clean against kernel 7.0.13 headers; installed via DKMS
-  and confirmed on firmware: `gpu_raw_policy_rw=1`, read-back mode 0.
-- Live write-tests: profile round-trip OK on all three layers
-  (daemon/gamezone-node/acpi); attribute EBUSY matrix recorded.
-- E2E (Slint MCP): en+uk, five pages, zero text overlaps.
+- Pure Rust coverage: preset clone/source semantics, partial baseline behavior,
+  complete compatibility identity, exact-Custom curve/tunable daemon gates,
+  and strict preset-restore outcome parsing.
+- GUI headless suite covers EN/UK and its existing width/display/text scaling
+  matrix, including the dense preset toolbar and hidden-only baseline Save.
+  No live firmware/EC write was performed in this batch.
+- Re-run the smallest affected core/daemon/GUI checks after any source change;
+  use the hardware-safety and E2E skills before live validation.
 
-## Open items
+## Open validation
 
-- Fn+Q physical keypress check (needs a human).
-- Layout pass on the fractional-1.5 internal panel (window sat on the
-  scale-1.0 external display during E2E); uk + font-scale-1.3 pass covers
-  the layout-stress contract meanwhile.
-- Slint duplicates of the custom-only condition live in
-  `pages/dashboard.slint` and `app.slint` (string compares) — fold into a
-  single exported property if they grow.
+- On a supported machine, explicitly confirm the user-visible partial failure:
+  profile switch succeeds, curve write fails, Custom remains active and the
+  dirty curve remains available for retry.
+- Confirm the preset popups on GNOME/Wayland at the largest supported text
+  scale using semantic geometry before considering screenshots.
 
 ## Context economy
 
-- Start from this handoff plus `docs/knowledge/models/16aph8-82y9.md`.
+- Start from this handoff and the two edited knowledge pages:
+  `docs/knowledge/05-ui-and-installer.md` and
+  `docs/knowledge/08-bios-static-analysis.md`.
 - Default to at most two narrow read-only subagents and 1–3 turn forks.
-- Reuse passed checks while source is unchanged.
+- Reuse passed checks only while the covered source state is unchanged.

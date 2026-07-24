@@ -52,8 +52,11 @@ perf:
   fan_curve_temperature: Firmware stage
   fan_curve_unsupported: "Fan curve is not supported: the Legionix firmware bridge is unavailable."
   fan_curve_apply: Apply fan curve
-  fan_curve_reset: Reset to default
+  fan_curve_reset: Use starter curve
   fan_curve_y_label: Fan speed
+  fan_curve_custom_required: "Custom profile is required for a custom fan curve. Applying will switch to Custom and keep it active."
+  fan_curve_switch_apply: Switch to Custom and apply
+  fan_curve_custom_unavailable: "This firmware does not expose the Custom profile, so a custom fan curve cannot be activated."
 
 profile:
   performance: Performance
@@ -246,10 +249,15 @@ status:
   no_changes: no changes
   daemon_not_running: legionixd is not running
   profile: "profile: %{name}"
+  profile_preset_restore_warning: "Profile %{name} is active, but the preset was only partially restored: %{detail}"
   error: "error: %{detail}"
   errors: "errors: %{detail}"
   applied: applied (%{total})
   no_preset: "no preset '%{name}'"
+  fan_curve_applied: Fan curve applied and verified.
+  fan_curve_switched_applied: Switched to Custom; fan curve applied and verified.
+  fan_curve_switched_applied_preset_warning: "Switched to Custom and applied the fan curve, but the active preset was only partially restored: %{detail}"
+  fan_curve_switched_failed: "Switched to Custom, but the fan curve was not applied: %{detail}"
 
 preset:
   conflict_title: Preset name already exists
@@ -267,6 +275,17 @@ preset:
   create: Create
   cancel: Cancel
   created: "Created preset '%{name}'"
+  clone: Clone preset
+  clone_placeholder: Name for the copy
+  clone_action: Clone
+  cloned: "Cloned preset '%{source}' as '%{name}'"
+  source: Performance parameters
+  source_current: Current slider values
+  load_builtin: Use built-in profile parameters
+  partial_source: "%{profile} (known firmware values only)"
+  baseline_loaded: "Loaded built-in %{profile} parameters — review them, then Save or create a preset."
+  baseline_missing: "No compatible built-in parameters are available for %{profile}."
+  editor_not_ready: "Wait until preset '%{name}' finishes loading."
   exists: "Preset '%{name}' already exists"
   export_success: "Exported to %{path}"
   export_all: Export all…

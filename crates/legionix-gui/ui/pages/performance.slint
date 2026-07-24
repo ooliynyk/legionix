@@ -12,11 +12,14 @@ export component PerformancePage inherits VerticalLayout {
     in property <[AttrRow]> cpu-attrs;
     in property <[AttrRow]> gpu-attrs;
     in property <[string]> presets;
+    in property <[string]> preset-source-labels;
     in property <int> active-preset-index: -1;
     in property <string> active-preset-name;
     in property <bool> has-dirty: false;
     in property <bool> has-writes: false;
     in property <bool> preset-live-dirty: false;
+    in property <bool> baseline-source-pending: false;
+    in property <bool> preset-editor-ready: false;
     callback attr-edited(string, int);
     callback apply-preset(string);
     callback apply-tunables();
@@ -25,10 +28,13 @@ export component PerformancePage inherits VerticalLayout {
     callback export-all-presets();
     callback delete-preset(string);
     callback save-preset(string);
-    callback create-preset(string);
+    callback create-preset(string, int);
+    callback clone-preset(string, string);
+    callback load-preset-source(int);
     callback combo-changed(string);
     callback import-file();
     callback import-llt();
+    out property <bool> preset-toolbar-layout-ok: preset-toolbar.layout-ok;
 
     // Fan curve is rendered only when firmware exposes a complete editable
     // curve; all thresholds and RPM values come from that runtime table.
@@ -41,6 +47,7 @@ export component PerformancePage inherits VerticalLayout {
     in-out property <bool> fan-curve-dirty: false;
     in-out property <bool> fan-curve-applying: false;
     in property <bool> fan-curve-supported: false;
+    in property <bool> custom-profile-available: false;
     callback edit-fan-curve-point(int, int);
     callback set-fan-curve([int]);
 
@@ -64,18 +71,23 @@ export component PerformancePage inherits VerticalLayout {
         }
     }
 
-    PerfPresetToolbar {
+    preset-toolbar := PerfPresetToolbar {
         t: root.t;
         presets: root.presets;
+        preset-source-labels: root.preset-source-labels;
         active-preset-index: root.active-preset-index;
         has-dirty: root.has-dirty;
+        baseline-source-pending: root.baseline-source-pending;
+        preset-editor-ready: root.preset-editor-ready;
         preset-selected(v) => {
             root.pending-preset = v;
             root.combo-changed(v);
             load-debounce.running = false;
             load-debounce.running = true;
         }
-        create-preset(n) => { root.create-preset(n); }
+        create-preset(n, source) => { root.create-preset(n, source); }
+        clone-preset(source, n) => { root.clone-preset(source, n); }
+        load-preset-source(source) => { root.load-preset-source(source); }
         delete-preset(n) => { root.delete-preset(n); }
         export-preset(n) => { root.export-preset(n); }
         export-all-presets => { root.export-all-presets(); }
@@ -115,12 +127,14 @@ export component PerformancePage inherits VerticalLayout {
                 fan-curve-dirty <=> root.fan-curve-dirty;
                 fan-curve-applying <=> root.fan-curve-applying;
                 fan-curve-supported: root.fan-curve-supported;
+                custom-profile-active: root.profile == "custom";
+                custom-profile-available: root.custom-profile-available;
                 edit-fan-curve-point(i, level) => { root.edit-fan-curve-point(i, level); }
                 set-fan-curve(c) => { root.set-fan-curve(c); }
             }
         }
     }
-    if root.has-writes : ActionButton {
+    if root.has-writes && root.preset-editor-ready : ActionButton {
         width: 200px;
         label: root.t.apply-changes;
         clicked => { root.apply-tunables(); }

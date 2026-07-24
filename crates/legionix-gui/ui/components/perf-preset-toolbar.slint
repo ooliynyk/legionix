@@ -54,10 +54,15 @@ component IconButton inherits Rectangle {
 export component PerfPresetToolbar inherits HorizontalLayout {
     in property <UiText> t;
     in property <[string]> presets;
+    in property <[string]> preset-source-labels;
     in property <int> active-preset-index: -1;
     in property <bool> has-dirty: false;
+    in property <bool> baseline-source-pending: false;
+    in property <bool> preset-editor-ready: false;
     callback preset-selected(string);
-    callback create-preset(string);
+    callback create-preset(string, int);
+    callback clone-preset(string, string);
+    callback load-preset-source(int);
     callback delete-preset(string);
     callback export-preset(string);
     callback export-all-presets();
@@ -65,13 +70,19 @@ export component PerfPresetToolbar inherits HorizontalLayout {
     callback save-preset(string);
     callback import-file();
     callback import-llt();
+    out property <bool> layout-ok:
+        combo.width >= 140px
+        && import-menu-btn.x + import-menu-btn.width <= root.width + 0.5px;
 
     spacing: 8px;
     alignment: start;
 
     combo := ComboBox {
         accessible-label: root.t.preset-active;
-        width: 220px;
+        // Reserve enough room for every dirty-state action at the supported
+        // minimum window width, while keeping the selector comfortable when
+        // space is available.
+        width: min(220px, max(140px, root.width - 360px));
         model: root.presets;
         current-index: root.active-preset-index >= 0 ? root.active-preset-index : 0;
         selected(v) => { root.preset-selected(v); }
@@ -89,10 +100,10 @@ export component PerfPresetToolbar inherits HorizontalLayout {
         x: 0;
         y: 44px;
         width: 300px;
-        height: 116px;
+        height: 196px;
         Rectangle {
             width: 300px;
-            height: 116px;
+            height: 196px;
             background: Theme.bg-card;
             border-radius: 8px;
             border-width: 1px;
@@ -114,11 +125,22 @@ export component PerfPresetToolbar inherits HorizontalLayout {
                     placeholder-text: root.t.preset-new-placeholder;
                     accepted(v) => {
                         if (v != "") {
-                            root.create-preset(v);
+                            root.create-preset(v, source-combo.current-index);
                             self.text = "";
                             new-popup.close();
                         }
                     }
+                }
+                Text {
+                    text: root.t.preset-source;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-caption;
+                    overflow: elide;
+                }
+                source-combo := ComboBox {
+                    accessible-label: root.t.preset-source;
+                    model: root.preset-source-labels;
+                    current-index: 0;
                 }
                 HorizontalLayout {
                     alignment: end;
@@ -136,8 +158,9 @@ export component PerfPresetToolbar inherits HorizontalLayout {
                         width: 100px;
                         enabled: name-input.text != "";
                         clicked => {
-                            root.create-preset(name-input.text);
+                            root.create-preset(name-input.text, source-combo.current-index);
                             name-input.text = "";
+                            source-combo.current-index = 0;
                             new-popup.close();
                         }
                     }
@@ -146,7 +169,107 @@ export component PerfPresetToolbar inherits HorizontalLayout {
         }
     }
 
-    // Delete selected preset.
+    // Clone selected preset without changing the active selection.
+    if root.presets.length > 0 : IconButton {
+        source: @image-url("../../assets/icons/file-text.svg");
+        tint: Theme.text-primary;
+        hint: root.t.preset-clone;
+        clicked => { clone-popup.show(); }
+    }
+    clone-popup := PopupWindow {
+        close-policy: close-on-click-outside;
+        x: 44px;
+        y: 44px;
+        width: 300px;
+        height: 140px;
+        Rectangle {
+            background: Theme.bg-card;
+            border-radius: Theme.card-radius;
+            border-width: 1px;
+            border-color: Theme.border;
+            VerticalLayout {
+                padding: Theme.card-padding;
+                spacing: 8px;
+                Text {
+                    text: root.t.preset-clone + ": " + combo.current-value;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-body;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                clone-name := LineEdit {
+                    accessible-label: root.t.preset-clone-placeholder;
+                    placeholder-text: root.t.preset-clone-placeholder;
+                    accepted(v) => {
+                        if (v != "") {
+                            root.clone-preset(combo.current-value, v);
+                            self.text = "";
+                            clone-popup.close();
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    ActionButton {
+                        label: root.t.preset-clone-action;
+                        width: 110px;
+                        enabled: clone-name.text != "";
+                        clicked => {
+                            root.clone-preset(combo.current-value, clone-name.text);
+                            clone-name.text = "";
+                            clone-popup.close();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Load immutable firmware-declared stock values into the sliders as a
+    // preview. Save updates the selected preset; New can create another.
+    if root.preset-source-labels.length > 1 : IconButton {
+        source: @image-url("../../assets/icons/sliders-horizontal.svg");
+        tint: Theme.text-primary;
+        hint: root.t.preset-load-builtin;
+        enabled: root.preset-editor-ready;
+        clicked => { source-popup.show(); }
+    }
+    source-popup := PopupWindow {
+        close-policy: close-on-click-outside;
+        x: 88px;
+        y: 44px;
+        width: 320px;
+        height: 116px;
+        Rectangle {
+            background: Theme.bg-card;
+            border-radius: Theme.card-radius;
+            border-width: 1px;
+            border-color: Theme.border;
+            VerticalLayout {
+                padding: Theme.card-padding;
+                spacing: 8px;
+                Text {
+                    text: root.t.preset-load-builtin;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-body;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                built-in-source := ComboBox {
+                    accessible-label: root.t.preset-source;
+                    model: root.preset-source-labels;
+                    current-index: root.preset-source-labels.length > 1 ? 1 : 0;
+                    selected(_) => {
+                        if (self.current-index > 0) {
+                            root.load-preset-source(self.current-index);
+                            source-popup.close();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if root.presets.length > 0 : IconButton {
         source: @image-url("../../assets/icons/trash-2.svg");
         tint: Theme.text-error;
@@ -169,13 +292,15 @@ export component PerfPresetToolbar inherits HorizontalLayout {
     // reverts sliders to the row references; Save persists them into
     // the selected preset. Neither is meaningful without unsaved
     // changes, so both share the has-dirty visibility rule.
-    if root.has-dirty : IconButton {
+    if root.preset-editor-ready && (root.has-dirty || root.baseline-source-pending) : IconButton {
         source: @image-url("../../assets/icons/undo-2.svg");
         tint: Theme.text-primary;
         hint: root.t.reset-changes;
         clicked => { root.reset-changes(); }
     }
-    if root.has-dirty && root.presets.length > 0 : IconButton {
+    if root.preset-editor-ready
+        && (root.has-dirty || root.baseline-source-pending)
+        && root.presets.length > 0 : IconButton {
         source: @image-url("../../assets/icons/save.svg");
         tint: Theme.text-primary;
         hint: root.t.preset-save + ": " + combo.current-value;

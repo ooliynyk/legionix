@@ -16,6 +16,8 @@ export component FanCurveEditor inherits VerticalLayout {
     in-out property <bool> fan-curve-dirty: false;
     in-out property <bool> fan-curve-applying: false;
     in property <bool> fan-curve-supported: false;
+    in property <bool> custom-profile-active: false;
+    in property <bool> custom-profile-available: false;
     callback edit-fan-curve-point(int, int);
     callback set-fan-curve([int]);
 
@@ -31,6 +33,26 @@ export component FanCurveEditor inherits VerticalLayout {
         font-size: Theme.font-body;
         font-weight: 700;
         overflow: elide;
+    }
+    if root.fan-curve-supported && !root.custom-profile-active : Rectangle {
+        min-height: 64px;
+        background: Theme.bg-warn;
+        border-radius: Theme.card-radius;
+        border-width: 1px;
+        border-color: Theme.border;
+        Text {
+            x: Theme.card-padding;
+            y: Theme.card-padding;
+            width: parent.width - 2 * Theme.card-padding;
+            height: parent.height - 2 * Theme.card-padding;
+            text: root.custom-profile-available
+                ? root.t.fan-curve-custom-required
+                : root.t.fan-curve-custom-unavailable;
+            color: root.custom-profile-available ? Theme.text-warn : Theme.text-muted;
+            font-size: Theme.font-body;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
     }
     if root.fan-curve-supported : chart := Rectangle {
         background: Theme.bg-card;
@@ -310,9 +332,13 @@ export component FanCurveEditor inherits VerticalLayout {
         spacing: 8px;
         alignment: start;
         ActionButton {
-            width: 180px;
-            label: root.t.fan-curve-apply;
-            enabled: root.fan-curve-dirty && !root.fan-curve-applying;
+            width: root.custom-profile-active ? 180px : 260px;
+            label: root.custom-profile-active
+                ? root.t.fan-curve-apply
+                : root.t.fan-curve-switch-apply;
+            enabled: root.fan-curve-dirty
+                && !root.fan-curve-applying
+                && (root.custom-profile-active || root.custom-profile-available);
             clicked => { root.set-fan-curve(root.fan-curve); }
         }
         ActionButton {

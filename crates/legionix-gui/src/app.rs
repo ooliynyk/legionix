@@ -12,8 +12,8 @@ static CHECK_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 /// while the same update is still pending.
 static INSTALL_PROMPT_SHOWN: AtomicBool = AtomicBool::new(false);
 
-use legionix_core::client;
 use legionix_core::preset::Preset;
+use legionix_core::{baseline, client};
 
 use crate::{AppWindow, autostart, i18n, service};
 use service::Resolution;
@@ -28,6 +28,21 @@ fn profile_choice_at(app: &AppWindow, index: i32) -> String {
         .row_data(index as usize - 1)
         .map(|choice| choice.to_string())
         .unwrap_or_default()
+}
+
+fn preset_source_key_at(app: &AppWindow, index: i32) -> String {
+    if index < 0 {
+        return String::new();
+    }
+    app.get_preset_source_keys()
+        .row_data(index as usize)
+        .map(|value| value.to_string())
+        .unwrap_or_default()
+}
+
+fn clear_preset_baseline_source(app: &AppWindow) {
+    app.set_preset_baseline_source("".into());
+    app.set_preset_baseline_target("".into());
 }
 
 fn normalized_fan_curve_edit(current: &[i32], index: usize, level: i32) -> Option<Vec<i32>> {
@@ -101,6 +116,14 @@ fn save_preset_from_ui(app: &AppWindow, name: &str) {
     if name.is_empty() {
         return;
     }
+    if app.get_editor_preset_name().as_str() != name {
+        log::warn!(
+            "preset save refused: target={name:?}; loaded_editor={:?}",
+            app.get_editor_preset_name()
+        );
+        service::status_line(app, t!("preset.editor_not_ready", name = name).into_owned());
+        return;
+    }
     let mut store = match preset::Store::load() {
         Ok(s) => s,
         Err(e) => {
@@ -108,11 +131,41 @@ fn save_preset_from_ui(app: &AppWindow, name: &str) {
             return;
         }
     };
-    let Some(target) = store.presets.iter_mut().find(|p| p.name == name) else {
-        service::status_line(app, t!("status.no_preset", name = name).into_owned());
-        return;
+    // A stock source can include valid attributes that are currently hidden
+    // because the dGPU or its firmware node is asleep. Merge the full source
+    // first; visible slider values below intentionally win over it.
+    let pending_source = app.get_preset_baseline_source().to_string();
+    let pending_target = app.get_preset_baseline_target().to_string();
+    let source_key = if pending_source.is_empty() || pending_target == name {
+        pending_source
+    } else {
+        // Slint clears this synchronously on selection changes; keep a final
+        // guard here so no event-order race can merge A's hidden attrs into B.
+        log::warn!(
+            "preset save: discarded stale stock source {pending_source:?} for target {pending_target:?}; saving visible values to {name:?}"
+        );
+        clear_preset_baseline_source(app);
+        String::new()
     };
-    let mut new_attrs: BTreeMap<String, i64> = BTreeMap::new();
+    let mut new_attrs: BTreeMap<String, i64> = if source_key.is_empty() {
+        BTreeMap::new()
+    } else {
+        match service::baseline_defaults(&source_key) {
+            Ok(source) => source.attrs,
+            Err(error) => {
+                log::warn!(
+                    "preset save: stock baseline {source_key:?} is no longer available: {error}"
+                );
+                let profile_key = format!("profile.{source_key}");
+                let profile = t!(&profile_key).into_owned();
+                service::status_line(
+                    app,
+                    t!("preset.baseline_missing", profile = profile).into_owned(),
+                );
+                return;
+            }
+        }
+    };
     for model in [app.get_cpu_attrs(), app.get_gpu_attrs()] {
         for i in 0..model.row_count() {
             if let Some(row) = model.row_data(i) {
@@ -120,6 +173,10 @@ fn save_preset_from_ui(app: &AppWindow, name: &str) {
             }
         }
     }
+    let Some(target) = store.presets.iter_mut().find(|p| p.name == name) else {
+        service::status_line(app, t!("status.no_preset", name = name).into_owned());
+        return;
+    };
     for (k, v) in &new_attrs {
         target.attrs.insert(k.clone(), *v);
     }
@@ -139,8 +196,94 @@ fn save_preset_from_ui(app: &AppWindow, name: &str) {
         }
     }
     recompute_state(app);
+    clear_preset_baseline_source(app);
     service::load_presets(app);
     service::status_line(app, t!("preset.saved", name = name).into_owned());
+}
+
+fn preview_performance_defaults(app: &AppWindow, source: &baseline::PerformanceDefaults) {
+    let lang = i18n::effective_lang();
+    for model in [app.get_cpu_attrs(), app.get_gpu_attrs()] {
+        for index in 0..model.row_count() {
+            if let Some(mut row) = model.row_data(index)
+                && let Some(value) = source.attrs.get(row.name.as_str())
+            {
+                let value = *value as i32;
+                row.min = row.min.min(value);
+                row.max = row.max.max(value);
+                row.value = value;
+                row.dirty = row.value != row.reference;
+                let (out_of_range, warning) =
+                    service::warning_for(value, row.fw_min, row.fw_max, row.unit.as_str(), lang);
+                row.out_of_range = out_of_range;
+                row.warning = warning.into();
+                model.set_row_data(index, row);
+            }
+        }
+    }
+    recompute_state(app);
+}
+
+fn active_preset_payload(name: &str) -> Result<Option<String>, String> {
+    if name.is_empty() {
+        return Ok(None);
+    }
+    let store = legionix_core::preset::Store::load().map_err(|error| error.to_string())?;
+    let preset = store
+        .find(name)
+        .ok_or_else(|| format!("active preset {name:?} no longer exists"))?;
+    if preset.attrs.is_empty() {
+        return Ok(None);
+    }
+    serde_json::to_string(&preset.attrs)
+        .map(Some)
+        .map_err(|error| error.to_string())
+}
+
+fn tunable_restore_result(outcomes_json: &str) -> Result<(), String> {
+    let outcomes: Vec<serde_json::Value> =
+        serde_json::from_str(outcomes_json).map_err(|error| error.to_string())?;
+    if outcomes.is_empty() {
+        return Err("daemon returned no tunable outcomes".into());
+    }
+    let mut incomplete = Vec::new();
+    for outcome in &outcomes {
+        let status = outcome["status"]
+            .as_str()
+            .ok_or_else(|| "daemon returned a tunable outcome without status".to_owned())?;
+        if status != "applied" {
+            incomplete.push(format!(
+                "{}: {}{}",
+                outcome["attr"].as_str().unwrap_or("?"),
+                status,
+                outcome["detail"]
+                    .as_str()
+                    .filter(|detail| !detail.is_empty())
+                    .map(|detail| format!(" ({detail})"))
+                    .unwrap_or_default()
+            ));
+        }
+    }
+    if incomplete.is_empty() {
+        Ok(())
+    } else {
+        Err(incomplete.join("; "))
+    }
+}
+
+fn active_preset_restore_warning(
+    proxy: &client::ManagerProxyBlocking<'_>,
+    name: &str,
+) -> Option<String> {
+    match active_preset_payload(name) {
+        Ok(Some(payload)) => proxy
+            .apply_tunables(&payload)
+            .map_err(|error| error.to_string())
+            .and_then(|json| tunable_restore_result(&json))
+            .err(),
+        Ok(None) => None,
+        Err(error) => Some(error),
+    }
 }
 
 /// Recompute the two aggregate state flags:
@@ -244,6 +387,10 @@ impl AppState {
             app.on_set_profile(move |profile| {
                 let weak = weak.clone();
                 let profile = profile.to_string();
+                let active_preset = weak
+                    .upgrade()
+                    .map(|app| app.get_active_preset_name().to_string())
+                    .unwrap_or_default();
                 std::thread::spawn(move || {
                     use legionix_core::t;
                     // Changing a platform profile can make Legion firmware
@@ -251,17 +398,22 @@ impl AppState {
                     // firmware-visible curve on both sides so the UI never
                     // silently leaves the user with a different curve.
                     let curve_before = service::snapshot().fan_curve;
-                    let custom_family =
-                        legionix_core::profile::is_custom_family(profile.as_str());
+                    let custom_profile = profile == "custom";
                     // Only an explicitly user-applied, read-back-verified
                     // curve may be restored. Do not turn a stock profile's
                     // passively observed table into an override.
-                    let curve_to_restore = custom_family
+                    let curve_to_restore = custom_profile
                         .then(|| legionix_core::GuiConfig::load().verified_custom_fan_curve())
                         .flatten();
-                    let (result, restore_result) = match client::connect() {
+                    let (result, preset_restore_warning, restore_result) = match client::connect() {
                         Some(proxy) => {
                             let result = proxy.set_profile(&profile).map_err(|e| e.to_string());
+                            let preset_restore_warning =
+                                if result.is_ok() && custom_profile {
+                                    active_preset_restore_warning(&proxy, &active_preset)
+                                } else {
+                                    None
+                                };
                             let restore_result = if result.is_ok() {
                                 curve_to_restore.map(|curve| {
                                     log::info!(
@@ -274,9 +426,13 @@ impl AppState {
                             } else {
                                 None
                             };
-                            (result, restore_result)
+                            (result, preset_restore_warning, restore_result)
                         }
-                        None => (Err(t!("status.daemon_not_running").into_owned()), None),
+                        None => (
+                            Err(t!("status.daemon_not_running").into_owned()),
+                            None,
+                            None,
+                        ),
                     };
                     let curve_after = result
                         .as_ref()
@@ -291,14 +447,19 @@ impl AppState {
                                     &app,
                                     t!("status.profile", name = profile.clone()).into_owned(),
                                 );
-                                let is_custom = custom_family;
-                                let active = app.get_active_preset_name().to_string();
-                                if is_custom && !active.is_empty() {
-                                    // Load the preset into the sliders and
-                                    // immediately fire Apply so firmware
-                                    // actually receives the values.
-                                    app.invoke_apply_preset(active.into());
-                                    app.invoke_apply_tunables();
+                                if let Some(detail) = preset_restore_warning {
+                                    log::warn!(
+                                        "profile switch: active preset {active_preset:?} was not fully restored after profile={profile}: {detail}"
+                                    );
+                                    service::status_line(
+                                        &app,
+                                        t!(
+                                            "status.profile_preset_restore_warning",
+                                            name = profile.clone(),
+                                            detail = detail
+                                        )
+                                        .into_owned(),
+                                    );
                                 }
                                 if curve_before.is_some()
                                     && curve_after.is_some()
@@ -330,6 +491,12 @@ impl AppState {
                                 &app,
                                 t!("status.error", detail = e).into_owned(),
                             ),
+                        }
+                        if custom_profile {
+                            let lang = i18n::effective_lang();
+                            service::refresh_live(&app, lang);
+                            service::load_presets(&app);
+                            recompute_state(&app);
                         }
                         service::refresh_sensors(&app);
                     });
@@ -394,6 +561,7 @@ impl AppState {
                         }
                     }
                 }
+                clear_preset_baseline_source(&app);
                 recompute_state(&app);
                 service::load_presets(&app);
             });
@@ -481,6 +649,8 @@ impl AppState {
                     service::status_line(&app, t!("status.no_preset", name = name).into_owned());
                     return;
                 };
+                clear_preset_baseline_source(&app);
+                app.set_editor_preset_name(name.clone().into());
                 // Persist the user's explicit choice as the source of truth
                 // for `find_active`. Without this, value-matching heuristics
                 // (which can match the wrong preset if firmware transiently
@@ -827,35 +997,118 @@ impl AppState {
                 use legionix_core::t;
                 let weak = weak.clone();
                 let levels_vec: Vec<u8> = levels.iter().map(|v| v as u8).collect();
-                if let Some(app) = weak.upgrade() {
+                let (current_profile, custom_available, active_preset) =
+                    if let Some(app) = weak.upgrade() {
                     // A verified WMI write may take a moment. Lock this one
                     // action until read-back/refresh completes so repeated
                     // clicks cannot submit duplicate firmware writes.
                     app.set_fan_curve_applying(true);
                     log::info!("UI SetFanCurve request: levels={levels_vec:?}");
-                }
+                    (
+                        app.get_profile().to_string(),
+                        app.get_custom_profile_available(),
+                        app.get_active_preset_name().to_string(),
+                    )
+                } else {
+                    return;
+                };
                 std::thread::spawn(move || {
-                let result = match client::connect() {
-                    Some(proxy) => proxy
-                        .set_fan_curve(levels_vec.clone())
-                        .map_err(|e| e.to_string()),
-                        None => Err(t!("status.daemon_not_running").into_owned()),
+                    let needs_custom = current_profile != "custom";
+                    let (switched, result, preset_restore_warning) = match client::connect() {
+                        Some(_proxy) if needs_custom && !custom_available => (
+                            false,
+                            Err(t!("perf.fan_curve_custom_unavailable").into_owned()),
+                            None,
+                        ),
+                        Some(proxy) if needs_custom => match proxy.set_profile("custom") {
+                            Ok(()) => {
+                                // Profile transitions can reset performance
+                                // attributes. Restore the complete active
+                                // preset before the curve, including attrs
+                                // not currently exposed as sliders.
+                                let preset_restore_warning =
+                                    active_preset_restore_warning(&proxy, &active_preset);
+                                (
+                                    true,
+                                    proxy
+                                        .set_fan_curve(levels_vec.clone())
+                                        .map_err(|e| e.to_string()),
+                                    preset_restore_warning,
+                                )
+                            }
+                            Err(error) => (false, Err(error.to_string()), None),
+                        },
+                        Some(proxy) => (
+                            false,
+                            proxy
+                                .set_fan_curve(levels_vec.clone())
+                                .map_err(|e| e.to_string()),
+                            None,
+                        ),
+                        None => (
+                            false,
+                            Err(t!("status.daemon_not_running").into_owned()),
+                            None,
+                        ),
                     };
+                    // Do not infer current profile from the first successful
+                    // call: another serialized actor can switch it before the
+                    // fan write. This read-back drives the immediate UI state;
+                    // the sensor refresh below remains the long-lived source.
+                    let observed_profile =
+                        legionix_core::profile::ProfileInterface::discover()
+                            .and_then(|interface| interface.current())
+                            .ok();
                     let _ = weak.upgrade_in_event_loop(move |app| {
                         app.set_fan_curve_applying(false);
+                        if let Some(profile) = observed_profile {
+                            app.set_profile(profile.into());
+                        }
+                        if let Some(detail) = preset_restore_warning.as_deref() {
+                            log::warn!(
+                                "fan curve: active preset {active_preset:?} was not fully restored after switching to custom: {detail}"
+                            );
+                        }
                         if let Err(e) = result {
                             log::warn!("UI SetFanCurve result: failed: {e}");
-                            service::status_line(&app, t!("status.error", detail = e).into_owned());
+                            let message = if switched {
+                                t!("status.fan_curve_switched_failed", detail = e).into_owned()
+                            } else {
+                                t!("status.error", detail = e).into_owned()
+                            };
+                            service::status_line(&app, message);
                         } else {
                             log::info!("UI SetFanCurve result: firmware read-back confirmed; levels={levels_vec:?}");
                             let mut config = legionix_core::GuiConfig::load();
                             if config.remember_verified_custom_fan_curve(&levels_vec) {
                                 config.save();
                                 log::info!(
-                                    "fan curve: stored verified user curve for future custom/max-power profile transitions; levels={levels_vec:?}"
+                                    "fan curve: stored verified user curve for future custom profile transitions; levels={levels_vec:?}"
                                 );
                             }
                             app.set_fan_curve_dirty(false);
+                            service::status_line(
+                                &app,
+                                if switched
+                                    && let Some(detail) = preset_restore_warning
+                                {
+                                    t!(
+                                        "status.fan_curve_switched_applied_preset_warning",
+                                        detail = detail
+                                    )
+                                    .into_owned()
+                                } else if switched {
+                                    t!("status.fan_curve_switched_applied").into_owned()
+                                } else {
+                                    t!("status.fan_curve_applied").into_owned()
+                                },
+                            );
+                        }
+                        if switched {
+                            let lang = i18n::effective_lang();
+                            service::refresh_live(&app, lang);
+                            service::load_presets(&app);
+                            recompute_state(&app);
                         }
                         service::refresh_sensors(&app);
                     });
@@ -965,7 +1218,12 @@ impl AppState {
                         if let Err(e) = result {
                             service::status_line(&app, t!("status.error", detail = e).into_owned());
                         } else {
+                            clear_preset_baseline_source(&app);
                             service::load_presets(&app);
+                            let selected = app.get_selected_preset_name().to_string();
+                            if !selected.is_empty() {
+                                app.invoke_apply_preset(selected.into());
+                            }
                         }
                     });
                 });
@@ -982,11 +1240,104 @@ impl AppState {
             });
         }
         {
-            // Create a new preset from the current slider values under the
-            // given name. Refuses to overwrite an existing preset — save
-            // (on_save_preset) is the path for updating existing entries.
+            // Preview immutable firmware-declared defaults in the sliders.
+            // This is config/UI state only; Save/Create and Apply remain
+            // separate explicit actions.
             let weak = self.weak.clone();
-            app.on_create_preset(move |name| {
+            app.on_load_preset_source(move |source_index| {
+                use legionix_core::t;
+                let Some(app) = weak.upgrade() else { return };
+                let key = preset_source_key_at(&app, source_index);
+                if key.is_empty() {
+                    clear_preset_baseline_source(&app);
+                    return;
+                }
+                let target = app.get_selected_preset_name().to_string();
+                if target.is_empty() {
+                    clear_preset_baseline_source(&app);
+                    service::status_line(&app, t!("status.no_preset", name = target).into_owned());
+                    return;
+                }
+                if app.get_editor_preset_name().as_str() != target {
+                    clear_preset_baseline_source(&app);
+                    service::status_line(
+                        &app,
+                        t!("preset.editor_not_ready", name = target).into_owned(),
+                    );
+                    return;
+                }
+                match service::baseline_defaults(&key) {
+                    Ok(source) => {
+                        preview_performance_defaults(&app, &source);
+                        app.set_preset_baseline_source(key.clone().into());
+                        app.set_preset_baseline_target(target.into());
+                        let profile_key = format!("profile.{key}");
+                        let profile = t!(&profile_key).into_owned();
+                        service::status_line(
+                            &app,
+                            t!("preset.baseline_loaded", profile = profile).into_owned(),
+                        );
+                    }
+                    Err(error) => {
+                        clear_preset_baseline_source(&app);
+                        log::warn!("preset baseline preview failed for {key:?}: {error}");
+                        let profile_key = format!("profile.{key}");
+                        let profile = t!(&profile_key).into_owned();
+                        service::status_line(
+                            &app,
+                            t!("preset.baseline_missing", profile = profile).into_owned(),
+                        )
+                    }
+                }
+            });
+        }
+        {
+            // Clone the exact persisted preset payload. Dirty sliders are not
+            // involved, active selection is unchanged, and no hardware is
+            // touched.
+            let weak = self.weak.clone();
+            app.on_clone_preset(move |source, name| {
+                use legionix_core::{preset, t};
+                let Some(app) = weak.upgrade() else { return };
+                let source = source.to_string();
+                let name = name.trim().to_string();
+                let mut store = match preset::Store::load() {
+                    Ok(store) => store,
+                    Err(error) => {
+                        service::status_line(
+                            &app,
+                            t!("status.error", detail = error.to_string()).into_owned(),
+                        );
+                        return;
+                    }
+                };
+                if store.find(&name).is_some() {
+                    service::status_line(&app, t!("preset.exists", name = name).into_owned());
+                    return;
+                }
+                if let Err(error) = store
+                    .clone_preset(&source, &name)
+                    .and_then(|()| store.save())
+                {
+                    service::status_line(
+                        &app,
+                        t!("status.error", detail = error.to_string()).into_owned(),
+                    );
+                    return;
+                }
+                service::load_presets(&app);
+                service::status_line(
+                    &app,
+                    t!("preset.cloned", source = source, name = name).into_owned(),
+                );
+            });
+        }
+        {
+            // Create a new preset from either the current slider values or a
+            // selected immutable firmware-profile baseline. Refuses to
+            // overwrite; Save is the update path for existing entries.
+            let weak = self.weak.clone();
+            app.on_create_preset(move |name, source_index| {
                 use legionix_core::{preset, t};
                 let Some(app) = weak.upgrade() else { return };
                 let name = name.trim().to_string();
@@ -1007,21 +1358,50 @@ impl AppState {
                     service::status_line(&app, t!("preset.exists", name = name).into_owned());
                     return;
                 }
-                let mut attrs: std::collections::BTreeMap<String, i64> =
-                    std::collections::BTreeMap::new();
-                for model in [app.get_cpu_attrs(), app.get_gpu_attrs()] {
-                    for i in 0..model.row_count() {
-                        if let Some(row) = model.row_data(i) {
-                            attrs.insert(row.name.to_string(), row.value as i64);
+                let source_key = preset_source_key_at(&app, source_index);
+                let created = if source_key.is_empty() {
+                    let mut attrs = std::collections::BTreeMap::new();
+                    for model in [app.get_cpu_attrs(), app.get_gpu_attrs()] {
+                        for i in 0..model.row_count() {
+                            if let Some(row) = model.row_data(i) {
+                                attrs.insert(row.name.to_string(), row.value as i64);
+                            }
                         }
                     }
-                }
-                store.presets.push(preset::Preset {
-                    name: name.clone(),
-                    attrs,
-                    fan_table: None,
-                    fan_full_speed: None,
-                });
+                    preset::Preset {
+                        name: name.clone(),
+                        attrs,
+                        fan_table: None,
+                        fan_full_speed: None,
+                    }
+                } else {
+                    let source = match service::baseline_defaults(&source_key) {
+                        Ok(source) => source,
+                        Err(error) => {
+                            log::warn!(
+                                "preset create: stock baseline {source_key:?} is no longer available: {error}"
+                            );
+                            let profile_key = format!("profile.{source_key}");
+                            let profile = t!(&profile_key).into_owned();
+                            service::status_line(
+                                &app,
+                                t!("preset.baseline_missing", profile = profile).into_owned(),
+                            );
+                            return;
+                        }
+                    };
+                    match preset::from_performance_defaults(&name, &source) {
+                        Ok(preset) => preset,
+                        Err(error) => {
+                            service::status_line(
+                                &app,
+                                t!("status.error", detail = error.to_string()).into_owned(),
+                            );
+                            return;
+                        }
+                    }
+                };
+                store.presets.push(created);
                 if let Err(e) = store.save() {
                     service::status_line(
                         &app,
@@ -1029,18 +1409,9 @@ impl AppState {
                     );
                     return;
                 }
-                // Promote current values to each row's reference so subsequent
-                // slider changes are compared against the just-created preset.
-                for model in [app.get_cpu_attrs(), app.get_gpu_attrs()] {
-                    for i in 0..model.row_count() {
-                        if let Some(mut row) = model.row_data(i) {
-                            row.reference = row.value;
-                            row.dirty = false;
-                            model.set_row_data(i, row);
-                        }
-                    }
-                }
-                recompute_state(&app);
+                // Creation is config-only. Keep the current selector and
+                // editor references together instead of making a new preset
+                // look active before it has ever been applied.
                 service::load_presets(&app);
                 service::status_line(&app, t!("preset.created", name = name).into_owned());
             });
@@ -1910,7 +2281,7 @@ fn installer_finish(weak: Weak<AppWindow>, ok: bool, detail: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::normalized_fan_curve_edit;
+    use super::{normalized_fan_curve_edit, tunable_restore_result};
 
     #[test]
     fn fan_curve_point_edits_preserve_nondecreasing_order() {
@@ -1924,5 +2295,25 @@ mod tests {
             [1, 2, 3, 3, 3, 3, 3, 3, 9, 10]
         );
         assert!(normalized_fan_curve_edit(&initial, 10, 5).is_none());
+    }
+
+    #[test]
+    fn preset_restore_requires_every_tunable_to_apply() {
+        assert!(
+            tunable_restore_result(r#"[{"attr":"ppt_pl1_spl","status":"applied","detail":""}]"#)
+                .is_ok()
+        );
+        let warning = tunable_restore_result(
+            r#"[
+                {"attr":"ppt_pl1_spl","status":"applied","detail":""},
+                {"attr":"gpu_temp","status":"skipped","detail":"not exposed"}
+            ]"#,
+        )
+        .unwrap_err();
+        assert!(warning.contains("gpu_temp"));
+        assert!(warning.contains("skipped"));
+        assert!(tunable_restore_result("[]").is_err());
+        assert!(tunable_restore_result(r#"[{"attr":"gpu_temp"}]"#).is_err());
+        assert!(tunable_restore_result("not-json").is_err());
     }
 }
