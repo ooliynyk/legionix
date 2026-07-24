@@ -14,11 +14,17 @@ Standalone SNI tray process. No Slint — ksni + tiny-skia, a few MB resident.
   manual-override-wins (suppress until the process exits), revert-on-exit,
   confirm-before-commit (a rule is "in force" only after the executor
   confirms its switch — a failed or slow D-Bus call is never read as a
-  manual override). All switches go through the single executor thread in
-  `main.rs`, strictly in request order; app rules outrank AC transitions
-  (the AC target becomes the revert profile while a rule is engaged). The
-  `/proc` scan is UID-filtered (current user only) and patterns are
-  truncated to the kernel's 15-byte `comm` limit before matching.
+  manual override; reverts use the same confirm cycle and retry while the
+  automation's profile is still in place). EVERY switch — menu click, AC,
+  app rule — goes through the single executor thread in `main.rs`, strictly
+  in request order, and confirmations are drained before the profile
+  snapshot is taken. App rules outrank AC transitions: the AC target
+  becomes the (pinned) revert profile while a rule is engaged and survives
+  a failed engage. Automation engages resolve the active preset from live
+  attributes at execution time — no fallback, and a failed/partial
+  tunables apply is a failed switch. The `/proc` scan is UID-filtered
+  (current user only); names are exe basenames (argv0 fallback) with
+  `comm` kept as an alias.
 - Icon style persists as `tray_icon_style` in core's `GuiConfig`; the tray
   re-reads it every refresh tick, the context menu writes it.
 

@@ -39,6 +39,10 @@ struct LegionixTray {
     lang: Lang,
     active_preset: String,
     icon_style: render::IconStyle,
+    /// Menu switches go through the same serialized executor as the
+    /// automations, so a manual choice is always the last write and can
+    /// never be raced by a queued automation switch.
+    switch_tx: std::sync::mpsc::Sender<SwitchRequest>,
 }
 
 impl ksni::Tray for LegionixTray {
@@ -154,14 +158,19 @@ impl ksni::Tray for LegionixTray {
             } else {
                 format!("   {display}")
             };
-            let active_preset = self.active_preset.clone();
             items.push(
                 StandardItem {
                     label,
-                    activate: Box::new(move |_tray: &mut Self| {
-                        let c = c.clone();
-                        let active_preset = active_preset.clone();
-                        std::thread::spawn(move || switch_profile(c, active_preset));
+                    activate: Box::new(move |tray: &mut Self| {
+                        // report stays false: the state machine learns of a
+                        // manual switch from the profile itself, as an
+                        // override — not through the confirm channel.
+                        let _ = tray.switch_tx.send(SwitchRequest {
+                            profile: c.clone(),
+                            preset: tray.active_preset.clone(),
+                            strict: false,
+                            report: false,
+                        });
                     }),
                     ..Default::default()
                 }
@@ -225,43 +234,47 @@ impl ksni::Tray for LegionixTray {
     }
 }
 
-/// One profile switch handed to the serialized executor thread. `report`
-/// routes the outcome back into the app automation's state machine.
+/// One profile switch handed to the serialized executor thread.
 struct SwitchRequest {
     profile: String,
+    /// Snapshot preset name; only lenient (user/menu) switches use it.
     preset: String,
+    /// Automation engage: resolve the active preset at execution time with
+    /// no fallback, and count tunable failures as a failed switch.
+    strict: bool,
+    /// Send the outcome back into the app automation's state machine.
     report: bool,
 }
 
-/// Ask the daemon to switch profile; when the new profile is custom,
-/// immediately follow with `apply_tunables` using the active preset's attrs.
-/// Firmware can revert tunables on this transition, so this is unconditional.
-/// Not in max-power: attribute writes there return EBUSY (verified 16APH8).
-/// Returns whether the profile switch itself landed.
-fn switch_profile(profile: String, active_preset: String) -> bool {
-    let Some(proxy) = client::connect() else {
-        log::warn!("tray: daemon unreachable, cannot switch profile");
-        return false;
-    };
-    if let Err(e) = proxy.set_profile(&profile) {
-        log::warn!("tray: set_profile {profile:?} failed: {e}");
-        return false;
-    }
-    if !allows_attribute_writes(profile.as_str()) {
-        return true;
+/// Resolve the tunables JSON to re-apply after switching into a profile
+/// that allows attribute writes. `Ok(None)` means nothing to apply (lenient
+/// path with no usable preset); `Err` aborts a strict switch untried.
+fn resolve_preset_attrs(active_preset: &str, strict: bool) -> Result<Option<String>, String> {
+    if strict {
+        // Automation switches must know exactly which limits they will
+        // re-apply: resolve the active preset from live firmware attributes
+        // NOW, not from a snapshot, and never guess via a fallback.
+        let store = preset::Store::load().map_err(|e| format!("preset store load failed: {e}"))?;
+        let live = attributes::list().unwrap_or_default();
+        let Some(preset) = store.find_active(&live) else {
+            return Err("no active preset resolvable from live attributes".into());
+        };
+        let json = serde_json::to_string(&preset.attrs)
+            .map_err(|e| format!("preset attrs serialize failed: {e}"))?;
+        return Ok(Some(json));
     }
     let store = match preset::Store::load() {
         Ok(s) => s,
         Err(e) => {
             log::warn!("tray: preset store load failed: {e}");
-            return true;
+            return Ok(None);
         }
     };
     // Prefer the app-designated active preset; if none, fall back to the
     // first entry in the store (Performance by default) so the machine
     // never lands in bare firmware limits.
     let preset = if !active_preset.is_empty()
-        && let Some(p) = store.find(&active_preset)
+        && let Some(p) = store.find(active_preset)
     {
         p
     } else if let Some(p) = store.presets.first() {
@@ -269,20 +282,75 @@ fn switch_profile(profile: String, active_preset: String) -> bool {
         p
     } else {
         log::debug!("tray: preset store empty");
-        return true;
+        return Ok(None);
     };
-    let json = match serde_json::to_string(&preset.attrs) {
-        Ok(j) => j,
+    match serde_json::to_string(&preset.attrs) {
+        Ok(json) => Ok(Some(json)),
         Err(e) => {
             log::warn!("tray: preset attrs serialize failed: {e}");
-            return true;
+            Ok(None)
         }
+    }
+}
+
+/// Attribute names reported as "failed" in an ApplyTunables response.
+fn failed_attrs(outcomes_json: &str) -> Vec<String> {
+    serde_json::from_str::<serde_json::Value>(outcomes_json)
+        .ok()
+        .and_then(|value| value.as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter(|o| o.get("status").and_then(|s| s.as_str()) == Some("failed"))
+        .filter_map(|o| o.get("attr").and_then(|a| a.as_str()).map(String::from))
+        .collect()
+}
+
+/// Ask the daemon to switch profile; when the new profile allows attribute
+/// writes (custom), follow with `apply_tunables` re-applying a preset —
+/// firmware can revert tunables on this transition, so this is
+/// unconditional. Not in max-power: attribute writes there return EBUSY
+/// (verified 16APH8). The preset is resolved BEFORE the profile write, so a
+/// strict switch never moves the profile without knowing what to re-apply.
+fn switch_profile(profile: String, active_preset: String, strict: bool) -> bool {
+    let Some(proxy) = client::connect() else {
+        log::warn!("tray: daemon unreachable, cannot switch profile");
+        return false;
+    };
+    let mut attrs_json = None;
+    if allows_attribute_writes(profile.as_str()) {
+        match resolve_preset_attrs(&active_preset, strict) {
+            Ok(json) => attrs_json = json,
+            Err(why) => {
+                log::warn!("tray: not switching to {profile}: {why}");
+                return false;
+            }
+        }
+    }
+    if let Err(e) = proxy.set_profile(&profile) {
+        log::warn!("tray: set_profile {profile:?} failed: {e}");
+        return false;
+    }
+    let Some(json) = attrs_json else {
+        return true;
     };
     match proxy.apply_tunables(&json) {
-        Ok(_) => log::info!("tray: re-applied preset {:?} on {profile}", preset.name),
-        Err(e) => log::warn!("tray: apply_tunables failed: {e}"),
+        Ok(outcomes) => {
+            let failed = failed_attrs(&outcomes);
+            if failed.is_empty() {
+                log::info!("tray: re-applied active preset on {profile}");
+                true
+            } else {
+                log::warn!("tray: tunables failed on {profile}: {failed:?}");
+                // A partial apply is a failed switch for the automation —
+                // it must not report the rule's limits as in force.
+                !strict
+            }
+        }
+        Err(e) => {
+            log::warn!("tray: apply_tunables failed: {e}");
+            !strict
+        }
     }
-    true
 }
 
 /// Same resolution the GUI uses: honor the user override in gui.json first,
@@ -374,6 +442,22 @@ fn main() {
 
     use ksni::TrayMethods;
     async_io::block_on(async {
+        // ONE executor applies every profile switch — menu clicks, the
+        // power-source and the app automation — strictly in request order,
+        // so no two paths can race each other's D-Bus writes and a manual
+        // click queued after an automation switch always wins. Reported
+        // outcomes flow back through `confirm_rx` into the state machine.
+        let (switch_tx, switch_rx) = std::sync::mpsc::channel::<SwitchRequest>();
+        let (confirm_tx, confirm_rx) = std::sync::mpsc::channel::<bool>();
+        std::thread::spawn(move || {
+            for req in switch_rx {
+                let ok = switch_profile(req.profile, req.preset, req.strict);
+                if req.report {
+                    let _ = confirm_tx.send(ok);
+                }
+            }
+        });
+
         let config = GuiConfig::load();
         let tray = LegionixTray {
             temp: 0,
@@ -386,6 +470,7 @@ fn main() {
             lang: effective_lang(&config),
             active_preset: String::new(),
             icon_style: render::IconStyle::from_config(&config.tray_icon_style),
+            switch_tx: switch_tx.clone(),
         };
         let handle = match tray.spawn().await {
             Ok(h) => h,
@@ -401,21 +486,15 @@ fn main() {
         // the current state, so a tray (re)start never flips the profile.
         let mut last_ac: Option<bool> = None;
         let mut process_auto = automation::ProcessAutomation::default();
-        // One executor applies profile switches strictly in request order,
-        // so the power-source and app automations can never race each
-        // other's D-Bus writes. App-automation outcomes flow back through
-        // `confirm_rx` into the state machine.
-        let (switch_tx, switch_rx) = std::sync::mpsc::channel::<SwitchRequest>();
-        let (confirm_tx, confirm_rx) = std::sync::mpsc::channel::<bool>();
-        std::thread::spawn(move || {
-            for req in switch_rx {
-                let ok = switch_profile(req.profile, req.preset);
-                if req.report {
-                    let _ = confirm_tx.send(ok);
-                }
-            }
-        });
         loop {
+            // Outcomes of finished automation switches land BEFORE the
+            // profile snapshot below is taken (the executor sends its
+            // result only after the D-Bus write completed), so a confirmed
+            // switch is always compared against state read after it — a
+            // stale snapshot can never fake a manual override.
+            while let Ok(ok) = confirm_rx.try_recv() {
+                process_auto.confirm(ok);
+            }
             let snap = sensors::tray_sample().unwrap_or_default();
             let (profile, choices) = match ProfileInterface::discover() {
                 Ok(iface) => (
@@ -431,12 +510,6 @@ fn main() {
             let lang = effective_lang(&config);
             let icon_style = render::IconStyle::from_config(&config.tray_icon_style);
 
-            // Outcomes of earlier app-automation switches land first: the
-            // state machine holds an unconfirmed switch as "in flight" and
-            // never reads it as a manual override.
-            while let Ok(ok) = confirm_rx.try_recv() {
-                process_auto.confirm(ok);
-            }
             // The active preset must be known before any automation may
             // switch: a rule firing on the very first tick would otherwise
             // apply a fallback preset's hardware limits instead of the
@@ -468,9 +541,11 @@ fn main() {
                     let _ = switch_tx.send(SwitchRequest {
                         profile: target,
                         preset: active_preset.clone(),
-                        // Reverts are fire-and-forget; only forward switches
-                        // feed their outcome back into the state machine.
-                        report: process_auto.awaiting_confirm(),
+                        // Engages resolve the active preset strictly at
+                        // execution time; reverts restore the user's prior
+                        // state, where the snapshot preset is the intent.
+                        strict: process_auto.awaiting_engage(),
+                        report: true,
                     });
                 }
             }
@@ -502,6 +577,9 @@ fn main() {
                             let _ = switch_tx.send(SwitchRequest {
                                 profile: target.clone(),
                                 preset: active_preset.clone(),
+                                // Automatic transition: a custom target must
+                                // resolve its preset, never guess one.
+                                strict: true,
                                 report: false,
                             });
                         }
