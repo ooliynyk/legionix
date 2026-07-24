@@ -108,6 +108,12 @@ settings:
   fn_lock_desc: "When enabled, Fn keys act as function keys (F1–F12) without pressing Fn."
   usb_charging: Always-on USB
   usb_charging_desc: "Keep the powered USB port charging devices while the laptop sleeps or is off."
+  tray_icon_style: Tray icon style
+  tray_icon_style_desc: "Artwork of the tray icon — also switchable from the tray's right-click menu."
+  auto_profile_desc: "Switch the power mode automatically when the charger is plugged or unplugged. Fires on the transition only, so manual choices stick until the next plug/unplug."
+  auto_profile_ac: Power mode on AC
+  auto_profile_battery: Power mode on battery
+  auto_profile_off: "Don't switch"
   camera_privacy: Camera Privacy
   camera_privacy_desc: "Disable the built-in camera at the hardware level."
   igpu_primary: Start desktop session on iGPU

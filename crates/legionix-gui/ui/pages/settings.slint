@@ -10,10 +10,17 @@ export component SettingsPage inherits VerticalLayout {
     in property <bool> autostart;
     in property <int> font-scale-index;
     in property <int> theme-index;
+    in property <int> tray-icon-style-index;
+    in property <[string]> auto-profile-options;
+    in property <int> profile-on-ac-index;
+    in property <int> profile-on-battery-index;
     callback set-language(int);
     callback set-autostart(bool);
     callback set-font-scale(int);
     callback set-theme(int);
+    callback set-tray-icon-style(int);
+    callback set-profile-on-ac(int);
+    callback set-profile-on-battery(int);
     in property <bool> auto-update: true;
     in property <int> update-check-interval-min: 1440;
     in property <bool> igpu-primary: false;
@@ -62,6 +69,42 @@ export component SettingsPage inherits VerticalLayout {
             model: [root.t.theme-auto, root.t.theme-dark, root.t.theme-light];
             current-index: root.theme-index;
             selected(v) => { root.set-theme(self.current-index); }
+        }
+    }
+
+    SettingsRow {
+        title: root.t.tray-icon-style;
+        description: root.t.tray-icon-style-desc;
+        ComboBox {
+            accessible-label: root.t.tray-icon-style;
+            width: 200px;
+            model: [root.t.tray-icon-digits, root.t.tray-icon-dial];
+            current-index: root.tray-icon-style-index;
+            selected(v) => { root.set-tray-icon-style(self.current-index); }
+        }
+    }
+
+    SettingsRow {
+        title: root.t.auto-profile-ac;
+        description: root.t.auto-profile-desc;
+        ComboBox {
+            accessible-label: root.t.auto-profile-ac;
+            width: 200px;
+            model: root.auto-profile-options;
+            current-index: root.profile-on-ac-index;
+            selected(v) => { root.set-profile-on-ac(self.current-index); }
+        }
+    }
+
+    SettingsRow {
+        title: root.t.auto-profile-battery;
+        description: root.t.auto-profile-desc;
+        ComboBox {
+            accessible-label: root.t.auto-profile-battery;
+            width: 200px;
+            model: root.auto-profile-options;
+            current-index: root.profile-on-battery-index;
+            selected(v) => { root.set-profile-on-battery(self.current-index); }
         }
     }
 

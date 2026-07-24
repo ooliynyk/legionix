@@ -123,6 +123,10 @@ export component AppWindow inherits Window {
     in property <string> status-text: "";
     in property <int> theme-scheme: 0;
     in property <int> theme-index: 0;
+    in property <int> tray-icon-style-index: 0;
+    in property <[string]> auto-profile-options: [];
+    in property <int> profile-on-ac-index: 0;
+    in property <int> profile-on-battery-index: 0;
     in property <int> active-preset-index: -1;
     in property <string> active-preset-name: "";
     in property <string> device-model: "";
@@ -140,6 +144,9 @@ export component AppWindow inherits Window {
     callback copy-status();
     callback set-profile(string);
     callback set-theme(int);
+    callback set-tray-icon-style(int);
+    callback set-profile-on-ac(int);
+    callback set-profile-on-battery(int);
     callback attr-edited(string, int);
     callback apply-tunables();
     callback reset-changes();
@@ -767,10 +774,17 @@ export component AppWindow inherits Window {
                 autostart: root.autostart;
                 font-scale-index: root.font-scale-index;
                 theme-index: root.theme-index;
+                tray-icon-style-index: root.tray-icon-style-index;
+                auto-profile-options: root.auto-profile-options;
+                profile-on-ac-index: root.profile-on-ac-index;
+                profile-on-battery-index: root.profile-on-battery-index;
                 set-language(i) => { root.set-language(i); }
                 set-autostart(v) => { root.set-autostart(v); }
                 set-font-scale(i) => { root.set-font-scale(i); }
                 set-theme(i) => { root.set-theme(i); }
+                set-tray-icon-style(i) => { root.set-tray-icon-style(i); }
+                set-profile-on-ac(i) => { root.set-profile-on-ac(i); }
+                set-profile-on-battery(i) => { root.set-profile-on-battery(i); }
                 auto-update: root.auto-update;
                 update-check-interval-min: root.update-check-interval-min;
                 igpu-primary: root.igpu-primary;

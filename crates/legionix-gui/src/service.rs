@@ -579,6 +579,29 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
             .iter()
             .map(|c| translate_profile(c, lang).into())
             .collect();
+        // Power-source automation UI: option 0 disables, the rest mirror the
+        // profile choices; stored values resolve back to an index so a stale
+        // config entry (profile no longer offered) degrades to "off".
+        let config = legionix_core::GuiConfig::load();
+        let profile_index_of = |value: &str| -> i32 {
+            if value.is_empty() {
+                0
+            } else {
+                iface
+                    .choices
+                    .iter()
+                    .position(|c| c == value)
+                    .map(|p| p as i32 + 1)
+                    .unwrap_or(0)
+            }
+        };
+        app.set_profile_on_ac_index(profile_index_of(&config.profile_on_ac));
+        app.set_profile_on_battery_index(profile_index_of(&config.profile_on_battery));
+        app.set_tray_icon_style_index(i32::from(config.tray_icon_style == "dial"));
+        let mut auto_profile_options: Vec<SharedString> = vec![app.get_t().auto_profile_off];
+        auto_profile_options.extend(choices_display.iter().cloned());
+        app.set_auto_profile_options(ModelRc::new(VecModel::from(auto_profile_options)));
+
         app.set_choices(ModelRc::new(VecModel::from(choices)));
         app.set_choices_display(ModelRc::new(VecModel::from(choices_display)));
     }

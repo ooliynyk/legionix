@@ -37,6 +37,14 @@ pub struct GuiConfig {
     /// back to "digits" at the render site.
     #[serde(default = "default_tray_icon_style")]
     pub tray_icon_style: String,
+    /// Platform profile to apply when AC is plugged in; "" disables the
+    /// automation. Applied by the tray on the transition, not continuously,
+    /// so manual switches always stick until the next plug/unplug.
+    #[serde(default)]
+    pub profile_on_ac: String,
+    /// Platform profile to apply when running on battery; "" disables.
+    #[serde(default)]
+    pub profile_on_battery: String,
 }
 
 fn default_language() -> String {
@@ -96,6 +104,8 @@ impl Default for GuiConfig {
             update_interval_revision: CURRENT_UPDATE_INTERVAL_REVISION,
             verified_custom_fan_curve: None,
             tray_icon_style: default_tray_icon_style(),
+            profile_on_ac: String::new(),
+            profile_on_battery: String::new(),
         }
     }
 }

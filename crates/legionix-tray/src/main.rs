@@ -385,6 +385,9 @@ fn main() {
 
         let mut active_preset = String::new();
         let mut slow_tick = 0u8;
+        // Power-source automation baseline: the first sample only records
+        // the current state, so a tray (re)start never flips the profile.
+        let mut last_ac: Option<bool> = None;
         loop {
             let snap = sensors::tray_sample().unwrap_or_default();
             let (profile, choices) = match ProfileInterface::discover() {
@@ -400,6 +403,30 @@ fn main() {
             let config = GuiConfig::load();
             let lang = effective_lang(&config);
             let icon_style = render::IconStyle::from_config(&config.tray_icon_style);
+
+            // Power-source automation: apply the configured profile on an
+            // AC plug/unplug TRANSITION only — manual choices stay in force
+            // until the next transition, and an unset ("") side disables it.
+            if let Some(ac) = snap.ac_online {
+                if let Some(previous) = last_ac
+                    && previous != ac
+                {
+                    let target = if ac {
+                        &config.profile_on_ac
+                    } else {
+                        &config.profile_on_battery
+                    };
+                    if !target.is_empty() && *target != profile && choices.contains(target) {
+                        log::info!(
+                            "power-source automation: ac={ac}; switching profile {profile} -> {target}"
+                        );
+                        let target = target.clone();
+                        let preset = active_preset.clone();
+                        std::thread::spawn(move || switch_profile(target, preset));
+                    }
+                }
+                last_ac = Some(ac);
+            }
             if slow_tick == 0 {
                 active_preset = preset::Store::load()
                     .ok()

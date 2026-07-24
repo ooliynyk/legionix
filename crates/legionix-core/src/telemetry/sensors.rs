@@ -418,6 +418,8 @@ pub struct TraySample {
     pub fan_max_rpm: Vec<i64>,
     pub cpu_freq_mhz: Option<i64>,
     pub cpu_power_w: Option<f32>,
+    /// AC adapter state — the tray's power-source automation trigger.
+    pub ac_online: Option<bool>,
 }
 
 #[derive(Debug, Default)]
@@ -1036,6 +1038,7 @@ pub fn tray_sample() -> Result<TraySample> {
         fan_max_rpm,
         cpu_freq_mhz: read_cpu_freq_mhz(),
         cpu_power_w,
+        ac_online: sample_ac_online(),
     })
 }
 

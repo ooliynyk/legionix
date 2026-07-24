@@ -18,6 +18,18 @@ use legionix_core::preset::Preset;
 use crate::{AppWindow, autostart, i18n, service};
 use service::Resolution;
 
+/// Map a power-source-automation ComboBox index back to the raw profile
+/// name; index 0 is the "don't switch" option and clears the setting.
+fn profile_choice_at(app: &AppWindow, index: i32) -> String {
+    if index <= 0 {
+        return String::new();
+    }
+    app.get_choices()
+        .row_data(index as usize - 1)
+        .map(|choice| choice.to_string())
+        .unwrap_or_default()
+}
+
 fn normalized_fan_curve_edit(current: &[i32], index: usize, level: i32) -> Option<Vec<i32>> {
     if current.len() != 10 || index >= current.len() {
         return None;
@@ -1216,6 +1228,8 @@ impl AppState {
         }
         {
             let weak = self.weak.clone();
+            // (profile_choice_at maps a settings ComboBox index back to the
+            // raw profile name; 0 = automation disabled.)
             app.on_set_theme(move |index| {
                 let pref = match index {
                     1 => "dark",
@@ -1225,6 +1239,39 @@ impl AppState {
                 if let Some(app) = weak.upgrade() {
                     crate::theme::apply_preference(&app, pref);
                     app.set_theme_index(index);
+                }
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_set_tray_icon_style(move |index| {
+                let mut config = legionix_core::GuiConfig::load();
+                config.tray_icon_style = if index == 1 { "dial" } else { "digits" }.to_string();
+                config.save();
+                if let Some(app) = weak.upgrade() {
+                    app.set_tray_icon_style_index(index);
+                }
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_set_profile_on_ac(move |index| {
+                if let Some(app) = weak.upgrade() {
+                    let mut config = legionix_core::GuiConfig::load();
+                    config.profile_on_ac = profile_choice_at(&app, index);
+                    config.save();
+                    app.set_profile_on_ac_index(index);
+                }
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_set_profile_on_battery(move |index| {
+                if let Some(app) = weak.upgrade() {
+                    let mut config = legionix_core::GuiConfig::load();
+                    config.profile_on_battery = profile_choice_at(&app, index);
+                    config.save();
+                    app.set_profile_on_battery_index(index);
                 }
             });
         }
