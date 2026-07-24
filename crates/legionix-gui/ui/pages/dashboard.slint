@@ -1,113 +1,12 @@
-import { ComboBox, Switch, Button, ScrollView } from "std-widgets.slint";
+import { ComboBox, ScrollView } from "std-widgets.slint";
 import { UiText, FanEntry, TempEntry, GpuEntry } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { Tooltip } from "../tooltip.slint";
 import { Icon } from "../components/icon.slint";
-
-// Compact metric row: [label + value] on top, optional progress bar directly
-// underneath. The bar spans the full row width so it scales with the card.
-component MetricRow inherits VerticalLayout {
-    in property <string> label;
-    in property <string> value;
-    in property <string> unit;
-    in property <float> fraction: -1;
-
-    spacing: 4px;
-
-    HorizontalLayout {
-        spacing: 6px;
-        Text {
-            text: root.label;
-            color: Theme.text-secondary;
-            font-size: Theme.font-caption;
-            vertical-alignment: center;
-            horizontal-alignment: left;
-            horizontal-stretch: 1;
-            overflow: elide;
-        }
-        Text {
-            text: root.unit == "" ? root.value : root.value + " " + root.unit;
-            color: Theme.text-primary;
-            font-size: Theme.font-body;
-            font-weight: 600;
-            vertical-alignment: center;
-            horizontal-alignment: right;
-            overflow: elide;
-        }
-    }
-
-    if root.fraction >= 0 : Rectangle {
-        height: 4px;
-        border-radius: 2px;
-        background: Theme.bg-track;
-        Rectangle {
-            x: 0;
-            y: 0;
-            width: parent.width * clamp(root.fraction, 0.0, 1.0);
-            height: parent.height;
-            border-radius: 2px;
-            background: Theme.accent;
-        }
-    }
-}
-
-// A metrics card for one hardware domain.
-component DomainCard inherits Rectangle {
-    background: Theme.bg-card;
-    border-radius: 12px;
-
-    @children
-}
-
-component DomainHeader inherits HorizontalLayout {
-    in property <image> icon-source;
-    in property <string> title;
-    in property <string> subtitle;
-
-    spacing: 8px;
-    VerticalLayout {
-        alignment: center;
-        horizontal-stretch: 0;
-        Icon { source: root.icon-source; tint: Theme.text-secondary; size: 16px; }
-    }
-    Text {
-        text: root.title;
-        color: Theme.text-primary;
-        font-size: Theme.font-nav;
-        font-weight: 700;
-        vertical-alignment: center;
-        overflow: elide;
-    }
-    Rectangle { horizontal-stretch: 1; }
-    Text {
-        text: root.subtitle;
-        color: Theme.text-muted;
-        font-size: Theme.font-small;
-        vertical-alignment: center;
-        horizontal-alignment: right;
-        overflow: elide;
-    }
-}
-
-// Full-width quick-action card container.
-component QuickActionCard inherits Rectangle {
-    background: Theme.bg-card;
-    border-radius: 10px;
-
-    @children
-}
-
-// Centred icon wrapper for use as a direct child of HorizontalLayout: centres
-// the fixed-size Icon vertically within a taller row.
-component CenteredIcon inherits VerticalLayout {
-    in property <image> source;
-    in property <color> tint;
-    in property <length> size: 18px;
-
-    alignment: center;
-    horizontal-stretch: 0;
-    Icon { source: root.source; tint: root.tint; size: root.size; }
-}
+import { QuickActionCard, CenteredIcon } from "../components/quick-action-card.slint";
+import { DashboardTelemetry } from "../components/dashboard-telemetry.slint";
+import { DashboardGpuSection } from "../components/dashboard-gpu-section.slint";
+import { DashboardQuickToggles } from "../components/dashboard-quick-toggles.slint";
 
 export component DashboardPage inherits VerticalLayout {
     in property <UiText> t;
@@ -191,7 +90,7 @@ export component DashboardPage inherits VerticalLayout {
         !root.gpu-section-visible
         || (root.gpu-section-bottom + 8px <= root.conservation-top
             && root.dgpu-content-height <= root.dgpu-card-height
-            && gpu-cards-row.preferred-width <= gpu-cards-row.width);
+            && telemetry.gpu-cards-fit);
     out property <length> gpu-section-bottom: 0px;
     out property <length> conservation-top: 0px;
     out property <length> dgpu-card-height: 0px;
@@ -222,208 +121,27 @@ export component DashboardPage inherits VerticalLayout {
     VerticalLayout {
     spacing: 14px;
 
-    // CPU gets its own row. Putting CPU + iGPU + dGPU into one fixed
-    // horizontal row compressed all three cards at the supported minimum
-    // width and made localized headers/metrics overlap.
-    VerticalLayout {
-        spacing: 12px;
-        DomainCard {
-            VerticalLayout {
-                padding: 14px;
-                spacing: 8px;
-                DomainHeader {
-                    icon-source: @image-url("../../assets/icons/cpu.svg");
-                    title: root.t.cpu;
-                    subtitle: root.cpu-model;
-                }
-                MetricRow { label: root.t.utilization; value: root.cpu-util; unit: "%"; fraction: root.cpu-util-frac; }
-                MetricRow { label: root.t.frequency; value: root.cpu-freq; unit: "MHz"; fraction: root.cpu-freq-frac; }
-                MetricRow { label: root.t.temperature; value: root.cpu-temp; unit: "°C"; fraction: root.cpu-temp-frac; }
-                if root.has-cpu-power : MetricRow { label: root.t.power-w; value: root.cpu-power; unit: "W"; }
-            }
-        }
-        gpu-cards-row := HorizontalLayout {
-            spacing: 12px;
-            for g[i] in root.gpus : DomainCard {
-                horizontal-stretch: 1;
-                VerticalLayout {
-                    padding: 14px;
-                    spacing: 8px;
-                    DomainHeader {
-                        icon-source: @image-url("../../assets/icons/gpu.svg");
-                        title: root.t.gpu;
-                        subtitle: g.subtitle;
-                    }
-                    if g.status != "" : Text {
-                        text: g.status;
-                        color: g.active ? Theme.text-warn : Theme.text-muted;
-                        font-size: Theme.font-caption;
-                        wrap: word-wrap;
-                    }
-                    MetricRow { label: root.t.utilization; value: g.util; unit: "%"; fraction: g.util-frac; }
-                    MetricRow { label: root.t.frequency; value: g.freq; unit: "MHz"; fraction: g.freq-frac; }
-                    MetricRow { label: root.t.temperature; value: g.temp; unit: "°C"; fraction: g.temp-frac; }
-                    if g.has-vram : MetricRow { label: "VRAM"; value: g.vram-used + " / " + g.vram-total; unit: "MiB"; fraction: g.vram-frac; }
-                    MetricRow { label: root.t.power-w; value: g.power; unit: "W"; }
-                }
-            }
-        }
-    }
-
-    // ── Row 2: Cooling (fans) + System (misc thermals) + RAM/Battery stack
-    // Cooling keeps ONLY fans; every non-CPU/GPU temperature moves to a
-    // new System card so a single kernel driver (acpitz, mt7921, nvme…)
-    // doesn't muddy the "how hard are the fans working" view. RAM and
-    // Battery are less critical at a glance, so they collapse into a
-    // narrow stacked column that shares the row height.
-    HorizontalLayout {
-        spacing: 12px;
-        DomainCard {
-            horizontal-stretch: 2;
-            VerticalLayout {
-                padding: 14px;
-                spacing: 8px;
-                DomainHeader {
-                    icon-source: @image-url("../../assets/icons/fan.svg");
-                    title: root.t.cooling;
-                }
-                for f[i] in root.fans : MetricRow {
-                    label: f.label;
-                    value: f.rpm;
-                    unit: "RPM";
-                    fraction: f.fraction;
-                }
-                if root.fans.length == 0 : Text {
-                    text: root.t.fans-unavailable;
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-caption;
-                    wrap: word-wrap;
-                }
-            }
-        }
-        DomainCard {
-            horizontal-stretch: 2;
-            VerticalLayout {
-                padding: 14px;
-                spacing: 8px;
-                DomainHeader {
-                    icon-source: @image-url("../../assets/icons/thermometer.svg");
-                    title: root.t.system;
-                }
-                for t[i] in root.extra-temps : MetricRow {
-                    label: t.label;
-                    value: t.value;
-                    unit: "°C";
-                    fraction: t.fraction;
-                }
-            }
-        }
-        VerticalLayout {
-            horizontal-stretch: 2;
-            spacing: 12px;
-            DomainCard {
-                VerticalLayout {
-                    padding: 12px;
-                    spacing: 6px;
-                    DomainHeader {
-                        icon-source: @image-url("../../assets/icons/memory-stick.svg");
-                        title: "RAM";
-                    }
-                    MetricRow {
-                        label: root.t.utilization;
-                        value: root.mem-used + " / " + root.mem-total;
-                        unit: "GiB";
-                        fraction: root.mem-frac;
-                    }
-                }
-            }
-            DomainCard {
-                HorizontalLayout {
-                    padding: 12px;
-                    spacing: 12px;
-                    // Vertical battery visualization — narrower here since
-                    // the whole card is compact.
-                    Rectangle {
-                        width: 18px;
-                        Rectangle {
-                            y: 5px;
-                            x: 0;
-                            width: parent.width;
-                            height: parent.height - 5px;
-                            border-width: 2px;
-                            border-color: Theme.text-secondary;
-                            border-radius: 3px;
-                        }
-                        Rectangle {
-                            y: 0;
-                            x: (parent.width - 8px) / 2;
-                            width: 8px;
-                            height: 4px;
-                            background: Theme.text-secondary;
-                            border-radius: 1px;
-                        }
-                        Rectangle {
-                            property <length> body-h: parent.height - 5px - 4px;
-                            y: 5px + 2px + self.body-h * (1 - clamp(root.battery-frac, 0.0, 1.0));
-                            x: 2px;
-                            width: parent.width - 4px;
-                            height: self.body-h * clamp(root.battery-frac, 0.0, 1.0);
-                            background: Theme.accent;
-                            border-radius: 2px;
-                        }
-                    }
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        spacing: 4px;
-                        Text {
-                            text: root.t.battery;
-                            color: Theme.text-primary;
-                            font-size: Theme.font-body;
-                            font-weight: 700;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        HorizontalLayout {
-                            Text {
-                                text: root.t.charge;
-                                color: Theme.text-secondary;
-                                font-size: Theme.font-small;
-                                horizontal-stretch: 1;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                            Text {
-                                text: root.battery + " %";
-                                color: Theme.text-primary;
-                                font-size: Theme.font-caption;
-                                font-weight: 600;
-                                vertical-alignment: center;
-                                horizontal-alignment: right;
-                            }
-                        }
-                        HorizontalLayout {
-                            Text {
-                                text: root.t.power-source;
-                                color: Theme.text-secondary;
-                                font-size: Theme.font-small;
-                                horizontal-stretch: 1;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                            Text {
-                                text: root.ac-state;
-                                color: Theme.text-primary;
-                                font-size: Theme.font-caption;
-                                font-weight: 600;
-                                vertical-alignment: center;
-                                horizontal-alignment: right;
-                                overflow: elide;
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    // ── Telemetry grid: CPU / GPUs / cooling / system / RAM+battery ──
+    telemetry := DashboardTelemetry {
+        t: root.t;
+        cpu-temp: root.cpu-temp;
+        cpu-freq: root.cpu-freq;
+        cpu-util: root.cpu-util;
+        cpu-power: root.cpu-power;
+        has-cpu-power: root.has-cpu-power;
+        cpu-model: root.cpu-model;
+        cpu-util-frac: root.cpu-util-frac;
+        cpu-freq-frac: root.cpu-freq-frac;
+        cpu-temp-frac: root.cpu-temp-frac;
+        gpus: root.gpus;
+        fans: root.fans;
+        extra-temps: root.extra-temps;
+        mem-used: root.mem-used;
+        mem-total: root.mem-total;
+        mem-frac: root.mem-frac;
+        battery: root.battery;
+        battery-frac: root.battery-frac;
+        ac-state: root.ac-state;
     }
 
     // ── Power section — full-width stacked action rows ────────────────
@@ -496,313 +214,68 @@ export component DashboardPage inherits VerticalLayout {
     // GPU is a shared area: firmware mode and iGPU session policy affect the
     // whole graphics stack. dGPU-specific controls are deliberately grouped
     // below so the card never implies that Legionix manages only Nvidia.
-    if root.gpu-section-visible : gpu-section := VerticalLayout {
-        spacing: 8px;
+    if root.gpu-section-visible : gpu-section := DashboardGpuSection {
         changed y => { root.gpu-section-bottom = self.y + self.height; }
         changed height => { root.gpu-section-bottom = self.y + self.height; }
-        Text { text: root.t.gpu; color: Theme.text-primary; font-size: Theme.font-nav; font-weight: 700; overflow: elide; }
-        QuickActionCard {
-            VerticalLayout {
-                padding: 14px;
-                spacing: 10px;
-                if root.bridge-available && root.gpu-mode-options.length > 0 : VerticalLayout {
-                    spacing: 5px;
-                    HorizontalLayout {
-                        spacing: 10px;
-                        CenteredIcon { source: @image-url("../../assets/icons/gpu.svg"); tint: Theme.text-secondary; size: 18px; }
-                        Text { text: root.t.gpu-mode; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                        ComboBox {
-                            accessible-label: root.t.gpu-mode;
-                            width: 160px;
-                            enabled: root.has-igpu && !root.gpu-mode-switching;
-                            model: root.gpu-mode-option-labels;
-                            current-index: root.gpu-mode-index;
-                            selected(v) => { root.set-gpu-mode(root.gpu-mode-options[self.current-index]); }
-                        }
-                    }
-                    Text { text: root.t.gpu-mode-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
-                }
-                if root.igpu-primary-supported : VerticalLayout {
-                    spacing: 5px;
-                    HorizontalLayout {
-                        spacing: 10px;
-                        CenteredIcon { source: @image-url("../../assets/icons/layout-dashboard.svg"); tint: Theme.text-secondary; size: 18px; }
-                        Text { text: root.t.igpu-primary; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                        Switch {
-                            accessible-label: root.t.igpu-primary;
-                            checked: root.igpu-primary;
-                            enabled: root.has-igpu;
-                            toggled => { root.set-igpu-primary(self.checked); }
-                        }
-                    }
-                    Text { text: root.t.igpu-primary-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
-                    if root.igpu-primary : Text {
-                        text: root.t.igpu-primary-needs-relogin;
-                        color: Theme.accent;
-                        font-size: Theme.font-small;
-                        wrap: word-wrap;
-                    }
-                }
-                if root.gpu-mode-switching : Text { text: root.t.gpu-mode-pending; color: Theme.text-error; font-size: Theme.font-small; wrap: word-wrap; }
-                if root.gpu-mode-detail != "" : Text { text: root.gpu-mode-detail; color: root.gpu-mode-detail-error ? Theme.text-error : Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
-                if root.has-dgpu
-                    && (root.gpu-mode-options.length > 0 || root.igpu-primary-supported)
-                    : Rectangle {
-                    background: Theme.border;
-                    height: 1px;
-                }
-
-                // Compact dGPU subgroup. Consumer information is text-first
-                // rather than competing nested cards, leaving room for long
-                // localized labels and the action control.
-                if root.has-dgpu : dgpu-card := Rectangle {
-                    background: Theme.bg-hover;
-                    border-radius: 8px;
-                    min-height: dgpu-content.preferred-height;
-                    changed height => { root.dgpu-card-height = self.height; }
-                    dgpu-content := VerticalLayout {
-                        padding: 12px;
-                        spacing: 8px;
-                        changed height => { root.dgpu-content-height = self.height; }
-                        VerticalLayout {
-                            spacing: 4px;
-                            HorizontalLayout {
-                            spacing: 10px;
-                            CenteredIcon { source: @image-url("../../assets/icons/gpu.svg"); tint: Theme.accent; size: 18px; }
-                            Text { text: root.t.dgpu-group; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                            Text { text: !root.dgpu-runtime-known ? root.t.gpu-state-unknown : (root.dgpu-runtime-active ? root.t.dgpu-runtime-active : root.t.dgpu-runtime-suspended); color: root.dgpu-runtime-known && root.dgpu-runtime-active ? #36d399 : Theme.text-muted; font-size: Theme.font-small; font-weight: 600; vertical-alignment: center; overflow: elide; }
-                            }
-                            Text { text: root.t.dgpu-group-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
-                        }
-                        VerticalLayout {
-                            spacing: 4px;
-                            Text { text: root.t.dgpu-consumers + ":"; color: Theme.text-secondary; font-size: Theme.font-small; font-weight: 500; vertical-alignment: top; overflow: elide; }
-                            VerticalLayout {
-                                spacing: 3px;
-                                horizontal-stretch: 1;
-                                Text { text: root.has-dgpu-consumers ? root.dgpu-consumers-text : root.t.dgpu-no-consumers; color: root.has-dgpu-consumers ? Theme.text-primary : Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; overflow: elide; height: root.dgpu-consumers-expanded ? self.preferred-height : 18px; }
-                                if root.has-system-dgpu-consumers : Text { text: root.t.dgpu-system-consumers + ": " + root.system-dgpu-consumers-text; color: #e6c36a; font-size: Theme.font-small; wrap: word-wrap; overflow: elide; height: root.dgpu-consumers-expanded ? self.preferred-height : 18px; }
-                                if (root.has-dgpu-consumers && root.dgpu-consumers-many) || (root.has-system-dgpu-consumers && root.system-dgpu-consumers-many) : Text {
-                                    text: root.dgpu-consumers-expanded ? root.t.dgpu-show-less : root.t.dgpu-show-all;
-                                    color: Theme.accent; font-size: Theme.font-small; font-weight: 600; horizontal-alignment: right;
-                                    overflow: elide;
-                                    TouchArea { accessible-role: button; accessible-label: root.dgpu-consumers-expanded ? root.t.dgpu-show-less : root.t.dgpu-show-all; clicked => { root.dgpu-consumers-expanded = !root.dgpu-consumers-expanded; } }
-                                }
-                            }
-                        }
-                        if root.dgpu-deactivation-supported : deactivate-btn := Rectangle {
-                            height: 34px;
-                            property <bool> dgpu-off: !root.has-dgpu || (root.dgpu-runtime-known && !root.dgpu-runtime-active);
-                            property <bool> no-safe-fallback: !root.has-igpu || root.gpu-mode == 3;
-                            property <bool> action-enabled: root.gpu-mode-applied && !deactivate-btn.dgpu-off && !deactivate-btn.no-safe-fallback && !root.gpu-mode-switching;
-                            border-radius: 6px; border-width: 1px; border-color: deactivate-btn.action-enabled ? Theme.border : Theme.bg-disabled;
-                            background: !deactivate-btn.action-enabled ? Theme.bg-disabled : (deactivate-hit.has-hover ? Theme.bg-button-hover : Theme.bg-button);
-                            Text { width: parent.width; text: root.t.dgpu-deactivate-menu; color: deactivate-btn.action-enabled ? Theme.text-primary : Theme.text-muted; font-size: Theme.font-small; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
-                            deactivate-hit := TouchArea {
-                                accessible-role: button; accessible-label: root.t.dgpu-deactivate-menu; accessible-enabled: deactivate-btn.action-enabled;
-                                clicked => { if (deactivate-btn.action-enabled) { deactivate-menu.show(); } }
-                            }
-                            deactivate-menu := PopupWindow {
-                                close-policy: close-on-click-outside; x: 0; y: parent.height + 4px; width: 400px; height: 3 * 34px + 12px;
-                                Rectangle {
-                                    background: Theme.bg-card; border-radius: 8px; border-width: 1px; border-color: Theme.border; drop-shadow-blur: 14px; drop-shadow-color: #000000a0;
-                                    VerticalLayout {
-                                        padding: 6px; spacing: 2px;
-                                        for opt[i] in [ { label: root.t.dgpu-deactivate-plain, act: 0 }, { label: root.t.dgpu-deactivate-kill, act: 1 }, { label: root.t.dgpu-deactivate-restart, act: 2 } ] : Rectangle {
-                                            height: 30px; border-radius: 4px; background: opt-ta.has-hover ? Theme.bg-hover : transparent;
-                                            Text { text: opt.label; color: Theme.text-primary; font-size: Theme.font-body; vertical-alignment: center; x: 10px; width: parent.width - 20px; overflow: elide; }
-                                            opt-ta := TouchArea {
-                                                accessible-role: button; accessible-label: opt.label; accessible-enabled: opt.act == 0 || root.has-dgpu-consumers;
-                                                clicked => { if (opt.act == 0) { root.deactivate-dgpu(); } else if (root.has-dgpu-consumers) { root.request-dgpu-action(opt.act); } deactivate-menu.close(); }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if root.has-nvidia-dgpu : VerticalLayout {
-                            spacing: 5px;
-                            Text { text: root.t.dgpu-power; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 600; overflow: elide; }
-                            Text { text: root.t.dgpu-power-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
-                            Button {
-                                text: root.nvidia-loaded ? root.t.dgpu-unload-modules : root.t.dgpu-load-modules;
-                                accessible-label: self.text;
-                                enabled: !root.gpu-mode-switching
-                                    && !root.nvidia-switching
-                                    && (!root.nvidia-loaded
-                                        || (root.gpu-mode-applied
-                                            && root.has-igpu
-                                            && root.gpu-mode != 3
-                                            && !root.nvidia-unload-blocked));
-                                clicked => { root.set-nvidia-loaded(!root.nvidia-loaded); }
-                            }
-                            if root.nvidia-loaded && root.nvidia-unload-blocked : Text {
-                                text: root.t.dgpu-unload-blocked;
-                                color: Theme.text-warn;
-                                font-size: Theme.font-small;
-                                wrap: word-wrap;
-                            }
-                        }
-                        if root.has-nvidia-dgpu : VerticalLayout {
-                            spacing: 5px;
-                            HorizontalLayout {
-                                spacing: 10px;
-                                Text { text: root.t.dgpu-blacklist; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                                Switch {
-                                    accessible-label: root.t.dgpu-blacklist;
-                                    checked: root.nvidia-boot-blacklisted;
-                                    enabled: !root.gpu-mode-switching
-                                        && (root.nvidia-boot-blacklisted
-                                            || (root.gpu-mode-applied
-                                                && root.has-igpu
-                                                && root.gpu-mode != 3));
-                                    toggled => { root.set-nvidia-boot-blacklisted(self.checked); }
-                                }
-                            }
-                            Text { text: root.t.dgpu-blacklist-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
-                            if root.nvidia-boot-blacklisted : Text { text: root.t.dgpu-blacklist-needs-reboot; color: Theme.accent; font-size: Theme.font-small; wrap: word-wrap; }
-                        }
-                        if root.gpu-mode == 1 && root.dgpu-runtime-active : Text { text: root.t.dgpu-igpu-only-active; color: Theme.text-warn; font-size: Theme.font-small; wrap: word-wrap; }
-                        if !root.has-igpu : Text { text: root.t.dgpu-no-igpu-warning; color: Theme.text-error; font-size: Theme.font-small; wrap: word-wrap; }
-                        if root.has-igpu && !root.dgpu-runtime-active : Text { text: root.t.dgpu-already-off; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
-                    }
-                }
-            }
-        }
+        changed dgpu-card-height => { root.dgpu-card-height = self.dgpu-card-height; }
+        changed dgpu-content-height => { root.dgpu-content-height = self.dgpu-content-height; }
+        t: root.t;
+        bridge-available: root.bridge-available;
+        gpu-mode: root.gpu-mode;
+        gpu-mode-index: root.gpu-mode-index;
+        gpu-mode-options: root.gpu-mode-options;
+        gpu-mode-option-labels: root.gpu-mode-option-labels;
+        gpu-mode-applied: root.gpu-mode-applied;
+        gpu-mode-switching: root.gpu-mode-switching;
+        gpu-mode-detail: root.gpu-mode-detail;
+        gpu-mode-detail-error: root.gpu-mode-detail-error;
+        dgpu-consumers-text: root.dgpu-consumers-text;
+        has-dgpu-consumers: root.has-dgpu-consumers;
+        dgpu-consumers-many: root.dgpu-consumers-many;
+        system-dgpu-consumers-many: root.system-dgpu-consumers-many;
+        dgpu-consumers-expanded <=> root.dgpu-consumers-expanded;
+        system-dgpu-consumers-text: root.system-dgpu-consumers-text;
+        has-system-dgpu-consumers: root.has-system-dgpu-consumers;
+        has-dgpu: root.has-dgpu;
+        dgpu-runtime-active: root.dgpu-runtime-active;
+        dgpu-runtime-known: root.dgpu-runtime-known;
+        has-nvidia-dgpu: root.has-nvidia-dgpu;
+        igpu-primary: root.igpu-primary;
+        igpu-primary-supported: root.igpu-primary-supported;
+        nvidia-loaded: root.nvidia-loaded;
+        nvidia-switching: root.nvidia-switching;
+        nvidia-unload-blocked: root.nvidia-unload-blocked;
+        nvidia-boot-blacklisted: root.nvidia-boot-blacklisted;
+        dgpu-deactivation-supported: root.dgpu-deactivation-supported;
+        has-igpu: root.has-igpu;
+        set-gpu-mode(v) => { root.set-gpu-mode(v); }
+        deactivate-dgpu => { root.deactivate-dgpu(); }
+        request-dgpu-action(action) => { root.request-dgpu-action(action); }
+        set-igpu-primary(v) => { root.set-igpu-primary(v); }
+        set-nvidia-loaded(v) => { root.set-nvidia-loaded(v); }
+        set-nvidia-boot-blacklisted(v) => { root.set-nvidia-boot-blacklisted(v); }
     }
 
-    // Battery Conservation
-    conservation-card := QuickActionCard {
-        changed y => { root.conservation-top = self.y; }
-        HorizontalLayout {
-            padding: 14px;
-            spacing: 14px;
-            CenteredIcon { source: @image-url("../../assets/icons/battery.svg"); tint: Theme.text-secondary; size: 18px; }
-            VerticalLayout {
-                spacing: 2px;
-                alignment: center;
-                horizontal-stretch: 1;
-                Text { text: root.t.conservation; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; overflow: elide; }
-                Text {
-                    text: root.t.conservation-desc;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-small;
-                    wrap: word-wrap;
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 0;
-                Switch { accessible-label: root.t.conservation; checked: root.conservation; toggled => { root.set-conservation(self.checked); } }
-            }
-        }
-    }
-
-    if root.has-rapid-charge : QuickActionCard {
-        HorizontalLayout {
-            padding: 14px;
-            spacing: 14px;
-            CenteredIcon { source: @image-url("../../assets/icons/plug-zap.svg"); tint: Theme.text-secondary; size: 18px; }
-            VerticalLayout {
-                spacing: 2px;
-                alignment: center;
-                horizontal-stretch: 1;
-                Text { text: root.t.rapid-charge; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; overflow: elide; }
-                Text {
-                    text: root.t.rapid-charge-desc;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-small;
-                    wrap: word-wrap;
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 0;
-                Switch { accessible-label: root.t.rapid-charge; checked: root.rapid-charge; toggled => { root.set-rapid-charge(self.checked); } }
-            }
-        }
-    }
-
-    if root.has-fn-lock : QuickActionCard {
-        HorizontalLayout {
-            padding: 14px;
-            spacing: 14px;
-            CenteredIcon { source: @image-url("../../assets/icons/settings.svg"); tint: Theme.text-secondary; size: 18px; }
-            VerticalLayout {
-                spacing: 2px;
-                alignment: center;
-                horizontal-stretch: 1;
-                Text { text: root.t.fn-lock; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; overflow: elide; }
-                Text {
-                    text: root.t.fn-lock-desc;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-small;
-                    wrap: word-wrap;
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 0;
-                Switch { accessible-label: root.t.fn-lock; checked: root.fn-lock; toggled => { root.set-fn-lock(self.checked); } }
-            }
-        }
-    }
-
-    if root.has-usb-charging : QuickActionCard {
-        HorizontalLayout {
-            padding: 14px;
-            spacing: 14px;
-            CenteredIcon { source: @image-url("../../assets/icons/plug-zap.svg"); tint: Theme.text-secondary; size: 18px; }
-            VerticalLayout {
-                spacing: 2px;
-                alignment: center;
-                horizontal-stretch: 1;
-                Text { text: root.t.usb-charging; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; overflow: elide; }
-                Text {
-                    text: root.t.usb-charging-desc;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-small;
-                    wrap: word-wrap;
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 0;
-                Switch { accessible-label: root.t.usb-charging; checked: root.usb-charging; toggled => { root.set-usb-charging(self.checked); } }
-            }
-        }
-    }
-
-    if root.has-camera-privacy : QuickActionCard {
-        HorizontalLayout {
-            padding: 14px;
-            spacing: 14px;
-            CenteredIcon { source: @image-url("../../assets/icons/eye-off.svg"); tint: Theme.text-secondary; size: 18px; }
-            VerticalLayout {
-                spacing: 2px;
-                alignment: center;
-                horizontal-stretch: 1;
-                Text { text: root.t.camera-privacy; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; overflow: elide; }
-                Text {
-                    text: root.camera-privacy-enabled
-                        ? root.t.camera-privacy-desc
-                        : root.t.camera-privacy-unsupported;
-                    color: root.camera-privacy-enabled ? Theme.text-muted : Theme.text-warn;
-                    font-size: Theme.font-small;
-                    wrap: word-wrap;
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 0;
-                Switch {
-                    accessible-label: root.t.camera-privacy;
-                    checked: root.camera-privacy;
-                    enabled: root.camera-privacy-enabled;
-                    toggled => { root.set-camera-privacy(self.checked); }
-                }
-            }
-        }
+    // ── Quick-action toggle cards ─────────────────────────────────────
+    quick-toggles := DashboardQuickToggles {
+        changed y => { root.conservation-top = self.y + self.conservation-top-local; }
+        changed conservation-top-local => { root.conservation-top = self.y + self.conservation-top-local; }
+        t: root.t;
+        conservation: root.conservation;
+        has-rapid-charge: root.has-rapid-charge;
+        rapid-charge: root.rapid-charge;
+        has-fn-lock: root.has-fn-lock;
+        fn-lock: root.fn-lock;
+        has-usb-charging: root.has-usb-charging;
+        usb-charging: root.usb-charging;
+        has-camera-privacy: root.has-camera-privacy;
+        camera-privacy: root.camera-privacy;
+        camera-privacy-enabled: root.camera-privacy-enabled;
+        set-conservation(v) => { root.set-conservation(v); }
+        set-rapid-charge(v) => { root.set-rapid-charge(v); }
+        set-fn-lock(v) => { root.set-fn-lock(v); }
+        set-usb-charging(v) => { root.set-usb-charging(v); }
+        set-camera-privacy(v) => { root.set-camera-privacy(v); }
     }
 
     Rectangle { }

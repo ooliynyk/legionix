@@ -1,0 +1,24 @@
+// Shared dashboard action-area building blocks: the full-width quick-action
+// card container and a vertically-centred icon wrapper for action rows.
+import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
+
+// Full-width quick-action card container.
+export component QuickActionCard inherits Rectangle {
+    background: Theme.bg-card;
+    border-radius: 10px;
+
+    @children
+}
+
+// Centred icon wrapper for use as a direct child of HorizontalLayout: centres
+// the fixed-size Icon vertically within a taller row.
+export component CenteredIcon inherits VerticalLayout {
+    in property <image> source;
+    in property <color> tint;
+    in property <length> size: 18px;
+
+    alignment: center;
+    horizontal-stretch: 0;
+    Icon { source: root.source; tint: root.tint; size: root.size; }
+}

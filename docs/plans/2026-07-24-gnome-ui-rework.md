@@ -19,12 +19,23 @@ desktops without introducing any DE-specific UI code.
 - DOX docs: root CLAUDE.md + per-crate AGENTS.md (CLAUDE.md symlinks),
   `.claude/agents/` auditors, `.editorconfig`.
 
+## Shipped (second pass, same day)
+
+- Text-overflow hardening: 71 dynamic Texts across 16 .slint files.
+- Font-independent wordmark (baked Fira Sans Black outlines — fixes the
+  red NIX landing mid-word on machines without Fira Sans).
+- Camera privacy USB-authorized fallback (kernels that drop the VPC
+  `camera_power` node on CFG bit 19 unset).
+- EPP follows platform profile (amd_pstate/intel_pstate; chokepoint in
+  `profile::set`, custom exempt). Always-on USB toggle, full stack.
+- Dead deps dropped (`ksni`/`tiny-skia` in legionix-gui), clippy clean.
+- Installer-journal layout test pumps bindings until geometry settles.
+
 ## Pending
 
 - Slint GUI restyle: Adwaita-inspired tokens in `ui/theme.slint`
-  (radii/typography/spacing), text-overflow hardening, component splits for
-  `pages/dashboard.slint` (~780 lines) and `pages/performance.slint` (~680).
-- Dead code sweep (clippy + unused deps: `ksni`/`tiny-skia` in legionix-gui).
-- Core additions for AMD-only Legions (see hardware audit in the session
-  notes): amd_pstate EPP per profile, `charge_types` (Fast/Standard/
-  Long_Life), ideapad `usb_charging` toggle, wifi/acpitz temps in telemetry.
+  (radii/typography/spacing) — wants live visual iteration with the user.
+- Component splits for dashboard.slint / performance.slint (agent pass).
+- Candidate features, not started: fan-curve preview from live RPM,
+  battery charge-limit slider via `charge_control_end_threshold` where
+  exposed, keyboard-backlight where the driver provides it.
