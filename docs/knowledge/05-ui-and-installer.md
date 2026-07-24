@@ -1,0 +1,371 @@
+# 05 — UI, tray, installer
+
+## Slint 1.17 caveats we hit
+
+### `include_modules!()` + generated bindings
+
+Slint compiles `.slint` files to Rust code at build time via `slint-build`.
+Every property, callback, and struct in `.slint` maps to a Rust binding
+in the AppWindow type:
+
+- `in property <bool> foo-bar` → `app.set_foo_bar(true)` / `app.get_foo_bar()`.
+- `callback do-thing()` → `app.on_do_thing(|| { ... })`.
+- Kebab-case in Slint → snake_case in Rust. **Consistent.** Do not fight it.
+
+### No built-in progress indicator
+
+Slint 1.17 has `Spinner` in `std-widgets` on some builds — feature-gated.
+Do NOT rely on it. Instead:
+
+- **Progress bar:** simple `Rectangle` with an inner `Rectangle` whose
+  `width` is animated. `animate width { duration: 260ms; easing: ease-in-out; }`
+  gives smooth fill transitions.
+- **Pulsing dot:** a `Rectangle` with `border-radius: 6px`, opacity
+  driven by a `Timer { interval: 60ms; triggered => { pulse = mod(pulse + 0.05, 1.0); } }`.
+  `abs(pulse - 0.5) * 2` is a bounce curve from 0→1→0.
+
+### `Timer` is built-in
+
+`Timer { interval: 100ms; running: expr; triggered => { ... } }` works
+out of the box in `std-widgets.slint`. `running` can be a live
+expression — nice for gating animations on dialog visibility.
+
+### `mod()`, `abs()`, `min()`, `max()` are built-in
+
+All standard math ops available in expressions. `clamp(v, lo, hi)` too.
+
+### `for x[i] in [ {..}, {..} ]` — literal arrays
+
+Handy for hand-rolled menus. Example from the Deactivate popover:
+
+```slint
+for opt[i] in [
+    { label: root.t.dgpu-deactivate-plain,   act: 0 },
+    { label: root.t.dgpu-deactivate-kill,    act: 1 },
+    { label: root.t.dgpu-deactivate-restart, act: 2 },
+] : Rectangle { ... opt.label ... }
+```
+
+### `PopupWindow`
+
+`PopupWindow { close-policy: close-on-click-outside; ... }` positioned
+via `x`, `y`. Show with `menu.show()`, closes automatically on
+outside-click OR programmatically via `menu.close()`. Do NOT use
+regular `Rectangle` overlays for menus — they don't dismiss.
+
+### `set_row_data` and Model semantics
+
+Slint models are `ModelRc<T>`. From Rust:
+
+```rust
+let model = app.get_cpu_attrs();
+for i in 0..model.row_count() {
+    if let Some(mut row) = model.row_data(i) {
+        row.value = new_value;
+        model.set_row_data(i, row);
+    }
+}
+```
+
+Iterating a `.iter()` gets a snapshot, not a live cursor — use
+`row_data(i)` for mutation.
+
+### i18n via `rust_i18n` — dynamic keys
+
+`t!("some.key")` — literal, standard usage.
+`t!(format!("some.{dyn}"))` — dynamic, accepted (rust_i18n's t! macro
+takes expressions).
+
+`legionix-core::init!()` sets the shared backend for the crate — must
+be called at the crate root of every binary using `t!` (see
+`legionix-gui/src/main.rs`, `legionix-tray/src/main.rs`, etc.).
+
+Locale files: `crates/legionix-core/locales/en.yml` + `uk.yml`.
+Namespaces are hierarchical: `system.dgpu_already_off`, `installer.title`,
+etc.
+
+## Tray icon rendering (`legionix-tray/src/render.rs`)
+
+### The problem
+
+StatusNotifierItem tray hosts request icons at any size in `SIZES = [16,
+20, 22, 24, 32, 40, 44, 48, 64, 96, 128, 192, 256]`. The canonical GNOME
+AppIndicator extension sorts pixmaps by area and selects the smallest one at
+least as large as `icon-size * ceil(scale)`; the explicit 40/44px variants
+cover its user-selectable 20/22px HiDPI paths without downscaling 48px.
+KDE normally selects a close native size. Every variant comes from the same
+visual system, but each advertised physical size has its own pixel-fitted
+recipe. Hosts that ignore the matrix (notably Waybar, which keeps the largest
+pixmap and rescales it) remain a host-side fallback.
+
+### Composition
+
+- Opaque thermal-medallion centre with a restrained off-centre radial
+  highlight and darker lower rim. It preserves contrast on arbitrary panel
+  backgrounds without relying on an external shadow that a host may clip.
+- A discrete recipe per `SIZES` entry controls padding, ring thickness, glow,
+  digit width/stroke and safe gap. Compact GNOME sizes, GNOME HiDPI sizes,
+  KDE standard tiers and arbitrary wlroots targets therefore get native final
+  pixels rather than a rescaled master image.
+- Profile-coloured fan arc with rounded caps, a subtle inner glow, and a
+  three-stop gradient.
+  Fill fraction is `rpm / firmware_max_rpm`; there is no fallback ceiling.
+- Bold rounded seven-segment CPU temperature with a small internal shadow.
+- Every variant renders directly at its final physical size. At 16px the
+  centre uses a deliberately designed 3×5 bitmap glyph; temperatures above
+  two digits use `HI` in the icon so exact digits never collide with the ring.
+  The exact temperature remains available in the tooltip.
+
+### Digit safe-zone (must not overlap the ring)
+
+The complete 1/2/3-digit bounding rectangle must fit inside a circle that
+leaves a hard gap from the *glow's* inner edge, not merely from the nominal
+arc stroke. For width-to-height ratio `r`:
+
+```rust
+let ring_inner = radius - stroke_w * 0.69; // 1.38× glow / 2
+let safe_radius = ring_inner - safe_gap;
+let digit_h = 2.0 * safe_radius / sqrt(r * r + 1.0) * 0.94;
+```
+
+The diagonal constraint is intentionally stricter than width-only sizing.
+`every_temperature_keeps_a_hard_gap_from_the_ring` verifies 1, 2, and 3
+digit geometry for every advertised size; compact-glyph invariance checks that
+the fan arc cannot paint into the 16px centre. The test includes digit shadow
+and arc glow; do not loosen it into a visual/tuned width factor.
+
+## Cheap layout regression testing
+
+Do not diagnose ordinary layout overflow with repeated screenshots. Export
+logical bounds/invariants from the affected Slint component and exercise them
+with the headless testing backend. The dashboard action test uses:
+
+- a 780..1100 logical-pixel boundary sweep in 13px steps;
+- English and Ukrainian strings;
+- fractional compositor scales `1.0, 1.25, 1.5, 1.75, 2.0, 3.0`;
+- independent application text scales `0.85..1.5`;
+- arbitrary and standard viewport pairs.
+
+Keep the matrix pairwise instead of taking the full Cartesian product. Assert
+container/content containment and sibling non-intersection from logical
+bounds; use one screenshot only when the semantic contract passes but the
+paint still looks wrong.
+
+## Update restart handoff
+
+Automatic update checks default to 1440 minutes. GUI-config revision 1
+one-time migrates the pre-release saved interval to that daily default; a
+choice made after migration remains persistent.
+
+The in-app updater invokes the root installer with `--skip-gui-restart`, then
+the user-session GUI owns the restart. Never `exec()` the multithreaded Slint
+process in place. Launch the newly installed GUI as a transient user-systemd
+service with the old PID, quit the old event loop, wait for that PID, stop the
+exact `dev.legionix.Tray` owner from the same session bus, and only then acquire
+the new GUI/tray singletons. The tray itself also needs a separate transient
+user service: `setsid` changes the process/session group but does not escape a
+Plasma/GNOME application cgroup, so the desktop may reap it with the old GUI.
+
+### Segdigits font
+
+Custom rounded "7-segment style" digit rendering. Segment thickness stays
+proportional instead of being capped at 2px, and strokes use round caps so
+large tray variants do not become spindly. Character widths are represented
+by the `width_per_h` ratios above. Do NOT use TTF here: the dependency and
+font-loading cost are unnecessary for a frequently regenerated icon.
+
+### The atomic OBSERVED_MAX_RPM костиль we removed
+
+At one point the tray used `AtomicU32::new(3000)` + `fetch_max` on each
+render to track the highest RPM seen this session, then normalise
+against that. This "worked" in that the arc eventually filled fully,
+but only AFTER the fan hit its max at least once per session — first
+boot had a wrong ceiling.
+
+Replaced with the global ceiling decoded from all declared
+`LENOVO_FAN_TABLE_DATA` instances. Zero session heuristics.
+
+If you ever see `AtomicU32` in `render.rs` again, revert — it's a
+regression.
+
+The 3-second tray loop uses `sensors::tray_sample()`, not the full dashboard
+snapshot. It reads CPU temperature, fan RPM, CPU frequency and package power;
+the fan-table ceiling is cached for 60 seconds (10-second retry after
+failure), while firmware attributes used for active-preset matching refresh
+every 30 seconds. Profile/menu state remains live on every loop.
+
+## Fan curve editor (Performance page)
+
+Chart-style, 10 draggable dots on a `TouchArea` overlay. Each dot is a
+level 1..10 for a temperature threshold. Y axis = fan level, X axis =
+temperature zone. Exact temperature tuples are available from
+`LENOVO_FAN_TABLE_DATA`; the UI must select them only by a documented
+mode/fan/sensor relation, never by assuming raw IDs equal hwmon indices.
+
+Debounce: dragging a dot fires many events per second. We use a
+`Timer { interval: 500ms; running: dirty; triggered => save }`
+debouncer so writes to firmware only happen after the user stops
+dragging.
+
+Reset-to-default button writes `[3, 3, 4, 4, 5, 5, 6, 6, 7, 8]` — a
+reasonable neutral curve. NOT firmware's default (we don't know
+firmware's default), just a sane starting point.
+
+## Installer flow (`dist/install.sh` + `legionix-gui`)
+
+### Self-refresh from gist
+
+Every invocation of the installer re-fetches the latest install.sh from
+the gist before running. Reason: users update infrequently, bugs fixed
+in the gist should propagate immediately. Guard: `LEGIONIX_INSTALLER_FRESH=1`
+env var breaks recursion after the first exec.
+
+```bash
+if [ "${LEGIONIX_INSTALLER_FRESH:-}" != "1" ]; then
+    self=$(mktemp --suffix=.sh)
+    curl -fsSL "$BASE/install.sh" -o "$self"
+    chmod +x "$self"
+    if [ "$(id -u)" -ne 0 ]; then
+        exec pkexec env LEGIONIX_INSTALLER_FRESH=1 "$self" "$@"
+    fi
+    exec env LEGIONIX_INSTALLER_FRESH=1 "$self" "$@"
+fi
+```
+
+Non-root callers auto-elevate via pkexec. `pkexec` strips env vars by
+default — we explicitly pass `LEGIONIX_INSTALLER_FRESH=1` via `env`.
+
+### The tarball asset
+
+`legionix-latest-x86_64.tar.zst.b64` in the gist. Base64-encoded because
+gist API refuses binary uploads. Decoded + zstd-extracted at install
+time. `tar --zstd` is standard on util-linux ≥2.32 (all mainstream
+distros since 2020).
+
+### DKMS install (kernel bridge)
+
+See `02-bridge-kernel-module.md` for details. Installer emits progress
+step 6 whether it does or skips DKMS.
+
+### Step markers for GUI live progress
+
+`install.sh` emits machine-readable markers before each phase:
+
+```
+##STEP:1/8:step_download
+##STEP:2/8:step_extract
+##STEP:3/8:step_binaries
+##STEP:4/8:step_dist       # only on install/update
+##STEP:5/8:step_daemon
+##STEP:6/8:step_dkms       # or step_dkms_skip if kernel ≥7.2 / no dkms
+##STEP:7/8:step_caches
+##STEP:8/8:step_done
+```
+
+Format: `##STEP:<N>/<T>:<i18n_key>`. GUI parses stdout+stderr
+line-by-line, matches the pattern, and translates the key via
+`t!(format!("installer.{key}"))`. Everything else lands in the rolling
+log tail (last 200 lines).
+
+### GUI installer dialog
+
+`crates/legionix-gui/ui/components/installer-progress-dialog.slint`:
+
+- Modal overlay (`background: #00000090`).
+- Card: title with pulsing status dot, step counter `N/T · label`,
+  animated progress bar, log tail in dark-inset ScrollView.
+- The journal owns wheel/touchpad input explicitly because Fluent
+  `ScrollView` does not reliably retain it when both native scrollbars are
+  disabled. Input is clamped to the journal viewport and never bubbles to the
+  page behind the modal; the visible high-contrast thumb owns pointer drag.
+- Auto-follow is a reactive viewport binding to the laid-out log text height,
+  while manual review uses a separate explicit offset. The wheel overlay and
+  custom thumb own all mutations, so Slint's Flickable never breaks that
+  binding. Scrolling away from the bottom disables follow until the user
+  returns there.
+- The headless GUI regression test dispatches real Slint wheel events against
+  the exported journal geometry and verifies bottom-follow, manual history
+  review, and follow restoration without screenshots or a live installer.
+- Buttons: "Restart now" (primary) + "Later" on success; "Close" on
+  fail (nothing while running).
+
+### Piped child, live parsing
+
+`app.rs` spawns pkexec with `Stdio::piped()` on stdout+stderr, two
+reader threads each doing `BufReader::new(io).lines()`, ingesting each
+line via `weak.upgrade_in_event_loop`. The event loop serialises all
+UI mutations — no locks needed.
+
+`child.wait()` runs after both reader threads join. Exit success/fail
+drives the `installer_finished` + `installer_ok` state.
+
+### Restart flow
+
+Old code: `SKIP_GUI_RESTART=1` + Slint `RestartDialog` after installer
+success. Kept. New: `installer-restart-now` callback closes the
+progress dialog and opens the RestartDialog for the actual bounce.
+
+## Header profile badge (clickable profile dropdown)
+
+The header shows the active preset name + a colored dot for the platform
+profile. Click opens a dropdown of all presets — click one, it applies
+and closes.
+
+Implementation: `TouchArea` wraps the badge; on click, a `PopupWindow`
+positioned below with a scrollable list of `Preset` rows. Each row
+uses the SAME apply-preset callback that the Performance page uses —
+one source of truth.
+
+## Overview GPU capability layout
+
+The Overview GPU section is visible when any independent GPU feature is
+present: firmware working-mode choices, compositor iGPU-primary policy, or a
+detected dGPU. Do not gate the whole section on `gpu_working_modes`: a bridge
+may safely expose GPU telemetry and dGPU consumers while withholding a mode
+transition endpoint. The mode selector is conditional on its own advertised
+list. Destructive directions (module unload and enabling the startup
+blacklist) require trustworthy firmware/display evidence; recovery directions
+(module load and removing the blacklist) remain available.
+
+Firmware policy and current runtime state use separate labels. `iGPU-only`
+must not imply the NVIDIA device is already unbound or in D3; when it remains
+driver-bound and active the card shows that mismatch and the recovery hint.
+Optional `nvidia-smi` values never decide the status label.
+Runtime PM is tri-state: `active`/`resuming`, `suspended`, or
+changing/unavailable. Transitional or unknown values must not be called
+“Suspended”.
+
+The overview telemetry layout gives CPU its own row and places GPU cards in a
+separate row. GPU action rows put their title/control on one line and wrap the
+description below it; long localized descriptions must not compete
+horizontally with fixed-width ComboBoxes or switches.
+
+Use action names that match the underlying layer:
+
+- **Unload/Load NVIDIA kernel modules** for the reversible runtime action;
+- **Block NVIDIA modules at startup** for the persistent modprobe blacklist;
+- **Start desktop session on iGPU** for compositor/session pinning;
+- **Ask firmware to power off dGPU** only when the independently gated
+  firmware endpoint exists.
+
+## Uncommitted UI patterns (what to reuse vs avoid)
+
+**Reuse:**
+
+- Rectangle-based custom progress bars — Slint's `Slider` and `SpinBox`
+  don't compose cleanly into read-only progress.
+- `for x in [ literal ] : Widget` — for popover menus.
+- Piecewise sizing formulas — the tray showed us they work well.
+- `Timer { interval: X; running: gate; triggered => ... }` — cheaper
+  than driver-owned polling.
+
+**Avoid:**
+
+- Global mutable state in Slint (e.g. `global Foo { in-out property ...}`
+  works but complicates data flow). Prefer Rust-side state pushed to
+  `in property`.
+- Complex layout math with `x/y` bindings across siblings — Slint's
+  layout algo doesn't guarantee re-evaluation order. Use
+  `HorizontalLayout` / `VerticalLayout` where possible.
+- Deep nesting of PopupWindow — one level works, two nested popups get
+  weird focus behaviour.

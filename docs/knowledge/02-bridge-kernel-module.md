@@ -1,0 +1,173 @@
+# 02 — `legionix-wmi-bridge` kernel module
+
+## Why this exists
+
+Mainline `lenovo-wmi-other` increasingly covers these interfaces, but support
+must be checked per endpoint and per boot. The bridge supplies only firmware
+capabilities that are actually declared or validated on the current machine:
+
+1. Fan RPM (as `hwmon` `fan1_input` / `fan2_input`).
+2. GPU policy read/write (Hybrid / iGPU-only / Auto), plus dGPU-only only
+   when dynamic display routing is independently advertised.
+3. Fan curve read/write (Fan_Get_Table / Fan_Set_Table).
+4. Read-only `LENOVO_FAN_TABLE_DATA` inventory and RPM ceiling.
+5. Deactivate-dGPU trigger (a specific WMI method).
+
+Everything else in legionix reads pure sysfs (thermal_zone, hwmon,
+platform_profile) — the bridge is only the WMI-touching subset.
+
+## Packaging: DKMS
+
+- Source lives at `dist/legionix-wmi-bridge/` in the repo.
+- `install.sh` copies it to `/usr/src/legionix-wmi-bridge-${VERSION}/`,
+  runs `dkms add|build|install`.
+- The version stamp `@LEGIONIX_VERSION@` gets `sed`-replaced with the
+  workspace version so upgrades don't collide with older builds still
+  registered in `/var/lib/dkms/legionix-wmi-bridge/`.
+- Older stamped versions are `dkms remove …/all`'d before the fresh
+  add — DKMS silently refuses to register two module sources under the
+  same name otherwise.
+
+Machines without `dkms` or without kernel headers get a graceful skip
+with a message pointing at the two packages to install. Everything else
+in legionix keeps working — no fan RPM, but all attributes/dGPU/etc.
+
+## sysfs endpoints
+
+All under `/sys/devices/platform/legionix-wmi-bridge/`:
+
+| Endpoint | Mode | Meaning |
+|----------|------|---------|
+| `gpu_mode` | RO | Raw iGPU policy value for diagnostics. Writes use the capability-shaped `gpu_working_mode` transaction. |
+| `gpu_mode_status` | RO | Legacy diagnostic bit only. It can remain false after a confirmed mode read-back, so it is never the apply verdict. |
+| `gpu_working_modes` | RO | `0 1 2` when a complete CapData table declares raw GPU policy GET+SET and authoritatively omits dynamic display; `0 1 2 3` only when both attributes declare GET+SET. Partial/failed discovery exposes no mutation list. |
+| `gpu_working_mode` | RW | Raw-policy-only machines transact solely on `GPU_MODE`; full combined machines transact on GPU policy plus dynamic route. Both snapshot, perform bounded read-back, and restore after explicit step errors. A delayed mismatch is reported without rollback because firmware may have queued it. |
+| `deactivate_dgpu` | WO | Write exactly `1` to send the known dGPU notification feature. It remains unavailable without an authoritative readable dynamic route and dGPU-notify capability; HAL additionally requires a positively identified iGPU. |
+| `fan_curve` | RW | 10-byte u8 vector, validated as non-decreasing levels 1..10 for ten firmware stages. The stages are not labelled as CPU-package temperatures. Read: method 5. Write: method 6 with byte-offset packing, read-back, and rollback to the verified prior curve on failure. |
+| `fan_max_rpm` | RO | One global ceiling: maximum validated speed across every `LENOVO_FAN_TABLE_DATA` WMI instance. It is not duplicated into fictional per-channel maxima. |
+| `fan_table` | RO | Exact `(mode, fan_id, sensor_id, speeds, temps)` records from every instance. Raw IDs are not assumed to match hwmon channels. |
+| `capdata00` / `capdata01` | RO | Exact firmware capability records used for endpoint gating and immutable base-profile evidence. |
+| `capabilities` | RO | One-line discovery verdict for each bridge endpoint and WMI method instance. |
+
+The module discovers up to four protocol fan channels and registers only
+channels that are GET-capable and successfully readable. It does not assign
+CPU/GPU meaning from the channel number.
+
+All bridge WMI evaluations are serialized by one kernel mutex. A raw-policy
+transition snapshots one value; a full working-mode transition snapshots both
+policy and dynamic route. Both roll back only when a write step returns an
+explicit error. A delayed read-back mismatch is reported without rollback
+because firmware may have queued a valid transition.
+
+Fan writes have the stricter opposite rule: the prior curve is read before
+mutation, the requested curve is accepted only if it is non-decreasing, and
+every method-6 attempt is followed by read-back — including ACPI/WMI calls
+that returned an error, because firmware may already have consumed the
+buffer. Any observed mutation or mismatched read-back triggers a restore plus
+a second verification.
+The same invariant is repeated in HAL, daemon and saved-GUI-config validation
+so direct sysfs/D-Bus users cannot bypass the editor.
+
+## `union acpi_object` handling — the type-coercion issue
+
+Every `wmi_evaluate_method()` output is a heap-allocated
+`union acpi_object *` that the module MUST `kfree()`. Two shapes appear
+in the wild:
+
+```c
+if (obj->type == ACPI_TYPE_INTEGER)
+    val = (u32)obj->integer.value;
+else if (obj->type == ACPI_TYPE_BUFFER && obj->buffer.length >= 4)
+    val = get_unaligned_le32(obj->buffer.pointer);
+else
+    ret = -EPROTO;
+kfree(obj);
+```
+
+Some Legion firmwares return an INTEGER for the same method that returns
+a BUFFER on other firmwares. Always handle both — the module logs
+`-EPROTO` to dmesg for anything unexpected, which is a great debug
+breadcrumb when a new firmware is introduced.
+
+`ACPI_BUFFER` output buffers use `ACPI_ALLOCATE_BUFFER` — the ACPI
+subsystem allocates for us; we free.
+
+## Fan_Set_Table byte-offset packing
+
+The method-6 input is a 32-byte packed buffer, not the 44-byte method-5
+response and not a plain `struct { u32 levels[10]; }`.
+Each level goes at a specific byte offset:
+
+```c
+static const int legionix_curve_offsets[LEGIONIX_FAN_CURVE_POINTS] = {
+    // Extracted from LLL reverse engineering — DO NOT reorder.
+    // ...
+};
+```
+
+Verify against `legionix-wmi-bridge.c` — the array is the source of
+truth. Writing to the wrong offsets silently succeeds and gives you a
+fan curve where "level for 80°C" is actually applied to "level for
+50°C". Don't guess.
+
+## Deactivate-dGPU method
+
+There is a dedicated firmware method (LLL calls it "DGPUD" or similar —
+check the C source for the exact ID). Writing anything to the
+`deactivate_dgpu` sysfs endpoint triggers it. Firmware refuses when:
+
+- Any process holds `/dev/nvidia*` open (see `03-dgpu-lifecycle.md`).
+- GPU mode is already iGPU-only.
+- Nvidia driver has an active pending GPU workload (rare).
+
+The method exposes no authoritative synchronous completion result. A
+successful sysfs write means only that the notification request was
+delivered; Legionix must not claim firmware refusal became `-EBUSY`.
+
+## Loading / reloading the module
+
+- Auto-load: the installer creates `/etc/modules-load.d/legionix.conf`
+  with a single line `legionix-wmi-bridge`.
+- On update: DKMS registers the new version → `depmod -a` runs implicitly
+  → next `modprobe` picks up the new module. We also do
+  `modprobe -r legionix-wmi-bridge && modprobe legionix-wmi-bridge` at
+  the tail of DKMS install so the running system gets the fresh module
+  without a reboot. Ignore errors (module might not be loaded).
+
+## Why NOT extend upstream `lenovo-legion-hwmon` or `lenovo-wmi-other`?
+
+- Turnaround time: mainline kernel patches take months. This is a rolling
+  personal tool, we need same-day iteration.
+- We touch write paths the mainline maintainers are conservative about
+  (setting fan curves, triggering deactivate).
+- We ARE upstreaming ideas as they solidify — the kernel 7.2 fan hwmon
+  patch was inspired by this kind of work.
+
+Delete an endpoint only after the in-tree driver exposes the same capability
+and semantics. A minimum kernel version cannot replace runtime capability
+discovery.
+
+## Debugging tips
+
+- `dmesg | grep legionix` — module emits `pr_info()` on load with GUIDs
+  it registered and any `-EPROTO` failures during operation.
+- `cat /sys/devices/platform/legionix-wmi-bridge/*` — one-shot dump of
+  every endpoint. Keep raw fan tuple IDs as reported; do not infer a hwmon
+  channel from their numeric shape.
+- `strace -f -e ioctl /usr/local/bin/legionix-gui` when GPU-mode writes
+  seem to no-op — helps distinguish "polkit denied" from "firmware
+  refused".
+- If DKMS install fails, `dkms status` + `cat /var/lib/dkms/legionix-wmi-bridge/*/build/make.log`
+  usually shows a missing `linux-headers-$(uname -r)` package.
+
+## Kernel API compatibility
+
+Written against kernel 6.1+. Uses:
+
+- `wmi_evaluate_method` — stable since forever.
+- `hwmon_device_register_with_info` — stable since 4.x.
+- `sysfs_emit` — new in 5.10, we depend on it. Do not backport below 5.10
+  without swapping to `snprintf(buf, PAGE_SIZE, ...)`.
+- `get_unaligned_le32` from `<asm/unaligned.h>` (or
+  `<linux/unaligned.h>` on newer kernels — check the header include in
+  the C source, we handle both via preprocessor).

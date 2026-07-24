@@ -18,8 +18,5 @@ target
 
 # Superpowers brainstorming/plan artifacts — local scratchpad, not shipped
 docs/superpowers/
-# Long-form Claude knowledge base — hardware quirks, WMI/firmware notes,
-# dead-ends we tried and why. Local reference for new sessions only.
-docs/knowledge/
 .claude/
 /legionix.iml
