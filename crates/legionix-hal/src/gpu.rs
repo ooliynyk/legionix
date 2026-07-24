@@ -1500,6 +1500,13 @@ impl GpuTelemetry for SuspendedNvidiaGpu {
     }
 }
 
+fn driver_of(dev: &Path) -> Option<String> {
+    std::fs::read_link(dev.join("driver"))
+        .ok()?
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+}
+
 #[cfg(test)]
 mod safety_tests {
     use super::{fallback_topology_is_safe, is_system_dgpu_holder};
@@ -1522,11 +1529,4 @@ mod safety_tests {
         assert!(is_system_dgpu_holder("cinnamon-launch"));
         assert!(!is_system_dgpu_holder("blender"));
     }
-}
-
-fn driver_of(dev: &Path) -> Option<String> {
-    std::fs::read_link(dev.join("driver"))
-        .ok()?
-        .file_name()
-        .map(|s| s.to_string_lossy().into_owned())
 }

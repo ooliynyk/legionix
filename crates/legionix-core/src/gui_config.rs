@@ -85,56 +85,6 @@ impl GuiConfig {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::GuiConfig;
-
-    #[test]
-    fn new_and_legacy_configs_default_to_daily_update_checks() {
-        assert_eq!(
-            GuiConfig::default().effective_update_interval_min(),
-            24 * 60
-        );
-
-        let mut legacy: GuiConfig = serde_json::from_str(
-            r#"{
-                "language": "auto",
-                "theme_preference": "auto",
-                "font_scale": 1.0,
-                "auto_update_check": true
-            }"#,
-        )
-        .expect("deserialize config without interval");
-        assert!(legacy.migrate());
-        assert_eq!(legacy.effective_update_interval_min(), 24 * 60);
-
-        let mut pre_release_choice: GuiConfig = serde_json::from_str(
-            r#"{
-                "language": "uk",
-                "theme_preference": "auto",
-                "font_scale": 1.0,
-                "auto_update_check": true,
-                "update_check_interval_min": 15
-            }"#,
-        )
-        .expect("deserialize pre-release saved interval");
-        assert!(pre_release_choice.migrate());
-        assert_eq!(pre_release_choice.effective_update_interval_min(), 24 * 60);
-        assert!(!pre_release_choice.migrate());
-    }
-
-    #[test]
-    fn saved_fan_curves_must_be_nondecreasing() {
-        let mut config = GuiConfig::default();
-        assert!(config.remember_verified_custom_fan_curve(&[1, 2, 2, 4, 5, 6, 7, 8, 9, 10]));
-        assert_eq!(
-            config.verified_custom_fan_curve(),
-            Some([1, 2, 2, 4, 5, 6, 7, 8, 9, 10])
-        );
-        assert!(!config.remember_verified_custom_fan_curve(&[1, 2, 3, 4, 3, 6, 7, 8, 9, 10]));
-    }
-}
-
 impl Default for GuiConfig {
     fn default() -> Self {
         Self {
@@ -225,5 +175,55 @@ impl GuiConfig {
             }
             Err(e) => log::warn!("gui_config: serialize failed: {e}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GuiConfig;
+
+    #[test]
+    fn new_and_legacy_configs_default_to_daily_update_checks() {
+        assert_eq!(
+            GuiConfig::default().effective_update_interval_min(),
+            24 * 60
+        );
+
+        let mut legacy: GuiConfig = serde_json::from_str(
+            r#"{
+                "language": "auto",
+                "theme_preference": "auto",
+                "font_scale": 1.0,
+                "auto_update_check": true
+            }"#,
+        )
+        .expect("deserialize config without interval");
+        assert!(legacy.migrate());
+        assert_eq!(legacy.effective_update_interval_min(), 24 * 60);
+
+        let mut pre_release_choice: GuiConfig = serde_json::from_str(
+            r#"{
+                "language": "uk",
+                "theme_preference": "auto",
+                "font_scale": 1.0,
+                "auto_update_check": true,
+                "update_check_interval_min": 15
+            }"#,
+        )
+        .expect("deserialize pre-release saved interval");
+        assert!(pre_release_choice.migrate());
+        assert_eq!(pre_release_choice.effective_update_interval_min(), 24 * 60);
+        assert!(!pre_release_choice.migrate());
+    }
+
+    #[test]
+    fn saved_fan_curves_must_be_nondecreasing() {
+        let mut config = GuiConfig::default();
+        assert!(config.remember_verified_custom_fan_curve(&[1, 2, 2, 4, 5, 6, 7, 8, 9, 10]));
+        assert_eq!(
+            config.verified_custom_fan_curve(),
+            Some([1, 2, 2, 4, 5, 6, 7, 8, 9, 10])
+        );
+        assert!(!config.remember_verified_custom_fan_curve(&[1, 2, 3, 4, 3, 6, 7, 8, 9, 10]));
     }
 }

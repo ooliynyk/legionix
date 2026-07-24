@@ -22,8 +22,9 @@ contracts, not changelogs. Dated design records go to `docs/plans/`.
 - `crates/legionix-hal` — session/compositor/GPU tuning helpers.
 - `dist/` — packaging: installer, desktop files, icons, DKMS bridge module.
 
-Dependency rule: UI crates depend on core; core depends on nothing in-repo.
-Never the reverse. Cross-crate features route writes through `legionixd`.
+Dependency rule: UI crates depend on core; core depends only on hal; hal
+depends on nothing in-repo. Never the reverse. Cross-crate features route
+writes through `legionixd`.
 
 ## Hardware safety (hard rules)
 

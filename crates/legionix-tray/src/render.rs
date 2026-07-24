@@ -273,7 +273,7 @@ mod tests {
                     max_y = max_y.max(y);
                 }
             }
-            let (area_h, ..) = bands(size as u32);
+            let (area_h, ..) = bands(size);
             let coverage = (max_y - min_y + 1) as f32 / area_h;
             assert!(
                 coverage >= 0.55,

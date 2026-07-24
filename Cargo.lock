@@ -3036,7 +3036,6 @@ dependencies = [
  "chrono",
  "flexi_logger",
  "i-slint-backend-testing",
- "ksni",
  "legionix-core",
  "log",
  "notify-rust",
@@ -3047,7 +3046,6 @@ dependencies = [
  "serde_json",
  "slint",
  "slint-build",
- "tiny-skia 0.12.0",
  "ureq",
  "zbus",
 ]
