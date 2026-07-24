@@ -95,7 +95,10 @@ fn set_preference_in(root: &Path, preference: &str) -> Result<()> {
             )));
         }
     }
-    log::info!("cpufreq: EPP={preference} across {} policies", policies.len());
+    log::info!(
+        "cpufreq: EPP={preference} across {} policies",
+        policies.len()
+    );
     Ok(())
 }
 
@@ -137,10 +140,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "legionix-cpufreq-{}-{unique}",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("legionix-cpufreq-{}-{unique}", std::process::id()));
         std::fs::create_dir_all(&path).unwrap();
         path
     }

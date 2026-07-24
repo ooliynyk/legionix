@@ -165,12 +165,11 @@ fn parse_charge_types(raw: &str) -> Result<ChargeTypes> {
         if !available.contains(&mode) {
             available.push(mode);
         }
-        if selected
-            && current.replace(mode).is_some() {
-                return Err(Error::NotSupported(format!(
-                    "multiple active battery charge types in {raw:?}"
-                )));
-            }
+        if selected && current.replace(mode).is_some() {
+            return Err(Error::NotSupported(format!(
+                "multiple active battery charge types in {raw:?}"
+            )));
+        }
     }
     let current = current.ok_or_else(|| {
         Error::NotSupported(format!(
@@ -424,9 +423,10 @@ fn has_video_interface(device: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(device) else {
         return false;
     };
-    entries.flatten().map(|entry| entry.path()).any(|iface| {
-        read_trimmed(&iface.join("bInterfaceClass")).is_ok_and(|class| class == "0e")
-    })
+    entries
+        .flatten()
+        .map(|entry| entry.path())
+        .any(|iface| read_trimmed(&iface.join("bInterfaceClass")).is_ok_and(|class| class == "0e"))
 }
 
 pub fn camera_power() -> Result<Option<bool>> {
