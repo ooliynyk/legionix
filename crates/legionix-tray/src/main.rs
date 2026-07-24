@@ -225,27 +225,36 @@ impl ksni::Tray for LegionixTray {
     }
 }
 
+/// One profile switch handed to the serialized executor thread. `report`
+/// routes the outcome back into the app automation's state machine.
+struct SwitchRequest {
+    profile: String,
+    preset: String,
+    report: bool,
+}
+
 /// Ask the daemon to switch profile; when the new profile is custom,
 /// immediately follow with `apply_tunables` using the active preset's attrs.
 /// Firmware can revert tunables on this transition, so this is unconditional.
 /// Not in max-power: attribute writes there return EBUSY (verified 16APH8).
-fn switch_profile(profile: String, active_preset: String) {
+/// Returns whether the profile switch itself landed.
+fn switch_profile(profile: String, active_preset: String) -> bool {
     let Some(proxy) = client::connect() else {
         log::warn!("tray: daemon unreachable, cannot switch profile");
-        return;
+        return false;
     };
     if let Err(e) = proxy.set_profile(&profile) {
         log::warn!("tray: set_profile {profile:?} failed: {e}");
-        return;
+        return false;
     }
     if !allows_attribute_writes(profile.as_str()) {
-        return;
+        return true;
     }
     let store = match preset::Store::load() {
         Ok(s) => s,
         Err(e) => {
             log::warn!("tray: preset store load failed: {e}");
-            return;
+            return true;
         }
     };
     // Prefer the app-designated active preset; if none, fall back to the
@@ -260,19 +269,20 @@ fn switch_profile(profile: String, active_preset: String) {
         p
     } else {
         log::debug!("tray: preset store empty");
-        return;
+        return true;
     };
     let json = match serde_json::to_string(&preset.attrs) {
         Ok(j) => j,
         Err(e) => {
             log::warn!("tray: preset attrs serialize failed: {e}");
-            return;
+            return true;
         }
     };
     match proxy.apply_tunables(&json) {
         Ok(_) => log::info!("tray: re-applied preset {:?} on {profile}", preset.name),
         Err(e) => log::warn!("tray: apply_tunables failed: {e}"),
     }
+    true
 }
 
 /// Same resolution the GUI uses: honor the user override in gui.json first,
@@ -391,6 +401,20 @@ fn main() {
         // the current state, so a tray (re)start never flips the profile.
         let mut last_ac: Option<bool> = None;
         let mut process_auto = automation::ProcessAutomation::default();
+        // One executor applies profile switches strictly in request order,
+        // so the power-source and app automations can never race each
+        // other's D-Bus writes. App-automation outcomes flow back through
+        // `confirm_rx` into the state machine.
+        let (switch_tx, switch_rx) = std::sync::mpsc::channel::<SwitchRequest>();
+        let (confirm_tx, confirm_rx) = std::sync::mpsc::channel::<bool>();
+        std::thread::spawn(move || {
+            for req in switch_rx {
+                let ok = switch_profile(req.profile, req.preset);
+                if req.report {
+                    let _ = confirm_tx.send(ok);
+                }
+            }
+        });
         loop {
             let snap = sensors::tray_sample().unwrap_or_default();
             let (profile, choices) = match ProfileInterface::discover() {
@@ -407,45 +431,16 @@ fn main() {
             let lang = effective_lang(&config);
             let icon_style = render::IconStyle::from_config(&config.tray_icon_style);
 
-            // Power-source automation: apply the configured profile on an
-            // AC plug/unplug TRANSITION only — manual choices stay in force
-            // until the next transition, and an unset ("") side disables it.
-            if let Some(ac) = snap.ac_online {
-                if let Some(previous) = last_ac
-                    && previous != ac
-                {
-                    let target = if ac {
-                        &config.profile_on_ac
-                    } else {
-                        &config.profile_on_battery
-                    };
-                    if !target.is_empty() && *target != profile && choices.contains(target) {
-                        log::info!(
-                            "power-source automation: ac={ac}; switching profile {profile} -> {target}"
-                        );
-                        let target = target.clone();
-                        let preset = active_preset.clone();
-                        std::thread::spawn(move || switch_profile(target, preset));
-                    }
-                }
-                last_ac = Some(ac);
+            // Outcomes of earlier app-automation switches land first: the
+            // state machine holds an unconfirmed switch as "in flight" and
+            // never reads it as a manual override.
+            while let Ok(ok) = confirm_rx.try_recv() {
+                process_auto.confirm(ok);
             }
-
-            // App-triggered automation: /proc is scanned only when rules
-            // exist, and the state machine both respects manual overrides
-            // and reverts when the matching process exits.
-            if config.app_profile_rules.is_empty() {
-                process_auto.reset();
-            } else if profile != "?" {
-                let running = automation::running_process_names();
-                if let Some(target) =
-                    process_auto.evaluate(&config.app_profile_rules, &running, &profile, &choices)
-                {
-                    log::info!("app automation: switching profile {profile} -> {target}");
-                    let preset = active_preset.clone();
-                    std::thread::spawn(move || switch_profile(target, preset));
-                }
-            }
+            // The active preset must be known before any automation may
+            // switch: a rule firing on the very first tick would otherwise
+            // apply a fallback preset's hardware limits instead of the
+            // actually active ones.
             if slow_tick == 0 {
                 active_preset = preset::Store::load()
                     .ok()
@@ -456,6 +451,64 @@ fn main() {
                     .unwrap_or_default();
             }
             slow_tick = (slow_tick + 1) % 10;
+
+            // App-triggered automation: /proc is scanned only when rules
+            // exist; an emptied rule list still reverts through the same
+            // state machine instead of abandoning the forced profile.
+            if profile != "?" {
+                let running = if config.app_profile_rules.is_empty() {
+                    Vec::new()
+                } else {
+                    automation::running_process_names()
+                };
+                if let Some(target) =
+                    process_auto.evaluate(&config.app_profile_rules, &running, &profile, &choices)
+                {
+                    log::info!("app automation: switching profile {profile} -> {target}");
+                    let _ = switch_tx.send(SwitchRequest {
+                        profile: target,
+                        preset: active_preset.clone(),
+                        // Reverts are fire-and-forget; only forward switches
+                        // feed their outcome back into the state machine.
+                        report: process_auto.awaiting_confirm(),
+                    });
+                }
+            }
+
+            // Power-source automation: apply the configured profile on an
+            // AC plug/unplug TRANSITION only — manual choices stay in force
+            // until the next transition, and an unset ("") side disables it.
+            // An engaged app rule outranks it: the AC target then becomes
+            // the rule's revert profile instead of an immediate switch.
+            if let Some(ac) = snap.ac_online {
+                if let Some(previous) = last_ac
+                    && previous != ac
+                {
+                    let target = if ac {
+                        &config.profile_on_ac
+                    } else {
+                        &config.profile_on_battery
+                    };
+                    if !target.is_empty() && choices.contains(target) {
+                        if process_auto.engaged() {
+                            log::info!(
+                                "power-source automation: ac={ac}; app rule active, deferring {target} to revert"
+                            );
+                            process_auto.set_revert(target.clone());
+                        } else if *target != profile {
+                            log::info!(
+                                "power-source automation: ac={ac}; switching profile {profile} -> {target}"
+                            );
+                            let _ = switch_tx.send(SwitchRequest {
+                                profile: target.clone(),
+                                preset: active_preset.clone(),
+                                report: false,
+                            });
+                        }
+                    }
+                }
+                last_ac = Some(ac);
+            }
             let profile_for_update = profile.clone();
             let choices_for_update = choices.clone();
             let active_preset_for_update = active_preset.clone();

@@ -11,7 +11,14 @@ Standalone SNI tray process. No Slint — ksni + tiny-skia, a few MB resident.
 - `automation.rs` — session-side profile automation: AC-transition rules and
   process-triggered rules (`app_profile_rules`), evaluated every tick. The
   state machine must stay: transition-only (never continuously enforcing),
-  manual-override-wins (suppress until the process exits), revert-on-exit.
+  manual-override-wins (suppress until the process exits), revert-on-exit,
+  confirm-before-commit (a rule is "in force" only after the executor
+  confirms its switch — a failed or slow D-Bus call is never read as a
+  manual override). All switches go through the single executor thread in
+  `main.rs`, strictly in request order; app rules outrank AC transitions
+  (the AC target becomes the revert profile while a rule is engaged). The
+  `/proc` scan is UID-filtered (current user only) and patterns are
+  truncated to the kernel's 15-byte `comm` limit before matching.
 - Icon style persists as `tray_icon_style` in core's `GuiConfig`; the tray
   re-reads it every refresh tick, the context menu writes it.
 
