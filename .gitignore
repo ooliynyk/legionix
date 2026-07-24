@@ -22,3 +22,4 @@ docs/superpowers/
 # dead-ends we tried and why. Local reference for new sessions only.
 docs/knowledge/
 .claude/
+/legionix.iml
