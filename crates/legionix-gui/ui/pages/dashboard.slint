@@ -170,11 +170,18 @@ export component DashboardPage inherits VerticalLayout {
     in property <bool> nvidia-switching: false;
     in property <bool> nvidia-boot-blacklisted: false;
     in property <bool> has-igpu: true;
+    // The dGPU status/consumer group must not disappear merely because one
+    // firmware mode endpoint is unavailable. Each control is gated by its
+    // own capability/read-back below.
+    property <bool> gpu-section-visible:
+        root.gpu-mode-options.length > 0
+        || root.igpu-primary-supported
+        || root.has-dgpu;
     // Read-only geometry contract for cheap headless/MCP layout tests.
     // These are logical pixels; the test matrix changes both the physical
     // display scale and the application's text scale independently.
     out property <bool> action-layout-ok:
-        !(root.bridge-available && root.gpu-mode-options.length > 0)
+        !root.gpu-section-visible
         || (root.gpu-section-bottom + 8px <= root.conservation-top
             && root.dgpu-content-height <= root.dgpu-card-height);
     out property <length> gpu-section-bottom: 0px;
@@ -478,7 +485,7 @@ export component DashboardPage inherits VerticalLayout {
     // GPU is a shared area: firmware mode and iGPU session policy affect the
     // whole graphics stack. dGPU-specific controls are deliberately grouped
     // below so the card never implies that Legionix manages only Nvidia.
-    if root.bridge-available && root.gpu-mode-options.length > 0 : gpu-section := VerticalLayout {
+    if root.gpu-section-visible : gpu-section := VerticalLayout {
         spacing: 8px;
         changed y => { root.gpu-section-bottom = self.y + self.height; }
         changed height => { root.gpu-section-bottom = self.y + self.height; }
@@ -487,7 +494,7 @@ export component DashboardPage inherits VerticalLayout {
             VerticalLayout {
                 padding: 14px;
                 spacing: 10px;
-                HorizontalLayout {
+                if root.bridge-available && root.gpu-mode-options.length > 0 : HorizontalLayout {
                     spacing: 14px;
                     CenteredIcon { source: @image-url("../../assets/icons/gpu.svg"); tint: Theme.text-secondary; size: 18px; }
                     VerticalLayout {
@@ -526,12 +533,17 @@ export component DashboardPage inherits VerticalLayout {
                 }
                 if root.gpu-mode-switching : Text { text: root.t.gpu-mode-pending; color: Theme.text-error; font-size: Theme.font-small; wrap: word-wrap; }
                 if root.gpu-mode-detail != "" : Text { text: root.gpu-mode-detail; color: root.gpu-mode-detail-error ? Theme.text-error : Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
-                Rectangle { background: Theme.border; height: 1px; }
+                if root.has-dgpu
+                    && (root.gpu-mode-options.length > 0 || root.igpu-primary-supported)
+                    : Rectangle {
+                    background: Theme.border;
+                    height: 1px;
+                }
 
                 // Compact dGPU subgroup. Consumer information is text-first
                 // rather than competing nested cards, leaving room for long
                 // localized labels and the action control.
-                dgpu-card := Rectangle {
+                if root.has-dgpu : dgpu-card := Rectangle {
                     background: Theme.bg-hover;
                     border-radius: 8px;
                     min-height: dgpu-content.preferred-height;
@@ -599,12 +611,12 @@ export component DashboardPage inherits VerticalLayout {
                         if root.has-nvidia-dgpu : HorizontalLayout {
                             spacing: 12px;
                             VerticalLayout { spacing: 2px; alignment: center; horizontal-stretch: 1; Text { text: root.t.dgpu-power; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; } Text { text: root.t.dgpu-power-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; } }
-                            Switch { accessible-label: root.t.dgpu-power; checked: root.nvidia-loaded; enabled: root.has-igpu && root.gpu-mode != 3 && !root.gpu-mode-switching && !root.nvidia-switching; toggled => { root.set-nvidia-loaded(self.checked); } }
+                            Switch { accessible-label: root.t.dgpu-power; checked: root.nvidia-loaded; enabled: root.gpu-mode-applied && root.has-igpu && root.gpu-mode != 3 && !root.gpu-mode-switching && !root.nvidia-switching; toggled => { root.set-nvidia-loaded(self.checked); } }
                         }
                         if root.has-nvidia-dgpu : HorizontalLayout {
                             spacing: 12px;
                             VerticalLayout { spacing: 2px; alignment: center; horizontal-stretch: 1; Text { text: root.t.dgpu-blacklist; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; } Text { text: root.t.dgpu-blacklist-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; } if root.nvidia-boot-blacklisted : Text { text: root.t.dgpu-blacklist-needs-reboot; color: Theme.accent; font-size: Theme.font-small; wrap: word-wrap; } }
-                            Switch { accessible-label: root.t.dgpu-blacklist; checked: root.nvidia-boot-blacklisted; enabled: root.has-igpu; toggled => { root.set-nvidia-boot-blacklisted(self.checked); } }
+                            Switch { accessible-label: root.t.dgpu-blacklist; checked: root.nvidia-boot-blacklisted; enabled: root.gpu-mode-applied && root.has-igpu; toggled => { root.set-nvidia-boot-blacklisted(self.checked); } }
                         }
                         if !root.has-igpu : Text { text: root.t.dgpu-no-igpu-warning; color: Theme.text-error; font-size: Theme.font-small; wrap: word-wrap; }
                         if root.has-igpu && (root.gpu-mode == 1 || (root.has-nvidia-dgpu && !root.nvidia-loaded)) : Text { text: root.t.dgpu-already-off; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }

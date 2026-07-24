@@ -25,6 +25,17 @@ export component InstallerProgressDialog inherits Rectangle {
     // Follow only while the reader is at the newest entry. A manual journal
     // scroll must never be stolen by the dashboard or forced back to bottom.
     property <bool> log-following: true;
+    property <length> manual-log-viewport-y: 0px;
+    // Semantic geometry/state exported through AppWindow for cheap headless
+    // regression tests. This avoids screenshot loops for scroll behavior.
+    out property <length> log-viewport-y: log-view.viewport-y;
+    out property <length> log-bottom-y:
+        min(0px, log-view.height - log-text.height - 12px);
+    out property <length> log-wheel-center-x:
+        journal-wheel.absolute-position.x + journal-wheel.width / 2;
+    out property <length> log-wheel-center-y:
+        journal-wheel.absolute-position.y + journal-wheel.height / 2;
+    out property <bool> log-is-following: root.log-following;
     Timer {
         interval: 60ms;
         running: root.shown && !root.finished;
@@ -34,12 +45,7 @@ export component InstallerProgressDialog inherits Rectangle {
     changed shown => {
         if (root.shown) {
             root.log-following = true;
-            log-view.viewport-y = min(0px, log-view.height - log-text.height - 12px);
-        }
-    }
-    changed log-tail => {
-        if (root.log-following) {
-            log-view.viewport-y = min(0px, log-view.height - log-text.height - 12px);
+            root.manual-log-viewport-y = 0px;
         }
     }
 
@@ -160,17 +166,13 @@ export component InstallerProgressDialog inherits Rectangle {
                     height: parent.height;
                     vertical-scrollbar-policy: ScrollBarPolicy.always-off;
                     horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
-                    // Accept wheel and drag events here instead of letting
-                    // the dashboard ScrollView behind the modal consume them.
-                    mouse-drag-pan-enabled: true;
-                    // This is deliberately assigned by the follow callbacks
-                    // above rather than bound: Flickable drops bindings on a
-                    // manual wheel/drag, which otherwise made scrolling
-                    // either impossible or disabled auto-follow forever.
-                    scrolled => {
-                        let bottom = min(0px, log-view.height - log-text.height - 12px);
-                        root.log-following = log-view.viewport-y <= bottom + 4px;
-                    }
+                    // Native wheel/drag input is covered by journal-wheel and
+                    // the custom thumb below, so this binding is never broken
+                    // by Flickable. It follows post-layout text height while
+                    // preserving an explicit manual offset during review.
+                    viewport-y: root.log-following
+                        ? min(0px, self.height - log-text.height - 12px)
+                        : root.manual-log-viewport-y;
                     log-text := Text {
                         text: root.log-tail;
                         color: #c9d3e0;
@@ -188,10 +190,26 @@ export component InstallerProgressDialog inherits Rectangle {
                         height: max(parent.height - 12px, self.preferred-height);
                     }
                 }
-                // Let the ScrollView's Flickable own wheel and drag input.
-                // An overlay TouchArea here intercepts presses but only sees
-                // scroll events, which prevents drag panning and made the
-                // journal appear to leak input to the dashboard.
+                // Fluent's ScrollView did not reliably retain wheel/touchpad
+                // input with both native scrollbars disabled. Capture it
+                // explicitly, clamp the viewport, and keep the modal from
+                // scrolling the dashboard underneath. Pointer dragging is
+                // intentionally owned by the visible thumb to the right.
+                journal-wheel := TouchArea {
+                    x: 0;
+                    y: 0;
+                    width: log-view.width;
+                    height: log-view.height;
+                    scroll-event(event) => {
+                        let bottom = min(0px, log-view.height - log-text.height - 12px);
+                        root.manual-log-viewport-y = max(
+                            bottom,
+                            min(0px, log-view.viewport-y + event.delta-y)
+                        );
+                        root.log-following = root.manual-log-viewport-y <= bottom + 4px;
+                        return accept;
+                    }
+                }
                 // A dedicated, high-contrast thumb is the only scrollbar in
                 // this dialog. It supports both clicking the track and drag.
                 journal-scrollbar := Rectangle {
@@ -217,7 +235,7 @@ export component InstallerProgressDialog inherits Rectangle {
                             let max-scroll = max(0px, log-text.height - log-view.height);
                             let travel = max(1px, parent.height - thumb.height);
                             let fraction = max(0.0, min(1.0, (pointer-y - thumb.height / 2) / travel));
-                            log-view.viewport-y = -max-scroll * fraction;
+                            root.manual-log-viewport-y = -max-scroll * fraction;
                             root.log-following = fraction >= 0.995;
                         }
                         pointer-event(event) => {

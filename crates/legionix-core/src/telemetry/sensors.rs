@@ -1021,10 +1021,17 @@ pub fn snapshot() -> Result<Snapshot> {
             crate::firmware::wmi_bridge::get_gpu_mode(),
         )
         .map(|m| m as u32);
-        snap.gpu_mode_applied = observe_firmware_probe(
-            "wmi_bridge.gpu_mode_status",
-            crate::firmware::wmi_bridge::get_gpu_mode_status(),
-        );
+        // This legacy diagnostic bit is optional and is not an apply verdict.
+        // Do not emit a warning on every snapshot when capability discovery
+        // intentionally withheld the endpoint.
+        snap.gpu_mode_applied = crate::firmware::wmi_bridge::gpu_mode_status_available()
+            .then(|| {
+                observe_firmware_probe(
+                    "wmi_bridge.gpu_mode_status",
+                    crate::firmware::wmi_bridge::get_gpu_mode_status(),
+                )
+            })
+            .flatten();
         snap.fan_curve = observe_firmware_probe(
             "wmi_bridge.fan_curve",
             crate::firmware::wmi_bridge::get_fan_curve(),

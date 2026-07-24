@@ -441,7 +441,7 @@ fn main() -> Result<(), slint::PlatformError> {
 #[cfg(test)]
 mod layout_tests {
     use legionix_core::i18n::Lang;
-    use slint::{ComponentHandle, ModelRc, PhysicalSize, VecModel};
+    use slint::{ComponentHandle, LogicalPosition, ModelRc, PhysicalSize, VecModel};
 
     use crate::{AppWindow, strings};
 
@@ -483,8 +483,76 @@ mod layout_tests {
         );
     }
 
+    fn assert_installer_journal_scrolls(app: &AppWindow) {
+        let first_log = (0..80)
+            .map(|line| format!("installer output line {line:02} with enough text to wrap"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        app.set_installer_finished(false);
+        app.set_installer_ok(false);
+        app.set_installer_shown(true);
+        app.set_installer_log(first_log.clone().into());
+        slint::platform::update_timers_and_animations();
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(2));
+        slint::platform::update_timers_and_animations();
+
+        let bottom = app.get_installer_log_bottom_y();
+        let viewport = app.get_installer_log_viewport_y();
+        assert!(
+            bottom < -1.0 && (viewport - bottom).abs() < 1.0,
+            "installer journal did not follow laid-out content: viewport={viewport}, bottom={bottom}"
+        );
+
+        let position = LogicalPosition::new(
+            app.get_installer_log_wheel_center_x(),
+            app.get_installer_log_wheel_center_y(),
+        );
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+                position,
+                delta_x: 0.0,
+                delta_y: 120.0,
+            });
+        slint::platform::update_timers_and_animations();
+        let manually_scrolled = app.get_installer_log_viewport_y();
+        assert!(
+            manually_scrolled > bottom + 1.0
+                && manually_scrolled <= 0.0
+                && !app.get_installer_log_is_following(),
+            "installer wheel did not leave bottom: viewport={manually_scrolled}, bottom={bottom}"
+        );
+
+        app.set_installer_log(format!("{first_log}\nnew output while reviewing history").into());
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(2));
+        slint::platform::update_timers_and_animations();
+        assert!(
+            (app.get_installer_log_viewport_y() - manually_scrolled).abs() < 1.0,
+            "new output stole a manually scrolled journal"
+        );
+
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+                position,
+                delta_x: 0.0,
+                delta_y: -100_000.0,
+            });
+        slint::platform::update_timers_and_animations();
+        assert!(
+            app.get_installer_log_is_following(),
+            "returning to the journal bottom did not restore auto-follow"
+        );
+        app.set_installer_log(format!("{first_log}\nfinal output").into());
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(2));
+        slint::platform::update_timers_and_animations();
+        assert!(
+            (app.get_installer_log_viewport_y() - app.get_installer_log_bottom_y()).abs() < 1.0,
+            "journal did not follow appended output after returning to bottom"
+        );
+        app.set_installer_shown(false);
+    }
+
     #[test]
-    fn dashboard_actions_do_not_overlap_across_sizes_scales_and_locales() {
+    fn headless_layout_and_installer_journal_regressions() {
         i_slint_backend_testing::init_no_event_loop();
         let app = AppWindow::new().expect("create headless AppWindow");
         app.set_page(0);
@@ -570,5 +638,18 @@ mod layout_tests {
                 },
             );
         }
+
+        // A dGPU and its consumers remain useful even when firmware withholds
+        // the working-mode endpoint. This was the exact 0.3.50 regression:
+        // an empty mode list used to remove the whole Overview GPU section.
+        app.set_gpu_mode_options(ModelRc::new(VecModel::default()));
+        app.set_gpu_mode_option_labels(ModelRc::new(VecModel::default()));
+        slint::platform::update_timers_and_animations();
+        assert!(
+            app.get_dashboard_gpu_section_bottom() > 0.0 && app.get_dashboard_action_layout_ok(),
+            "detected dGPU disappeared with an empty firmware mode list"
+        );
+
+        assert_installer_journal_scrolls(&app);
     }
 }

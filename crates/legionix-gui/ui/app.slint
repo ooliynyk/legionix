@@ -50,6 +50,12 @@ export component AppWindow inherits Window {
     out property <length> dashboard-conservation-top: 0px;
     out property <length> dashboard-dgpu-card-height: 0px;
     out property <length> dashboard-dgpu-content-height: 0px;
+    // Installer journal state exported for semantic headless tests.
+    out property <length> installer-log-viewport-y: 0px;
+    out property <length> installer-log-bottom-y: 0px;
+    out property <length> installer-log-wheel-center-x: 0px;
+    out property <length> installer-log-wheel-center-y: 0px;
+    out property <bool> installer-log-is-following: true;
     in property <string> profile: "?";
     in property <int> profile-index: 0;
     in property <[AttrRow]> cpu-attrs: [];
@@ -803,7 +809,18 @@ export component AppWindow inherits Window {
         install-now => { root.install-update-now(); }
         install-later => { root.install-update-later(); }
     }
-    InstallerProgressDialog {
+    installer-progress-dialog := InstallerProgressDialog {
+        changed log-viewport-y => { root.installer-log-viewport-y = self.log-viewport-y; }
+        changed log-bottom-y => { root.installer-log-bottom-y = self.log-bottom-y; }
+        changed log-wheel-center-x => {
+            root.installer-log-wheel-center-x = self.log-wheel-center-x;
+        }
+        changed log-wheel-center-y => {
+            root.installer-log-wheel-center-y = self.log-wheel-center-y;
+        }
+        changed log-is-following => {
+            root.installer-log-is-following = self.log-is-following;
+        }
         t: root.t;
         shown: root.installer-shown;
         step: root.installer-step;

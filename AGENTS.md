@@ -20,8 +20,11 @@
   model, and scope in commentary.
 - Keep architecture, firmware safety decisions, cross-module changes, and final integration in the primary agent.
 - Ask delegated agents for findings only; they should not create overlapping commits.
-- Run independent audits in parallel when they do not touch the same files; use
-  as much concurrency as materially helps the batch.
+- Run independent audits in parallel when they do not touch the same files.
+  Default to at most two read-only subagents per batch; exceed that only when
+  independent safety or release audits materially reduce risk.
+- Give subagents narrow prompts with only the relevant paths, symbols, and
+  symptoms. Prefer a 1–3 turn fork over full conversation history.
 - Route discovery/logs to `legionix_explorer`; semantic MCP checks to
   `legionix_e2e_auditor`; Rust crate/test selection to `rust_test_triager`;
   release chains to `release_provenance_auditor`; locale/copy checks to
@@ -44,3 +47,15 @@
 - Start new sessions from the latest commit plus this file and a short task handoff, not the entire chat transcript.
 - Quote only the relevant function/file ranges in delegated prompts.
 - Summarize test output once and reuse that summary; do not rerun unchanged probes.
+- Keep tool output bounded: query exact semantic IDs, log patterns, diff paths,
+  or JSON fields. Never dump a full Slint tree, journal, build log, or repository
+  diff unless the narrower query failed.
+- Batch related edits before compiling. Run the smallest validation selected by
+  `legionix-rust-validation` once per unchanged source state, then reuse its result.
+- Prefer semantic state, targeted geometry, daemon/kernel read-back, and exit
+  status over screenshots or repeated visual inspection.
+- Keep commentary to decisions, changed facts, blockers, and final evidence;
+  do not replay raw tool output or the user's request history.
+- Refresh `.codex/HANDOFF.md` at a meaningful milestone and start a new session
+  from that compact handoff when the active conversation has accumulated
+  several unrelated investigations.

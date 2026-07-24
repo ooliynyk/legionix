@@ -10,10 +10,10 @@
  * Exposed to userspace:
  *   /sys/class/hwmon/hwmonN/name = "legionix"
  *   /sys/class/hwmon/hwmonN/fanN_input           (discovered fan RPM channels)
- *   /sys/devices/platform/legionix-wmi-bridge/gpu_mode         (0/1/2 r/w)
+ *   /sys/devices/platform/legionix-wmi-bridge/gpu_mode         (0/1/2 read)
  *   /sys/devices/platform/legionix-wmi-bridge/gpu_mode_status  (0/1 read)
- *   /sys/devices/platform/legionix-wmi-bridge/gpu_working_modes (runtime capability list)
- *   /sys/devices/platform/legionix-wmi-bridge/gpu_working_mode  (0..3 r/w)
+ *   /sys/devices/platform/legionix-wmi-bridge/gpu_working_modes (0..2 raw policy, +3 with dynamic route)
+ *   /sys/devices/platform/legionix-wmi-bridge/gpu_working_mode  (capability-gated r/w transaction)
  *   /sys/devices/platform/legionix-wmi-bridge/fan_curve        (10 r/w)
  *   /sys/devices/platform/legionix-wmi-bridge/fan_max_rpm      (RPM, read)
  *
@@ -106,6 +106,7 @@ struct legionix_capabilities {
 	int other_instance;
 	int fan_method_instance;
 	bool capdata00_present;
+	bool capdata00_complete;
 	bool capdata01_present;
 	u8 fan_mask;
 	bool gpu_mode_get;
@@ -113,6 +114,7 @@ struct legionix_capabilities {
 	bool gpu_status_get;
 	bool dynamic_display_get;
 	bool dynamic_display_set;
+	bool dynamic_display_unsupported;
 	bool dgpu_notify_set;
 	bool fan_curve_get;
 	bool fan_curve_set;
@@ -220,6 +222,28 @@ static bool legionix_supports(u32 support, u32 required)
 {
 	return (support & (LEGIONIX_SUPPORT_VALID | required)) ==
 		(LEGIONIX_SUPPORT_VALID | required);
+}
+
+/*
+ * A raw iGPU policy transaction is safe only when a complete CapData table
+ * authoritatively declares GPU_MODE readable+writable and declares no usable
+ * dynamic-display route. A failed/partial CapData query is UNKNOWN, not
+ * evidence that dynamic display is off.
+ */
+static bool legionix_gpu_raw_policy_rw(void)
+{
+	return legionix_caps.capdata00_complete &&
+	       legionix_caps.gpu_mode_get &&
+	       legionix_caps.gpu_mode_set &&
+	       legionix_caps.dynamic_display_unsupported;
+}
+
+static bool legionix_gpu_combined_rw(void)
+{
+	return legionix_caps.gpu_mode_get &&
+	       legionix_caps.gpu_mode_set &&
+	       legionix_caps.dynamic_display_get &&
+	       legionix_caps.dynamic_display_set;
 }
 
 static int legionix_wmi_get_feature(u32 attr_id, u32 *value)
@@ -525,14 +549,19 @@ static int legionix_get_gpu_working_mode(u32 *mode)
 	u32 igpu, dynamic;
 	int err;
 
-	if (!legionix_caps.gpu_mode_get ||
-	    !legionix_caps.dynamic_display_get)
+	if (!legionix_caps.gpu_mode_get)
 		return -EOPNOTSUPP;
 	err = legionix_wmi_get_feature(LEGIONIX_ATTR_GPU_MODE, &igpu);
 	if (err)
 		return err;
 	if (igpu > LEGIONIX_GPU_WORKING_AUTO)
 		return -EPROTO;
+	if (legionix_gpu_raw_policy_rw()) {
+		*mode = igpu;
+		return 0;
+	}
+	if (!legionix_caps.dynamic_display_get)
+		return -EOPNOTSUPP;
 
 	err = legionix_wmi_get_feature(LEGIONIX_ATTR_DYNAMIC_DISPLAY,
 				       &dynamic);
@@ -630,19 +659,60 @@ static int legionix_wait_gpu_target(u32 target)
 	return err ? err : -EUCLEAN;
 }
 
+static int legionix_wait_gpu_policy(u32 target, u32 *observed)
+{
+	u32 value = ~0U;
+	int attempt, err = 0;
+
+	for (attempt = 0; attempt < 8; attempt++) {
+		err = legionix_wmi_get_feature(LEGIONIX_ATTR_GPU_MODE, &value);
+		if (!err && value == target) {
+			if (observed)
+				*observed = value;
+			return 0;
+		}
+		if (!err && value > LEGIONIX_GPU_WORKING_AUTO)
+			err = -EPROTO;
+		if (attempt < 7)
+			msleep(125);
+	}
+	if (observed)
+		*observed = value;
+	return err ? err : -EUCLEAN;
+}
+
+static int legionix_restore_gpu_policy(u32 prior)
+{
+	int err;
+
+	err = legionix_wmi_set_feature(LEGIONIX_ATTR_GPU_MODE, prior);
+	if (err)
+		return err;
+	return legionix_wait_gpu_policy(prior, NULL);
+}
+
 static ssize_t gpu_working_modes_show(struct device *dev,
 				      struct device_attribute *attr, char *buf)
 {
 	struct legionix_gpu_raw_state state;
+	u32 policy;
 	int err;
 
 	mutex_lock(&legionix_wmi_lock);
-	err = legionix_read_gpu_raw_state(&state);
+	if (legionix_gpu_raw_policy_rw())
+		err = legionix_wmi_get_feature(LEGIONIX_ATTR_GPU_MODE,
+					      &policy);
+	else
+		err = legionix_read_gpu_raw_state(&state);
 	mutex_unlock(&legionix_wmi_lock);
 	if (err)
 		return err;
-	if (!legionix_caps.gpu_mode_set ||
-	    !legionix_caps.dynamic_display_set)
+	if (legionix_gpu_raw_policy_rw()) {
+		if (policy > LEGIONIX_GPU_WORKING_AUTO)
+			return -EPROTO;
+		return sysfs_emit(buf, "0 1 2\n");
+	}
+	if (!legionix_gpu_combined_rw())
 		return -EOPNOTSUPP;
 	return sysfs_emit(buf, "0 1 2 3\n");
 }
@@ -661,6 +731,59 @@ static ssize_t gpu_working_mode_show(struct device *dev,
 	return sysfs_emit(buf, "%u\n", mode);
 }
 
+static int legionix_apply_gpu_policy(struct device *dev, u32 target)
+{
+	u32 before, observed = ~0U;
+	int err, read_err, rollback_err, write_err;
+
+	if (!legionix_gpu_raw_policy_rw() ||
+	    target > LEGIONIX_GPU_WORKING_AUTO)
+		return -EOPNOTSUPP;
+
+	mutex_lock(&legionix_wmi_lock);
+	err = legionix_wmi_get_feature(LEGIONIX_ATTR_GPU_MODE, &before);
+	if (err)
+		goto out_unlock;
+	if (before > LEGIONIX_GPU_WORKING_AUTO) {
+		err = -EPROTO;
+		goto out_unlock;
+	}
+
+	write_err = legionix_wmi_set_feature(LEGIONIX_ATTR_GPU_MODE, target);
+	if (write_err) {
+		/*
+		 * A failed ACPI return may still follow a consumed write. Observe
+		 * before deciding whether rollback is necessary.
+		 */
+		read_err = legionix_wmi_get_feature(LEGIONIX_ATTR_GPU_MODE,
+						    &observed);
+		if (!read_err && observed == before) {
+			err = write_err;
+			goto out_unlock;
+		}
+		rollback_err = legionix_restore_gpu_policy(before);
+		if (rollback_err)
+			dev_err(dev,
+				"raw GPU policy write failed (%d), observed=%u read_err=%d, rollback also failed (%d)\n",
+				write_err, observed, read_err, rollback_err);
+		else
+			dev_warn(dev,
+				 "raw GPU policy write failed (%d), prior policy %u restored\n",
+				 write_err, before);
+		err = write_err;
+		goto out_unlock;
+	}
+
+	err = legionix_wait_gpu_policy(target, &observed);
+	if (err)
+		dev_warn(dev,
+			 "raw GPU policy read-back pending or mismatched (%d); requested=%u observed=%u; not rolling back a possibly queued firmware transition\n",
+			 err, target, observed);
+out_unlock:
+	mutex_unlock(&legionix_wmi_lock);
+	return err;
+}
+
 static ssize_t gpu_working_mode_store(struct device *dev,
 				      struct device_attribute *attr,
 				      const char *buf, size_t count)
@@ -675,10 +798,13 @@ static ssize_t gpu_working_mode_store(struct device *dev,
 		return err;
 	if (target > LEGIONIX_GPU_WORKING_DGPU_ONLY)
 		return -EINVAL;
-	if (!legionix_caps.gpu_mode_get ||
-	    !legionix_caps.gpu_mode_set ||
-	    !legionix_caps.dynamic_display_get ||
-	    !legionix_caps.dynamic_display_set)
+	if (legionix_gpu_raw_policy_rw()) {
+		if (target > LEGIONIX_GPU_WORKING_AUTO)
+			return -EINVAL;
+		err = legionix_apply_gpu_policy(dev, target);
+		return err ? err : count;
+	}
+	if (!legionix_gpu_combined_rw())
 		return -EOPNOTSUPP;
 
 	mutex_lock(&legionix_wmi_lock);
@@ -1068,17 +1194,21 @@ static ssize_t capabilities_show(struct device *dev,
 				 struct device_attribute *attr, char *buf)
 {
 	return sysfs_emit(buf,
-		"other_instance=%d fan_method_instance=%d capdata00=%u capdata01=%u fan_mask=0x%02x gpu_mode_get=%u gpu_mode_set=%u gpu_status_get=%u dynamic_display_get=%u dynamic_display_set=%u dgpu_notify_set=%u fan_curve_get=%u fan_curve_set=%u fan_table_data=%u\n",
+		"other_instance=%d fan_method_instance=%d capdata00=%u capdata00_complete=%u capdata01=%u fan_mask=0x%02x gpu_mode_get=%u gpu_mode_set=%u gpu_raw_policy_rw=%u gpu_combined_rw=%u gpu_status_get=%u dynamic_display_get=%u dynamic_display_set=%u dynamic_display_unsupported=%u dgpu_notify_set=%u fan_curve_get=%u fan_curve_set=%u fan_table_data=%u\n",
 		legionix_caps.other_instance,
 		legionix_caps.fan_method_instance,
 		legionix_caps.capdata00_present,
+		legionix_caps.capdata00_complete,
 		legionix_caps.capdata01_present,
 		legionix_caps.fan_mask,
 		legionix_caps.gpu_mode_get,
 		legionix_caps.gpu_mode_set,
+		legionix_gpu_raw_policy_rw(),
+		legionix_gpu_combined_rw(),
 		legionix_caps.gpu_status_get,
 		legionix_caps.dynamic_display_get,
 		legionix_caps.dynamic_display_set,
+		legionix_caps.dynamic_display_unsupported,
 		legionix_caps.dgpu_notify_set,
 		legionix_caps.fan_curve_get,
 		legionix_caps.fan_curve_set,
@@ -1128,15 +1258,11 @@ static umode_t legionix_sysfs_is_visible(struct kobject *kobj,
 	if (attr == &dev_attr_gpu_mode_status.attr)
 		return legionix_caps.gpu_status_get ? 0444 : 0;
 	if (attr == &dev_attr_gpu_working_modes.attr)
-		return legionix_caps.gpu_mode_get &&
-		       legionix_caps.gpu_mode_set &&
-		       legionix_caps.dynamic_display_get &&
-		       legionix_caps.dynamic_display_set ? 0444 : 0;
+		return legionix_gpu_raw_policy_rw() ||
+		       legionix_gpu_combined_rw() ? 0444 : 0;
 	if (attr == &dev_attr_gpu_working_mode.attr) {
-		if (legionix_caps.gpu_mode_get &&
-		    legionix_caps.gpu_mode_set &&
-		    legionix_caps.dynamic_display_get &&
-		    legionix_caps.dynamic_display_set)
+		if (legionix_gpu_raw_policy_rw() ||
+		    legionix_gpu_combined_rw())
 			return 0644;
 		return legionix_caps.gpu_mode_get &&
 		       legionix_caps.dynamic_display_get ? 0444 : 0;
@@ -1168,9 +1294,10 @@ static struct platform_device *legionix_pdev;
 
 static void legionix_discover_capabilities(void)
 {
+	struct legionix_capdata00 capdata00;
 	u8 levels[LEGIONIX_FAN_CURVE_POINTS];
 	u32 support, value, attr;
-	int count, channel;
+	int count, channel, instance;
 
 	count = wmi_instance_count(LEGIONIX_OTHER_GUID);
 	if (count == 1)
@@ -1188,6 +1315,18 @@ static void legionix_discover_capabilities(void)
 
 	legionix_caps.capdata00_present =
 		wmi_instance_count(LEGIONIX_CAPDATA00_GUID) > 0;
+	legionix_caps.capdata00_complete = legionix_caps.capdata00_present;
+	if (legionix_caps.capdata00_complete) {
+		count = wmi_instance_count(LEGIONIX_CAPDATA00_GUID);
+		for (instance = 0; instance < count; instance++) {
+			if (legionix_wmi_get_capdata00((u8)instance,
+						      &capdata00)) {
+				legionix_caps.capdata00_complete = false;
+				pr_warn("legionix-wmi-bridge: Capability Data 00 is incomplete; refusing capability-by-absence fallbacks\n");
+				break;
+			}
+		}
+	}
 	legionix_caps.capdata01_present =
 		wmi_instance_count(LEGIONIX_CAPDATA01_GUID) > 0;
 	legionix_caps.fan_table_data =
@@ -1231,6 +1370,8 @@ static void legionix_discover_capabilities(void)
 
 		support = legionix_wmi_capdata00_support(
 			LEGIONIX_ATTR_DYNAMIC_DISPLAY);
+		legionix_caps.dynamic_display_unsupported =
+			legionix_caps.capdata00_complete && support == 0;
 		legionix_caps.dynamic_display_get =
 			legionix_supports(support, LEGIONIX_SUPPORT_GET);
 		legionix_caps.dynamic_display_set =
