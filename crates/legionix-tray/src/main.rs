@@ -17,7 +17,11 @@ use std::time::Duration;
 
 use legionix_core::i18n::Lang;
 use legionix_core::t;
-use legionix_core::{GuiConfig, attributes, client, preset, profile::ProfileInterface, sensors};
+use legionix_core::{
+    GuiConfig, attributes, client, preset,
+    profile::{ProfileInterface, is_custom_family},
+    sensors,
+};
 
 legionix_core::init!();
 
@@ -25,7 +29,7 @@ struct LegionixTray {
     temp: i64,
     /// Primary exposed fan only. The tray is a thermal-load summary, not a
     /// full telemetry dashboard; the main UI shows every fan channel.
-    cpu_rpm: i64,
+    fan_rpm: i64,
     fan_frac: f32,
     cpu_freq_mhz: Option<i64>,
     cpu_power_w: Option<f32>,
@@ -81,8 +85,7 @@ impl ksni::Tray for LegionixTray {
             }
         };
         let label = t!("card.platform_profile", locale = code);
-        let show_preset = !self.active_preset.is_empty()
-            && matches!(self.profile.as_str(), "custom" | "max-power");
+        let show_preset = !self.active_preset.is_empty() && is_custom_family(self.profile.as_str());
         let profile_line = if show_preset {
             format!("{label}: {}", self.active_preset)
         } else {
@@ -95,7 +98,14 @@ impl ksni::Tray for LegionixTray {
         if let Some(pw) = self.cpu_power_w {
             cpu_bits.push(format!("{pw:.0} W"));
         }
-        let stats_line = format!("CPU {} · {} RPM", cpu_bits.join(" · "), self.cpu_rpm);
+        // The first RPM channel is not necessarily the CPU fan (raw firmware
+        // fan IDs are not CPU/GPU labels) — use the neutral fan label.
+        let fan_label = t!("card.fan_n", locale = code, n = 1);
+        let stats_line = format!(
+            "CPU {} · {fan_label} {} RPM",
+            cpu_bits.join(" · "),
+            self.fan_rpm
+        );
         let description = format!("{profile_line}\nv{}", env!("CARGO_PKG_VERSION"));
         ksni::ToolTip {
             title: stats_line,
@@ -225,7 +235,7 @@ fn switch_profile(profile: String, active_preset: String) {
         log::warn!("tray: set_profile {profile:?} failed: {e}");
         return;
     }
-    let is_custom = matches!(profile.as_str(), "custom" | "max-power");
+    let is_custom = is_custom_family(profile.as_str());
     if !is_custom {
         return;
     }
@@ -355,7 +365,7 @@ fn main() {
         let config = GuiConfig::load();
         let tray = LegionixTray {
             temp: 0,
-            cpu_rpm: 0,
+            fan_rpm: 0,
             fan_frac: 0.0,
             cpu_freq_mhz: None,
             cpu_power_w: None,
@@ -408,13 +418,13 @@ fn main() {
                     tray.temp = snap.cpu_temp_c.unwrap_or(0);
                     // Tray tracks the primary exposed fan channel only.
                     // A fraction exists only with a firmware-declared max.
-                    tray.cpu_rpm = snap.fans.first().copied().unwrap_or(0);
+                    tray.fan_rpm = snap.fans.first().copied().unwrap_or(0);
                     tray.fan_frac = snap
                         .fan_max_rpm
                         .first()
                         .copied()
                         .filter(|&v| v > 0)
-                        .map(|max| (tray.cpu_rpm as f32 / max as f32).clamp(0.0, 1.0))
+                        .map(|max| (tray.fan_rpm as f32 / max as f32).clamp(0.0, 1.0))
                         .unwrap_or(0.0);
                     tray.cpu_freq_mhz = snap.cpu_freq_mhz;
                     tray.cpu_power_w = snap.cpu_power_w;

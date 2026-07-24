@@ -18,6 +18,9 @@ export component SettingsPage inherits VerticalLayout {
     in property <int> update-check-interval-min: 1440;
     in property <bool> igpu-primary: false;
     in property <bool> igpu-primary-supported: false;
+    // Session pinning is meaningless without a discrete GPU; the card stays
+    // visible while pinning is active so the user can always undo it.
+    in property <bool> has-dgpu: false;
     callback set-igpu-primary(bool);
     in property <bool> update-available: false;
     in property <string> update-info-text: "";
@@ -196,7 +199,7 @@ export component SettingsPage inherits VerticalLayout {
     // iGPU-primary session — pins the compositor to the integrated GPU
     // on next login so the dGPU can go to D3cold. Writes a systemd
     // user-env file; takes effect after logout + login.
-    Rectangle {
+    if root.has-dgpu || root.igpu-primary : Rectangle {
         background: Theme.bg-card;
         border-radius: 12px;
         min-height: 72px;

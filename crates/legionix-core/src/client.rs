@@ -19,6 +19,7 @@ pub trait Manager {
     fn set_rapid_charge(&self, enabled: bool) -> zbus::Result<()>;
     fn set_fn_lock(&self, enabled: bool) -> zbus::Result<()>;
     fn set_camera_power(&self, enabled: bool) -> zbus::Result<()>;
+    fn set_usb_charging(&self, enabled: bool) -> zbus::Result<()>;
     fn set_gpu_mode(&self, mode: u32) -> zbus::Result<()>;
     fn deactivate_dgpu(&self) -> zbus::Result<()>;
     fn set_xorg_igpu_primary(&self, enabled: bool) -> zbus::Result<()>;

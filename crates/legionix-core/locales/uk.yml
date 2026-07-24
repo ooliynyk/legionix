@@ -7,6 +7,9 @@ nav:
   system: Система
   settings: Налаштування
 
+app:
+  open_logs: Відкрити журнали діагностики
+
 card:
   cpu: ЦП
   gpu: ГП
@@ -16,8 +19,6 @@ card:
   gpu_igpu_only: Драйвер NVIDIA не прив’язаний до цієї GPU
   gpu_igpu_only_active: "Активна зараз — обрано policy «Тільки iGPU»"
   nvme: NVMe
-  fan1: Кулер 1
-  fan2: Кулер 2
   power: Живлення
   charge: Заряд
   power_source: Джерело живлення
@@ -35,6 +36,7 @@ card:
   fans_unavailable: Оберти кулерів не читаються на цій моделі.
 
 temp:
+  acpi: ACPI
   chassis: Корпус
   wifi: Wi-Fi
   nvme_n: "NVMe %{n}"
@@ -81,6 +83,8 @@ battery:
   cycles: Циклів
   model: Модель
   technology: Технологія
+  tech_li_poly: Літій-полімерна
+  tech_li_ion: Літій-іонна
 
 settings:
   language: Мова
@@ -102,6 +106,8 @@ settings:
   theme_light: Світла
   fn_lock: Fn Lock
   fn_lock_desc: "Коли ввімкнено, клавіші Fn діють як функціональні (F1–F12) без натискання Fn."
+  usb_charging: Always-on USB
+  usb_charging_desc: "Заряджає пристрої від USB-порту, коли ноутбук спить або вимкнений."
   camera_privacy: Конфіденційність камери
   camera_privacy_desc: "Вимкнути вбудовану камеру на апаратному рівні."
   igpu_primary: Запускати сесію на iGPU

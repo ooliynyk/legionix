@@ -169,7 +169,9 @@ export component BatteryPage inherits VerticalLayout {
             HorizontalLayout {
                 spacing: 12px;
                 StatCell { label: root.t.bat-health;          value: root.bat-health-pct; }
-                StatCell { label: root.t.bat-capacity-now;    value: root.bat-energy-now; }
+                // Actual full-charge capacity, not the momentary charge —
+                // next to design capacity this cell reads as battery health.
+                StatCell { label: root.t.bat-capacity-now;    value: root.bat-energy-full; }
                 StatCell { label: root.t.bat-capacity-design; value: root.bat-energy-design; }
                 StatCell { label: root.t.bat-cycles;          value: root.bat-cycles; }
             }

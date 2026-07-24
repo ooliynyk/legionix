@@ -7,6 +7,9 @@ nav:
   system: System
   settings: Settings
 
+app:
+  open_logs: Open diagnostics logs
+
 card:
   cpu: CPU
   gpu: GPU
@@ -16,8 +19,6 @@ card:
   gpu_igpu_only: NVIDIA driver is not bound to this GPU
   gpu_igpu_only_active: "Active now — iGPU-only policy selected"
   nvme: NVMe
-  fan1: Fan 1
-  fan2: Fan 2
   power: Power
   charge: Charge
   power_source: Power source
@@ -35,6 +36,7 @@ card:
   fans_unavailable: Fan RPM not detectable on this model.
 
 temp:
+  acpi: ACPI
   chassis: Chassis
   wifi: Wi-Fi
   nvme_n: "NVMe %{n}"
@@ -78,6 +80,8 @@ battery:
   system_power: System power
   voltage: Voltage
   technology: Technology
+  tech_li_poly: Li-polymer
+  tech_li_ion: Li-ion
   temp: Temperature
   cycles: Cycles
   model: Model
@@ -102,6 +106,8 @@ settings:
   theme_light: Light
   fn_lock: Fn Lock
   fn_lock_desc: "When enabled, Fn keys act as function keys (F1–F12) without pressing Fn."
+  usb_charging: Always-on USB
+  usb_charging_desc: "Keep the powered USB port charging devices while the laptop sleeps or is off."
   camera_privacy: Camera Privacy
   camera_privacy_desc: "Disable the built-in camera at the hardware level."
   igpu_primary: Start desktop session on iGPU

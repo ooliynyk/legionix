@@ -1,5 +1,6 @@
 pub use legionix_hal::attributes;
 pub use legionix_hal::compositor;
+pub use legionix_hal::cpufreq;
 pub use legionix_hal::gpu;
 pub use legionix_hal::ideapad;
 pub use legionix_hal::ideapad as battery;

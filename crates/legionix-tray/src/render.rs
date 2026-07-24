@@ -219,7 +219,15 @@ mod tests {
             assert_eq!(icon.height, size as i32);
             assert_eq!(icon.data.len(), (size * size * 4) as usize);
             assert!(
-                digit_band(&icon) != digit_band(&render_icon(IconStyle::Digits, size, 11, 0.75, "balanced", false)),
+                digit_band(&icon)
+                    != digit_band(&render_icon(
+                        IconStyle::Digits,
+                        size,
+                        11,
+                        0.75,
+                        "balanced",
+                        false
+                    )),
                 "{size}px icon lost its temperature glyphs"
             );
         }

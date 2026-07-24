@@ -29,6 +29,7 @@ pub use error::{Error, Result};
 pub use firmware::attributes;
 pub use firmware::battery;
 pub use firmware::compositor;
+pub use firmware::cpufreq;
 pub use firmware::gpu;
 pub use firmware::ideapad;
 pub use firmware::profile;

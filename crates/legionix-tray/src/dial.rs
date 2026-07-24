@@ -172,7 +172,14 @@ pub fn render_pixmap(
     // three-digit temperatures, where pixel-snapped seven-segment rails
     // collide inside the ring and the glyphs smear together.
     if size == 16 || (size <= 24 && temp >= 100) {
-        segdigits::draw_compact_number(&mut pixmap.as_mut(), temp, center, center, 1.0, digit_color);
+        segdigits::draw_compact_number(
+            &mut pixmap.as_mut(),
+            temp,
+            center,
+            center,
+            1.0,
+            digit_color,
+        );
     } else {
         segdigits::draw_number_styled(
             &mut pixmap.as_mut(),

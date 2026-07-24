@@ -103,6 +103,8 @@ export component AppWindow inherits Window {
     in property <bool> rapid-charge: false;
     in property <bool> has-fn-lock: false;
     in property <bool> fn-lock: false;
+    in property <bool> has-usb-charging: false;
+    in property <bool> usb-charging: false;
     in property <bool> has-camera-privacy: false;
     // False once we've observed that the firmware silently ignores writes
     // to `camera_power` — the toggle stays visible but becomes disabled so
@@ -168,6 +170,7 @@ export component AppWindow inherits Window {
     callback set-conservation(bool);
     callback set-rapid-charge(bool);
     callback set-fn-lock(bool);
+    callback set-usb-charging(bool);
     callback set-camera-privacy(bool);
     callback set-language(int);
     callback set-autostart(bool);
@@ -355,7 +358,7 @@ export component AppWindow inherits Window {
                             padding-left: 4px;
                             TouchArea {
                                 accessible-role: button;
-                                accessible-label: "Open diagnostics logs";
+                                accessible-label: root.t.open-logs-label;
                                 width: 18px;
                                 height: 18px;
                                 mouse-cursor: pointer;
@@ -639,6 +642,8 @@ export component AppWindow inherits Window {
                 rapid-charge: root.rapid-charge;
                 has-fn-lock: root.has-fn-lock;
                 fn-lock: root.fn-lock;
+                has-usb-charging: root.has-usb-charging;
+                usb-charging: root.usb-charging;
                 has-camera-privacy: root.has-camera-privacy;
                 camera-privacy: root.camera-privacy;
                 camera-privacy-enabled: root.camera-privacy-enabled;
@@ -646,6 +651,7 @@ export component AppWindow inherits Window {
                 set-conservation(v) => { root.set-conservation(v); }
                 set-rapid-charge(v) => { root.set-rapid-charge(v); }
                 set-fn-lock(v) => { root.set-fn-lock(v); }
+                set-usb-charging(v) => { root.set-usb-charging(v); }
                 set-camera-privacy(v) => { root.set-camera-privacy(v); }
                 bridge-available: root.bridge-available;
                 gpu-mode: root.gpu-mode;
@@ -769,6 +775,7 @@ export component AppWindow inherits Window {
                 update-check-interval-min: root.update-check-interval-min;
                 igpu-primary: root.igpu-primary;
                 igpu-primary-supported: root.igpu-primary-supported;
+                has-dgpu: root.has-dgpu;
                 set-igpu-primary(v) => { root.set-igpu-primary(v); }
                 update-available: root.update-available;
                 update-info-text: root.update-info-text;

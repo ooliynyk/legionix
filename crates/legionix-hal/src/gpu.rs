@@ -256,29 +256,35 @@ fn user_app_root(pid: u32) -> u32 {
             return cur;
         }
         let parent_comm = comm_of_pid(ppid);
-        let session_frame = matches!(
-            parent_comm.as_str(),
-            "systemd"
-                | "init"
-                | "login"
-                | "sshd"
-                | "sh"
-                | "bash"
-                | "zsh"
-                | "fish"
-                | "dash"
-                | "sddm"
-                | "gdm"
-                | "gdm-session-wor"
-                | "lightdm"
-                | "kwin_wayland"
-                | "kwin_x11"
-                | "plasmashell"
-                | "mutter"
-                | "gnome-shell"
-                | "sway"
-                | "hyprland"
-        );
+        // Full names; comm_matches handles the kernel's 15-byte comm
+        // truncation (e.g. "gdm-session-worker" -> "gdm-session-wor").
+        const SESSION_FRAMES: &[&str] = &[
+            "systemd",
+            "init",
+            "login",
+            "sshd",
+            "sh",
+            "bash",
+            "zsh",
+            "fish",
+            "dash",
+            "sddm",
+            "gdm",
+            "gdm-session-worker",
+            "gdm-wayland-session",
+            "gdm-x-session",
+            "lightdm",
+            "kwin_wayland",
+            "kwin_x11",
+            "plasmashell",
+            "mutter",
+            "gnome-shell",
+            "sway",
+            "hyprland",
+        ];
+        let session_frame = SESSION_FRAMES
+            .iter()
+            .any(|frame| comm_matches(&parent_comm, frame));
         if session_frame {
             return cur;
         }
@@ -1022,6 +1028,13 @@ impl AmdGpu {
         let s = std::fs::read_to_string(&path).ok()?;
         s.trim().parse().ok()
     }
+
+    fn gpu_metrics_format_revision(&self) -> Option<u8> {
+        // Header per kgd_pp_interface.h: u16 structure_size,
+        // u8 format_revision, u8 content_revision.
+        let bytes = std::fs::read(self.device_path.join("gpu_metrics")).ok()?;
+        bytes.get(2).copied()
+    }
 }
 
 impl GpuTelemetry for AmdGpu {
@@ -1042,9 +1055,17 @@ impl GpuTelemetry for AmdGpu {
     }
 
     fn kind(&self) -> GpuKind {
-        // is_apu flag lives at /sys/class/drm/cardX/device/... on some kernels;
-        // absent on many. Heuristic: integrated GPUs have very small VRAM
-        // (usually UMA-carved 512 MB / 1 GB). Refine as we test on more chassis.
+        // Documented amdgpu ABI (kgd_pp_interface.h): the gpu_metrics header
+        // format_revision is 1 on discrete ASICs and 2/3 on APUs. UMA carve
+        // size is a BIOS knob, so VRAM size alone cannot prove either kind.
+        match self.gpu_metrics_format_revision() {
+            Some(1) => return GpuKind::Discrete,
+            Some(2 | 3) => return GpuKind::Integrated,
+            _ => {}
+        }
+        // ponytail: VRAM fallback for cards without gpu_metrics; misreads
+        // UMA carves > 2 GiB — extend the revision table if such a chassis
+        // shows up instead of tuning this threshold.
         match self.vram_total_mb() {
             Some(mb) if mb <= 2048 => GpuKind::Integrated,
             Some(_) => GpuKind::Discrete,

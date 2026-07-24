@@ -337,15 +337,17 @@ export component PerformancePage inherits VerticalLayout {
     ScrollView {
         VerticalLayout {
             spacing: 10px;
-            Text { text: root.t.cpu; color: Theme.accent; font-size: Theme.font-body; font-weight: 700; overflow: elide; }
+            // Headers render only when firmware actually exposes tunables in
+            // that group — a 16APH8 has CPU PPT attrs but zero GPU attrs.
+            if root.cpu-attrs.length > 0 : Text { text: root.t.cpu; color: Theme.accent; font-size: Theme.font-body; font-weight: 700; overflow: elide; }
             for a[i] in root.cpu-attrs : AttrCard {
                 a: a;
                 applied-label: root.t.applied;
                 applied-tick-hint: root.t.applied-tick-hint;
                 edited(name, v) => { root.attr-edited(name, v); }
             }
-            Rectangle { height: 6px; }
-            Text { text: root.t.gpu; color: Theme.accent; font-size: Theme.font-body; font-weight: 700; overflow: elide; }
+            if root.gpu-attrs.length > 0 : Rectangle { height: 6px; }
+            if root.gpu-attrs.length > 0 : Text { text: root.t.gpu; color: Theme.accent; font-size: Theme.font-body; font-weight: 700; overflow: elide; }
             for a[i] in root.gpu-attrs : AttrCard {
                 a: a;
                 applied-label: root.t.applied;

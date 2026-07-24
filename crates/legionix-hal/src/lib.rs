@@ -2,6 +2,7 @@
 
 pub mod attributes;
 pub mod compositor;
+pub mod cpufreq;
 pub mod error;
 pub mod gpu;
 pub mod ideapad;

@@ -93,6 +93,11 @@ impl ProfileInterface {
                 log::info!(
                     "platform profile verified={profile}; attempt={attempt}/{READBACK_ATTEMPTS}"
                 );
+                // Best-effort companion: bias the CPU governor's EPP the way
+                // the firmware profile biases the platform. One chokepoint —
+                // daemon and root-CLI writes both land here. No-op on
+                // machines without EPP; `custom` leaves user tuning alone.
+                legionix_hal::cpufreq::follow_profile(profile);
                 return Ok(());
             }
             if attempt < READBACK_ATTEMPTS {
@@ -109,4 +114,13 @@ impl ProfileInterface {
         log::warn!("platform profile write did not verify; {detail}");
         Err(Error::NotApplied(detail))
     }
+}
+
+/// Profiles that expose the firmware tunable-attribute surface ("custom
+/// family"). Kept in one place so GUI, tray and daemon cannot diverge.
+/// Whether `max-power` actually accepts attribute writes is firmware-specific
+/// and still unverified on 16APH8 (M3CN49WW); a refused write surfaces as a
+/// read-back `NotApplied` error either way.
+pub fn is_custom_family(profile: &str) -> bool {
+    matches!(profile, "custom" | "max-power")
 }

@@ -141,6 +141,8 @@ export component DashboardPage inherits VerticalLayout {
     in property <bool> rapid-charge;
     in property <bool> has-fn-lock;
     in property <bool> fn-lock;
+    in property <bool> has-usb-charging;
+    in property <bool> usb-charging;
     in property <bool> has-camera-privacy;
     in property <bool> camera-privacy;
     in property <bool> camera-privacy-enabled: true;
@@ -198,6 +200,7 @@ export component DashboardPage inherits VerticalLayout {
     callback set-conservation(bool);
     callback set-rapid-charge(bool);
     callback set-fn-lock(bool);
+    callback set-usb-charging(bool);
     callback set-camera-privacy(bool);
     callback set-gpu-mode(int);
     callback deactivate-dgpu();
@@ -741,6 +744,31 @@ export component DashboardPage inherits VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 0;
                 Switch { accessible-label: root.t.fn-lock; checked: root.fn-lock; toggled => { root.set-fn-lock(self.checked); } }
+            }
+        }
+    }
+
+    if root.has-usb-charging : QuickActionCard {
+        HorizontalLayout {
+            padding: 14px;
+            spacing: 14px;
+            CenteredIcon { source: @image-url("../../assets/icons/plug-zap.svg"); tint: Theme.text-secondary; size: 18px; }
+            VerticalLayout {
+                spacing: 2px;
+                alignment: center;
+                horizontal-stretch: 1;
+                Text { text: root.t.usb-charging; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; overflow: elide; }
+                Text {
+                    text: root.t.usb-charging-desc;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                Switch { accessible-label: root.t.usb-charging; checked: root.usb-charging; toggled => { root.set-usb-charging(self.checked); } }
             }
         }
     }

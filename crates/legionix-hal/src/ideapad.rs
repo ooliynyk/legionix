@@ -361,6 +361,25 @@ pub fn set_fn_lock(enabled: bool) -> Result<()> {
     set_bool_verified("fn_lock", &p, enabled)
 }
 
+// ── usb_charging ──────────────────────────────────────────────────────────
+// Always-on USB: keep the powered USB port charging phones while the
+// laptop sleeps or is off. Plain VPC boolean, same shape as fn_lock.
+
+pub fn usb_charging() -> Result<Option<bool>> {
+    let Some(p) = node("usb_charging")? else {
+        return Ok(None);
+    };
+    Ok(Some(read_i64(&p)? == 1))
+}
+
+pub fn set_usb_charging(enabled: bool) -> Result<()> {
+    let _guard = MUTATION_LOCK
+        .lock()
+        .map_err(|_| Error::NotSupported("ideapad mutation lock poisoned".into()))?;
+    let p = node("usb_charging")?.ok_or(Error::NotFound("usb_charging"))?;
+    set_bool_verified("usb_charging", &p, enabled)
+}
+
 // ── camera_power ──────────────────────────────────────────────────────────
 //
 // Two backends. Preferred: the VPC `camera_power` node. Newer firmware/

@@ -220,7 +220,7 @@ impl AppState {
         // Firmware routinely resets tunables after reboot. If the machine
         // starts in Custom/Max-Power, restore the active preset by default.
         let active = app.get_active_preset_name().to_string();
-        if matches!(app.get_profile().as_str(), "custom" | "max-power") {
+        if legionix_core::profile::is_custom_family(app.get_profile().as_str()) {
             std::thread::spawn(move || startup_reapply_preset(active));
         }
     }
@@ -238,7 +238,8 @@ impl AppState {
                     // firmware-visible curve on both sides so the UI never
                     // silently leaves the user with a different curve.
                     let curve_before = service::snapshot().fan_curve;
-                    let custom_family = matches!(profile.as_str(), "custom" | "max-power");
+                    let custom_family =
+                        legionix_core::profile::is_custom_family(profile.as_str());
                     // Only an explicitly user-applied, read-back-verified
                     // curve may be restored. Do not turn a stock profile's
                     // passively observed table into an override.
@@ -546,6 +547,25 @@ impl AppState {
                 std::thread::spawn(move || {
                     let result = match client::connect() {
                         Some(proxy) => proxy.set_rapid_charge(enabled).map_err(|e| e.to_string()),
+                        None => Err(t!("status.daemon_not_running").into_owned()),
+                    };
+                    let _ = weak.upgrade_in_event_loop(move |app| {
+                        if let Err(e) = result {
+                            service::status_line(&app, t!("status.error", detail = e).into_owned());
+                        }
+                        service::refresh_sensors(&app);
+                    });
+                });
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_set_usb_charging(move |enabled| {
+                use legionix_core::t;
+                let weak = weak.clone();
+                std::thread::spawn(move || {
+                    let result = match client::connect() {
+                        Some(proxy) => proxy.set_usb_charging(enabled).map_err(|e| e.to_string()),
                         None => Err(t!("status.daemon_not_running").into_owned()),
                     };
                     let _ = weak.upgrade_in_event_loop(move |app| {
@@ -1518,7 +1538,7 @@ fn startup_reapply_preset(preset_name: String) {
         }
     };
     let current = iface.current().unwrap_or_default();
-    if !matches!(current.as_str(), "custom" | "max-power") {
+    if !legionix_core::profile::is_custom_family(current.as_str()) {
         return;
     }
     let store = match preset::Store::load() {

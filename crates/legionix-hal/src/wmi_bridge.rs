@@ -220,6 +220,21 @@ mod tests {
         assert!(ensure_deactivation_safe(GpuMode::IGpuOnly).is_ok());
         assert!(ensure_deactivation_safe(GpuMode::Auto).is_ok());
     }
+
+    #[test]
+    fn fan_table_line_parses_and_rejects() {
+        let p = std::path::Path::new("fan_table");
+        let good = "instance=2 mode=3 fan_id=0 sensor_id=1 speeds=0,1700 temps=60,80";
+        let table = parse_fan_table_line(p, good).unwrap();
+        assert_eq!(table.instance, 2);
+        assert_eq!(table.mode, 3);
+        assert_eq!(table.speeds_rpm, vec![0, 1700]);
+        assert_eq!(table.temps_c, vec![60, 80]);
+        // Truncated mid-population: speeds/temps length mismatch.
+        let torn = "instance=0 mode=3 fan_id=0 sensor_id=1 speeds=0,1700 temps=60";
+        assert!(parse_fan_table_line(p, torn).is_err());
+        assert!(parse_fan_table_line(p, "garbage").is_err());
+    }
 }
 
 pub const FAN_CURVE_POINTS: usize = 10;
@@ -324,56 +339,62 @@ pub fn capabilities() -> Result<String> {
 }
 
 /// Read all validated fan tables from the firmware WMI data block.
+///
+/// A read can race the DKMS bridge still populating the node right after
+/// module init, so a malformed line is skipped with a warning instead of
+/// discarding the whole set; the read fails only when no line parses.
 pub fn get_fan_tables() -> Result<Vec<FanTable>> {
     let p = path("fan_table");
     let raw = read_trimmed(&p)?;
-    raw.lines()
-        .map(|line| {
-            let field = |name: &str| -> Result<&str> {
-                line.split_ascii_whitespace()
-                    .find_map(|part| part.strip_prefix(name))
-                    .ok_or_else(|| Error::Parse {
-                        path: p.clone(),
-                        value: line.to_owned(),
-                    })
-            };
-            let byte = |name: &str| -> Result<u8> {
-                field(name)?.parse().map_err(|_| Error::Parse {
-                    path: p.clone(),
-                    value: line.to_owned(),
-                })
-            };
-            let values = |name: &str| -> Result<Vec<u32>> {
-                field(name)?
-                    .split(',')
-                    .map(|value| {
-                        value.parse().map_err(|_| Error::Parse {
-                            path: p.clone(),
-                            value: line.to_owned(),
-                        })
-                    })
-                    .collect()
-            };
-            let table = FanTable {
-                instance: field("instance=")
-                    .ok()
-                    .and_then(|value| value.parse().ok())
-                    .unwrap_or(0),
-                mode: byte("mode=")?,
-                fan_id: byte("fan_id=")?,
-                sensor_id: byte("sensor_id=")?,
-                speeds_rpm: values("speeds=")?,
-                temps_c: values("temps=")?,
-            };
-            if table.speeds_rpm.len() != table.temps_c.len() || table.speeds_rpm.is_empty() {
-                return Err(Error::Parse {
-                    path: p.clone(),
-                    value: line.to_owned(),
-                });
+    let mut tables = Vec::new();
+    let mut first_err = None;
+    for line in raw.lines() {
+        match parse_fan_table_line(&p, line) {
+            Ok(table) => tables.push(table),
+            Err(err) => {
+                log::warn!("wmi bridge: skipping malformed fan_table line: {line}");
+                first_err.get_or_insert(err);
             }
-            Ok(table)
-        })
-        .collect()
+        }
+    }
+    match (tables.is_empty(), first_err) {
+        (true, Some(err)) => Err(err),
+        _ => Ok(tables),
+    }
+}
+
+fn parse_fan_table_line(p: &std::path::Path, line: &str) -> Result<FanTable> {
+    let parse_err = || Error::Parse {
+        path: p.to_path_buf(),
+        value: line.to_owned(),
+    };
+    let field = |name: &str| -> Result<&str> {
+        line.split_ascii_whitespace()
+            .find_map(|part| part.strip_prefix(name))
+            .ok_or_else(parse_err)
+    };
+    let byte = |name: &str| -> Result<u8> { field(name)?.parse().map_err(|_| parse_err()) };
+    let values = |name: &str| -> Result<Vec<u32>> {
+        field(name)?
+            .split(',')
+            .map(|value| value.parse().map_err(|_| parse_err()))
+            .collect()
+    };
+    let table = FanTable {
+        instance: field("instance=")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(0),
+        mode: byte("mode=")?,
+        fan_id: byte("fan_id=")?,
+        sensor_id: byte("sensor_id=")?,
+        speeds_rpm: values("speeds=")?,
+        temps_c: values("temps=")?,
+    };
+    if table.speeds_rpm.len() != table.temps_c.len() || table.speeds_rpm.is_empty() {
+        return Err(parse_err());
+    }
+    Ok(table)
 }
 
 pub fn get_fan_curve() -> Result<[u8; FAN_CURVE_POINTS]> {
