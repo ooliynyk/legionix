@@ -30,9 +30,9 @@
 
 ## Delegation
 
-- For every non-trivial task, explicitly route independent read-heavy work to
-  the narrowest read-only agent before implementation; announce its task,
-  model, and scope in commentary.
+- For every non-trivial task with an independent read-heavy slice, explicitly
+  route that slice to the narrowest read-only agent before implementation;
+  announce its task, model, and scope in commentary.
 - Keep architecture, firmware safety decisions, cross-module changes, and final integration in the primary agent.
 - Ask delegated agents for findings only; they should not create overlapping commits.
 - Run independent audits in parallel when they do not touch the same files.
@@ -40,12 +40,22 @@
   independent safety or release audits materially reduce risk.
 - Give subagents narrow prompts with only the relevant paths, symbols, and
   symptoms. Prefer a 1–3 turn fork over full conversation history.
-- Route discovery/logs to `legionix_explorer`; semantic MCP checks to
-  `legionix_e2e_auditor`; Rust crate/test selection to `rust_test_triager`;
-  release chains to `release_provenance_auditor`; locale/copy checks to
+- Start tightly bounded mechanical reconnaissance with
+  `legionix_spark_scout`: exact call-site and ownership maps, small-diff impact
+  inventories, Cargo feature/test lookup, locale-key parity, and agent-contract
+  drift. It uses GPT-5.3-Codex-Spark's separate quota; keep prompts narrow so
+  its speed is spent on repeatable evidence gathering rather than open-ended
+  reasoning.
+- Escalate ambiguous cross-module code/log/capability tracing to
+  `legionix_explorer`; semantic MCP checks to `legionix_e2e_auditor`; release
+  chains to `release_provenance_auditor`; terminology and text-length risks to
   `localization_auditor`; Linux desktop DE/WM/tray/portal checks to
   `linux_gui_platform_auditor`; and Rust/Linux kernel-driver-firmware safety
   to `firmware_safety_auditor`.
+- Do not send the same question to both Spark and a specialist. Spark may build
+  a bounded inventory first; involve the specialist only when the evidence
+  needs domain or safety judgment. Never delegate final firmware, E2E, release,
+  security, or architecture decisions to Spark.
 - Reserve global `reviewer` for independent risky-diff review and `architect`
   for exceptional cross-module decisions. Auditors return findings only;
   they never edit, commit, or write hardware.
