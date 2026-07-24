@@ -194,6 +194,29 @@ the fan-table ceiling is cached for 60 seconds (10-second retry after
 failure), while firmware attributes used for active-preset matching refresh
 every 30 seconds. Profile/menu state remains live on every loop.
 
+### Tray profile automation
+
+The tray supports transition-only AC rules and first-match process rules. It
+does not continuously enforce a profile: an explicit menu choice suppresses
+every currently matching process rule until the process exits, and remains in
+force until a later AC edge. Manual intent advances an epoch before its request
+is queued; automatic requests prepared by older ticks are cancelled even when
+thread scheduling puts them behind the click in the FIFO.
+
+Process discovery is restricted to the current UID. The full `/proc/PID/exe`
+basename is preferred, argv[0] is the fallback, and `comm` remains an alias for
+compatibility. The PID directory UID and stat starttime are checked before and
+after reading names so a recycled PID cannot trigger another process's rule.
+
+Custom transitions never guess a fallback preset. The tray supplies an exact
+preset plus the last explicitly applied and verified custom fan curve. The
+daemon validates the entire request before changing the profile and applies
+profile, tunables, and curve under one hardware-mutation lock. Missing,
+duplicate, malformed, skipped, clamped, or failed tunable outcomes make the
+operation incomplete; the daemon attempts rollback and the tray retries or
+reverts instead of declaring the rule active. Failed AC transitions remain
+pending until success, a newer AC edge, or explicit manual intent.
+
 ## Fan curve editor (Performance page)
 
 Chart-style, 10 draggable dots on a `TouchArea` overlay. Each dot is a

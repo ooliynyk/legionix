@@ -1079,9 +1079,20 @@ impl AppState {
                             service::status_line(&app, message);
                         } else {
                             log::info!("UI SetFanCurve result: firmware read-back confirmed; levels={levels_vec:?}");
-                            let mut config = legionix_core::GuiConfig::load();
-                            if config.remember_verified_custom_fan_curve(&levels_vec) {
-                                config.save();
+                            let stored = match legionix_core::GuiConfig::update(|config| {
+                                config.remember_verified_custom_fan_curve(&levels_vec);
+                            }) {
+                                Ok(config) => config
+                                    .verified_custom_fan_curve()
+                                    .is_some_and(|curve| curve.as_slice() == levels_vec.as_slice()),
+                                Err(error) => {
+                                    log::warn!(
+                                        "fan curve: verified curve persistence failed: {error}"
+                                    );
+                                    false
+                                }
+                            };
+                            if stored {
                                 log::info!(
                                     "fan curve: stored verified user curve for future custom profile transitions; levels={levels_vec:?}"
                                 );
@@ -1560,14 +1571,16 @@ impl AppState {
         {
             let weak = self.weak.clone();
             app.on_set_language(move |index| {
-                let mut cfg = legionix_core::GuiConfig::load();
-                cfg.language = match index {
-                    1 => "en",
-                    2 => "uk",
-                    _ => "auto",
+                if let Err(error) = legionix_core::GuiConfig::update(|cfg| {
+                    cfg.language = match index {
+                        1 => "en",
+                        2 => "uk",
+                        _ => "auto",
+                    }
+                    .to_string();
+                }) {
+                    log::warn!("language persistence failed: {error}");
                 }
-                .to_string();
-                cfg.save();
                 if let Some(app) = weak.upgrade() {
                     let lang = i18n::effective_lang();
                     i18n::refresh_text(&app);
@@ -1580,9 +1593,9 @@ impl AppState {
             let weak = self.weak.clone();
             app.on_set_font_scale(move |index| {
                 let scale = font_scale_from_index(index);
-                let mut cfg = legionix_core::GuiConfig::load();
-                cfg.font_scale = scale;
-                cfg.save();
+                if let Err(error) = legionix_core::GuiConfig::update(|cfg| cfg.font_scale = scale) {
+                    log::warn!("font scale persistence failed: {error}");
+                }
                 if let Some(app) = weak.upgrade() {
                     app.set_text_scale(scale);
                     app.set_font_scale_index(index);
@@ -1617,9 +1630,11 @@ impl AppState {
         {
             let weak = self.weak.clone();
             app.on_set_tray_icon_style(move |index| {
-                let mut config = legionix_core::GuiConfig::load();
-                config.tray_icon_style = if index == 1 { "dial" } else { "digits" }.to_string();
-                config.save();
+                if let Err(error) = legionix_core::GuiConfig::update(|config| {
+                    config.tray_icon_style = if index == 1 { "dial" } else { "digits" }.to_string();
+                }) {
+                    log::warn!("tray icon style persistence failed: {error}");
+                }
                 if let Some(app) = weak.upgrade() {
                     app.set_tray_icon_style_index(index);
                 }
@@ -1629,9 +1644,12 @@ impl AppState {
             let weak = self.weak.clone();
             app.on_set_profile_on_ac(move |index| {
                 if let Some(app) = weak.upgrade() {
-                    let mut config = legionix_core::GuiConfig::load();
-                    config.profile_on_ac = profile_choice_at(&app, index);
-                    config.save();
+                    let profile = profile_choice_at(&app, index);
+                    if let Err(error) = legionix_core::GuiConfig::update(|config| {
+                        config.profile_on_ac = profile;
+                    }) {
+                        log::warn!("AC profile automation persistence failed: {error}");
+                    }
                     app.set_profile_on_ac_index(index);
                 }
             });
@@ -1640,19 +1658,69 @@ impl AppState {
             let weak = self.weak.clone();
             app.on_set_profile_on_battery(move |index| {
                 if let Some(app) = weak.upgrade() {
-                    let mut config = legionix_core::GuiConfig::load();
-                    config.profile_on_battery = profile_choice_at(&app, index);
-                    config.save();
+                    let profile = profile_choice_at(&app, index);
+                    if let Err(error) = legionix_core::GuiConfig::update(|config| {
+                        config.profile_on_battery = profile;
+                    }) {
+                        log::warn!("battery profile automation persistence failed: {error}");
+                    }
                     app.set_profile_on_battery_index(index);
                 }
             });
         }
         {
             let weak = self.weak.clone();
+            app.on_add_app_rule(move |pattern, profile_index| {
+                let pattern = pattern.trim().to_string();
+                let Some(app) = weak.upgrade() else { return };
+                // The rules combo has no "off" entry, so the index maps
+                // straight into the raw profile choices.
+                let Some(profile) = app
+                    .get_choices()
+                    .row_data(profile_index.max(0) as usize)
+                    .map(|choice| choice.to_string())
+                else {
+                    return;
+                };
+                if pattern.is_empty() {
+                    return;
+                }
+                if let Err(error) = legionix_core::GuiConfig::update(|config| {
+                    config
+                        .app_profile_rules
+                        .retain(|rule| rule.pattern != pattern);
+                    config
+                        .app_profile_rules
+                        .push(legionix_core::gui_config::AppProfileRule { pattern, profile });
+                }) {
+                    log::warn!("app profile rule persistence failed: {error}");
+                }
+                service::refresh_sensors(&app);
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_remove_app_rule(move |index| {
+                let Some(app) = weak.upgrade() else { return };
+                let index = index.max(0) as usize;
+                if let Err(error) = legionix_core::GuiConfig::update(|config| {
+                    if index < config.app_profile_rules.len() {
+                        config.app_profile_rules.remove(index);
+                    }
+                }) {
+                    log::warn!("app profile rule removal failed: {error}");
+                }
+                service::refresh_sensors(&app);
+            });
+        }
+        {
+            let weak = self.weak.clone();
             app.on_set_auto_update(move |enabled| {
-                let mut cfg = legionix_core::GuiConfig::load();
-                cfg.auto_update_check = enabled;
-                cfg.save();
+                if let Err(error) =
+                    legionix_core::GuiConfig::update(|cfg| cfg.auto_update_check = enabled)
+                {
+                    log::warn!("auto-update preference persistence failed: {error}");
+                }
                 if let Some(app) = weak.upgrade() {
                     app.set_auto_update(enabled);
                 }

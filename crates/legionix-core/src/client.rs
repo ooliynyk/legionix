@@ -13,6 +13,12 @@ use zbus::proxy;
 pub trait Manager {
     fn status(&self) -> zbus::Result<String>;
     fn set_profile(&self, profile: &str) -> zbus::Result<()>;
+    fn apply_profile_state(
+        &self,
+        profile: &str,
+        tunables_json: &str,
+        fan_curve: Vec<u8>,
+    ) -> zbus::Result<String>;
     fn set_attribute(&self, name: &str, value: i64) -> zbus::Result<()>;
     fn apply_tunables(&self, tunables_json: &str) -> zbus::Result<String>;
     fn set_battery_conservation(&self, enabled: bool) -> zbus::Result<()>;

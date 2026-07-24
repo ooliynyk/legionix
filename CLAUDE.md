@@ -40,6 +40,13 @@ dark/light come from xdg-desktop-portal; tray goes through SNI; icons through
 hicolor. DE-conditional code is allowed only for capability detection
 (tray-host warning text, installer bootstrap) — never for look.
 
+## Hygiene
+
+At the end of a build-heavy session: `rm -rf target/debug target/flycheck*`
+(rust-analyzer's debug artifacts dwarf everything else — 10GB+ within days)
+and `rm -rf ~/.cargo/registry/src` (re-extracted on demand). Keep
+`target/release` while iterating; wipe it too when handing the machine back.
+
 ## Commands
 
 Allowed without asking: `cargo check/test/build/clippy` (add

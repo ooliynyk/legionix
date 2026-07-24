@@ -397,10 +397,13 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let restart = restart_update_timer.clone();
         app.on_set_update_check_interval(move |minutes| {
-            let mut cfg = legionix_core::GuiConfig::load();
-            cfg.update_check_interval_min = minutes;
-            cfg.save();
-            restart(cfg.effective_update_interval_min());
+            let cfg = legionix_core::GuiConfig::update(|cfg| {
+                cfg.update_check_interval_min = minutes;
+            });
+            match cfg {
+                Ok(cfg) => restart(cfg.effective_update_interval_min()),
+                Err(error) => log::warn!("update interval persistence failed: {error}"),
+            }
         });
     }
 

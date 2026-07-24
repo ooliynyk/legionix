@@ -1,5 +1,5 @@
 import { Slider, ComboBox, Switch, ScrollView, Palette } from "std-widgets.slint";
-import { AttrRow, InfoRow, UiText, FanEntry, TempEntry, GpuEntry } from "types.slint";
+import { AppRuleRow, AttrRow, InfoRow, UiText, FanEntry, TempEntry, GpuEntry } from "types.slint";
 import { Theme } from "theme.slint";
 import { Tooltip } from "tooltip.slint";
 import { Icon } from "components/icon.slint";
@@ -134,6 +134,7 @@ export component AppWindow inherits Window {
     in property <[string]> auto-profile-options: [];
     in property <int> profile-on-ac-index: 0;
     in property <int> profile-on-battery-index: 0;
+    in property <[AppRuleRow]> app-rules: [];
     in property <int> active-preset-index: -1;
     in property <string> active-preset-name: "";
     in property <bool> custom-profile-available: false;
@@ -155,6 +156,8 @@ export component AppWindow inherits Window {
     callback set-tray-icon-style(int);
     callback set-profile-on-ac(int);
     callback set-profile-on-battery(int);
+    callback add-app-rule(string, int);
+    callback remove-app-rule(int);
     callback attr-edited(string, int);
     callback apply-tunables();
     callback reset-changes();
@@ -822,6 +825,8 @@ export component AppWindow inherits Window {
                 auto-profile-options: root.auto-profile-options;
                 profile-on-ac-index: root.profile-on-ac-index;
                 profile-on-battery-index: root.profile-on-battery-index;
+                app-rules: root.app-rules;
+                rule-profile-options: root.choices-display;
                 set-language(i) => { root.set-language(i); }
                 set-autostart(v) => { root.set-autostart(v); }
                 set-font-scale(i) => { root.set-font-scale(i); }
@@ -829,6 +834,8 @@ export component AppWindow inherits Window {
                 set-tray-icon-style(i) => { root.set-tray-icon-style(i); }
                 set-profile-on-ac(i) => { root.set-profile-on-ac(i); }
                 set-profile-on-battery(i) => { root.set-profile-on-battery(i); }
+                add-app-rule(p, i) => { root.add-app-rule(p, i); }
+                remove-app-rule(i) => { root.remove-app-rule(i); }
                 auto-update: root.auto-update;
                 update-check-interval-min: root.update-check-interval-min;
                 igpu-primary: root.igpu-primary;

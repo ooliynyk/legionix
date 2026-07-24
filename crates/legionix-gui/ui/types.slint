@@ -16,6 +16,11 @@ export struct AttrRow {
     warning: string,      // localized message shown on hover when out-of-range
 }
 
+export struct AppRuleRow {
+    pattern: string,
+    profile: string,
+}
+
 export struct InfoRow {
     key: string,
     value: string,
@@ -185,6 +190,11 @@ export struct UiText {
     auto-profile-ac: string,
     auto-profile-battery: string,
     auto-profile-off: string,
+    app-rules: string,
+    app-rules-desc: string,
+    app-rules-placeholder: string,
+    app-rules-add: string,
+    app-rules-remove: string,
     igpu-primary: string,
     igpu-primary-desc: string,
     igpu-primary-needs-relogin: string,

@@ -6,6 +6,7 @@
 //! idle, so it can autostart on login without punishing the memory budget
 //! that the GUI would otherwise cost 24/7.
 
+mod automation;
 mod dial;
 mod gui;
 mod render;
@@ -14,6 +15,13 @@ mod single_instance;
 mod theme;
 
 use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 use legionix_core::i18n::Lang;
 use legionix_core::t;
@@ -38,6 +46,12 @@ struct LegionixTray {
     lang: Lang,
     active_preset: String,
     icon_style: render::IconStyle,
+    /// Menu switches go through the same serialized executor as the
+    /// automations, so a manual choice is always the last write and can
+    /// never be raced by a queued automation switch.
+    switch_tx: std::sync::mpsc::Sender<SwitchRequest>,
+    manual_epoch: Arc<AtomicU64>,
+    request_seq: Arc<AtomicU64>,
 }
 
 impl ksni::Tray for LegionixTray {
@@ -153,14 +167,36 @@ impl ksni::Tray for LegionixTray {
             } else {
                 format!("   {display}")
             };
-            let active_preset = self.active_preset.clone();
             items.push(
                 StandardItem {
                     label,
-                    activate: Box::new(move |_tray: &mut Self| {
-                        let c = c.clone();
-                        let active_preset = active_preset.clone();
-                        std::thread::spawn(move || switch_profile(c, active_preset));
+                    activate: Box::new(move |tray: &mut Self| {
+                        // Increment before enqueueing. Automatic requests
+                        // carry the tick's older epoch and are cancelled by
+                        // the executor even if they were queued later.
+                        let epoch = tray.manual_epoch.fetch_add(1, Ordering::AcqRel) + 1;
+                        let config = GuiConfig::load();
+                        let state = match target_profile_state(&c, &tray.profile, &config) {
+                            Ok(state) => state,
+                            Err(error) => {
+                                log::warn!("tray: cannot capture manual profile state: {error}");
+                                return;
+                            }
+                        };
+                        if tray
+                            .switch_tx
+                            .send(SwitchRequest {
+                                request_id: next_request_id(&tray.request_seq),
+                                profile: state.profile,
+                                attrs: state.attrs,
+                                fan_curve: state.fan_curve,
+                                kind: RequestKind::Manual,
+                                manual_epoch: epoch,
+                            })
+                            .is_err()
+                        {
+                            log::warn!("tray: profile executor stopped before manual request");
+                        }
                     }),
                     ..Default::default()
                 }
@@ -181,9 +217,11 @@ impl ksni::Tray for LegionixTray {
                 label,
                 activate: Box::new(move |tray: &mut Self| {
                     tray.icon_style = style;
-                    let mut config = GuiConfig::load();
-                    config.tray_icon_style = style.config_value().to_string();
-                    config.save();
+                    if let Err(error) = GuiConfig::update(|config| {
+                        config.tray_icon_style = style.config_value().to_string();
+                    }) {
+                        log::warn!("tray: icon style persistence failed: {error}");
+                    }
                 }),
                 ..Default::default()
             }
@@ -224,53 +262,341 @@ impl ksni::Tray for LegionixTray {
     }
 }
 
-/// Ask the daemon to switch profile; when the new profile is custom,
-/// immediately follow with `apply_tunables` using the active preset's attrs.
-/// Firmware can revert tunables on this transition, so this is unconditional.
-/// Not in max-power: attribute writes there return EBUSY (verified 16APH8).
-fn switch_profile(profile: String, active_preset: String) {
+/// One profile switch handed to the serialized executor thread.
+struct SwitchRequest {
+    request_id: u64,
+    profile: String,
+    /// Immutable state captured when ordering was decided. The executor never
+    /// reloads a mutable preset store later.
+    attrs: BTreeMap<String, i64>,
+    fan_curve: Option<Vec<u8>>,
+    kind: RequestKind,
+    manual_epoch: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RequestKind {
+    Manual,
+    Process,
+    Power,
+}
+
+struct SwitchResult {
+    request_id: u64,
+    kind: RequestKind,
+    profile: String,
+    outcome: automation::SwitchOutcome,
+}
+
+#[derive(Clone)]
+struct ProfileState {
+    profile: String,
+    attrs: BTreeMap<String, i64>,
+    fan_curve: Option<Vec<u8>>,
+}
+
+#[derive(Default)]
+struct PowerAutomation {
+    observed: Option<bool>,
+    pending: Option<String>,
+    in_flight: Option<(u64, String)>,
+}
+
+impl PowerAutomation {
+    fn observe(&mut self, ac: bool, config: &GuiConfig, choices: &[String]) {
+        if self.observed.is_some_and(|previous| previous != ac) {
+            let target = if ac {
+                &config.profile_on_ac
+            } else {
+                &config.profile_on_battery
+            };
+            self.pending = (!target.is_empty() && choices.contains(target)).then(|| target.clone());
+        }
+        self.observed = Some(ac);
+    }
+
+    fn request(&mut self, current: &str, request_id: u64) -> Option<String> {
+        if self.in_flight.is_some() {
+            return None;
+        }
+        if self.pending.as_deref() == Some(current) {
+            self.pending = None;
+            return None;
+        }
+        let target = self.pending.clone()?;
+        self.in_flight = Some((request_id, target.clone()));
+        Some(target)
+    }
+
+    fn confirm(&mut self, request_id: u64, profile: &str, outcome: automation::SwitchOutcome) {
+        if !self
+            .in_flight
+            .as_ref()
+            .is_some_and(|(bound, target)| *bound == request_id && target == profile)
+        {
+            return;
+        }
+        self.in_flight = None;
+        if outcome == automation::SwitchOutcome::Applied && self.pending.as_deref() == Some(profile)
+        {
+            self.pending = None;
+        }
+    }
+
+    fn take_pending(&mut self) -> Option<String> {
+        self.in_flight = None;
+        self.pending.take()
+    }
+
+    fn manual_override(&mut self, current_ac: Option<bool>) {
+        self.pending = None;
+        self.in_flight = None;
+        if let Some(ac) = current_ac {
+            // Rebase the edge detector on the sample visible with the manual
+            // action. Otherwise an AC edge that happened just before the
+            // click but is first sampled now would be queued after it.
+            self.observed = Some(ac);
+        }
+    }
+}
+
+fn next_request_id(sequence: &AtomicU64) -> u64 {
+    sequence.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+fn authoritative_custom_curve() -> Result<Option<Vec<u8>>, String> {
+    match legionix_core::wmi_bridge::get_fan_curve() {
+        Ok(curve) => Ok(Some(curve.to_vec())),
+        Err(legionix_core::Error::NotFound(_)) | Err(legionix_core::Error::NotSupported(_)) => {
+            Ok(None)
+        }
+        Err(legionix_core::Error::Read { source, .. })
+            if source.kind() == std::io::ErrorKind::NotFound =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(format!("cannot snapshot current fan curve: {error}")),
+    }
+}
+
+fn available_tunables() -> Result<Vec<legionix_core::attributes::Attribute>, String> {
+    match attributes::list() {
+        Ok(attributes) => Ok(attributes),
+        Err(legionix_core::Error::NotFound(_)) => Ok(Vec::new()),
+        Err(legionix_core::Error::Read { source, .. })
+            if source.kind() == std::io::ErrorKind::NotFound =>
+        {
+            Ok(Vec::new())
+        }
+        Err(error) => Err(format!("cannot read current tunables: {error}")),
+    }
+}
+
+fn live_tunable_values() -> Result<BTreeMap<String, i64>, String> {
+    available_tunables().map(|attributes| {
+        attributes
+            .into_iter()
+            .map(|attribute| (attribute.name, attribute.current))
+            .collect()
+    })
+}
+
+fn current_profile_state(profile: &str) -> Result<ProfileState, String> {
+    if profile == "custom" {
+        Ok(ProfileState {
+            profile: profile.to_owned(),
+            attrs: live_tunable_values()?,
+            fan_curve: authoritative_custom_curve()?,
+        })
+    } else {
+        Ok(ProfileState {
+            profile: profile.to_owned(),
+            attrs: BTreeMap::new(),
+            fan_curve: None,
+        })
+    }
+}
+
+fn fresh_active_preset_attrs() -> Result<BTreeMap<String, i64>, String> {
+    let live = available_tunables()?;
+    if live.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let store =
+        preset::Store::load().map_err(|error| format!("cannot load preset store: {error}"))?;
+    store
+        .find_active(&live)
+        .map(|preset| preset.attrs.clone())
+        .ok_or_else(|| "live tunables do not match an exact saved preset".into())
+}
+
+fn target_profile_state(
+    profile: &str,
+    current_profile: &str,
+    config: &GuiConfig,
+) -> Result<ProfileState, String> {
+    let custom = profile == "custom";
+    if custom && current_profile == "custom" {
+        return current_profile_state(profile);
+    }
+    let fan_curve = if custom {
+        config
+            .verified_custom_fan_curve()
+            .map(|curve| curve.to_vec())
+    } else {
+        None
+    };
+    Ok(ProfileState {
+        profile: profile.to_owned(),
+        attrs: if custom {
+            fresh_active_preset_attrs()?
+        } else {
+            BTreeMap::new()
+        },
+        fan_curve,
+    })
+}
+
+fn profile_state_outcome(
+    response: &str,
+    profile: &str,
+    attrs: &BTreeMap<String, i64>,
+    fan_curve_requested: bool,
+) -> Result<automation::SwitchOutcome, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(response).map_err(|error| format!("malformed response: {error}"))?;
+    let object = value
+        .as_object()
+        .ok_or_else(|| "response is not an object".to_owned())?;
+    let applied = object
+        .get("applied")
+        .and_then(serde_json::Value::as_bool)
+        .ok_or_else(|| "response has no boolean applied field".to_owned())?;
+    let returned_profile = object
+        .get("profile")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| "response has no profile".to_owned())?;
+    if returned_profile != profile {
+        return Err(format!(
+            "response profile {returned_profile:?} != requested {profile:?}"
+        ));
+    }
+    let outcomes = object
+        .get("tunables")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| "response has no tunables array".to_owned())?;
+    if outcomes.len() != attrs.len() {
+        return Err(format!(
+            "response has {} tunable outcomes for {} requests",
+            outcomes.len(),
+            attrs.len()
+        ));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut complete = true;
+    for outcome in outcomes {
+        let attr = outcome
+            .get("attr")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| "tunable outcome has no attr".to_owned())?;
+        if !attrs.contains_key(attr) || !seen.insert(attr) {
+            return Err(format!(
+                "unexpected or duplicate tunable outcome for {attr:?}"
+            ));
+        }
+        let value = outcome
+            .get("value")
+            .and_then(serde_json::Value::as_i64)
+            .ok_or_else(|| format!("tunable outcome for {attr:?} has no value"))?;
+        if attrs.get(attr) != Some(&value) {
+            return Err(format!(
+                "tunable outcome for {attr:?} reports {value}, requested {}",
+                attrs[attr]
+            ));
+        }
+        if outcome.get("status").and_then(serde_json::Value::as_str) != Some("applied") {
+            complete = false;
+        }
+    }
+    let fan_status = object
+        .get("fan_curve")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| "response has no fan_curve status".to_owned())?;
+    let expected_fan = if fan_curve_requested {
+        "applied"
+    } else {
+        "not_requested"
+    };
+    if fan_status != expected_fan {
+        complete = false;
+    }
+    let observed_target = object
+        .get("observed_profile")
+        .and_then(serde_json::Value::as_str)
+        == Some(profile);
+    if applied && complete && observed_target {
+        Ok(automation::SwitchOutcome::Applied)
+    } else if observed_target {
+        Ok(automation::SwitchOutcome::ProfileOnly)
+    } else {
+        Ok(automation::SwitchOutcome::Failed)
+    }
+}
+
+fn failure_outcome_for(profile: &str) -> automation::SwitchOutcome {
+    let landed = ProfileInterface::discover()
+        .and_then(|interface| interface.current())
+        .is_ok_and(|current| current == profile);
+    if landed {
+        automation::SwitchOutcome::ProfileOnly
+    } else {
+        automation::SwitchOutcome::Failed
+    }
+}
+
+fn switch_profile(request: &SwitchRequest) -> automation::SwitchOutcome {
     let Some(proxy) = client::connect() else {
         log::warn!("tray: daemon unreachable, cannot switch profile");
-        return;
+        return automation::SwitchOutcome::Failed;
     };
-    if let Err(e) = proxy.set_profile(&profile) {
-        log::warn!("tray: set_profile {profile:?} failed: {e}");
-        return;
-    }
-    if !allows_attribute_writes(profile.as_str()) {
-        return;
-    }
-    let store = match preset::Store::load() {
-        Ok(s) => s,
-        Err(e) => {
-            log::warn!("tray: preset store load failed: {e}");
-            return;
+    let attrs_json = if allows_attribute_writes(request.profile.as_str()) {
+        match serde_json::to_string(&request.attrs) {
+            Ok(json) => json,
+            Err(error) => {
+                log::warn!("tray: cannot serialize captured tunables: {error}");
+                return automation::SwitchOutcome::Failed;
+            }
         }
-    };
-    // Prefer the app-designated active preset; if none, fall back to the
-    // first entry in the store (Performance by default) so the machine
-    // never lands in bare firmware limits.
-    let preset = if !active_preset.is_empty()
-        && let Some(p) = store.find(&active_preset)
-    {
-        p
-    } else if let Some(p) = store.presets.first() {
-        log::info!("tray: no active preset, falling back to {:?}", p.name);
-        p
     } else {
-        log::debug!("tray: preset store empty");
-        return;
+        String::new()
     };
-    let json = match serde_json::to_string(&preset.attrs) {
-        Ok(j) => j,
-        Err(e) => {
-            log::warn!("tray: preset attrs serialize failed: {e}");
-            return;
+    let curve = if request.profile == "custom" {
+        request.fan_curve.clone().unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    match proxy.apply_profile_state(&request.profile, &attrs_json, curve.clone()) {
+        Ok(response) => {
+            match profile_state_outcome(
+                &response,
+                &request.profile,
+                &request.attrs,
+                !curve.is_empty(),
+            ) {
+                Ok(outcome) => outcome,
+                Err(error) => {
+                    log::warn!("tray: invalid ApplyProfileState response: {error}; raw={response}");
+                    failure_outcome_for(&request.profile)
+                }
+            }
         }
-    };
-    match proxy.apply_tunables(&json) {
-        Ok(_) => log::info!("tray: re-applied preset {:?} on {profile}", preset.name),
-        Err(e) => log::warn!("tray: apply_tunables failed: {e}"),
+        Err(error) => {
+            log::warn!(
+                "tray: ApplyProfileState {:?} failed: {error}",
+                request.profile
+            );
+            failure_outcome_for(&request.profile)
+        }
     }
 }
 
@@ -363,6 +689,32 @@ fn main() {
 
     use ksni::TrayMethods;
     async_io::block_on(async {
+        // One executor serializes tray-originated requests. Manual intent
+        // also advances an epoch: any automatic request prepared by an older
+        // tick is cancelled, including one queued after the click.
+        let (switch_tx, switch_rx) = std::sync::mpsc::channel::<SwitchRequest>();
+        let (confirm_tx, confirm_rx) = std::sync::mpsc::channel::<SwitchResult>();
+        let manual_epoch = Arc::new(AtomicU64::new(0));
+        let request_seq = Arc::new(AtomicU64::new(0));
+        let executor_epoch = Arc::clone(&manual_epoch);
+        std::thread::spawn(move || {
+            for req in switch_rx {
+                let outcome = if req.kind != RequestKind::Manual
+                    && req.manual_epoch != executor_epoch.load(Ordering::Acquire)
+                {
+                    automation::SwitchOutcome::Cancelled
+                } else {
+                    switch_profile(&req)
+                };
+                let _ = confirm_tx.send(SwitchResult {
+                    request_id: req.request_id,
+                    kind: req.kind,
+                    profile: req.profile,
+                    outcome,
+                });
+            }
+        });
+
         let config = GuiConfig::load();
         let tray = LegionixTray {
             temp: 0,
@@ -375,6 +727,9 @@ fn main() {
             lang: effective_lang(&config),
             active_preset: String::new(),
             icon_style: render::IconStyle::from_config(&config.tray_icon_style),
+            switch_tx: switch_tx.clone(),
+            manual_epoch: Arc::clone(&manual_epoch),
+            request_seq: Arc::clone(&request_seq),
         };
         let handle = match tray.spawn().await {
             Ok(h) => h,
@@ -386,10 +741,31 @@ fn main() {
 
         let mut active_preset = String::new();
         let mut slow_tick = 0u8;
-        // Power-source automation baseline: the first sample only records
-        // the current state, so a tray (re)start never flips the profile.
-        let mut last_ac: Option<bool> = None;
+        let mut process_auto = automation::ProcessAutomation::default();
+        let mut power_auto = PowerAutomation::default();
+        let mut process_restore: Option<ProfileState> = None;
+        let mut seen_manual_epoch = 0;
         loop {
+            // Outcomes of finished automation switches land BEFORE the
+            // profile snapshot below is taken (the executor sends its
+            // result only after the D-Bus write completed), so a confirmed
+            // switch is always compared against state read after it — a
+            // stale snapshot can never fake a manual override.
+            while let Ok(result) = confirm_rx.try_recv() {
+                match result.kind {
+                    RequestKind::Process => {
+                        process_auto.confirm(result.request_id, result.outcome);
+                        if !process_auto.engaged() {
+                            process_restore = None;
+                        }
+                    }
+                    RequestKind::Power => {
+                        power_auto.confirm(result.request_id, &result.profile, result.outcome)
+                    }
+                    RequestKind::Manual => {}
+                }
+            }
+            let tick_epoch = manual_epoch.load(Ordering::Acquire);
             let snap = sensors::tray_sample().unwrap_or_default();
             let (profile, choices) = match ProfileInterface::discover() {
                 Ok(iface) => (
@@ -405,39 +781,153 @@ fn main() {
             let lang = effective_lang(&config);
             let icon_style = render::IconStyle::from_config(&config.tray_icon_style);
 
-            // Power-source automation: apply the configured profile on an
-            // AC plug/unplug TRANSITION only — manual choices stay in force
-            // until the next transition, and an unset ("") side disables it.
-            if let Some(ac) = snap.ac_online {
-                if let Some(previous) = last_ac
-                    && previous != ac
-                {
-                    let target = if ac {
-                        &config.profile_on_ac
-                    } else {
-                        &config.profile_on_battery
-                    };
-                    if !target.is_empty() && *target != profile && choices.contains(target) {
-                        log::info!(
-                            "power-source automation: ac={ac}; switching profile {profile} -> {target}"
-                        );
-                        let target = target.clone();
-                        let preset = active_preset.clone();
-                        std::thread::spawn(move || switch_profile(target, preset));
-                    }
-                }
-                last_ac = Some(ac);
-            }
+            // The active preset must be known before any automation may
+            // switch: a rule firing on the very first tick would otherwise
+            // apply a fallback preset's hardware limits instead of the
+            // actually active ones.
             if slow_tick == 0 {
                 active_preset = preset::Store::load()
                     .ok()
                     .and_then(|store| {
                         let live = attributes::list().unwrap_or_default();
-                        store.find_active(&live).map(|p| p.name.clone())
+                        store.find_active(&live).map(|preset| preset.name.clone())
                     })
                     .unwrap_or_default();
             }
             slow_tick = (slow_tick + 1) % 10;
+
+            // App-triggered automation: /proc is scanned only when rules
+            // exist; an emptied rule list still reverts through the same
+            // state machine instead of abandoning the forced profile.
+            if profile != "?" {
+                let running = if config.app_profile_rules.is_empty() {
+                    Vec::new()
+                } else {
+                    automation::running_process_names()
+                };
+                if tick_epoch != seen_manual_epoch {
+                    process_auto.manual_override(&config.app_profile_rules, &running);
+                    power_auto.manual_override(snap.ac_online);
+                    process_restore = None;
+                    seen_manual_epoch = tick_epoch;
+                }
+                let was_engaged = process_auto.engaged();
+                if let Some(target) =
+                    process_auto.evaluate(&config.app_profile_rules, &running, &profile, &choices)
+                {
+                    log::info!("app automation: switching profile {profile} -> {target}");
+                    let engaging = process_auto.awaiting_engage();
+                    let mut capture_failed = false;
+                    if engaging && !was_engaged {
+                        match current_profile_state(&profile) {
+                            Ok(state) => process_restore = Some(state),
+                            Err(error) => {
+                                log::warn!("app automation: cannot capture revert state: {error}");
+                                process_auto.confirm(0, automation::SwitchOutcome::Failed);
+                                capture_failed = true;
+                            }
+                        }
+                    }
+                    if !capture_failed {
+                        let captured_revert = if !engaging {
+                            process_restore
+                                .as_ref()
+                                .filter(|state| state.profile == target)
+                                .cloned()
+                        } else {
+                            None
+                        };
+                        let request_id = next_request_id(&request_seq);
+                        process_auto.bind_request(request_id);
+                        let target_state = captured_revert
+                            .map(Ok)
+                            .unwrap_or_else(|| target_profile_state(&target, &profile, &config));
+                        match target_state {
+                            Ok(target_state) => {
+                                if switch_tx
+                                    .send(SwitchRequest {
+                                        request_id,
+                                        profile: target_state.profile,
+                                        attrs: target_state.attrs,
+                                        fan_curve: target_state.fan_curve,
+                                        kind: RequestKind::Process,
+                                        manual_epoch: tick_epoch,
+                                    })
+                                    .is_err()
+                                {
+                                    log::warn!(
+                                        "app automation: profile executor stopped before request"
+                                    );
+                                    process_auto
+                                        .confirm(request_id, automation::SwitchOutcome::Failed);
+                                }
+                            }
+                            Err(error) => {
+                                log::warn!("app automation: cannot capture target state: {error}");
+                                process_auto.confirm(request_id, automation::SwitchOutcome::Failed);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Power-source automation: apply the configured profile on an
+            // AC plug/unplug TRANSITION only — manual choices stay in force
+            // until the next transition, and an unset ("") side disables it.
+            // An engaged app rule outranks it: the AC target then becomes
+            // the rule's revert profile instead of an immediate switch.
+            if let Some(ac) = snap.ac_online {
+                power_auto.observe(ac, &config, &choices);
+                if process_auto.engaged() {
+                    if let Some(target) = power_auto.take_pending() {
+                        log::info!(
+                            "power-source automation: ac={ac}; app rule active, deferring {target} to revert"
+                        );
+                        process_auto.set_revert(target);
+                    }
+                } else {
+                    let request_id = next_request_id(&request_seq);
+                    if let Some(target) = power_auto.request(&profile, request_id) {
+                        log::info!(
+                            "power-source automation: ac={ac}; switching profile {profile} -> {target}"
+                        );
+                        match target_profile_state(&target, &profile, &config) {
+                            Ok(target_state) => {
+                                if switch_tx
+                                    .send(SwitchRequest {
+                                        request_id,
+                                        profile: target_state.profile,
+                                        attrs: target_state.attrs,
+                                        fan_curve: target_state.fan_curve,
+                                        kind: RequestKind::Power,
+                                        manual_epoch: tick_epoch,
+                                    })
+                                    .is_err()
+                                {
+                                    log::warn!(
+                                        "power-source automation: profile executor stopped before request"
+                                    );
+                                    power_auto.confirm(
+                                        request_id,
+                                        &target,
+                                        automation::SwitchOutcome::Failed,
+                                    );
+                                }
+                            }
+                            Err(error) => {
+                                log::warn!(
+                                    "power-source automation: cannot capture target state: {error}"
+                                );
+                                power_auto.confirm(
+                                    request_id,
+                                    &target,
+                                    automation::SwitchOutcome::Failed,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
             let profile_for_update = profile.clone();
             let choices_for_update = choices.clone();
             let active_preset_for_update = active_preset.clone();
@@ -474,4 +964,147 @@ fn main() {
     // explicit use is intentional: otherwise non-lexical lifetimes may drop
     // an otherwise-unused guard immediately after acquisition.
     drop(session_bus_guard);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::{GuiConfig, PowerAutomation, profile_state_outcome};
+    use crate::automation::SwitchOutcome;
+
+    fn config() -> GuiConfig {
+        GuiConfig {
+            profile_on_ac: "performance".into(),
+            profile_on_battery: "low-power".into(),
+            ..GuiConfig::default()
+        }
+    }
+
+    #[test]
+    fn strict_profile_response_rejects_skips_duplicates_and_empty_outcomes() {
+        let attrs = BTreeMap::from([("ppt_pl1_spl".into(), 45), ("gpu_temp".into(), 80)]);
+        let response = |tunables: serde_json::Value| {
+            serde_json::json!({
+                "applied": true,
+                "profile": "custom",
+                "observed_profile": "custom",
+                "tunables": tunables,
+                "fan_curve": "not_requested",
+            })
+            .to_string()
+        };
+        let complete = response(serde_json::json!([
+            {"attr":"ppt_pl1_spl","value":45,"status":"applied"},
+            {"attr":"gpu_temp","value":80,"status":"applied"}
+        ]));
+        assert_eq!(
+            profile_state_outcome(&complete, "custom", &attrs, false),
+            Ok(SwitchOutcome::Applied)
+        );
+
+        let skipped = response(serde_json::json!([
+            {"attr":"ppt_pl1_spl","value":45,"status":"applied"},
+            {"attr":"gpu_temp","value":80,"status":"skipped"}
+        ]));
+        assert_eq!(
+            profile_state_outcome(&skipped, "custom", &attrs, false),
+            Ok(SwitchOutcome::ProfileOnly)
+        );
+        let duplicate = response(serde_json::json!([
+            {"attr":"ppt_pl1_spl","value":45,"status":"applied"},
+            {"attr":"ppt_pl1_spl","value":45,"status":"applied"}
+        ]));
+        assert!(profile_state_outcome(&duplicate, "custom", &attrs, false).is_err());
+        let wrong_value = response(serde_json::json!([
+            {"attr":"ppt_pl1_spl","value":44,"status":"applied"},
+            {"attr":"gpu_temp","value":80,"status":"applied"}
+        ]));
+        assert!(profile_state_outcome(&wrong_value, "custom", &attrs, false).is_err());
+        assert!(profile_state_outcome("[]", "custom", &attrs, false).is_err());
+        assert!(profile_state_outcome("{", "custom", &attrs, false).is_err());
+
+        let no_tunables = response(serde_json::json!([]));
+        assert_eq!(
+            profile_state_outcome(&no_tunables, "custom", &BTreeMap::new(), false),
+            Ok(SwitchOutcome::Applied)
+        );
+    }
+
+    #[test]
+    fn failed_power_transition_remains_pending_until_success_or_manual_override() {
+        let choices = ["low-power", "balanced", "performance"]
+            .map(String::from)
+            .to_vec();
+        let mut automation = PowerAutomation::default();
+        automation.observe(true, &config(), &choices);
+        assert_eq!(automation.request("balanced", 1), None);
+
+        automation.observe(false, &config(), &choices);
+        assert_eq!(automation.request("balanced", 2), Some("low-power".into()));
+        automation.confirm(2, "low-power", SwitchOutcome::Failed);
+        assert_eq!(automation.request("balanced", 3), Some("low-power".into()));
+        automation.confirm(3, "low-power", SwitchOutcome::Applied);
+        assert_eq!(automation.request("low-power", 4), None);
+
+        automation.observe(true, &config(), &choices);
+        assert_eq!(
+            automation.request("low-power", 5),
+            Some("performance".into())
+        );
+        automation.manual_override(None);
+        assert_eq!(automation.request("low-power", 6), None);
+    }
+
+    #[test]
+    fn newer_power_edge_survives_an_older_in_flight_confirmation() {
+        let choices = ["low-power", "balanced", "performance"]
+            .map(String::from)
+            .to_vec();
+        let mut automation = PowerAutomation::default();
+        automation.observe(true, &config(), &choices);
+        automation.observe(false, &config(), &choices);
+        assert_eq!(automation.request("balanced", 1), Some("low-power".into()));
+
+        automation.observe(true, &config(), &choices);
+        automation.confirm(1, "low-power", SwitchOutcome::Applied);
+        assert_eq!(
+            automation.request("low-power", 2),
+            Some("performance".into())
+        );
+    }
+
+    #[test]
+    fn manual_intent_rebases_an_unsampled_power_edge() {
+        let choices = ["low-power", "balanced", "performance"]
+            .map(String::from)
+            .to_vec();
+        let mut automation = PowerAutomation::default();
+        automation.observe(true, &config(), &choices);
+
+        // Unplug happened before the click but this is the first sample the
+        // loop processes with the new manual epoch.
+        automation.manual_override(Some(false));
+        automation.observe(false, &config(), &choices);
+        assert_eq!(automation.request("balanced", 1), None);
+    }
+
+    #[test]
+    fn stale_power_completion_cannot_confirm_a_new_same_target_request() {
+        let choices = ["low-power", "balanced", "performance"]
+            .map(String::from)
+            .to_vec();
+        let mut automation = PowerAutomation::default();
+        automation.observe(true, &config(), &choices);
+        automation.observe(false, &config(), &choices);
+        assert_eq!(automation.request("balanced", 10), Some("low-power".into()));
+
+        automation.manual_override(Some(true));
+        automation.observe(false, &config(), &choices);
+        assert_eq!(automation.request("balanced", 11), Some("low-power".into()));
+        automation.confirm(10, "low-power", SwitchOutcome::Applied);
+        assert_eq!(automation.request("balanced", 12), None);
+        automation.confirm(11, "low-power", SwitchOutcome::Applied);
+        assert_eq!(automation.request("low-power", 13), None);
+    }
 }
