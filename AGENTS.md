@@ -41,7 +41,11 @@
 
 - For GUI, firmware, telemetry, GPU, fan, updater, or tray work, use the `legionix-e2e` skill and semantic Slint MCP controls.
 - Prefer the live dev GUI and daemon read-back over image-based assertions.
-- Treat `target/debug` builds and installed `/usr/local/bin` builds as separate processes; do not kill the installed tray during tests.
+- Treat `target/debug` builds and installed `/usr/local/bin` builds as separate
+  processes. The repository owner authorizes tests to stop exact
+  `legionix-gui` and `legionix-tray` processes when needed; resolve each
+  executable path first and never stop the display manager, compositor, or
+  desktop session.
 - Record failures in the detailed diagnostics logs and report the exact layer: UI, D-Bus, daemon, HAL, kernel, or firmware.
 
 ## Context economy

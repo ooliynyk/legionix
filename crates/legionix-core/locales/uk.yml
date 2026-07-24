@@ -10,9 +10,11 @@ nav:
 card:
   cpu: ЦП
   gpu: ГП
-  gpu_active: Активна
-  gpu_suspended: Призупинена
-  gpu_igpu_only: Недоступна (режим лише iGPU)
+  gpu_active: Активна (D0)
+  gpu_suspended: Призупинена (D3)
+  gpu_state_unknown: Runtime-стан змінюється або недоступний
+  gpu_igpu_only: Драйвер NVIDIA не прив’язаний до цієї GPU
+  gpu_igpu_only_active: "Активна зараз — обрано policy «Тільки iGPU»"
   nvme: NVMe
   fan1: Кулер 1
   fan2: Кулер 2
@@ -102,7 +104,7 @@ settings:
   fn_lock_desc: "Коли ввімкнено, клавіші Fn діють як функціональні (F1–F12) без натискання Fn."
   camera_privacy: Конфіденційність камери
   camera_privacy_desc: "Вимкнути вбудовану камеру на апаратному рівні."
-  igpu_primary: Сесія на iGPU
+  igpu_primary: Запускати сесію на iGPU
   igpu_primary_desc: "При наступному вході прив'язати compositor до інтегрованої GPU щоб дискретна могла заснути в D3cold. Пише systemd user-env файл; діє після logout + login."
   igpu_primary_needs_relogin: "Увімкнено — вийди та зайди назад щоб застосувати."
   igpu_primary_unsupported: "Твій compositor обирає primary GPU через udev — наш env-варіант тут не спрацює. GNOME Mutter потребує switcheroo-control або unload модулів."
@@ -126,11 +128,12 @@ system:
   about_desc: Керування ноутбуками Lenovo Legion через штатні драйвери lenovo-wmi.
   daemon_desc: "Демон: dev.legionix (системний D-Bus, polkit)."
   dgpu_group: Дискретна GPU
-  dgpu_group_desc: "Режим firmware, стан живлення та додатки, що утримують дискретну GPU."
-  dgpu_runtime_active: Активна
-  dgpu_runtime_suspended: Призупинена
-  gpu_mode: Режим GPU
-  gpu_mode_desc: "Реально доступні для цього ноутбука GPU-режими, оголошені firmware. Зміна вважається успішною лише після перевірки; перемаршрутизація дисплея може вимагати перезавантаження."
+  dgpu_group_desc: "Окремо показує policy firmware і фактичний runtime-стан дискретної GPU."
+  dgpu_runtime_active: Активна (D0)
+  dgpu_runtime_suspended: Призупинена (D3)
+  dgpu_igpu_only_active: "Policy «Тільки iGPU» обрано, але NVIDIA досі прив’язана до драйвера й активна в цій сесії. Legionix не опитує nvidia-smi в цьому режимі. Від’єднай зовнішні дисплеї та перезапусти сесію або ноутбук."
+  gpu_mode: Policy GPU у firmware
+  gpu_mode_desc: "Policy, яку firmware оголосила для цього ноутбука. Це не поточний стан живлення NVIDIA; перемикання може потребувати перезапуску."
   gpu_mode_hybrid: Гібридний
   gpu_mode_igpu_only: Тільки iGPU
   gpu_mode_auto: Авто
@@ -148,15 +151,18 @@ system:
   dgpu_show_less: Згорнути
   dgpu_kill: Закрити додатки
   dgpu_restart_on_igpu: Перезапустити на iGPU
-  dgpu_deactivate_menu: "Вимкнути ▾"
-  dgpu_deactivate_plain: Просто вимкнути
-  dgpu_deactivate_kill: Закрити додатки і вимкнути
-  dgpu_deactivate_restart: Перезапустити на iGPU і вимкнути
+  dgpu_deactivate_menu: "Попросити firmware вимкнути dGPU ▾"
+  dgpu_deactivate_plain: Надіслати запит firmware
+  dgpu_deactivate_kill: Закрити додатки й надіслати запит
+  dgpu_deactivate_restart: Перезапустити на iGPU й надіслати запит
   dgpu_deactivate_permanent: "Увімкнути сесію на iGPU (потрібен re-login)"
-  dgpu_power: Драйвер Nvidia
-  dgpu_power_desc: "Повністю вивантажити kernel-модулі Nvidia, щоб /dev/nvidia* зникло, а PCIe перевів карту в енергозберігальний стан D3cold. Працює без reboot-у. Додатки, що використовують Nvidia, будуть закриті; увімкни перемикач назад для повторного завантаження."
-  dgpu_blacklist: Вимкнути при завантаженні
-  dgpu_blacklist_desc: "Persistent, для будь-якого DE: пише blacklist у /etc/modprobe.d щоб Nvidia не завантажувалась при boot-і. Працює всюди (в тому числі Wayland GNOME) — але діє лише після reboot-у."
+  dgpu_power: Модулі ядра NVIDIA
+  dgpu_power_desc: "Runtime-дія без перезапуску. Вивантаження прибирає /dev/nvidia* і дозволяє PCIe перейти в D3, але блокується, якщо NVIDIA тримає дисплей або compositor."
+  dgpu_load_modules: Завантажити модулі ядра NVIDIA
+  dgpu_unload_modules: Вивантажити модулі ядра NVIDIA
+  dgpu_unload_blocked: "Вивантаження заблоковано: NVIDIA веде підключений дисплей або її утримує програма, compositor чи nvidia-powerd."
+  dgpu_blacklist: Не завантажувати модулі NVIDIA під час старту
+  dgpu_blacklist_desc: "Постійна настройка: створює blacklist у /etc/modprobe.d. Набуде чинності після перезапуску; вимкнення перемикача дозволить завантаження на наступному старті."
   dgpu_blacklist_needs_reboot: "Увімкнено — перезавантажся щоб застосувати."
   dgpu_no_igpu_warning: "Інтегрованої GPU не виявлено. Вимкнення дискретної залишило б систему без відображення — контроли заблоковано."
   dgpu_already_off: "Дискретна GPU вже вимкнена — нічого деактивовувати."

@@ -178,6 +178,10 @@ pub struct FanTableSnapshot {
     pub temps_c: Vec<u32>,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GpuSnapshot {
     pub id: String,
@@ -203,6 +207,14 @@ pub struct GpuSnapshot {
     /// label so the empty widget on a suspended dGPU doesn't look broken.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub power_state: Option<String>,
+    /// Runtime-PM state (`active`, `suspended`, …) read without waking the
+    /// device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_status: Option<String>,
+    /// The GPU's normal vendor driver is bound to this PCI function.
+    /// `vfio-pci` capture is intentionally false.
+    #[serde(default = "default_true", alias = "driver_bound")]
+    pub vendor_driver_bound: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -289,6 +301,10 @@ pub struct Snapshot {
     /// consumers must use `gpu_mode` read-back as the source of truth.
     #[serde(default)]
     pub gpu_mode_applied: Option<bool>,
+    /// The bridge exposed its independently capability-gated, write-only
+    /// firmware dGPU deactivation endpoint.
+    #[serde(default)]
+    pub dgpu_deactivation_supported: bool,
     /// 10 fan levels (1..10) forming the active fan curve. Read from the
     /// same firmware WMI method Vantage uses; None when the bridge isn't
     /// loaded.
@@ -307,15 +323,25 @@ pub struct Snapshot {
     /// BIOS may refuse a deactivate-dGPU / iGPU-only switch.
     #[serde(default)]
     pub dgpu_consumers: Vec<legionix_hal::gpu::DGpuConsumer>,
+    /// False when the `/proc`/DRM holder scan was incomplete. Unload controls
+    /// must fail closed because an unobserved compositor may own the device.
+    #[serde(default)]
+    pub dgpu_consumers_scan_complete: bool,
     /// Extra temperatures (chassis, Wi-Fi module, SSDs) that don't have
     /// their own big card. Rendered as compact rows in the Cooling widget.
     #[serde(default)]
     pub extra_temps: Vec<TempEntry>,
-    /// True when the NVIDIA kernel modules are currently loaded — the
-    /// "dGPU physically available" state. False = user has unloaded via
-    /// the daemon so /dev/nvidia* is gone and no app can open it.
+    /// True when at least one NVIDIA kernel module is currently loaded.
+    /// This is driver state, independent of firmware policy and PCI power.
     #[serde(default)]
     pub nvidia_loaded: bool,
+    /// Exact NVIDIA kernel-module set observed in `/proc/modules`.
+    #[serde(default)]
+    pub nvidia_modules: Vec<String>,
+    /// Whether NVIDIA currently owns an enabled connected DRM output.
+    /// `None` means the DRM scan was incomplete; safety controls fail closed.
+    #[serde(default)]
+    pub nvidia_active_display: Option<bool>,
     /// True when a modprobe-blacklist file forbids nvidia from loading
     /// at boot — the persistent, DE-agnostic "off" switch.
     #[serde(default)]
@@ -627,8 +653,8 @@ fn sample_cpu_power_w() -> (Option<f32>, Option<f32>) {
     }
 }
 
-fn sample_gpus() -> Vec<GpuSnapshot> {
-    legionix_hal::gpu::discover()
+fn sample_gpus(query_nvidia_metrics: bool) -> Vec<GpuSnapshot> {
+    legionix_hal::gpu::discover_with_nvidia_metrics(query_nvidia_metrics)
         .into_iter()
         .map(|g| GpuSnapshot {
             id: g.id(),
@@ -647,6 +673,8 @@ fn sample_gpus() -> Vec<GpuSnapshot> {
             vram_used_mb: g.vram_used_mb(),
             vram_total_mb: g.vram_total_mb(),
             power_state: g.power_state(),
+            runtime_status: g.runtime_status(),
+            vendor_driver_bound: g.vendor_driver_bound(),
         })
         .collect()
 }
@@ -954,6 +982,14 @@ pub fn tray_sample() -> Result<TraySample> {
     })
 }
 
+fn should_query_nvidia_metrics(
+    gpu_mode: Option<u32>,
+    has_workload: bool,
+    active_display: bool,
+) -> bool {
+    matches!(gpu_mode, Some(mode) if mode != 1) && (has_workload || active_display)
+}
+
 pub fn snapshot() -> Result<Snapshot> {
     let mut snap = Snapshot::default();
 
@@ -984,9 +1020,6 @@ pub fn snapshot() -> Result<Snapshot> {
     snap.cpu_power_w = package_power_w;
     snap.cpu_core_power_w = core_power_w;
 
-    snap.gpus = sample_gpus();
-    snap.has_igpu = snap.gpus.iter().any(|g| g.kind == "Integrated");
-
     let (mem_used, mem_total) = sample_mem();
     snap.mem_used_gib = mem_used;
     snap.mem_total_gib = mem_total;
@@ -1004,9 +1037,19 @@ pub fn snapshot() -> Result<Snapshot> {
         crate::firmware::ideapad::camera_power(),
     );
 
-    snap.dgpu_consumers = legionix_hal::gpu::dgpu_consumers();
+    match legionix_hal::gpu::dgpu_consumers_checked() {
+        Ok(consumers) => {
+            snap.dgpu_consumers = consumers;
+            snap.dgpu_consumers_scan_complete = true;
+        }
+        Err(error) => log::warn!("NVIDIA consumer scan unavailable: {error}"),
+    }
     snap.extra_temps = sample_extra_temps(&hwmons);
-    snap.nvidia_loaded = legionix_hal::gpu::nvidia_modules_loaded();
+    snap.nvidia_modules = legionix_hal::gpu::nvidia_loaded_modules();
+    snap.nvidia_loaded = !snap.nvidia_modules.is_empty();
+    snap.nvidia_active_display = legionix_hal::gpu::nvidia_active_display_connected()
+        .inspect_err(|error| log::warn!("NVIDIA display ownership unavailable: {error}"))
+        .ok();
     snap.nvidia_boot_blacklisted = legionix_hal::gpu::nvidia_boot_blacklisted();
 
     if crate::firmware::wmi_bridge::available() {
@@ -1021,6 +1064,8 @@ pub fn snapshot() -> Result<Snapshot> {
             crate::firmware::wmi_bridge::get_gpu_mode(),
         )
         .map(|m| m as u32);
+        snap.dgpu_deactivation_supported =
+            crate::firmware::wmi_bridge::dgpu_deactivation_available();
         // This legacy diagnostic bit is optional and is not an apply verdict.
         // Do not emit a warning on every snapshot when capability discovery
         // intentionally withheld the endpoint.
@@ -1062,6 +1107,24 @@ pub fn snapshot() -> Result<Snapshot> {
         .map(|v| v.into_iter().map(|x| x as i64).collect())
         .unwrap_or_default();
     }
+
+    // `nvidia-smi` wakes an Optimus dGPU or prolongs its D0 residency. Query
+    // vendor metrics only when a real process already holds NVIDIA or it owns
+    // an active display, and the firmware policy is not iGPU-only.
+    // Driver-owned bookkeeping alone is not a workload. Runtime/D-state and
+    // binding remain observable through non-waking sysfs fields in every
+    // snapshot.
+    let has_nvidia_workload = snap
+        .dgpu_consumers
+        .iter()
+        .any(|consumer| !legionix_hal::gpu::is_system_dgpu_holder(&consumer.name));
+    let query_nvidia_metrics = should_query_nvidia_metrics(
+        snap.gpu_mode,
+        has_nvidia_workload,
+        snap.nvidia_active_display == Some(true),
+    );
+    snap.gpus = sample_gpus(query_nvidia_metrics);
+    snap.has_igpu = snap.gpus.iter().any(|g| g.kind == "Integrated");
 
     Ok(snap)
 }
@@ -1124,5 +1187,19 @@ mod tray_cache_tests {
                 .get_or_refresh(start + Duration::from_secs(60), || Ok(Vec::new()))
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn nvidia_metrics_never_override_igpu_only_policy() {
+        assert!(!should_query_nvidia_metrics(Some(1), true, true));
+        assert!(!should_query_nvidia_metrics(Some(1), true, false));
+    }
+
+    #[test]
+    fn nvidia_metrics_require_preexisting_runtime_use() {
+        assert!(!should_query_nvidia_metrics(Some(0), false, false));
+        assert!(should_query_nvidia_metrics(Some(0), true, false));
+        assert!(should_query_nvidia_metrics(Some(0), false, true));
+        assert!(!should_query_nvidia_metrics(None, true, true));
     }
 }

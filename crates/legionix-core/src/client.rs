@@ -2,7 +2,7 @@
 //! for writes (polkit authorizes an active session without passwords) and fall
 //! back to direct sysfs access when it is not running.
 
-use zbus::blocking::Connection;
+use zbus::blocking::{Connection, fdo::DBusProxy};
 use zbus::proxy;
 
 #[proxy(
@@ -33,8 +33,12 @@ pub trait Manager {
 /// Connect to legionixd if it is up; `None` means "fall back to sysfs".
 pub fn connect() -> Option<ManagerProxyBlocking<'static>> {
     let conn = Connection::system().ok()?;
-    let proxy = ManagerProxyBlocking::new(&conn).ok()?;
-    // Cheap liveness probe: a read call that the daemon always answers.
-    proxy.status().ok()?;
-    Some(proxy)
+    // Preserve `None == service absent` without probing Manager.Status: Status
+    // builds a complete hardware snapshot and made every GUI refresh sample
+    // twice. NameHasOwner is a lightweight bus-daemon lookup.
+    let dbus = DBusProxy::new(&conn).ok()?;
+    if !dbus.name_has_owner("dev.legionix".try_into().ok()?).ok()? {
+        return None;
+    }
+    ManagerProxyBlocking::new(&conn).ok()
 }

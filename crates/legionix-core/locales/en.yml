@@ -10,9 +10,11 @@ nav:
 card:
   cpu: CPU
   gpu: GPU
-  gpu_active: Active
-  gpu_suspended: Suspended
-  gpu_igpu_only: Unavailable (iGPU-only mode)
+  gpu_active: Active (D0)
+  gpu_suspended: Suspended (D3)
+  gpu_state_unknown: Runtime state changing or unavailable
+  gpu_igpu_only: NVIDIA driver is not bound to this GPU
+  gpu_igpu_only_active: "Active now — iGPU-only policy selected"
   nvme: NVMe
   fan1: Fan 1
   fan2: Fan 2
@@ -102,7 +104,7 @@ settings:
   fn_lock_desc: "When enabled, Fn keys act as function keys (F1–F12) without pressing Fn."
   camera_privacy: Camera Privacy
   camera_privacy_desc: "Disable the built-in camera at the hardware level."
-  igpu_primary: iGPU-primary session
+  igpu_primary: Start desktop session on iGPU
   igpu_primary_desc: "Bind the desktop compositor to the integrated GPU on next login, so the discrete GPU can go to D3cold when idle. Writes a systemd user-env file; takes effect after logout + login."
   igpu_primary_needs_relogin: "Enabled — log out and back in to apply."
   igpu_primary_unsupported: "Your compositor picks its primary GPU via udev — env-var pinning is a no-op here. GNOME Mutter needs switcheroo-control or module unloading instead."
@@ -125,11 +127,12 @@ system:
   about_desc: Control Lenovo Legion laptops through the in-tree lenovo-wmi drivers.
   daemon_desc: "Daemon: dev.legionix (system D-Bus, polkit)."
   dgpu_group: Discrete GPU
-  dgpu_group_desc: "Firmware mode, runtime power state, and applications holding the discrete GPU."
-  dgpu_runtime_active: Active
-  dgpu_runtime_suspended: Suspended
-  gpu_mode: GPU mode
-  gpu_mode_desc: "Firmware-advertised GPU working modes for this laptop. A change is verified after the firmware applies it; display routing may require a reboot."
+  dgpu_group_desc: "Shows firmware policy and the discrete GPU's actual runtime state separately."
+  dgpu_runtime_active: Active (D0)
+  dgpu_runtime_suspended: Suspended (D3)
+  dgpu_igpu_only_active: "iGPU-only policy is selected, but NVIDIA is still driver-bound and active in this session. Legionix does not poll nvidia-smi in this mode. Disconnect external displays and restart the session or laptop."
+  gpu_mode: Firmware GPU policy
+  gpu_mode_desc: "Policy advertised by this laptop's firmware. This is not NVIDIA's current power state; a transition may require a restart."
   gpu_mode_hybrid: Hybrid
   gpu_mode_igpu_only: iGPU-only
   gpu_mode_auto: Auto
@@ -147,15 +150,18 @@ system:
   dgpu_show_less: Show less
   dgpu_kill: Kill apps
   dgpu_restart_on_igpu: Restart on iGPU
-  dgpu_deactivate_menu: "Deactivate ▾"
-  dgpu_deactivate_plain: Just deactivate
-  dgpu_deactivate_kill: Close apps + deactivate
-  dgpu_deactivate_restart: Restart on iGPU + deactivate
+  dgpu_deactivate_menu: "Ask firmware to power off dGPU ▾"
+  dgpu_deactivate_plain: Send firmware request
+  dgpu_deactivate_kill: Close apps + send request
+  dgpu_deactivate_restart: Restart on iGPU + send request
   dgpu_deactivate_permanent: "Enable iGPU-primary session (needs re-login)"
-  dgpu_power: Nvidia driver
-  dgpu_power_desc: "Fully unload the Nvidia kernel modules so /dev/nvidia* disappears and PCIe PM can put the card in D3cold. Runtime — no reboot. Any app using Nvidia will exit; toggle back on to reload."
-  dgpu_blacklist: Disable on boot
-  dgpu_blacklist_desc: "Persistent, DE-agnostic: writes an /etc/modprobe.d blacklist so Nvidia doesn't load at boot. Works everywhere (Wayland GNOME included) — but takes effect only after a reboot."
+  dgpu_power: NVIDIA kernel modules
+  dgpu_power_desc: "Runtime action with no reboot. Unloading removes /dev/nvidia* and lets PCIe enter D3, but is blocked while NVIDIA drives a display or is held by the compositor."
+  dgpu_load_modules: Load NVIDIA kernel modules
+  dgpu_unload_modules: Unload NVIDIA kernel modules
+  dgpu_unload_blocked: "Unload is blocked: NVIDIA drives a connected display or is held by an application, compositor, or nvidia-powerd."
+  dgpu_blacklist: Block NVIDIA modules at startup
+  dgpu_blacklist_desc: "Persistent setting: writes a blacklist in /etc/modprobe.d. It takes effect after a reboot; turning this switch off permits loading on the next startup."
   dgpu_blacklist_needs_reboot: "Enabled — reboot to take effect."
   dgpu_no_igpu_warning: "No integrated GPU detected. Disabling the discrete GPU would leave no display device — controls are locked."
   dgpu_already_off: "Discrete GPU is already off — nothing to deactivate."

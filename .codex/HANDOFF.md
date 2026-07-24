@@ -2,38 +2,54 @@
 
 ## Baseline
 
-- `main`/`origin/main` currently end at `9e27a88` (`0.3.50`).
-- The 0.3.50 GUI updater test completed successfully: installed GUI restarted
-  from `/usr/local/bin`, and the tray reacquired `dev.legionix.Tray`.
-- Do not create another release merely to test ordinary changes. Use local
-  debug builds unless release provenance is the behavior under test.
+- `main`/`origin/main` end at `932e3ad` (`0.3.51`).
+- The current working tree contains one bounded GPU state/safety/layout batch.
+- Do not create a release merely to test ordinary changes.
 
-## Current local verification
+## GPU findings
 
-- Local `target/debug/legionix-gui` and `target/debug/legionix-tray` are running.
-  The installed daemon remains `/usr/local/bin/legionixd`.
-- A locally built `legionix-wmi-bridge` is loaded transiently; it is not
-  installed into DKMS and will not survive reboot.
-- Read-back after loading the module: GPU policy `1`, modes `0 1 2`, fan curve
-  `1 2 6 7 7 8 10 10 10 10`, conservation `1`, platform profile `custom`.
-  No GPU or firmware control was changed during E2E.
+- Firmware policy is `gpu_working_mode=1` (iGPU-only), but NVIDIA
+  `0000:01:00.0` is bound to `nvidia`, runtime `active`, PCI D0.
+- NVIDIA owns connected+enabled `HDMI-A-1`; AMD owns internal `eDP-2`.
+- Runtime bridge exposes modes `0/1/2`, but no `deactivate_dgpu`,
+  dynamic-display, or dGPU-notify endpoint. Static BIOS `_WDG` inventory must
+  not override this runtime capability evidence.
+- LenovoLegionToolkit and LenovoLegionLinux both separate firmware policy from
+  runtime state; LLL explicitly avoids using `nvidia-smi` as a passive probe.
 
-## Pending commit batch
+## Implemented batch
 
-- Restore Overview GPU visibility independently of firmware mode-list
-  availability; gate each control by its own capability.
-- Restore installer journal wheel/touchpad scrolling and bottom-follow without
-  stealing a manually scrolled viewport.
-- Expose raw GPU policy modes `0/1/2` only from complete authoritative CapData;
-  keep mode `3` and dGPU deactivation unavailable without dynamic-display
-  support.
-- Avoid repeated telemetry warnings for the optional legacy GPU status node.
-- Headless GUI regressions, Rust checks, module build, semantic live UI check,
-  kernel read-back, and release provenance check passed.
+- Snapshot separates firmware policy, vendor-driver binding, module set,
+  display ownership, runtime PM/D-state, consumers, and optional metrics.
+- `nvidia-smi` is never queried in iGPU-only or unknown firmware policy and is
+  queried otherwise only for real workloads/active NVIDIA displays.
+- Runtime state is tri-state; `resuming` is active and transitional/unknown
+  values are not labelled suspended.
+- NVIDIA unload is fail-closed on incomplete DRM, `/proc`, module, display,
+  topology, service, or consumer evidence. It never kills applications;
+  rollback verifies the exact pre-operation module set.
+- Load/remove-blacklist remain recovery actions; unload/enable-blacklist retain
+  safety gates.
+- GUI distinguishes the live iGPU-policy mismatch, uses explicit action names,
+  hides unsupported firmware deactivation, and has separate CPU/GPU rows plus
+  wrapped vertical action layouts.
+- E2E rules and launcher now allow stopping exact Legionix GUI/tray processes
+  after resolving `/proc/<pid>/exe`; compositor/display manager/session remain
+  out of bounds.
+
+## Verification
+
+- Passed: `cargo check -p legionix-gui -p legionixd`.
+- Passed: 12 HAL tests, 2 targeted NVIDIA telemetry tests, 9 GUI tests.
+- Passed: `cargo fmt --check`, `git diff --check`, and launcher `bash -n`.
+- Live Slint MCP confirmed the NVIDIA card says the policy mismatch rather than
+  “unavailable”; semantic geometry and one screenshot showed no overlap.
+- No GPU mode, firmware, module, service, compositor, or session mutation was
+  used for validation.
 
 ## Context economy
 
-- Start from this handoff plus the latest diff; do not replay the full chat.
+- Start from this handoff plus the latest diff.
 - Default to at most two narrow read-only subagents and 1–3 turn forks.
-- Query exact semantic IDs/log patterns and do not dump full trees or journals.
-- Reuse passed checks while the source state they cover is unchanged.
+- Query exact semantic IDs/log patterns and reuse passed checks while source is
+  unchanged.

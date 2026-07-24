@@ -172,6 +172,10 @@ pub fn gpu_mode_status_available() -> bool {
     path("gpu_mode_status").is_file()
 }
 
+pub fn dgpu_deactivation_available() -> bool {
+    path("deactivate_dgpu").is_file()
+}
+
 /// Fire the firmware "deactivate dGPU" hint. Doesn't force-power-off the
 /// PCI device — it lets BIOS suspend the dGPU if no one is currently
 /// using it. Idempotent write; `1` is the only accepted value.

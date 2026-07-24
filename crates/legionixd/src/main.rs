@@ -51,6 +51,10 @@ impl Service {
 impl Service {
     /// Full status as JSON: profile, choices, sensors, tunables.
     fn status(&self) -> fdo::Result<String> {
+        // Keep a read snapshot coherent with module/WMI mutations. Without
+        // this lock the JSON can combine pre-change GPU topology with
+        // post-change module or firmware state.
+        let _mutation = self.lock_mutations()?;
         let iface = ProfileInterface::discover().map_err(to_fdo)?;
         let value = serde_json::json!({
             "profile": iface.current().map_err(to_fdo)?,

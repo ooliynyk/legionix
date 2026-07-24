@@ -185,11 +185,14 @@ export component AppWindow inherits Window {
     /// User can flip the Switch off to rmmod the driver.
     in property <bool> nvidia-loaded: true;
     in property <bool> nvidia-switching: false;
+    in property <bool> nvidia-unload-blocked: false;
     callback set-nvidia-loaded(bool);
     /// True when the modprobe-blacklist file is in place — Nvidia won't
     /// load at next boot. Separate from `nvidia-loaded` (runtime state).
     in property <bool> nvidia-boot-blacklisted: false;
     callback set-nvidia-boot-blacklisted(bool);
+    /// Firmware exposed a capability-gated dGPU power-off request endpoint.
+    in property <bool> dgpu-deactivation-supported: false;
     /// True when at least one integrated GPU is on the system. When
     /// false, disabling the discrete GPU would leave no display device
     /// and every dGPU-off toggle has to be locked.
@@ -240,6 +243,7 @@ export component AppWindow inherits Window {
     in property <bool> fan-curve-supported: false;
     in property <bool> has-dgpu: false;
     in property <bool> dgpu-runtime-active: false;
+    in property <bool> dgpu-runtime-known: false;
     in property <bool> has-nvidia-dgpu: false;
     in property <string> system-dgpu-consumers-text: "";
     in property <bool> has-system-dgpu-consumers: false;
@@ -655,12 +659,15 @@ export component AppWindow inherits Window {
                 has-system-dgpu-consumers: root.has-system-dgpu-consumers;
                 has-dgpu: root.has-dgpu;
                 dgpu-runtime-active: root.dgpu-runtime-active;
+                dgpu-runtime-known: root.dgpu-runtime-known;
                 has-nvidia-dgpu: root.has-nvidia-dgpu;
                 igpu-primary: root.igpu-primary;
                 igpu-primary-supported: root.igpu-primary-supported;
                 nvidia-loaded: root.nvidia-loaded;
                 nvidia-switching: root.nvidia-switching;
+                nvidia-unload-blocked: root.nvidia-unload-blocked;
                 nvidia-boot-blacklisted: root.nvidia-boot-blacklisted;
+                dgpu-deactivation-supported: root.dgpu-deactivation-supported;
                 has-igpu: root.has-igpu;
                 set-gpu-mode(v) => { root.set-gpu-mode(v); }
                 deactivate-dgpu => { root.deactivate-dgpu(); }

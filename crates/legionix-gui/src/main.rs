@@ -443,7 +443,7 @@ mod layout_tests {
     use legionix_core::i18n::Lang;
     use slint::{ComponentHandle, LogicalPosition, ModelRc, PhysicalSize, VecModel};
 
-    use crate::{AppWindow, strings};
+    use crate::{AppWindow, GpuEntry, strings};
 
     #[derive(Clone, Copy, Debug)]
     struct LayoutCase {
@@ -568,6 +568,8 @@ mod layout_tests {
         app.set_has_dgpu(true);
         app.set_has_nvidia_dgpu(true);
         app.set_dgpu_runtime_active(true);
+        app.set_dgpu_runtime_known(true);
+        app.set_dgpu_deactivation_supported(true);
         app.set_igpu_primary_supported(true);
         app.set_has_dgpu_consumers(true);
         app.set_dgpu_consumers_many(true);
@@ -575,6 +577,30 @@ mod layout_tests {
         app.set_system_dgpu_consumers_many(true);
         app.set_dgpu_consumers_text("browser compositor IDE compute-worker video-encoder".into());
         app.set_system_dgpu_consumers_text("display-manager compositor background-service".into());
+        let gpu = |subtitle: &str, status: &str, active: bool| GpuEntry {
+            subtitle: subtitle.into(),
+            status: status.into(),
+            active,
+            freq: "210".into(),
+            util: "0.0".into(),
+            power: "2.4".into(),
+            temp: "42".into(),
+            vram_used: "512".into(),
+            vram_total: "8192".into(),
+            freq_frac: 0.1,
+            util_frac: 0.0,
+            temp_frac: 0.42,
+            vram_frac: 0.0625,
+            has_vram: true,
+        };
+        app.set_gpus(ModelRc::new(VecModel::from(vec![
+            gpu("AMD Radeon 780M", "Active (D0)", true),
+            gpu(
+                "NVIDIA GeForce RTX 4060 Laptop GPU",
+                "Active now — iGPU-only policy selected",
+                true,
+            ),
+        ])));
         app.show().expect("show headless AppWindow");
 
         // Sweep arbitrary logical widths near the supported minimum. This is

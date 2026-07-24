@@ -35,7 +35,8 @@ export struct TempEntry {
 
 export struct GpuEntry {
     subtitle: string,   // e.g. "AMD Radeon 780M" or vendor+id fallback
-    status: string,     // "Active" / "Suspended" / "" — hides row when empty
+    status: string,     // Runtime state; firmware policy is kept distinct.
+    active: bool,
     freq: string,
     util: string,
     power: string,
@@ -99,12 +100,15 @@ export struct UiText {
     dgpu-group-desc: string,
     dgpu-runtime-active: string,
     dgpu-runtime-suspended: string,
+    dgpu-igpu-only-active: string,
     gpu-mode-hybrid: string,
     gpu-mode-igpu-only: string,
     gpu-mode-auto: string,
     gpu-mode-dgpu-only: string,
     gpu-active: string,
     gpu-suspended: string,
+    gpu-state-unknown: string,
+    gpu-igpu-only-active: string,
     gpu-mode-pending: string,
     deactivate-dgpu: string,
     deactivate-dgpu-desc: string,
@@ -123,6 +127,9 @@ export struct UiText {
     dgpu-deactivate-permanent: string,
     dgpu-power: string,
     dgpu-power-desc: string,
+    dgpu-load-modules: string,
+    dgpu-unload-modules: string,
+    dgpu-unload-blocked: string,
     dgpu-blacklist: string,
     dgpu-blacklist-desc: string,
     dgpu-blacklist-needs-reboot: string,

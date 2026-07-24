@@ -26,6 +26,32 @@ fn fmt_f(v: Option<f32>) -> SharedString {
         .into()
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum GpuRuntimeState {
+    Active,
+    Suspended,
+    Unknown,
+}
+
+fn gpu_runtime_state(gpu: &sensors::GpuSnapshot) -> GpuRuntimeState {
+    match gpu.runtime_status.as_deref().map(str::to_ascii_lowercase) {
+        Some(status) if matches!(status.as_str(), "active" | "resuming") => GpuRuntimeState::Active,
+        Some(status) if status == "suspended" => GpuRuntimeState::Suspended,
+        Some(status) if status == "suspending" => GpuRuntimeState::Unknown,
+        _ => match gpu.power_state.as_deref() {
+            Some(state) if state.eq_ignore_ascii_case("D0") => GpuRuntimeState::Active,
+            Some(state)
+                if state
+                    .get(..2)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("D3")) =>
+            {
+                GpuRuntimeState::Suspended
+            }
+            _ => GpuRuntimeState::Unknown,
+        },
+    }
+}
+
 /// Localized warning for a slider setpoint that sits outside the firmware
 /// clamp range. Returns `(out_of_range, message)`; message is empty when in
 /// range.
@@ -202,20 +228,38 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
             .into(),
     );
     let has_dgpu = snap.gpus.iter().any(|gpu| gpu.kind == "Discrete");
-    let dgpu_runtime_active = snap.gpus.iter().any(|gpu| {
-        gpu.kind == "Discrete"
-            && gpu
-                .power_state
-                .as_deref()
-                .is_none_or(|state| !state.eq_ignore_ascii_case("D3cold"))
-    });
+    let dgpu_states: Vec<GpuRuntimeState> = snap
+        .gpus
+        .iter()
+        .filter(|gpu| gpu.kind == "Discrete")
+        .map(gpu_runtime_state)
+        .collect();
+    let dgpu_runtime_state = if dgpu_states.contains(&GpuRuntimeState::Active) {
+        GpuRuntimeState::Active
+    } else if !dgpu_states.is_empty()
+        && dgpu_states
+            .iter()
+            .all(|state| *state == GpuRuntimeState::Suspended)
+    {
+        GpuRuntimeState::Suspended
+    } else {
+        GpuRuntimeState::Unknown
+    };
+    let dgpu_runtime_active = dgpu_runtime_state != GpuRuntimeState::Suspended;
     let has_nvidia_dgpu = snap
         .gpus
         .iter()
         .any(|gpu| gpu.kind == "Discrete" && gpu.vendor.eq_ignore_ascii_case("NVIDIA"));
     app.set_has_dgpu(has_dgpu);
     app.set_dgpu_runtime_active(dgpu_runtime_active);
+    app.set_dgpu_runtime_known(dgpu_runtime_state != GpuRuntimeState::Unknown);
     app.set_has_nvidia_dgpu(has_nvidia_dgpu);
+    app.set_dgpu_deactivation_supported(snap.dgpu_deactivation_supported);
+    app.set_nvidia_unload_blocked(
+        snap.nvidia_active_display.unwrap_or(true)
+            || !snap.dgpu_consumers_scan_complete
+            || !snap.dgpu_consumers.is_empty(),
+    );
     let lang = crate::i18n::effective_lang();
     let labels: Vec<SharedString> = snap
         .gpu_modes
@@ -461,31 +505,28 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
                 .model
                 .clone()
                 .unwrap_or_else(|| format!("{} {}", g.vendor, g.kind));
-            // A PCIe D0 state only says that the device is powered; it does
-            // not mean NVIDIA has made it available to userspace. Firmware
-            // iGPU-only deliberately leaves some machines in D0 while the
-            // driver has no usable GPU, so never call that state "Active".
-            // D3cold/D3hot is PRIME runtime suspend.
-            let has_live_metrics = g.freq_mhz.is_some()
-                || g.util_pct.is_some()
-                || g.power_w.is_some()
-                || g.temp_c.is_some()
-                || g.vram_used_mb.is_some()
-                || g.vram_total_mb.is_some();
-            let status = if g.kind == "Discrete" && snap.gpu_mode == Some(1) && !has_live_metrics {
+            let runtime_state = gpu_runtime_state(g);
+            let active = runtime_state == GpuRuntimeState::Active;
+            let is_nvidia_dgpu = g.kind == "Discrete" && g.vendor.eq_ignore_ascii_case("NVIDIA");
+            // Firmware policy, driver binding and runtime PM are independent.
+            // Never infer availability from optional nvidia-smi metrics: the
+            // query can fail transiently and is intentionally skipped in
+            // iGPU-only mode because it can keep the card awake.
+            let status = if is_nvidia_dgpu && !g.vendor_driver_bound {
                 t!("card.gpu_igpu_only", locale = lang.code()).into_owned()
+            } else if is_nvidia_dgpu && snap.gpu_mode == Some(1) && active {
+                t!("card.gpu_igpu_only_active", locale = lang.code()).into_owned()
+            } else if active {
+                t!("card.gpu_active", locale = lang.code()).into_owned()
+            } else if runtime_state == GpuRuntimeState::Suspended {
+                t!("card.gpu_suspended", locale = lang.code()).into_owned()
             } else {
-                match g.power_state.as_deref() {
-                    Some("D0") => t!("card.gpu_active", locale = lang.code()).into_owned(),
-                    Some(s) if s.starts_with("D3") => {
-                        t!("card.gpu_suspended", locale = lang.code()).into_owned()
-                    }
-                    _ => String::new(),
-                }
+                t!("card.gpu_state_unknown", locale = lang.code()).into_owned()
             };
             GpuEntry {
                 subtitle: subtitle.into(),
                 status: status.into(),
+                active,
                 freq: fmt(g.freq_mhz),
                 util: fmt_f(g.util_pct),
                 power: fmt_f(g.power_w),
@@ -862,9 +903,9 @@ pub fn apply_map(attrs: &BTreeMap<String, i64>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use legionix_core::sensors::FanTableSnapshot;
+    use legionix_core::sensors::{FanTableSnapshot, GpuSnapshot};
 
-    use super::unique_firmware_speed_levels;
+    use super::{GpuRuntimeState, gpu_runtime_state, unique_firmware_speed_levels};
 
     fn table(instance: u8, speeds_rpm: Vec<u32>) -> FanTableSnapshot {
         FanTableSnapshot {
@@ -901,6 +942,53 @@ mod tests {
         assert_eq!(
             unique_firmware_speed_levels(&[table(0, zero.clone())]),
             Some(zero)
+        );
+    }
+
+    fn gpu(power_state: Option<&str>, runtime_status: Option<&str>) -> GpuSnapshot {
+        serde_json::from_value(serde_json::json!({
+            "id": "0000:01:00.0",
+            "vendor": "NVIDIA",
+            "kind": "Discrete",
+            "power_state": power_state,
+            "runtime_status": runtime_status
+        }))
+        .expect("minimal GPU snapshot")
+    }
+
+    #[test]
+    fn runtime_pm_state_is_consistent_for_all_d3_variants() {
+        assert_eq!(
+            gpu_runtime_state(&gpu(Some("D3cold"), Some("suspended"))),
+            GpuRuntimeState::Suspended
+        );
+        assert_eq!(
+            gpu_runtime_state(&gpu(Some("D3hot"), Some("suspended"))),
+            GpuRuntimeState::Suspended
+        );
+        assert_eq!(
+            gpu_runtime_state(&gpu(Some("D0"), Some("active"))),
+            GpuRuntimeState::Active
+        );
+        assert_eq!(
+            gpu_runtime_state(&gpu(Some("D3hot"), Some("resuming"))),
+            GpuRuntimeState::Active
+        );
+        assert_eq!(
+            gpu_runtime_state(&gpu(Some("D0"), Some("suspended"))),
+            GpuRuntimeState::Suspended
+        );
+        assert_eq!(
+            gpu_runtime_state(&gpu(Some("D0"), None)),
+            GpuRuntimeState::Active
+        );
+        assert_eq!(
+            gpu_runtime_state(&gpu(Some("D0"), Some("suspending"))),
+            GpuRuntimeState::Unknown
+        );
+        assert_eq!(
+            gpu_runtime_state(&gpu(None, None)),
+            GpuRuntimeState::Unknown
         );
     }
 }

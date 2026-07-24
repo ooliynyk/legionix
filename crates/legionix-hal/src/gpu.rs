@@ -80,6 +80,49 @@ pub fn integrated_display_fallback_present() -> bool {
     false
 }
 
+/// Whether an enabled connected DRM output belongs to an NVIDIA card.
+///
+/// The control path must distinguish "none found" from "could not prove it":
+/// unloading the driver after an incomplete DRM scan can remove a live display.
+pub fn nvidia_active_display_connected() -> std::io::Result<bool> {
+    let drm_root = Path::new("/sys/class/drm");
+    let entries: Vec<_> = std::fs::read_dir(drm_root)?.collect::<Result<_, _>>()?;
+    let mut nvidia_cards = std::collections::HashSet::new();
+    for entry in &entries {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name
+            .strip_prefix("card")
+            .is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
+        {
+            continue;
+        }
+        let vendor_path = entry.path().join("device/vendor");
+        match std::fs::read_to_string(&vendor_path) {
+            Ok(value) if value.trim().eq_ignore_ascii_case("0x10de") => {
+                nvidia_cards.insert(name);
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    for connector in &entries {
+        let name = connector.file_name().to_string_lossy().into_owned();
+        let Some((card, _)) = name.split_once('-') else {
+            continue;
+        };
+        if !nvidia_cards.contains(card) {
+            continue;
+        }
+        let connected = std::fs::read_to_string(connector.path().join("status"))?;
+        let enabled = std::fs::read_to_string(connector.path().join("enabled"))?;
+        if connected.trim() == "connected" && enabled.trim() == "enabled" {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn require_integrated_display_fallback(action: &str) -> std::io::Result<()> {
     if integrated_display_fallback_present() {
         return Ok(());
@@ -125,6 +168,12 @@ pub trait GpuTelemetry {
     /// running), "D3cold" (suspended by PRIME / runpm), etc. `None` when
     /// the driver doesn't expose it.
     fn power_state(&self) -> Option<String>;
+    /// Runtime-PM state from `power/runtime_status`. Unlike vendor telemetry,
+    /// reading this file does not wake a suspended PCI device.
+    fn runtime_status(&self) -> Option<String>;
+    /// Whether the GPU's normal vendor driver is bound to this PCI function.
+    /// A device captured by `vfio-pci` deliberately reports false.
+    fn vendor_driver_bound(&self) -> bool;
 
     fn freq_mhz(&self) -> Option<i64>;
     fn power_w(&self) -> Option<f32>;
@@ -136,6 +185,13 @@ pub trait GpuTelemetry {
 
 fn read_power_state(device_path: &Path) -> Option<String> {
     std::fs::read_to_string(device_path.join("power_state"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn read_runtime_status(device_path: &Path) -> Option<String> {
+    std::fs::read_to_string(device_path.join("power/runtime_status"))
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
@@ -236,25 +292,85 @@ fn user_app_root(pid: u32) -> u32 {
 /// (compositors, display managers, session bus) or disable the driver's
 /// own runtime PM (`nvidia-powerd`). BIOS treats their hold as "the
 /// system needs the GPU", which is exactly what we want.
-fn is_essential_dgpu_holder(name: &str) -> bool {
-    matches!(
-        name,
-        // Nvidia driver's own bookkeeping daemon.
-        "nvidia-powerd"
+fn comm_matches(name: &str, expected: &str) -> bool {
+    const TASK_COMM_VISIBLE_BYTES: usize = 15;
+    name == expected
+        || (expected.len() > TASK_COMM_VISIBLE_BYTES
+            && expected.is_ascii()
+            && name == &expected[..TASK_COMM_VISIBLE_BYTES])
+}
+
+pub fn is_system_dgpu_holder(name: &str) -> bool {
+    [
+        // NVIDIA driver's own bookkeeping daemons.
+        "nvidia-powerd",
+        "nvidia-persistenced",
         // Wayland / X11 compositors and session hosts.
-        | "kwin_wayland" | "kwin_x11" | "kwin"
-        | "plasmashell"
-        | "mutter" | "mutter-x11-frames" | "gnome-shell"
-        | "sway" | "swaybg"
-        | "hyprland"
-        | "Xorg" | "Xwayland"
-        | "cinnamon" | "cinnamon-launche"
-        | "xfwm4" | "xfce4-session"
+        "kwin_wayland",
+        "kwin_x11",
+        "kwin",
+        "plasmashell",
+        "mutter",
+        "mutter-x11-frames",
+        "gnome-shell",
+        "sway",
+        "swaybg",
+        "hyprland",
+        "Xorg",
+        "Xwayland",
+        "cinnamon",
+        "cinnamon-launcher",
+        "xfwm4",
+        "xfce4-session",
         // Display managers.
-        | "sddm" | "sddm-greeter" | "sddm-helper"
-        | "gdm" | "gdm-session-wor" | "gdm-x-session" | "gdm-wayland-sess"
-        | "lightdm"
-    )
+        "sddm",
+        "sddm-greeter",
+        "sddm-helper",
+        "gdm",
+        "gdm-session-worker",
+        "gdm-x-session",
+        "gdm-wayland-session",
+        "lightdm",
+    ]
+    .iter()
+    .any(|expected| comm_matches(name, expected))
+}
+
+fn process_named_is_running(name: &str) -> std::io::Result<bool> {
+    for entry in std::fs::read_dir("/proc")? {
+        let entry = entry?;
+        if !entry
+            .file_name()
+            .to_string_lossy()
+            .bytes()
+            .all(|byte| byte.is_ascii_digit())
+        {
+            continue;
+        }
+        match std::fs::read_to_string(entry.path().join("comm")) {
+            Ok(comm) if comm.trim() == name => return Ok(true),
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(false)
+}
+
+fn system_service_active(unit: &str) -> std::io::Result<bool> {
+    match std::process::Command::new("systemctl")
+        .args(["is-active", "--quiet", unit])
+        .output()
+    {
+        Ok(output) if output.status.success() => Ok(true),
+        Ok(output) if matches!(output.status.code(), Some(3) | Some(4)) => Ok(false),
+        Ok(output) => Err(std::io::Error::other(format!(
+            "systemctl is-active {unit}: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 /// True when the running compositor process itself was started with the
@@ -286,18 +402,45 @@ fn compositor_has_igpu_pin(consumer: &DGpuConsumer) -> bool {
     })
 }
 
-/// Enumerate every process with an open fd on any `/dev/nvidia*` device.
-/// Walks `/proc/<pid>/fd/` — symlink targets pointing into `/dev/nvidia`
-/// are the ones we care about. Other users' fds are only visible when
+fn nvidia_drm_device_nodes() -> std::io::Result<std::collections::HashSet<String>> {
+    let mut nodes = std::collections::HashSet::new();
+    for entry in std::fs::read_dir("/sys/class/drm")? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_node = name
+            .strip_prefix("card")
+            .is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
+            || name.strip_prefix("renderD").is_some_and(|suffix| {
+                !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit())
+            });
+        if !is_node {
+            continue;
+        }
+        let device_path = entry.path().join("device");
+        let nvidia = match std::fs::read_to_string(device_path.join("vendor")) {
+            Ok(value) => value.trim().eq_ignore_ascii_case("0x10de"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && !device_path.exists() => {
+                false
+            }
+            Err(error) => return Err(error),
+        };
+        if nvidia {
+            nodes.insert(format!("/dev/dri/{name}"));
+        }
+    }
+    Ok(nodes)
+}
+
+/// Enumerate every process with an open fd on NVIDIA's character or DRM
+/// nodes. Other users' fds are only visible when
 /// this runs as root (i.e. from `legionixd`); called from an unprivileged
 /// process it will just miss those PIDs, which the UI can flag.
-pub fn dgpu_consumers() -> Vec<DGpuConsumer> {
+pub fn dgpu_consumers_checked() -> std::io::Result<Vec<DGpuConsumer>> {
     let mut out = Vec::new();
-    let entries = match std::fs::read_dir("/proc") {
-        Ok(e) => e,
-        Err(_) => return out,
-    };
-    for entry in entries.flatten() {
+    let drm_nodes = nvidia_drm_device_nodes()?;
+    let entries = std::fs::read_dir("/proc")?;
+    for entry in entries {
+        let entry = entry?;
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
         let pid: u32 = match name_str.parse() {
@@ -307,13 +450,23 @@ pub fn dgpu_consumers() -> Vec<DGpuConsumer> {
         let fd_dir = entry.path().join("fd");
         let fds = match std::fs::read_dir(&fd_dir) {
             Ok(f) => f,
-            Err(_) => continue, // permission denied / short-lived process
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
         };
         let mut holds = false;
-        for fd in fds.flatten() {
-            if let Ok(target) = std::fs::read_link(fd.path())
-                && target.to_string_lossy().starts_with("/dev/nvidia")
-            {
+        for fd in fds {
+            let fd = match fd {
+                Ok(fd) => fd,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            };
+            let target = match std::fs::read_link(fd.path()) {
+                Ok(target) => target,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            };
+            let target = target.to_string_lossy();
+            if target.starts_with("/dev/nvidia") || drm_nodes.contains(target.as_ref()) {
                 holds = true;
                 break;
             }
@@ -331,38 +484,149 @@ pub fn dgpu_consumers() -> Vec<DGpuConsumer> {
             });
         }
     }
-    out
+    Ok(out)
 }
 
-/// Send SIGTERM to the user-visible "root" ancestor of every dGPU
-/// consumer. Dedupes so an IDE with three cef_server workers gets
-/// signalled once. Requires root (invoked via the daemon).
+pub fn dgpu_consumers() -> Vec<DGpuConsumer> {
+    dgpu_consumers_checked()
+        .inspect_err(|error| log::warn!("incomplete NVIDIA consumer scan: {error}"))
+        .unwrap_or_default()
+}
+
+/// Return the exact NVIDIA kernel modules currently present in `/proc/modules`.
 ///
-/// We deliberately do NOT kill the whole process group — that would
-/// engulf unrelated processes that happen to share the pgid (e.g. a
-/// terminal-launched app whose group leader is the terminal itself).
-/// Well-behaved apps handle SIGTERM by shutting their own children
-/// down cleanly; the few that don't get their orphans reaped by init.
-/// True when the NVIDIA kernel modules are currently loaded — the
-/// "dGPU physically available" state. Checked via `/proc/modules` which
-/// every /proc-mounted system exposes for free.
+/// This is driver state only. It says nothing about firmware policy, PCI
+/// runtime power, display routing, or whether vendor telemetry is available.
+fn nvidia_loaded_modules_checked() -> std::io::Result<Vec<String>> {
+    let raw = std::fs::read_to_string("/proc/modules")?;
+    Ok(["nvidia", "nvidia_modeset", "nvidia_drm", "nvidia_uvm"]
+        .into_iter()
+        .filter(|module| {
+            raw.lines()
+                .any(|line| line.starts_with(&format!("{module} ")))
+        })
+        .map(str::to_string)
+        .collect())
+}
+
+pub fn nvidia_loaded_modules() -> Vec<String> {
+    nvidia_loaded_modules_checked()
+        .inspect_err(|error| log::warn!("NVIDIA module read-back unavailable: {error}"))
+        .unwrap_or_default()
+}
+
 pub fn nvidia_modules_loaded() -> bool {
-    std::fs::read_to_string("/proc/modules")
-        .ok()
-        .is_some_and(|s| s.lines().any(|line| line.starts_with("nvidia ")))
+    !nvidia_loaded_modules().is_empty()
+}
+
+fn reload_nvidia_modules(modules: &[String], expected: &[String]) -> String {
+    let mut failures = Vec::new();
+    for module in modules.iter().rev() {
+        let mut command = std::process::Command::new("modprobe");
+        command.arg(module);
+        if module == "nvidia_drm" {
+            command.arg("modeset=1");
+        }
+        match command.output() {
+            Ok(out) if out.status.success() => {}
+            Ok(out) => failures.push(format!(
+                "modprobe {module}: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            )),
+            Err(error) => failures.push(format!("modprobe {module}: {error}")),
+        }
+    }
+    match nvidia_loaded_modules_checked() {
+        Ok(actual) if actual == expected && failures.is_empty() => {
+            "restored exact pre-operation module set".to_string()
+        }
+        Ok(actual) => format!(
+            "rollback incomplete: expected=[{}], actual=[{}], errors=[{}]",
+            expected.join(", "),
+            actual.join(", "),
+            failures.join("; ")
+        ),
+        Err(error) => format!(
+            "rollback read-back unavailable: {error}; errors=[{}]",
+            failures.join("; ")
+        ),
+    }
+}
+
+fn rollback_newly_loaded_modules(expected: &[String]) -> String {
+    let actual = match nvidia_loaded_modules_checked() {
+        Ok(actual) => actual,
+        Err(error) => return format!("rollback skipped: module read-back unavailable: {error}"),
+    };
+    if actual == expected {
+        return "module set already matches pre-operation state".to_string();
+    }
+    match nvidia_active_display_connected() {
+        Ok(true) => {
+            return "rollback refused: newly loaded NVIDIA driver owns an active display"
+                .to_string();
+        }
+        Ok(false) => {}
+        Err(error) => {
+            return format!("rollback refused: display ownership unavailable: {error}");
+        }
+    }
+    match dgpu_consumers_checked() {
+        Ok(consumers) if consumers.is_empty() => {}
+        Ok(consumers) => {
+            return format!(
+                "rollback refused: NVIDIA acquired holders: {}",
+                consumers
+                    .iter()
+                    .map(|consumer| consumer.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+        Err(error) => return format!("rollback refused: consumer scan unavailable: {error}"),
+    }
+
+    let mut errors = Vec::new();
+    for module in ["nvidia_uvm", "nvidia_drm", "nvidia_modeset", "nvidia"] {
+        if expected.iter().any(|item| item == module) || !actual.iter().any(|item| item == module) {
+            continue;
+        }
+        match std::process::Command::new("rmmod").arg(module).output() {
+            Ok(output) if output.status.success() => {}
+            Ok(output) => errors.push(format!(
+                "rmmod {module}: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )),
+            Err(error) => errors.push(format!("rmmod {module}: {error}")),
+        }
+    }
+    match nvidia_loaded_modules_checked() {
+        Ok(after) if after == expected && errors.is_empty() => {
+            "restored exact pre-operation module set".to_string()
+        }
+        Ok(after) => format!(
+            "rollback incomplete: expected=[{}], actual=[{}], errors=[{}]",
+            expected.join(", "),
+            after.join(", "),
+            errors.join("; ")
+        ),
+        Err(error) => format!(
+            "rollback read-back unavailable: {error}; errors=[{}]",
+            errors.join("; ")
+        ),
+    }
 }
 
 /// Unload every NVIDIA kernel module in dependency-reverse order so
 /// `/dev/nvidia*` disappears entirely and PCIe PM can put the card in
-/// D3cold (the deepest PCIe power-saving state). Killing user consumers happens first because rmmod returns
-/// EBUSY if anything still holds an fd; a small wait lets those close
-/// their handles between kill and rmmod.
+/// D3cold (the deepest PCIe power-saving state).
 ///
 /// Returns Err(...) with a *useful* message when a compositor (kwin,
 /// Xorg, ...) still holds the device — that means the session was
 /// started with the dGPU as primary, and no amount of user-app kill
 /// can free it. The user has to enable iGPU-primary and re-login
-/// first.
+/// first. User applications are reported as blockers too: this low-level
+/// operation never terminates processes or alters nvidia-powerd service state.
 pub fn unload_nvidia_modules() -> std::io::Result<()> {
     log::info!(
         "nvidia unload requested; loaded_before={}",
@@ -373,24 +637,35 @@ pub fn unload_nvidia_modules() -> std::io::Result<()> {
     // can destroy the active graphical session. Callers can invoke the
     // D-Bus method directly, so enforce it below the UI as well.
     require_safe_display_fallback("NVIDIA module unload")?;
+    if nvidia_active_display_connected()? {
+        let detail = "NVIDIA drives an enabled connected display; disconnect it before unloading the kernel modules";
+        log::warn!("nvidia unload blocked: {detail}");
+        return Err(std::io::Error::other(detail));
+    }
+    if process_named_is_running("nvidia-powerd")? || system_service_active("nvidia-powerd.service")?
+    {
+        let detail = "nvidia-powerd process or service is active; stop nvidia-powerd.service before unloading modules";
+        log::warn!("nvidia unload blocked: {detail}");
+        return Err(std::io::Error::other(detail));
+    }
     // Pre-flight: if any compositor / DM is holding /dev/nvidia* we're
     // going to fail no matter how many user apps we terminate. Report
     // the actual blocker instead of an opaque "Module in use".
-    let consumers = dgpu_consumers();
+    let consumers = dgpu_consumers_checked()?;
     let compositor_is_pinned = consumers.iter().any(compositor_has_igpu_pin);
     let blockers: Vec<String> = consumers
-        .into_iter()
-        .filter(|c| is_essential_dgpu_holder(&c.name))
-        // nvidia-powerd is a driver-owned daemon that goes away
-        // *automatically* when the module unloads — it's not a blocker.
-        .filter(|c| c.name != "nvidia-powerd")
-        .map(|c| c.name)
+        .iter()
+        .filter(|c| is_system_dgpu_holder(&c.name))
+        .map(|c| c.name.clone())
         .collect();
     if !blockers.is_empty() {
         let mut uniq = blockers.clone();
         uniq.sort();
         uniq.dedup();
-        let remediation = if compositor_is_pinned {
+        let has_powerd = uniq.iter().any(|name| name == "nvidia-powerd");
+        let remediation = if uniq.len() == 1 && has_powerd {
+            "stop nvidia-powerd.service before retrying; Legionix will not silently alter system service state"
+        } else if compositor_is_pinned {
             "the running compositor is already pinned to the iGPU but still has NVIDIA file descriptors — fully log out and back in (or restart the compositor) before retrying"
         } else {
             "enable an iGPU-primary session and log out/in before retrying"
@@ -403,29 +678,71 @@ pub fn unload_nvidia_modules() -> std::io::Result<()> {
         return Err(std::io::Error::other(detail));
     }
 
-    // Best-effort consumer cleanup first — kills the user apps that
-    // actually respond to SIGTERM.
-    let _ = kill_dgpu_consumers();
-    std::thread::sleep(std::time::Duration::from_millis(600));
+    let mut app_blockers: Vec<String> = consumers
+        .iter()
+        .filter(|consumer| !is_system_dgpu_holder(&consumer.name))
+        .map(|consumer| consumer.name.clone())
+        .collect();
+    app_blockers.sort();
+    app_blockers.dedup();
+    if !app_blockers.is_empty() {
+        let detail = format!(
+            "applications still use NVIDIA ({}); close them before unloading the kernel modules",
+            app_blockers.join(", ")
+        );
+        log::warn!("nvidia unload blocked: {detail}");
+        return Err(std::io::Error::other(detail));
+    }
 
+    let before = nvidia_loaded_modules_checked()?;
+    let mut removed = Vec::new();
     for m in ["nvidia_uvm", "nvidia_drm", "nvidia_modeset", "nvidia"] {
+        if !before.iter().any(|loaded| loaded == m) {
+            continue;
+        }
         log::info!("nvidia unload: running rmmod {m}");
-        let out = std::process::Command::new("rmmod").arg(m).output()?;
+        let out = match std::process::Command::new("rmmod").arg(m).output() {
+            Ok(out) => out,
+            Err(error) => {
+                let rollback = reload_nvidia_modules(&removed, &before);
+                return Err(std::io::Error::other(format!(
+                    "failed to run rmmod {m}: {error}; rollback={}",
+                    rollback
+                )));
+            }
+        };
         if !out.status.success() {
             let stderr = String::from_utf8_lossy(&out.stderr);
             if stderr.contains("Module") && stderr.contains("is not currently loaded") {
                 continue;
             }
+            let rollback = reload_nvidia_modules(&removed, &before);
             return Err(std::io::Error::other(format!(
-                "rmmod {m}: {}",
-                stderr.trim()
+                "rmmod {m}: {}; rollback={}",
+                stderr.trim(),
+                rollback
             )));
         }
+        removed.push(m.to_string());
     }
-    log::info!(
-        "nvidia unload finished; loaded_after={}",
-        nvidia_modules_loaded()
-    );
+    let remaining = match nvidia_loaded_modules_checked() {
+        Ok(remaining) => remaining,
+        Err(error) => {
+            let rollback = reload_nvidia_modules(&removed, &before);
+            return Err(std::io::Error::other(format!(
+                "NVIDIA module unload read-back unavailable: {error}; rollback={rollback}"
+            )));
+        }
+    };
+    if !remaining.is_empty() {
+        let rollback = reload_nvidia_modules(&removed, &before);
+        return Err(std::io::Error::other(format!(
+            "NVIDIA module unload read-back failed; still loaded: {}; rollback={}",
+            remaining.join(", "),
+            rollback
+        )));
+    }
+    log::info!("nvidia unload finished; authoritative read-back is empty");
     Ok(())
 }
 
@@ -486,28 +803,59 @@ pub fn set_nvidia_boot_blacklisted(enabled: bool) -> std::io::Result<()> {
 }
 
 pub fn load_nvidia_modules() -> std::io::Result<()> {
-    log::info!(
-        "nvidia load requested; loaded_before={}",
-        nvidia_modules_loaded()
-    );
+    let before = nvidia_loaded_modules_checked()?;
+    log::info!("nvidia load requested; loaded_before={}", before.join(","));
     for args in [&["nvidia_drm", "modeset=1"][..], &["nvidia_uvm"][..]] {
         log::info!("nvidia load: running modprobe {}", args.join(" "));
-        let out = std::process::Command::new("modprobe").args(args).output()?;
+        let out = match std::process::Command::new("modprobe").args(args).output() {
+            Ok(output) => output,
+            Err(error) => {
+                let rollback = rollback_newly_loaded_modules(&before);
+                return Err(std::io::Error::other(format!(
+                    "failed to run modprobe {}: {error}; rollback={rollback}",
+                    args.join(" ")
+                )));
+            }
+        };
         if !out.status.success() {
+            let rollback = rollback_newly_loaded_modules(&before);
             return Err(std::io::Error::other(format!(
-                "modprobe {}: {}",
+                "modprobe {}: {}; rollback={rollback}",
                 args.join(" "),
                 String::from_utf8_lossy(&out.stderr).trim()
             )));
         }
     }
-    log::info!(
-        "nvidia load finished; loaded_after={}",
-        nvidia_modules_loaded()
-    );
+    let loaded = match nvidia_loaded_modules_checked() {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            let rollback = rollback_newly_loaded_modules(&before);
+            return Err(std::io::Error::other(format!(
+                "NVIDIA module load read-back unavailable: {error}; rollback={rollback}"
+            )));
+        }
+    };
+    let missing: Vec<&str> = ["nvidia", "nvidia_modeset", "nvidia_drm", "nvidia_uvm"]
+        .into_iter()
+        .filter(|module| !loaded.iter().any(|current| current == module))
+        .collect();
+    if !missing.is_empty() {
+        let rollback = rollback_newly_loaded_modules(&before);
+        return Err(std::io::Error::other(format!(
+            "NVIDIA module load read-back failed; missing: {}; rollback={rollback}",
+            missing.join(", "),
+        )));
+    }
+    log::info!("nvidia load finished; loaded_after={}", loaded.join(","));
     Ok(())
 }
 
+/// Send SIGTERM to the user-visible "root" ancestor of every non-system dGPU
+/// consumer. Dedupes so an IDE with three GPU workers gets signalled once.
+///
+/// We deliberately do not kill the whole process group because that could
+/// engulf unrelated processes sharing it. This operation is exposed only
+/// behind an explicit destructive-action confirmation in the GUI.
 pub fn kill_dgpu_consumers() -> Vec<u32> {
     let consumers = dgpu_consumers();
     log::info!(
@@ -521,11 +869,11 @@ pub fn kill_dgpu_consumers() -> Vec<u32> {
     let mut seen = std::collections::HashSet::new();
     for c in consumers
         .into_iter()
-        .filter(|c| !is_essential_dgpu_holder(&c.name))
+        .filter(|c| !is_system_dgpu_holder(&c.name))
     {
         let root_pid = user_app_root(c.pid);
         let root_name = comm_of_pid(root_pid);
-        if is_essential_dgpu_holder(&root_name) {
+        if is_system_dgpu_holder(&root_name) {
             continue;
         }
         if !seen.insert(root_pid) {
@@ -581,11 +929,11 @@ pub fn restart_dgpu_consumers_on_igpu() -> Vec<u32> {
     let mut seen = std::collections::HashSet::new();
     for c in consumers
         .into_iter()
-        .filter(|c| !is_essential_dgpu_holder(&c.name))
+        .filter(|c| !is_system_dgpu_holder(&c.name))
     {
         let root_pid = user_app_root(c.pid);
         let root_name = comm_of_pid(root_pid);
-        if is_essential_dgpu_holder(&root_name) {
+        if is_system_dgpu_holder(&root_name) {
             continue;
         }
         if !seen.insert(root_pid) {
@@ -749,17 +1097,23 @@ impl GpuTelemetry for AmdGpu {
     fn power_state(&self) -> Option<String> {
         read_power_state(&self.device_path)
     }
+    fn runtime_status(&self) -> Option<String> {
+        read_runtime_status(&self.device_path)
+    }
+    fn vendor_driver_bound(&self) -> bool {
+        true
+    }
 }
 
-/// NVIDIA GPU backed by `nvidia-smi`. The proprietary driver doesn't publish
-/// per-clock/util/vram numbers via a stable sysfs interface — `nvidia-smi`
-/// is the canonical read path. One CSV query per construction populates
-/// every field; discover() rebuilds instances each snapshot so the numbers
-/// stay fresh without long-lived state.
+/// NVIDIA GPU with non-waking identity/runtime fields from sysfs and optional
+/// vendor metrics from `nvidia-smi`. The vendor query is opt-in because it can
+/// wake an Optimus dGPU or extend its active residency.
 pub struct NvidiaGpu {
     pci_id: String,
+    device_path: PathBuf,
     model: Option<String>,
     power_state: Option<String>,
+    runtime_status: Option<String>,
     temp_c: Option<i64>,
     util_pct: Option<f32>,
     power_w: Option<f32>,
@@ -769,15 +1123,18 @@ pub struct NvidiaGpu {
 }
 
 impl NvidiaGpu {
-    fn new(device_path: PathBuf) -> Option<Self> {
+    fn new(device_path: PathBuf, query_metrics: bool) -> Option<Self> {
         let pci_id = std::fs::canonicalize(&device_path)
             .ok()
             .and_then(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()))?;
         let power_state = read_power_state(&device_path);
+        let runtime_status = read_runtime_status(&device_path);
         let mut gpu = Self {
             pci_id: pci_id.clone(),
+            device_path,
             model: None,
             power_state: power_state.clone(),
+            runtime_status,
             temp_c: None,
             util_pct: None,
             power_w: None,
@@ -788,8 +1145,10 @@ impl NvidiaGpu {
         // If the dGPU is asleep (power_state != D0), skip nvidia-smi — it
         // would wake the card to answer, defeating Auto/iGPU-only power
         // savings. Report the card's presence but leave metrics as None.
-        if power_state.as_deref() != Some("D0") {
-            log::debug!("nvidia gpu {pci_id} power_state={power_state:?}, skipping nvidia-smi");
+        if !query_metrics || power_state.as_deref() != Some("D0") {
+            log::debug!(
+                "nvidia gpu {pci_id} power_state={power_state:?}, query_metrics={query_metrics}; skipping nvidia-smi"
+            );
             return Some(gpu);
         }
         let out = match std::process::Command::new("nvidia-smi")
@@ -867,6 +1226,12 @@ impl GpuTelemetry for NvidiaGpu {
     }
     fn power_state(&self) -> Option<String> {
         self.power_state.clone()
+    }
+    fn runtime_status(&self) -> Option<String> {
+        self.runtime_status.clone()
+    }
+    fn vendor_driver_bound(&self) -> bool {
+        self.device_path.join("driver").exists()
     }
 }
 
@@ -948,6 +1313,12 @@ impl GpuTelemetry for GenericGpu {
     fn power_state(&self) -> Option<String> {
         read_power_state(&self.device_path)
     }
+    fn runtime_status(&self) -> Option<String> {
+        read_runtime_status(&self.device_path)
+    }
+    fn vendor_driver_bound(&self) -> bool {
+        self.device_path.join("driver").exists()
+    }
     fn freq_mhz(&self) -> Option<i64> {
         None
     }
@@ -979,6 +1350,16 @@ impl GpuTelemetry for GenericGpu {
 /// physically on the PCI bus; a stub `SuspendedNvidiaGpu` surfaces it
 /// as a "Suspended" entry so the widget doesn't blink out of existence.
 pub fn discover() -> Vec<Box<dyn GpuTelemetry>> {
+    discover_with_nvidia_metrics(false)
+}
+
+/// Enumerate GPUs and optionally collect NVIDIA vendor metrics.
+///
+/// `nvidia-smi` is not a passive sensor: on Optimus laptops it can wake the
+/// dGPU and extend its active residency. Callers must opt in only when a real
+/// workload already holds the device and firmware is not requesting
+/// iGPU-only operation.
+pub fn discover_with_nvidia_metrics(query_nvidia_metrics: bool) -> Vec<Box<dyn GpuTelemetry>> {
     let mut out: Vec<Box<dyn GpuTelemetry>> = Vec::new();
     let mut seen_pci = std::collections::HashSet::new();
     let entries = match std::fs::read_dir("/sys/class/drm") {
@@ -1007,7 +1388,7 @@ pub fn discover() -> Vec<Box<dyn GpuTelemetry>> {
                 }
             }
             Some("nvidia") => {
-                if let Some(gpu) = NvidiaGpu::new(dev) {
+                if let Some(gpu) = NvidiaGpu::new(dev, query_nvidia_metrics) {
                     out.push(Box::new(gpu));
                 }
             }
@@ -1062,9 +1443,8 @@ pub fn discover() -> Vec<Box<dyn GpuTelemetry>> {
     out
 }
 
-/// Stub `GpuTelemetry` for an Nvidia PCI device that isn't bound to a
-/// driver — represents "the card is there but powered off". Metrics
-/// are `None`; `power_state` reflects whatever the PCI PM core reports.
+/// Stub `GpuTelemetry` for an NVIDIA PCI device that is not bound to a driver.
+/// The device may still be D0; runtime/D-state reports the actual power state.
 pub struct SuspendedNvidiaGpu {
     pci_id: String,
     device_path: PathBuf,
@@ -1094,6 +1474,12 @@ impl GpuTelemetry for SuspendedNvidiaGpu {
     fn power_state(&self) -> Option<String> {
         read_power_state(&self.device_path)
     }
+    fn runtime_status(&self) -> Option<String> {
+        read_runtime_status(&self.device_path)
+    }
+    fn vendor_driver_bound(&self) -> bool {
+        false
+    }
     fn freq_mhz(&self) -> Option<i64> {
         None
     }
@@ -1116,7 +1502,7 @@ impl GpuTelemetry for SuspendedNvidiaGpu {
 
 #[cfg(test)]
 mod safety_tests {
-    use super::fallback_topology_is_safe;
+    use super::{fallback_topology_is_safe, is_system_dgpu_holder};
 
     #[test]
     fn fallback_topology_requires_driver_boot_vga_and_internal_panel() {
@@ -1125,6 +1511,16 @@ mod safety_tests {
         assert!(!fallback_topology_is_safe("nvidia", true, true));
         assert!(!fallback_topology_is_safe("amdgpu", false, true));
         assert!(!fallback_topology_is_safe("amdgpu", true, false));
+    }
+
+    #[test]
+    fn system_holder_matching_accepts_kernel_truncated_comm_names() {
+        assert!(is_system_dgpu_holder("nvidia-persiste"));
+        assert!(is_system_dgpu_holder("mutter-x11-fram"));
+        assert!(is_system_dgpu_holder("gdm-session-wor"));
+        assert!(is_system_dgpu_holder("gdm-wayland-ses"));
+        assert!(is_system_dgpu_holder("cinnamon-launch"));
+        assert!(!is_system_dgpu_holder("blender"));
     }
 }
 

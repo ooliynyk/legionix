@@ -8,50 +8,68 @@ cd "$repo_root"
 
 port="${LEGIONIX_E2E_PORT:-17880}"
 tray_bin="$repo_root/target/debug/legionix-tray"
+gui_bin="$repo_root/target/debug/legionix-gui"
 
 if ! [[ "$port" =~ ^[0-9]+$ ]] || (( port < 1024 || port > 65535 )); then
     echo "LEGIONIX_E2E_PORT must be an unprivileged TCP port (1024-65535), got: $port" >&2
     exit 2
 fi
 
-if pgrep -x legionix-gui >/dev/null; then
-    cat >&2 <<'EOF'
-legionix-gui is already running. Close the installed GUI before starting a live E2E session.
-Running two GUI instances would race over the same daemon and firmware state.
-EOF
-    exit 1
-fi
+stop_legionix_process() {
+    pid="$1"
+    label="$2"
+    echo "Stopping $label (pid $pid)"
+    kill -TERM "$pid"
+    for _ in $(seq 1 30); do
+        kill -0 "$pid" 2>/dev/null || return 0
+        sleep 0.1
+    done
+    echo "$label (pid $pid) did not stop after SIGTERM" >&2
+    return 1
+}
+
+for pid in $(pgrep -x legionix-gui || true); do
+    exe=$(readlink -f "/proc/$pid/exe" 2>/dev/null || true)
+    case "$exe" in
+        /usr/local/bin/legionix-gui|"$gui_bin")
+            stop_legionix_process "$pid" "Legionix GUI"
+            ;;
+        *)
+            echo "Refusing to stop unknown Legionix GUI executable: $exe (pid $pid)" >&2
+            exit 1
+            ;;
+    esac
+done
 
 if ss -ltn "sport = :$port" | grep -q LISTEN; then
     echo "TCP port $port is already in use; choose another LEGIONIX_E2E_PORT." >&2
     exit 1
 fi
 
-# `cargo run -p legionix-gui` does not rebuild the separate tray binary. A
-# stale target/debug tray can otherwise retain the session D-Bus singleton and
-# make the fresh E2E GUI silently use an old tray. Only stop that exact dev
-# companion; an installed /usr/local/bin tray belongs to the user's session.
+# `cargo run -p legionix-gui` does not rebuild the separate tray binary. Stop
+# the exact installed tray or this repository's stale companion so the fresh
+# E2E GUI cannot silently attach to an old session singleton.
 for pid in $(pgrep -x legionix-tray || true); do
-    if [ "$(readlink -f "/proc/$pid/exe" 2>/dev/null || true)" = "$tray_bin" ]; then
-        echo "Stopping stale dev tray (pid $pid)"
-        kill -TERM "$pid"
-        for _ in $(seq 1 20); do
-            kill -0 "$pid" 2>/dev/null || break
-            sleep 0.1
-        done
-    fi
+    exe=$(readlink -f "/proc/$pid/exe" 2>/dev/null || true)
+    case "$exe" in
+        /usr/local/bin/legionix-tray|"$tray_bin")
+            stop_legionix_process "$pid" "Legionix tray"
+            ;;
+        *)
+            echo "Refusing to stop unknown Legionix tray executable: $exe (pid $pid)" >&2
+            exit 1
+            ;;
+    esac
 done
 
 # The tray singleton is intentionally session-wide. Do not let the dev GUI
-# silently attach to a production or another-worktree tray: that would make
-# E2E assertions observe a different binary than the one just built above.
-# We never terminate a non-companion tray automatically; its owner must decide
-# when it is safe to stop it before starting an isolated E2E session.
+# silently attach to an unknown or another-worktree tray: that would make E2E
+# assertions observe a different binary than the one just built above.
 if pgrep -x legionix-tray >/dev/null; then
     cat >&2 <<'EOF'
 legionix-tray is already running outside this E2E companion runtime.
-Stop it manually before running live E2E; the launcher will not terminate an
-installed or another-worktree tray because it belongs to the active session.
+The launcher stopped known installed/current-worktree processes but refuses
+unknown or another-worktree executables.
 EOF
     exit 1
 fi
