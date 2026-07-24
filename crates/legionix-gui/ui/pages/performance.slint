@@ -2,7 +2,6 @@ import { ScrollView } from "std-widgets.slint";
 import { AttrRow, UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { AttrCard } from "../components/attr-card.slint";
-import { ActionButton } from "../components/action-button.slint";
 import { PerfPresetToolbar } from "../components/perf-preset-toolbar.slint";
 import { FanCurveEditor } from "../components/fan-curve-editor.slint";
 
@@ -15,6 +14,9 @@ export component PerformancePage inherits VerticalLayout {
     in property <[string]> preset-source-labels;
     in property <int> active-preset-index: -1;
     in property <string> active-preset-name;
+    in property <int> selected-preset-index: -1;
+    in property <string> selected-preset-name;
+    in property <bool> preset-applying: false;
     in property <bool> has-dirty: false;
     in property <bool> has-writes: false;
     in property <bool> preset-live-dirty: false;
@@ -22,7 +24,7 @@ export component PerformancePage inherits VerticalLayout {
     in property <bool> preset-editor-ready: false;
     callback attr-edited(string, int);
     callback apply-preset(string);
-    callback apply-tunables();
+    callback preview-preset(string);
     callback reset-changes();
     callback export-preset(string);
     callback export-all-presets();
@@ -30,11 +32,13 @@ export component PerformancePage inherits VerticalLayout {
     callback save-preset(string);
     callback create-preset(string, int);
     callback clone-preset(string, string);
+    callback rename-preset(string, string);
     callback load-preset-source(int);
     callback combo-changed(string);
     callback import-file();
     callback import-llt();
     out property <bool> preset-toolbar-layout-ok: preset-toolbar.layout-ok;
+    out property <bool> preset-apply-enabled: preset-toolbar.apply-enabled;
 
     // Fan curve is rendered only when firmware exposes a complete editable
     // curve; all thresholds and RPM values come from that runtime table.
@@ -57,8 +61,8 @@ export component PerformancePage inherits VerticalLayout {
     Text { text: root.t.performance; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 700; overflow: elide; }
     Text { text: root.t.perf-hint; color: Theme.text-secondary; font-size: Theme.font-caption; wrap: word-wrap; }
 
-    // Debounce combo selection: rapid cycling shouldn't spawn an apply-preset
-    // per intermediate item — wait 300ms after the last change.
+    // Debounce editor previews: rapid cycling should not repeatedly rebuild
+    // slider rows. Preview never writes hardware or changes active state.
     property <string> pending-preset;
     load-debounce := Timer {
         interval: 300ms;
@@ -66,7 +70,7 @@ export component PerformancePage inherits VerticalLayout {
         triggered => {
             self.running = false;
             if (root.pending-preset != "") {
-                root.apply-preset(root.pending-preset);
+                root.preview-preset(root.pending-preset);
             }
         }
     }
@@ -75,18 +79,23 @@ export component PerformancePage inherits VerticalLayout {
         t: root.t;
         presets: root.presets;
         preset-source-labels: root.preset-source-labels;
-        active-preset-index: root.active-preset-index;
+        selected-preset-index: root.selected-preset-index;
+        selected-preset-name: root.selected-preset-name;
+        active-preset-name: root.active-preset-name;
         has-dirty: root.has-dirty;
         baseline-source-pending: root.baseline-source-pending;
         preset-editor-ready: root.preset-editor-ready;
+        preset-applying: root.preset-applying;
         preset-selected(v) => {
             root.pending-preset = v;
             root.combo-changed(v);
             load-debounce.running = false;
             load-debounce.running = true;
         }
+        apply-preset(n) => { root.apply-preset(n); }
         create-preset(n, source) => { root.create-preset(n, source); }
         clone-preset(source, n) => { root.clone-preset(source, n); }
+        rename-preset(old-name, new-name) => { root.rename-preset(old-name, new-name); }
         load-preset-source(source) => { root.load-preset-source(source); }
         delete-preset(n) => { root.delete-preset(n); }
         export-preset(n) => { root.export-preset(n); }
@@ -133,10 +142,5 @@ export component PerformancePage inherits VerticalLayout {
                 set-fan-curve(c) => { root.set-fan-curve(c); }
             }
         }
-    }
-    if root.has-writes && root.preset-editor-ready : ActionButton {
-        width: 200px;
-        label: root.t.apply-changes;
-        clicked => { root.apply-tunables(); }
     }
 }

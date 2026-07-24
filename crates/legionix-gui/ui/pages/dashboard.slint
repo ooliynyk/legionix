@@ -24,6 +24,9 @@ export component DashboardPage inherits VerticalLayout {
     in property <string> ac-state;
     in property <string> profile;
     in property <string> active-preset-name;
+    in property <[string]> presets;
+    in property <int> active-preset-index: -1;
+    in property <bool> preset-applying: false;
     in property <string> cpu-model;
     in property <[string]> choices;
     in property <[string]> choices-display;
@@ -96,6 +99,7 @@ export component DashboardPage inherits VerticalLayout {
     out property <length> dgpu-card-height: 0px;
     out property <length> dgpu-content-height: 0px;
     callback set-profile(string);
+    callback apply-preset(string);
     callback set-conservation(bool);
     callback set-rapid-charge(bool);
     callback set-fn-lock(bool);
@@ -208,6 +212,55 @@ export component DashboardPage inherits VerticalLayout {
                     model: root.choices-display.length > 0 ? root.choices-display : root.choices;
                     current-index: root.profile-index;
                     selected(v) => { root.set-profile(root.choices[self.current-index]); }
+                }
+            }
+        }
+    }
+
+    // Presets are effective only in Custom. Keep this directly below the
+    // platform-profile control so the distinction between mode and preset is
+    // visible, while switching a preset remains a one-click action.
+    if root.profile == "custom" && root.presets.length > 0 : QuickActionCard {
+        HorizontalLayout {
+            padding: 14px;
+            spacing: 14px;
+            CenteredIcon {
+                source: @image-url("../../assets/icons/sliders-horizontal.svg");
+                tint: Theme.accent;
+                size: 18px;
+            }
+            VerticalLayout {
+                spacing: 3px;
+                alignment: center;
+                horizontal-stretch: 1;
+                Text {
+                    text: root.t.preset-active;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-body;
+                    font-weight: 500;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.t.preset-quick-desc;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                preset-combo := ComboBox {
+                    accessible-label: root.t.preset-active;
+                    width: min(240px, max(160px, root.width / 3));
+                    model: root.presets;
+                    current-index: root.active-preset-index >= 0 ? root.active-preset-index : 0;
+                    enabled: !root.preset-applying;
+                    selected(name) => {
+                        if (self.current-index != root.active-preset-index) {
+                            root.apply-preset(name);
+                        }
+                    }
                 }
             }
         }

@@ -183,6 +183,31 @@ impl Store {
         Ok(())
     }
 
+    /// Rename a preset without changing its payload or losing the explicit
+    /// active marker. The GUI keeps editor/selection state separately, but
+    /// the persisted active intent must follow the renamed preset.
+    pub fn rename_preset(&mut self, old_name: &str, new_name: &str) -> Result<()> {
+        let new_name = new_name.trim();
+        if new_name.is_empty() {
+            return Err(Error::NotSupported("preset name cannot be empty".into()));
+        }
+        if old_name != new_name && self.presets.iter().any(|preset| preset.name == new_name) {
+            return Err(Error::NotSupported(format!(
+                "preset {new_name:?} already exists"
+            )));
+        }
+        let preset = self
+            .presets
+            .iter_mut()
+            .find(|preset| preset.name == old_name)
+            .ok_or_else(|| Error::NotSupported(format!("preset {old_name:?} does not exist")))?;
+        preset.name = new_name.to_owned();
+        if self.active.as_deref() == Some(old_name) {
+            self.active = Some(new_name.to_owned());
+        }
+        Ok(())
+    }
+
     /// Explicit active preset — the one the user chose. Value-matching in
     /// `find_active` is only a heuristic used when nothing is chosen yet;
     /// this field is the source of truth otherwise.
@@ -488,6 +513,31 @@ mod tests {
         assert_eq!(copy.fan_table, original.fan_table);
         assert_eq!(copy.fan_full_speed, original.fan_full_speed);
         assert!(store.clone_preset("Original", "Copy").is_err());
+    }
+
+    #[test]
+    fn rename_preserves_payload_and_moves_active_marker() {
+        let original = Preset {
+            name: "Original".into(),
+            attrs: [("ppt_pl1_spl".into(), 45)].into(),
+            fan_table: Some(vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+            fan_full_speed: Some(false),
+        };
+        let mut store = Store {
+            active: Some("Original".into()),
+            presets: vec![original.clone(), preset("Existing", &[])],
+        };
+
+        store.rename_preset("Original", "Renamed").unwrap();
+
+        assert_eq!(store.active.as_deref(), Some("Renamed"));
+        let renamed = store.find("Renamed").unwrap();
+        assert_eq!(renamed.attrs, original.attrs);
+        assert_eq!(renamed.fan_table, original.fan_table);
+        assert_eq!(renamed.fan_full_speed, original.fan_full_speed);
+        assert!(store.find("Original").is_none());
+        assert!(store.rename_preset("Renamed", "Existing").is_err());
+        assert!(store.rename_preset("Missing", "Other").is_err());
     }
 
     #[test]

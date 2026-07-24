@@ -71,39 +71,139 @@ struct ImportSession {
     resolutions: BTreeMap<String, Resolution>,
 }
 
-/// Snapshot the current dirty slider values and push them to the daemon.
-/// If `save_after` carries a preset name, save the resulting clamped live
-/// values back into that preset after apply completes.
-fn do_apply_dirty(weak: Weak<AppWindow>, _reserved_save: bool) {
-    let Some(app) = weak.upgrade() else { return };
-    // Send every row whose slider setpoint differs from live — regardless
-    // of whether the user "touched" it (dirty). Loading a preset counts:
-    // reference==value==preset but value may still differ from live.
-    let changes: BTreeMap<String, i64> = app
+#[derive(Debug)]
+struct PendingPresetApply {
+    name: String,
+    attrs: BTreeMap<String, i64>,
+}
+
+fn take_pending_preset_apply(
+    pending: &Mutex<Option<PendingPresetApply>>,
+    editor_name: &str,
+) -> Option<Result<PendingPresetApply, String>> {
+    let request = pending
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .take()?;
+    if request.name == editor_name {
+        Some(Ok(request))
+    } else {
+        Some(Err(request.name))
+    }
+}
+
+fn preset_editor_value(attrs: &BTreeMap<String, i64>, name: &str, live: i32) -> i32 {
+    attrs
+        .get(name)
+        .copied()
+        .unwrap_or(i64::from(live))
+        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
+fn normalized_row_value(row: &crate::AttrRow) -> i64 {
+    let value = row.value.clamp(row.fw_min, row.fw_max);
+    let increment = row.step.max(1);
+    let offset = value - row.fw_min;
+    let max_steps = (row.fw_max - row.fw_min) / increment;
+    let steps = ((offset + increment / 2) / increment).clamp(0, max_steps);
+    i64::from(row.fw_min + steps * increment)
+}
+
+fn preset_attrs_from_ui(app: &AppWindow) -> BTreeMap<String, i64> {
+    app.get_cpu_attrs()
+        .iter()
+        .chain(app.get_gpu_attrs().iter())
+        .map(|row| (row.name.to_string(), normalized_row_value(&row)))
+        .collect()
+}
+
+fn stored_preset_attrs_for_ui(
+    app: &AppWindow,
+    name: &str,
+) -> Result<BTreeMap<String, i64>, String> {
+    let store = legionix_core::preset::Store::load().map_err(|error| error.to_string())?;
+    let preset = store
+        .find(name)
+        .ok_or_else(|| format!("preset {name:?} no longer exists"))?;
+    let attrs = app
         .get_cpu_attrs()
         .iter()
         .chain(app.get_gpu_attrs().iter())
-        .filter(|r| r.value != r.live)
-        .map(|r| (r.name.to_string(), r.value as i64))
+        .filter_map(|mut row| {
+            preset.attrs.get(row.name.as_str())?;
+            row.value = preset_editor_value(&preset.attrs, row.name.as_str(), row.live);
+            Some((row.name.to_string(), normalized_row_value(&row)))
+        })
         .collect();
-    if changes.is_empty() {
+    Ok(attrs)
+}
+
+fn promote_normalized_values(app: &AppWindow, applied: &BTreeMap<String, i64>) {
+    for model in [app.get_cpu_attrs(), app.get_gpu_attrs()] {
+        for index in 0..model.row_count() {
+            if let Some(mut row) = model.row_data(index)
+                && let Some(value) = applied.get(row.name.as_str())
+            {
+                row.value = *value as i32;
+                row.min = row.min.min(row.value);
+                row.max = row.max.max(row.value);
+                model.set_row_data(index, row);
+            }
+        }
+    }
+}
+
+/// Apply the complete visible editor state as one coherent Custom profile
+/// transaction. The named preset becomes active only after strict daemon
+/// confirmation and successful persistence of that active marker.
+fn do_apply_preset(
+    weak: Weak<AppWindow>,
+    name: String,
+    attrs: BTreeMap<String, i64>,
+    save_after: bool,
+) {
+    let Some(app) = weak.upgrade() else { return };
+    if name.is_empty() {
         use legionix_core::t;
         service::status_line(&app, t!("status.no_changes").into_owned());
         return;
     }
+    let verified_curve = legionix_core::GuiConfig::load().verified_custom_fan_curve();
+    app.set_preset_applying(true);
     let weak_after = weak.clone();
     std::thread::spawn(move || {
-        let result = service::apply_map(&changes);
+        let result = service::apply_preset_state(&attrs, verified_curve).and_then(|message| {
+            let mut store =
+                legionix_core::preset::Store::load().map_err(|error| error.to_string())?;
+            if store.find(&name).is_none() {
+                return Err(format!("preset {name:?} no longer exists"));
+            }
+            store.active = Some(name.clone());
+            store.save().map_err(|error| error.to_string())?;
+            Ok(message)
+        });
         let _ = weak_after.upgrade_in_event_loop(move |app| {
-            service::status_line(&app, result);
+            app.set_preset_applying(false);
             let lang = i18n::effective_lang();
-            // Only refresh the firmware-derived fields — keep the user's
-            // slider setpoint and preset reference intact so the "dirty
-            // vs preset" semantics survive the apply.
             service::refresh_live(&app, lang);
             service::refresh_sensors(&app);
+            if result.is_ok() {
+                app.set_profile("custom".into());
+                if save_after {
+                    promote_normalized_values(&app, &attrs);
+                    save_preset_from_ui(&app, &name);
+                }
+            }
             service::load_presets(&app);
             recompute_state(&app);
+            match result {
+                Ok(message) if !save_after => service::status_line(&app, message),
+                Ok(_) => {}
+                Err(error) => {
+                    use legionix_core::t;
+                    service::status_line(&app, t!("status.error", detail = error).into_owned());
+                }
+            }
         });
     });
 }
@@ -286,12 +386,12 @@ fn active_preset_restore_warning(
     }
 }
 
-/// Recompute the two aggregate state flags:
+/// Recompute the editor aggregate state flags:
 ///   • `has-dirty`  — any row has been changed by the user (`value != reference`).
 ///     Drives the Reset button and the yellow "dirty" tinting.
 ///   • `has-writes` — any row's setpoint differs from live (`value != live`).
-///     Drives the Apply-changes button — writes are only meaningful when
-///     the firmware doesn't already hold the setpoint.
+///     Keeps the editor/live comparison available for diagnostics. Explicit
+///     preset Apply deliberately remains available even when this is false.
 fn recompute_state(app: &AppWindow) {
     let rows = app
         .get_cpu_attrs()
@@ -331,6 +431,7 @@ fn font_scale_to_index(s: f32) -> i32 {
 pub struct AppState {
     weak: Weak<AppWindow>,
     pending_import: Arc<Mutex<Option<ImportSession>>>,
+    pending_preset_apply: Arc<Mutex<Option<PendingPresetApply>>>,
 }
 
 impl AppState {
@@ -338,6 +439,7 @@ impl AppState {
         Self {
             weak,
             pending_import: Arc::new(Mutex::new(None)),
+            pending_preset_apply: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -353,6 +455,10 @@ impl AppState {
         service::refresh_sensors(app);
         service::load_attrs(app, lang);
         service::load_presets(app);
+        let selected = app.get_selected_preset_name().to_string();
+        if !selected.is_empty() {
+            app.invoke_preview_preset(selected.into());
+        }
         service::load_sysinfo(app, lang);
 
         let cfg = legionix_core::GuiConfig::load();
@@ -542,6 +648,9 @@ impl AppState {
             let weak = self.weak.clone();
             app.on_reset_changes(move || {
                 let Some(app) = weak.upgrade() else { return };
+                if app.get_preset_applying() {
+                    return;
+                }
                 let lang = i18n::effective_lang();
                 for model in [app.get_cpu_attrs(), app.get_gpu_attrs()] {
                     for i in 0..model.row_count() {
@@ -567,32 +676,93 @@ impl AppState {
             });
         }
         {
-            // Apply intercept: if any slider setpoint sits outside the
-            // firmware [fw_min..fw_max], surface the clamp dialog instead of
-            // silently clamping. When every value is in range, apply
-            // directly.
+            // Applying is explicit and transactional: selecting a preset only
+            // previews it. The active marker moves after daemon confirmation.
+            // Out-of-range editor values still require an explicit clamp
+            // choice before the transaction starts.
             let weak = self.weak.clone();
-            app.on_apply_tunables(move || {
+            let pending = Arc::clone(&self.pending_preset_apply);
+            app.on_apply_preset(move |name| {
                 let Some(app) = weak.upgrade() else { return };
+                let name = name.to_string();
+                if app.get_preset_applying() {
+                    return;
+                }
+                if name.is_empty() || app.get_editor_preset_name().as_str() != name {
+                    use legionix_core::t;
+                    service::status_line(
+                        &app,
+                        t!("preset.editor_not_ready", name = name).into_owned(),
+                    );
+                    return;
+                }
                 let any_oor = app
                     .get_cpu_attrs()
                     .iter()
                     .chain(app.get_gpu_attrs().iter())
-                    .any(|r| r.value != r.live && r.out_of_range);
+                    .any(|row| row.out_of_range);
+                let attrs = preset_attrs_from_ui(&app);
                 if any_oor {
+                    *pending.lock().unwrap_or_else(|error| error.into_inner()) =
+                        Some(PendingPresetApply {
+                            name: name.clone(),
+                            attrs,
+                        });
+                    app.set_clamp_preset_name(name.into());
                     app.set_clamp_shown(true);
                 } else {
-                    do_apply_dirty(weak.clone(), false);
+                    pending
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .take();
+                    do_apply_preset(weak.clone(), name, attrs, false);
+                }
+            });
+        }
+        {
+            // Dashboard quick switch applies the persisted payload rather than
+            // whatever another page currently has in its editor.
+            let weak = self.weak.clone();
+            app.on_apply_stored_preset(move |name| {
+                use legionix_core::t;
+                let Some(app) = weak.upgrade() else { return };
+                let name = name.to_string();
+                if app.get_preset_applying() {
+                    return;
+                }
+                match stored_preset_attrs_for_ui(&app, &name) {
+                    Ok(attrs) => do_apply_preset(weak.clone(), name, attrs, false),
+                    Err(error) => {
+                        service::status_line(&app, t!("status.error", detail = error).into_owned())
+                    }
                 }
             });
         }
         {
             // Clamp dialog: user chose "Apply only" — write with clamping.
             let weak = self.weak.clone();
+            let pending = Arc::clone(&self.pending_preset_apply);
             app.on_clamp_apply(move || {
                 let Some(app) = weak.upgrade() else { return };
                 app.set_clamp_shown(false);
-                do_apply_dirty(weak.clone(), false);
+                app.set_clamp_preset_name("".into());
+                let Some(request) =
+                    take_pending_preset_apply(&pending, app.get_editor_preset_name().as_str())
+                else {
+                    return;
+                };
+                let request = match request {
+                    Ok(request) => request,
+                    Err(name) => {
+                        use legionix_core::t;
+                        service::status_line(
+                            &app,
+                            t!("preset.editor_not_ready", name = name).into_owned(),
+                        );
+                        return;
+                    }
+                };
+                do_apply_preset(weak.clone(), request.name, request.attrs, false);
             });
         }
         {
@@ -600,42 +770,55 @@ impl AppState {
             // with clamping, then persist the clamped live values back into
             // the named preset.
             let weak = self.weak.clone();
-            app.on_clamp_apply_save(move |name| {
+            let pending = Arc::clone(&self.pending_preset_apply);
+            app.on_clamp_apply_save(move |_name| {
                 let Some(app) = weak.upgrade() else { return };
                 app.set_clamp_shown(false);
-                let preset_name = name.to_string();
-                do_apply_dirty(weak.clone(), true);
-                // Save runs after apply completes via a follow-up hop so we
-                // record the actual clamped live values.
-                let weak_save = weak.clone();
-                std::thread::spawn(move || {
-                    // Give the apply thread a moment to complete and reload
-                    // attrs; then run save on the event loop.
-                    std::thread::sleep(std::time::Duration::from_millis(400));
-                    let _ = weak_save.upgrade_in_event_loop(move |app| {
-                        save_preset_from_ui(&app, &preset_name);
-                    });
-                });
+                app.set_clamp_preset_name("".into());
+                let Some(request) =
+                    take_pending_preset_apply(&pending, app.get_editor_preset_name().as_str())
+                else {
+                    return;
+                };
+                let request = match request {
+                    Ok(request) => request,
+                    Err(name) => {
+                        use legionix_core::t;
+                        service::status_line(
+                            &app,
+                            t!("preset.editor_not_ready", name = name).into_owned(),
+                        );
+                        return;
+                    }
+                };
+                do_apply_preset(weak.clone(), request.name, request.attrs, true);
             });
         }
         {
             let weak = self.weak.clone();
+            let pending = Arc::clone(&self.pending_preset_apply);
             app.on_clamp_cancel(move || {
                 let Some(app) = weak.upgrade() else { return };
                 app.set_clamp_shown(false);
+                app.set_clamp_preset_name("".into());
+                pending
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .take();
             });
         }
         {
-            // "Apply preset" is a PREVIEW: load the preset's tunable values
-            // into the on-screen sliders as dirty rows. Nothing hits sysfs
-            // until the user clicks "Apply changes" (which fires
-            // `on_apply_tunables` above with the dirty set).
+            // Combo selection is a PREVIEW only. It updates the editor owner
+            // and rows but never the persisted active marker or hardware.
             let weak = self.weak.clone();
-            app.on_apply_preset(move |name| {
+            app.on_preview_preset(move |name| {
                 use legionix_core::{preset, t};
                 let Some(app) = weak.upgrade() else { return };
+                if app.get_preset_applying() {
+                    return;
+                }
                 let name = name.to_string();
-                let mut store = match preset::Store::load() {
+                let store = match preset::Store::load() {
                     Ok(s) => s,
                     Err(e) => {
                         service::status_line(
@@ -651,24 +834,17 @@ impl AppState {
                 };
                 clear_preset_baseline_source(&app);
                 app.set_editor_preset_name(name.clone().into());
-                // Persist the user's explicit choice as the source of truth
-                // for `find_active`. Without this, value-matching heuristics
-                // (which can match the wrong preset if firmware transiently
-                // sits at another preset's values) drove the auto-apply loop
-                // into applying a hot "Default" seed on every restart.
-                if store.active.as_deref() != Some(name.as_str()) {
-                    store.active = Some(name.clone());
-                    if let Err(e) = store.save() {
-                        log::warn!("save active preset failed: {e}");
-                    }
-                }
                 let lang = i18n::effective_lang();
                 for model in [app.get_cpu_attrs(), app.get_gpu_attrs()] {
                     for i in 0..model.row_count() {
-                        if let Some(mut row) = model.row_data(i)
-                            && let Some(&val) = target.attrs.get(row.name.as_str())
-                        {
-                            let v = val as i32;
+                        if let Some(mut row) = model.row_data(i) {
+                            // Partial presets must not inherit values from the
+                            // previously previewed preset. Missing attributes
+                            // start from live, so the editor and complete
+                            // visible Apply payload are deterministic.
+                            let v = preset_editor_value(&target.attrs, row.name.as_str(), row.live);
+                            row.min = row.fw_min;
+                            row.max = row.fw_max;
                             // Widen the on-screen track so the handle stays
                             // visible even if the preset value sits outside
                             // the firmware [min..max]. Applying will clamp.
@@ -1220,24 +1396,22 @@ impl AppState {
         {
             let weak = self.weak.clone();
             app.on_delete_preset(move |name| {
-                let weak = weak.clone();
+                use legionix_core::t;
+                let Some(app) = weak.upgrade() else { return };
+                if app.get_preset_applying() {
+                    return;
+                }
                 let name = name.to_string();
-                std::thread::spawn(move || {
-                    let result = service::delete_preset(&name);
-                    let _ = weak.upgrade_in_event_loop(move |app| {
-                        use legionix_core::t;
-                        if let Err(e) = result {
-                            service::status_line(&app, t!("status.error", detail = e).into_owned());
-                        } else {
-                            clear_preset_baseline_source(&app);
-                            service::load_presets(&app);
-                            let selected = app.get_selected_preset_name().to_string();
-                            if !selected.is_empty() {
-                                app.invoke_apply_preset(selected.into());
-                            }
-                        }
-                    });
-                });
+                if let Err(error) = service::delete_preset(&name) {
+                    service::status_line(&app, t!("status.error", detail = error).into_owned());
+                    return;
+                }
+                clear_preset_baseline_source(&app);
+                service::load_presets(&app);
+                let selected = app.get_selected_preset_name().to_string();
+                if !selected.is_empty() {
+                    app.invoke_preview_preset(selected.into());
+                }
             });
         }
         {
@@ -1247,6 +1421,9 @@ impl AppState {
             let weak = self.weak.clone();
             app.on_save_preset(move |name| {
                 let Some(app) = weak.upgrade() else { return };
+                if app.get_preset_applying() {
+                    return;
+                }
                 save_preset_from_ui(&app, name.as_str());
             });
         }
@@ -1258,6 +1435,9 @@ impl AppState {
             app.on_load_preset_source(move |source_index| {
                 use legionix_core::t;
                 let Some(app) = weak.upgrade() else { return };
+                if app.get_preset_applying() {
+                    return;
+                }
                 let key = preset_source_key_at(&app, source_index);
                 if key.is_empty() {
                     clear_preset_baseline_source(&app);
@@ -1304,12 +1484,15 @@ impl AppState {
         }
         {
             // Clone the exact persisted preset payload. Dirty sliders are not
-            // involved, active selection is unchanged, and no hardware is
-            // touched.
+            // involved and no hardware is touched. Select the clone for
+            // immediate review/apply, but do not mark it active.
             let weak = self.weak.clone();
             app.on_clone_preset(move |source, name| {
                 use legionix_core::{preset, t};
                 let Some(app) = weak.upgrade() else { return };
+                if app.get_preset_applying() {
+                    return;
+                }
                 let source = source.to_string();
                 let name = name.trim().to_string();
                 let mut store = match preset::Store::load() {
@@ -1336,10 +1519,62 @@ impl AppState {
                     );
                     return;
                 }
+                app.set_selected_preset_name(name.clone().into());
                 service::load_presets(&app);
+                app.invoke_preview_preset(name.clone().into());
                 service::status_line(
                     &app,
                     t!("preset.cloned", source = source, name = name).into_owned(),
+                );
+            });
+        }
+        {
+            // Rename is config-only. Persisted active intent follows the new
+            // name, while the current editor and pending baseline target stay
+            // attached to the same preset payload.
+            let weak = self.weak.clone();
+            app.on_rename_preset(move |old_name, new_name| {
+                use legionix_core::{preset, t};
+                let Some(app) = weak.upgrade() else { return };
+                if app.get_preset_applying() {
+                    return;
+                }
+                let old_name = old_name.to_string();
+                let new_name = new_name.trim().to_string();
+                let mut store = match preset::Store::load() {
+                    Ok(store) => store,
+                    Err(error) => {
+                        service::status_line(
+                            &app,
+                            t!("status.error", detail = error.to_string()).into_owned(),
+                        );
+                        return;
+                    }
+                };
+                if let Err(error) = store
+                    .rename_preset(&old_name, &new_name)
+                    .and_then(|()| store.save())
+                {
+                    service::status_line(
+                        &app,
+                        t!("status.error", detail = error.to_string()).into_owned(),
+                    );
+                    return;
+                }
+                if app.get_selected_preset_name().as_str() == old_name {
+                    app.set_selected_preset_name(new_name.clone().into());
+                }
+                if app.get_editor_preset_name().as_str() == old_name {
+                    app.set_editor_preset_name(new_name.clone().into());
+                }
+                if app.get_preset_baseline_target().as_str() == old_name {
+                    app.set_preset_baseline_target(new_name.clone().into());
+                }
+                service::load_presets(&app);
+                app.invoke_preview_preset(new_name.clone().into());
+                service::status_line(
+                    &app,
+                    t!("preset.renamed", old = old_name, name = new_name).into_owned(),
                 );
             });
         }
@@ -1351,6 +1586,9 @@ impl AppState {
             app.on_create_preset(move |name, source_index| {
                 use legionix_core::{preset, t};
                 let Some(app) = weak.upgrade() else { return };
+                if app.get_preset_applying() {
+                    return;
+                }
                 let name = name.trim().to_string();
                 if name.is_empty() {
                     return;
@@ -1420,10 +1658,12 @@ impl AppState {
                     );
                     return;
                 }
-                // Creation is config-only. Keep the current selector and
-                // editor references together instead of making a new preset
-                // look active before it has ever been applied.
+                // Creation is config-only, but the new preset becomes the
+                // editor selection so it can be reviewed and explicitly
+                // applied immediately. It does not become active yet.
+                app.set_selected_preset_name(name.clone().into());
                 service::load_presets(&app);
+                app.invoke_preview_preset(name.clone().into());
                 service::status_line(&app, t!("preset.created", name = name).into_owned());
             });
         }
@@ -1432,6 +1672,9 @@ impl AppState {
             let weak = self.weak.clone();
             let session = self.pending_import.clone();
             app.on_import_file(move || {
+                if weak.upgrade().is_none_or(|app| app.get_preset_applying()) {
+                    return;
+                }
                 let weak = weak.clone();
                 let session = session.clone();
                 std::thread::spawn(move || {
@@ -1463,6 +1706,9 @@ impl AppState {
             let weak = self.weak.clone();
             let session = self.pending_import.clone();
             app.on_import_llt(move || {
+                if weak.upgrade().is_none_or(|app| app.get_preset_applying()) {
+                    return;
+                }
                 let weak = weak.clone();
                 let session = session.clone();
                 std::thread::spawn(move || {
@@ -1935,6 +2181,14 @@ impl AppState {
 /// ConflictDialog; otherwise accept it immediately.  When all presets have
 /// been handled, apply the import and reload the preset list.
 fn advance_import(app: &AppWindow, session: &Arc<Mutex<Option<ImportSession>>>) {
+    if app.get_preset_applying() {
+        session
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take();
+        app.set_conflict_shown(false);
+        return;
+    }
     let store = legionix_core::preset::Store::load().unwrap_or_default();
 
     loop {
@@ -2349,7 +2603,13 @@ fn installer_finish(weak: Weak<AppWindow>, ok: bool, detail: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{normalized_fan_curve_edit, tunable_restore_result};
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+
+    use super::{
+        PendingPresetApply, normalized_fan_curve_edit, preset_editor_value,
+        take_pending_preset_apply, tunable_restore_result,
+    };
 
     #[test]
     fn fan_curve_point_edits_preserve_nondecreasing_order() {
@@ -2383,5 +2643,39 @@ mod tests {
         assert!(tunable_restore_result("[]").is_err());
         assert!(tunable_restore_result(r#"[{"attr":"gpu_temp"}]"#).is_err());
         assert!(tunable_restore_result("not-json").is_err());
+    }
+
+    #[test]
+    fn partial_preset_uses_live_instead_of_previous_preview_value() {
+        let attrs = BTreeMap::from([("ppt_pl1_spl".into(), 65)]);
+        assert_eq!(preset_editor_value(&attrs, "ppt_pl1_spl", 40), 65);
+        assert_eq!(preset_editor_value(&attrs, "gpu_temp", 82), 82);
+    }
+
+    #[test]
+    fn clamp_request_keeps_its_payload_and_rejects_editor_races() {
+        let attrs = BTreeMap::from([("ppt_pl1_spl".into(), 65)]);
+        let pending = Mutex::new(Some(PendingPresetApply {
+            name: "A".into(),
+            attrs: attrs.clone(),
+        }));
+        let request = take_pending_preset_apply(&pending, "A")
+            .expect("pending")
+            .expect("same editor");
+        assert_eq!(request.name, "A");
+        assert_eq!(request.attrs, attrs);
+        assert!(take_pending_preset_apply(&pending, "A").is_none());
+
+        let pending = Mutex::new(Some(PendingPresetApply {
+            name: "A".into(),
+            attrs,
+        }));
+        assert_eq!(
+            take_pending_preset_apply(&pending, "B")
+                .expect("pending")
+                .unwrap_err(),
+            "A"
+        );
+        assert!(take_pending_preset_apply(&pending, "A").is_none());
     }
 }

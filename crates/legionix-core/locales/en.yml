@@ -43,9 +43,9 @@ temp:
   drive_n: "Drive %{n}"
 
 perf:
-  hint: "Pick a preset from the dropdown — its values load into the sliders. Limits apply in the Custom profile; AC power is required to write them."
-  apply_preset: Load preset
-  apply_changes: Apply changes
+  hint: "Pick a preset to preview its values. Save edits separately, then use Apply preset to switch to Custom and write the shown values."
+  apply_preset: Apply selected preset to the device
+  apply_changes: Apply preset
   reset_changes: Discard changes
   fan_curve: Fan curve
   fan_curve_desc: "Columns are firmware stages, not CPU-package temperatures. RPM is shown only when every firmware speed table agrees. Drag a point to edit its level, then save explicitly."
@@ -272,6 +272,7 @@ preset:
   skip: Skip
   imported: "Imported %{count} preset(s)"
   active: Active preset
+  selected: Selected preset
   none_active: No preset matches current values
   save: Save changes
   saved: "Changes saved to preset '%{name}'"
@@ -284,6 +285,12 @@ preset:
   clone_placeholder: Name for the copy
   clone_action: Clone
   cloned: "Cloned preset '%{source}' as '%{name}'"
+  rename_preset: Rename preset
+  rename_preset_placeholder: New preset name
+  rename_preset_action: Rename
+  renamed: "Renamed preset '%{old}' to '%{name}'"
+  actions: More preset actions
+  quick_desc: Apply another preset to the current Custom profile in one click.
   source: Performance parameters
   source_current: Current slider values
   load_builtin: Use built-in profile parameters
@@ -291,6 +298,7 @@ preset:
   baseline_loaded: "Loaded built-in %{profile} parameters — review them, then Save or create a preset."
   baseline_missing: "No compatible built-in parameters are available for %{profile}."
   editor_not_ready: "Wait until preset '%{name}' finishes loading."
+  preview_loaded: "Loaded '%{name}' for preview — use Save for edits or Apply preset to activate it."
   exists: "Preset '%{name}' already exists"
   export_success: "Exported to %{path}"
   export_all: Export all…
@@ -304,7 +312,6 @@ clamp:
   message: "Values below the firmware minimum or above its maximum will be clamped to the nearest allowed value. Choosing \"Apply and save\" will also overwrite the selected preset with the clamped values."
   apply_only: Apply only
   apply_save: Apply and update preset
-  preview_loaded: "Loaded '%{name}' — click Apply changes to save"
 
 attr:
   clamp_below: "Value %{value}%{unit} is below the firmware minimum (%{fw_min}%{unit}). Applying will clamp to %{fw_min}%{unit}."

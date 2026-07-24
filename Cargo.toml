@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.3.52"
+version = "0.3.53"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/ooliynyk/legionix"
@@ -50,3 +50,4 @@ amdgpu-sysfs = "0.21"
 libmedium = "0.12"
 notify-rust = { version = "4", default-features = false, features = ["z"] }
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "background"] }
+blocking = "1"

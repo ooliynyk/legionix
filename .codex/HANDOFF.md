@@ -1,69 +1,60 @@
-# Legionix handoff — 2026-07-24 (PR #8 profile automation)
+# Legionix handoff — 2026-07-24 (preset state and apply UX)
 
 ## Baseline
 
-- Branch `llt-parity`, rebased onto `673c676` (`origin/main`).
-- PR #8 adds process-triggered profile rules and AC-transition automation.
-  The follow-up batch hardens ordering, exact Custom state, daemon
-  transactionality, `/proc` identity checks, and shared config writes.
-- Hardware facts remain model-specific. Reference pages:
-  `docs/knowledge/models/16aph8-82y9.md` and the repository knowledge index.
+- Branch `main`, based on `e8a0e97` (`origin/main`, version `0.3.52`).
+- Current batch targets version `0.3.53`.
+- Relevant behavior is documented in
+  `docs/knowledge/05-ui-and-installer.md`.
 
 ## Current behavior
 
-- Tray menu, process, and AC requests share one executor. Manual requests
-  advance an epoch before enqueue; stale automation is cancelled. Every
-  process and AC completion carries a request ID, so an old same-target result
-  cannot confirm a newer flight.
-- AC edges remain pending across failures. Process rules suppress on explicit
-  manual intent until exit, retain the original revert state across handovers,
-  and retry partial Custom engage/revert states.
-- `ApplyProfileState` applies profile + exact attrs + optional verified curve
-  under one daemon mutation lock. Inputs and exact ranges/increments are
-  validated before mutation; complete response coverage and final profile
-  read-back are required. Partial writes restore attrs/curve while Custom is
-  still writable, then restore the old profile.
-- Custom revert state is an immutable live attrs/firmware-curve snapshot, not
-  a preset name reloaded later. Capability absence permits empty attrs or a
-  curve-only Custom transaction; ambiguous/transient reads fail closed.
-- Process discovery is same-UID and revalidates `/proc/PID/stat` starttime
-  after reading exe/argv0/comm, closing PID-reuse attribution.
-- `GuiConfig::update` serializes GUI/tray read-modify-write across processes;
-  writes use process/sequence-unique temp files before rename.
-- Stock parameters come only from the exact `provider|product|BIOS` baseline.
-  Known attributes from partial captures remain usable and visibly partial;
-  baseline RPM/threshold tables are never converted to method-5 curve levels.
-- New presets can start from current sliders or a stock profile. Loading a
-  stock source previews it for Save into the selected preset. The pending
-  source is bound to that preset, includes hidden attrs, and cannot leak across
-  a selector race. Clone deep-copies tunables and optional fan fields without
-  changing active state or hardware.
-- LLT confirms the newer WMI/GodMode curve is Custom-only. LLL can overlay
-  curves on stock modes through a different direct EC/hwmon path, but must
-  reapply them after mode changes; see `docs/knowledge/05-ui-and-installer.md`.
+- Preset selection, the preset loaded into the Performance editor, and the
+  preset confirmed active on hardware are separate states. Previewing or
+  cloning never changes the active marker.
+- Apply is an explicit top-toolbar action and stays available after a preset
+  is loaded, including for a deliberate reapply. Save/Reset remain editor
+  actions. Low-frequency actions live in a responsive More menu.
+- New, clone, source, and rename dialogs derive their width and height from
+  available space and content. Rename preserves the preset payload and moves
+  the active marker when the active preset is renamed.
+- Overview shows an Active preset selector directly below the platform-profile
+  card while the firmware profile is Custom. Selecting another entry applies
+  that stored preset in one action.
+- GUI preset apply sends all currently supported normalized tunables plus the
+  verified custom fan curve through `ApplyProfileState`. It accepts success
+  only after exact profile, attribute, curve, outcome, and rollback validation,
+  then persists the active marker.
+- The daemon runs the transaction off the async executor under one mutation
+  lock, requires confirmed AC power, performs aggregate final read-back, and
+  verifies every rollback write. Unknown AC state fails closed.
 
 ## Verification state
 
-- `cargo fmt --check` passed.
+- `cargo fmt --all -- --check` passed.
 - Checks passed for `legionix-core --features client`, `legionixd`,
-  `legionix-tray`, `legionix-gui`, and `legionix`.
-- Tests passed: core 19/19, daemon 4/4, tray 33/33 plus one ignored visual
-  developer aid, GUI 10/10 including headless EN/UK layout coverage.
-- Independent firmware safety audit returned GO. No live firmware/EC write,
-  daemon replacement, GUI/tray kill, or session mutation was performed.
+  `legionix-gui`, `legionix-tray`, and `legionix`.
+- Tests passed: core 20/20, daemon 4/4, GUI 14/14, tray 33/33 plus one ignored
+  developer-only visual aid.
+- Semantic Slint E2E confirmed the Performance toolbar actions and geometry,
+  the responsive More menu, and the Custom-only Overview preset selector at
+  1.55 display scale. No Apply control was invoked.
+- The daemon journal contains no profile/tunable/fan write request during the
+  E2E window.
+- Independent final review found no remaining blocker. It specifically
+  rechecked partial presets, clamp ownership, in-flight mutation guards,
+  strict response parsing, rename semantics, and daemon rollback behavior.
 
-## Open validation
+## Runtime note
 
-- A future supported-machine pass should exercise the new D-Bus method and
-  verify rollback/read-back using a reversible test preset. This was
-  deliberately not simulated against live firmware during the source audit.
-- External GUI/CLI writes that change tunables while keeping the same Custom
-  profile are serialized by the daemon but are not interpreted as a tray
-  manual profile override; profile changes remain the observable boundary.
+- The E2E launcher stopped the installed GUI/tray and the development GUI/tray
+  was stopped after validation. The installed daemon remains running.
+- Do not test the new transactional response path with a `0.3.53` GUI against
+  an older installed daemon as if that proved the complete new stack.
 
 ## Context economy
 
-- Start from this handoff, `crates/legionix-tray/AGENTS.md`, and
+- Start from this handoff, repository `AGENTS.md`, and
   `docs/knowledge/05-ui-and-installer.md`.
-- Default to at most two narrow read-only subagents and 1–3 turn forks.
-- Reuse passed checks only while the covered source state is unchanged.
+- Reuse the validation results only while the covered source state is
+  unchanged.

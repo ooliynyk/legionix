@@ -783,11 +783,8 @@ pub fn load_presets(app: &AppWindow) {
     }
     load_baseline_sources(app);
     let store = preset::Store::load().unwrap_or_default();
-    let names: Vec<SharedString> = store
-        .presets
-        .iter()
-        .map(|p| p.name.as_str().into())
-        .collect();
+    let names_raw: Vec<String> = store.presets.iter().map(|p| p.name.clone()).collect();
+    let names: Vec<SharedString> = names_raw.iter().map(|name| name.as_str().into()).collect();
     let live: Vec<Attribute> = attributes::list().unwrap_or_default();
     let active = store.find_active(&live).cloned();
     let active_idx = active
@@ -797,7 +794,7 @@ pub fn load_presets(app: &AppWindow) {
     // exactly match the firmware-current values (typically because Apply
     // clamped a preset value to the firmware range). Save then lets the
     // user persist the clamped state back into the preset.
-    let preset_live_dirty = match active {
+    let preset_live_dirty = match active.as_ref() {
         Some(a) => a.attrs.iter().any(|(name, want)| {
             live.iter()
                 .find(|attr| &attr.name == name)
@@ -807,16 +804,50 @@ pub fn load_presets(app: &AppWindow) {
         None => false,
     };
     app.set_preset_live_dirty(preset_live_dirty);
-    let active_name: SharedString = active_idx
-        .and_then(|i| store.presets.get(i).map(|p| p.name.as_str().into()))
+    let active_name = active_idx
+        .and_then(|i| store.presets.get(i).map(|p| p.name.clone()))
         .unwrap_or_default();
+    let previous_selected = app.get_selected_preset_name().to_string();
+    let previous_editor = app.get_editor_preset_name().to_string();
+    let (selected_name, editor_name) = reconcile_preset_selection(
+        &names_raw,
+        &active_name,
+        &previous_selected,
+        &previous_editor,
+    );
+    let selected_idx = names_raw
+        .iter()
+        .position(|name| name == &selected_name)
+        .map(|index| index as i32)
+        .unwrap_or(-1);
     app.set_presets(ModelRc::new(VecModel::from(names)));
     app.set_active_preset_index(active_idx.map(|i| i as i32).unwrap_or(-1));
-    app.set_active_preset_name(active_name.clone());
-    app.set_selected_preset_name(active_name.clone());
-    if app.get_editor_preset_name().is_empty() {
-        app.set_editor_preset_name(active_name);
-    }
+    app.set_active_preset_name(active_name.into());
+    app.set_selected_preset_index(selected_idx);
+    app.set_selected_preset_name(selected_name.into());
+    app.set_editor_preset_name(editor_name.into());
+}
+
+fn reconcile_preset_selection(
+    names: &[String],
+    active: &str,
+    selected: &str,
+    editor: &str,
+) -> (String, String) {
+    let contains = |candidate: &str| names.iter().any(|name| name == candidate);
+    let selected = if contains(selected) {
+        selected.to_owned()
+    } else if contains(active) {
+        active.to_owned()
+    } else {
+        names.first().cloned().unwrap_or_default()
+    };
+    let editor = if contains(editor) {
+        editor.to_owned()
+    } else {
+        String::new()
+    };
+    (selected, editor)
 }
 
 pub fn load_baseline_sources(app: &AppWindow) {
@@ -954,58 +985,127 @@ pub fn delete_preset(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Apply a tunables map through the daemon and summarize the outcome.
-pub fn apply_map(attrs: &BTreeMap<String, i64>) -> String {
-    let Some(proxy) = client::connect() else {
-        return t!("status.daemon_not_running").into_owned();
-    };
-    let payload = match serde_json::to_string(attrs) {
-        Ok(p) => p,
-        Err(e) => return e.to_string(),
-    };
-    match proxy.apply_tunables(&payload) {
-        Ok(outcomes_json) => {
-            let outcomes: Vec<serde_json::Value> =
-                serde_json::from_str(&outcomes_json).unwrap_or_default();
-            log::info!("apply_tunables outcome payload: {outcomes_json}");
-            let total = outcomes.len();
-            let failed: Vec<String> = outcomes
-                .iter()
-                .filter(|o| o["status"] == "failed")
-                .map(|o| format!("{}: {}", o["attr"].as_str().unwrap_or("?"), o["detail"]))
-                .collect();
-            if !failed.is_empty() {
-                let msg = t!("status.errors", detail = failed.join("; ")).into_owned();
-                crate::notify::notify("legionix", &msg);
-                msg
-            } else {
-                let adjusted: Vec<String> = outcomes
-                    .iter()
-                    .filter(|o| matches!(o["status"].as_str(), Some("clamped") | Some("skipped")))
-                    .map(|o| format!("{}: {}", o["attr"].as_str().unwrap_or("?"), o["detail"]))
-                    .collect();
-                if adjusted.is_empty() {
-                    t!("status.applied", total = total).into_owned()
-                } else {
-                    log::warn!("apply_tunables completed with non-applied outcomes: {adjusted:?}");
-                    t!(
-                        "status.applied_partial",
-                        total = total,
-                        detail = adjusted.join("; ")
-                    )
-                    .into_owned()
-                }
-            }
-        }
-        Err(e) => e.to_string(),
+/// Apply a complete visible preset state through the daemon transaction. The
+/// caller may mark the preset active only when this returns `Ok`: malformed,
+/// partial, clamped, skipped, rolled-back, or wrong-profile responses fail
+/// closed.
+pub fn apply_preset_state(
+    attrs: &BTreeMap<String, i64>,
+    verified_curve: Option<[u8; 10]>,
+) -> Result<String, String> {
+    if attrs.is_empty() {
+        return Err(t!("status.no_changes").into_owned());
     }
+    let Some(proxy) = client::connect() else {
+        return Err(t!("status.daemon_not_running").into_owned());
+    };
+    let payload = serde_json::to_string(attrs).map_err(|error| error.to_string())?;
+    let curve = verified_curve
+        .map(|levels| levels.to_vec())
+        .unwrap_or_default();
+    let response = proxy
+        .apply_profile_state("custom", &payload, curve.clone())
+        .map_err(|error| error.to_string())?;
+    validate_profile_state_response(&response, attrs, !curve.is_empty())?;
+    Ok(t!("status.applied", total = attrs.len()).into_owned())
+}
+
+fn validate_profile_state_response(
+    response: &str,
+    attrs: &BTreeMap<String, i64>,
+    curve_requested: bool,
+) -> Result<(), String> {
+    let value: serde_json::Value =
+        serde_json::from_str(response).map_err(|error| format!("malformed response: {error}"))?;
+    let object = value
+        .as_object()
+        .ok_or_else(|| "response is not an object".to_owned())?;
+    if object.get("applied").and_then(serde_json::Value::as_bool) != Some(true) {
+        let detail = object
+            .get("error")
+            .and_then(serde_json::Value::as_str)
+            .filter(|detail| !detail.is_empty())
+            .unwrap_or("daemon did not apply the complete preset state");
+        return Err(detail.to_owned());
+    }
+    match object.get("error") {
+        None | Some(serde_json::Value::Null) => {}
+        Some(serde_json::Value::String(error)) if error.is_empty() => {}
+        Some(serde_json::Value::String(error)) => {
+            return Err(format!(
+                "daemon reported applied=true with an error: {error}"
+            ));
+        }
+        Some(_) => return Err("daemon returned a malformed error field".into()),
+    }
+    if object.get("profile").and_then(serde_json::Value::as_str) != Some("custom")
+        || object
+            .get("observed_profile")
+            .and_then(serde_json::Value::as_str)
+            != Some("custom")
+    {
+        return Err("daemon did not confirm the custom profile".into());
+    }
+    let outcomes = object
+        .get("tunables")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| "response has no tunables array".to_owned())?;
+    if outcomes.len() != attrs.len() {
+        return Err(format!(
+            "response has {} tunable outcomes for {} requests",
+            outcomes.len(),
+            attrs.len()
+        ));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for outcome in outcomes {
+        let name = outcome
+            .get("attr")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| "tunable outcome has no attribute name".to_owned())?;
+        if !seen.insert(name.to_owned()) {
+            return Err(format!("duplicate tunable outcome for {name:?}"));
+        }
+        let requested = attrs
+            .get(name)
+            .ok_or_else(|| format!("unexpected tunable outcome for {name:?}"))?;
+        if outcome.get("value").and_then(serde_json::Value::as_i64) != Some(*requested) {
+            return Err(format!("wrong value reported for {name:?}"));
+        }
+        if outcome.get("status").and_then(serde_json::Value::as_str) != Some("applied") {
+            return Err(format!("tunable {name:?} was not fully applied"));
+        }
+    }
+    let expected_curve = if curve_requested {
+        "applied"
+    } else {
+        "not_requested"
+    };
+    if object.get("fan_curve").and_then(serde_json::Value::as_str) != Some(expected_curve) {
+        return Err(format!(
+            "fan curve outcome did not match {expected_curve:?}"
+        ));
+    }
+    if object
+        .get("rollback")
+        .and_then(serde_json::Value::as_array)
+        .is_none_or(|rollback| !rollback.is_empty())
+    {
+        return Err("daemon reported rollback during a successful apply".into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use legionix_core::sensors::{FanTableSnapshot, GpuSnapshot};
 
-    use super::{GpuRuntimeState, gpu_runtime_state, unique_firmware_speed_levels};
+    use super::{
+        GpuRuntimeState, gpu_runtime_state, reconcile_preset_selection,
+        unique_firmware_speed_levels, validate_profile_state_response,
+    };
 
     fn table(instance: u8, speeds_rpm: Vec<u32>) -> FanTableSnapshot {
         FanTableSnapshot {
@@ -1090,5 +1190,146 @@ mod tests {
             gpu_runtime_state(&gpu(None, None)),
             GpuRuntimeState::Unknown
         );
+    }
+
+    #[test]
+    fn preset_reload_preserves_valid_editor_selection() {
+        let names = vec!["Performance".into(), "Test".into(), "Other".into()];
+        assert_eq!(
+            reconcile_preset_selection(&names, "Performance", "Test", "Test"),
+            ("Test".into(), "Test".into())
+        );
+        assert_eq!(
+            reconcile_preset_selection(&names, "Performance", "Missing", "Test"),
+            ("Performance".into(), "Test".into())
+        );
+        assert_eq!(
+            reconcile_preset_selection(&names, "Performance", "Test", "Missing"),
+            ("Test".into(), String::new())
+        );
+    }
+
+    #[test]
+    fn preset_apply_response_requires_exact_complete_confirmation() {
+        let attrs: BTreeMap<String, i64> =
+            [("ppt_pl1_spl".into(), 65), ("ppt_pl2_sppt".into(), 75)].into();
+        let response = serde_json::json!({
+            "applied": true,
+            "profile": "custom",
+            "observed_profile": "custom",
+            "tunables": [
+                {"attr": "ppt_pl1_spl", "value": 65, "status": "applied"},
+                {"attr": "ppt_pl2_sppt", "value": 75, "status": "applied"}
+            ],
+            "fan_curve": "not_requested",
+            "rollback": []
+        })
+        .to_string();
+        assert!(validate_profile_state_response(&response, &attrs, false).is_ok());
+
+        for broken in [
+            serde_json::json!({
+                "applied": true,
+                "profile": "custom",
+                "observed_profile": "custom",
+                "tunables": [
+                    {"attr": "ppt_pl1_spl", "value": 65, "status": "applied"}
+                ],
+                "fan_curve": "not_requested",
+                "rollback": []
+            }),
+            serde_json::json!({
+                "applied": true,
+                "profile": "custom",
+                "observed_profile": "custom",
+                "tunables": [
+                    {"attr": "ppt_pl1_spl", "value": 65, "status": "applied"},
+                    {"attr": "ppt_pl2_sppt", "value": 75, "status": "skipped"}
+                ],
+                "fan_curve": "not_requested",
+                "rollback": []
+            }),
+            serde_json::json!({
+                "applied": true,
+                "profile": "custom",
+                "observed_profile": "performance",
+                "tunables": [
+                    {"attr": "ppt_pl1_spl", "value": 65, "status": "applied"},
+                    {"attr": "ppt_pl2_sppt", "value": 75, "status": "applied"}
+                ],
+                "fan_curve": "not_requested",
+                "rollback": []
+            }),
+            serde_json::json!({
+                "applied": true,
+                "profile": "custom",
+                "observed_profile": "custom",
+                "tunables": [
+                    {"attr": "ppt_pl1_spl", "value": 65, "status": "applied"},
+                    {"attr": "ppt_pl1_spl", "value": 65, "status": "applied"}
+                ],
+                "fan_curve": "not_requested",
+                "rollback": []
+            }),
+            serde_json::json!({
+                "applied": true,
+                "profile": "custom",
+                "observed_profile": "custom",
+                "tunables": [
+                    {"attr": "ppt_pl1_spl", "value": 64, "status": "applied"},
+                    {"attr": "ppt_pl2_sppt", "value": 75, "status": "applied"}
+                ],
+                "fan_curve": "not_requested",
+                "rollback": []
+            }),
+            serde_json::json!({
+                "applied": true,
+                "profile": "custom",
+                "observed_profile": "custom",
+                "tunables": [
+                    {"attr": "ppt_pl1_spl", "value": 65, "status": "applied"},
+                    {"attr": "ppt_pl2_sppt", "value": 75, "status": "applied"}
+                ],
+                "fan_curve": "failed",
+                "rollback": []
+            }),
+            serde_json::json!({
+                "applied": true,
+                "profile": "custom",
+                "observed_profile": "custom",
+                "tunables": [
+                    {"attr": "ppt_pl1_spl", "value": 65, "status": "applied"},
+                    {"attr": "ppt_pl2_sppt", "value": 75, "status": "applied"}
+                ],
+                "fan_curve": "not_requested",
+                "rollback": ["tunables"]
+            }),
+            serde_json::json!({
+                "applied": true,
+                "profile": "custom",
+                "observed_profile": "custom",
+                "tunables": [
+                    {"attr": "ppt_pl1_spl", "value": 65, "status": "applied"},
+                    {"attr": "ppt_pl2_sppt", "value": 75, "status": "applied"}
+                ],
+                "fan_curve": "not_requested",
+                "error": "contradictory",
+                "rollback": []
+            }),
+            serde_json::json!({
+                "applied": true,
+                "profile": "custom",
+                "observed_profile": "custom",
+                "tunables": [
+                    {"attr": "ppt_pl1_spl", "value": 65, "status": "applied"},
+                    {"attr": "ppt_pl2_sppt", "value": 75, "status": "applied"}
+                ],
+                "fan_curve": "not_requested",
+                "error": true,
+                "rollback": []
+            }),
+        ] {
+            assert!(validate_profile_state_response(&broken.to_string(), &attrs, false).is_err());
+        }
     }
 }

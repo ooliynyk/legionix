@@ -1,5 +1,6 @@
-// Performance preset toolbar: preset selector plus the create / delete /
-// export / reset / save actions and the import & export-all menu.
+// Performance preset toolbar. Selection only previews; the accented Apply
+// icon is the sole hardware action. Low-frequency management actions live in
+// one overflow menu so the toolbar remains usable at the minimum window size.
 import { ComboBox, LineEdit } from "std-widgets.slint";
 import { UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
@@ -7,8 +8,6 @@ import { Tooltip } from "../tooltip.slint";
 import { ActionButton } from "action-button.slint";
 import { Icon } from "icon.slint";
 
-// Icon button with hover-driven Tooltip global — no per-icon PopupWindow so
-// no focus grab or flicker of neighbouring widgets.
 component IconButton inherits Rectangle {
     in property <image> source;
     in property <color> tint;
@@ -19,9 +18,10 @@ component IconButton inherits Rectangle {
     width: 36px;
     height: 36px;
     border-radius: 8px;
-    background: ta.has-hover ? Theme.bg-hover : transparent;
+    background: ta.has-hover && root.enabled ? Theme.bg-hover : transparent;
     border-width: 1px;
     border-color: Theme.border;
+    opacity: root.enabled ? 1 : 0.45;
 
     Icon {
         source: root.source;
@@ -51,17 +51,46 @@ component IconButton inherits Rectangle {
     }
 }
 
+component MenuRow inherits Rectangle {
+    in property <string> label;
+    in property <bool> danger: false;
+    callback clicked;
+
+    height: max(36px, menu-label.preferred-height + 12px);
+    border-radius: 6px;
+    background: menu-ta.has-hover ? Theme.bg-hover : transparent;
+    menu-label := Text {
+        x: 12px;
+        width: parent.width - 24px;
+        text: root.label;
+        color: root.danger ? Theme.text-error : Theme.text-primary;
+        font-size: Theme.font-body;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+    menu-ta := TouchArea {
+        accessible-role: button;
+        accessible-label: root.label;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component PerfPresetToolbar inherits HorizontalLayout {
     in property <UiText> t;
     in property <[string]> presets;
     in property <[string]> preset-source-labels;
-    in property <int> active-preset-index: -1;
+    in property <int> selected-preset-index: -1;
+    in property <string> selected-preset-name;
+    in property <string> active-preset-name;
     in property <bool> has-dirty: false;
     in property <bool> baseline-source-pending: false;
     in property <bool> preset-editor-ready: false;
+    in property <bool> preset-applying: false;
     callback preset-selected(string);
+    callback apply-preset(string);
     callback create-preset(string, int);
     callback clone-preset(string, string);
+    callback rename-preset(string, string);
     callback load-preset-source(int);
     callback delete-preset(string);
     callback export-preset(string);
@@ -70,62 +99,111 @@ export component PerfPresetToolbar inherits HorizontalLayout {
     callback save-preset(string);
     callback import-file();
     callback import-llt();
+    out property <bool> apply-enabled:
+        root.presets.length > 0 && root.preset-editor-ready && !root.preset-applying;
     out property <bool> layout-ok:
-        combo.width >= 140px
-        && import-menu-btn.x + import-menu-btn.width <= root.width + 0.5px;
+        combo.width >= 160px
+        && more-btn.x + more-btn.width <= root.width + 0.5px
+        && root.dialog-width <= root.width;
+    // Use the available toolbar width. Long localized firmware-profile labels
+    // therefore expand the ComboBox instead of being forced into a 300px box.
+    property <length> dialog-width: max(340px, root.width - 8px);
+    property <string> rename-draft;
 
     spacing: 8px;
     alignment: start;
 
     combo := ComboBox {
-        accessible-label: root.t.preset-active;
-        // Reserve enough room for every dirty-state action at the supported
-        // minimum window width, while keeping the selector comfortable when
-        // space is available.
-        width: min(220px, max(140px, root.width - 360px));
+        accessible-label: root.t.preset-selected;
+        width: min(280px, max(160px, root.width - 312px));
         model: root.presets;
-        current-index: root.active-preset-index >= 0 ? root.active-preset-index : 0;
-        selected(v) => { root.preset-selected(v); }
+        current-index: root.selected-preset-index >= 0 ? root.selected-preset-index : 0;
+        enabled: !root.preset-applying;
+        selected(value) => { root.preset-selected(value); }
     }
 
-    // New preset — opens a name-input popup.
+    if root.presets.length > 0 : apply-btn := IconButton {
+        source: @image-url("../../assets/icons/zap.svg");
+        tint: Theme.accent;
+        hint: root.t.apply-preset + ": " + root.selected-preset-name;
+        enabled: root.apply-enabled;
+        clicked => { root.apply-preset(root.selected-preset-name); }
+    }
+
     new-preset-btn := IconButton {
         source: @image-url("../../assets/icons/plus.svg");
         tint: Theme.text-primary;
         hint: root.t.preset-new;
+        enabled: !root.preset-applying;
         clicked => { new-popup.show(); }
     }
+
+    if root.preset-source-labels.length > 1 : source-btn := IconButton {
+        source: @image-url("../../assets/icons/sliders-horizontal.svg");
+        tint: Theme.text-primary;
+        hint: root.t.preset-load-builtin;
+        enabled: root.preset-editor-ready && !root.preset-applying;
+        clicked => { source-popup.show(); }
+    }
+
+    Rectangle { horizontal-stretch: 1; }
+
+    if root.preset-editor-ready && (root.has-dirty || root.baseline-source-pending) : IconButton {
+        source: @image-url("../../assets/icons/undo-2.svg");
+        tint: Theme.text-primary;
+        hint: root.t.reset-changes;
+        enabled: !root.preset-applying;
+        clicked => { root.reset-changes(); }
+    }
+    if root.preset-editor-ready
+        && (root.has-dirty || root.baseline-source-pending)
+        && root.presets.length > 0 : IconButton {
+        source: @image-url("../../assets/icons/save.svg");
+        tint: Theme.text-primary;
+        hint: root.t.preset-save + ": " + root.selected-preset-name;
+        enabled: !root.preset-applying;
+        clicked => { root.save-preset(root.selected-preset-name); }
+    }
+
+    more-btn := IconButton {
+        source: @image-url("../../assets/icons/menu.svg");
+        tint: Theme.text-primary;
+        hint: root.t.preset-actions;
+        enabled: !root.preset-applying;
+        clicked => { more-popup.show(); }
+    }
+
     new-popup := PopupWindow {
         close-policy: close-on-click-outside;
-        x: 0;
+        x: max(0px, min(new-preset-btn.x, root.width - self.width));
         y: 44px;
-        width: 300px;
-        height: 196px;
+        width: root.dialog-width;
+        height: new-content.preferred-height + 24px;
         Rectangle {
-            width: 300px;
-            height: 196px;
             background: Theme.bg-card;
-            border-radius: 8px;
+            border-radius: Theme.card-radius;
             border-width: 1px;
             border-color: Theme.border;
             drop-shadow-blur: 14px;
             drop-shadow-color: #000000a0;
-            VerticalLayout {
-                padding: 12px;
+            new-content := VerticalLayout {
+                x: 12px;
+                y: 12px;
+                width: parent.width - 24px;
                 spacing: 8px;
                 Text {
                     text: root.t.preset-new;
                     color: Theme.text-primary;
                     font-size: Theme.font-body;
                     font-weight: 600;
-                    overflow: elide;
+                    wrap: word-wrap;
                 }
                 name-input := LineEdit {
                     accessible-label: root.t.preset-new;
                     placeholder-text: root.t.preset-new-placeholder;
-                    accepted(v) => {
-                        if (v != "") {
-                            root.create-preset(v, source-combo.current-index);
+                    accepted(value) => {
+                        if (value != "") {
+                            root.create-preset(value, source-combo.current-index);
                             self.text = "";
                             new-popup.close();
                         }
@@ -135,19 +213,20 @@ export component PerfPresetToolbar inherits HorizontalLayout {
                     text: root.t.preset-source;
                     color: Theme.text-secondary;
                     font-size: Theme.font-caption;
-                    overflow: elide;
+                    wrap: word-wrap;
                 }
                 source-combo := ComboBox {
                     accessible-label: root.t.preset-source;
+                    width: parent.width;
                     model: root.preset-source-labels;
                     current-index: 0;
                 }
                 HorizontalLayout {
-                    alignment: end;
                     spacing: 8px;
                     ActionButton {
                         label: root.t.preset-cancel;
-                        width: 90px;
+                        secondary: true;
+                        horizontal-stretch: 1;
                         clicked => {
                             name-input.text = "";
                             new-popup.close();
@@ -155,7 +234,7 @@ export component PerfPresetToolbar inherits HorizontalLayout {
                     }
                     ActionButton {
                         label: root.t.preset-create;
-                        width: 100px;
+                        horizontal-stretch: 1;
                         enabled: name-input.text != "";
                         clicked => {
                             root.create-preset(name-input.text, source-combo.current-index);
@@ -169,94 +248,125 @@ export component PerfPresetToolbar inherits HorizontalLayout {
         }
     }
 
-    // Clone selected preset without changing the active selection.
-    if root.presets.length > 0 : IconButton {
-        source: @image-url("../../assets/icons/file-text.svg");
-        tint: Theme.text-primary;
-        hint: root.t.preset-clone;
-        clicked => { clone-popup.show(); }
-    }
     clone-popup := PopupWindow {
         close-policy: close-on-click-outside;
-        x: 44px;
+        x: max(0px, root.width - self.width);
         y: 44px;
-        width: 300px;
-        height: 140px;
+        width: root.dialog-width;
+        height: clone-content.preferred-height + 24px;
         Rectangle {
             background: Theme.bg-card;
             border-radius: Theme.card-radius;
             border-width: 1px;
             border-color: Theme.border;
-            VerticalLayout {
-                padding: Theme.card-padding;
+            clone-content := VerticalLayout {
+                x: 12px;
+                y: 12px;
+                width: parent.width - 24px;
                 spacing: 8px;
                 Text {
-                    text: root.t.preset-clone + ": " + combo.current-value;
+                    text: root.t.preset-clone + ": " + root.selected-preset-name;
                     color: Theme.text-primary;
                     font-size: Theme.font-body;
                     font-weight: 600;
-                    overflow: elide;
+                    wrap: word-wrap;
                 }
                 clone-name := LineEdit {
                     accessible-label: root.t.preset-clone-placeholder;
                     placeholder-text: root.t.preset-clone-placeholder;
-                    accepted(v) => {
-                        if (v != "") {
-                            root.clone-preset(combo.current-value, v);
+                    accepted(value) => {
+                        if (value != "") {
+                            root.clone-preset(root.selected-preset-name, value);
                             self.text = "";
                             clone-popup.close();
                         }
                     }
                 }
-                HorizontalLayout {
-                    alignment: end;
-                    ActionButton {
-                        label: root.t.preset-clone-action;
-                        width: 110px;
-                        enabled: clone-name.text != "";
-                        clicked => {
-                            root.clone-preset(combo.current-value, clone-name.text);
-                            clone-name.text = "";
-                            clone-popup.close();
-                        }
+                ActionButton {
+                    label: root.t.preset-clone-action;
+                    enabled: clone-name.text != "";
+                    clicked => {
+                        root.clone-preset(root.selected-preset-name, clone-name.text);
+                        clone-name.text = "";
+                        clone-popup.close();
                     }
                 }
             }
         }
     }
 
-    // Load immutable firmware-declared stock values into the sliders as a
-    // preview. Save updates the selected preset; New can create another.
-    if root.preset-source-labels.length > 1 : IconButton {
-        source: @image-url("../../assets/icons/sliders-horizontal.svg");
-        tint: Theme.text-primary;
-        hint: root.t.preset-load-builtin;
-        enabled: root.preset-editor-ready;
-        clicked => { source-popup.show(); }
-    }
-    source-popup := PopupWindow {
+    rename-popup := PopupWindow {
         close-policy: close-on-click-outside;
-        x: 88px;
+        x: max(0px, root.width - self.width);
         y: 44px;
-        width: 320px;
-        height: 116px;
+        width: root.dialog-width;
+        height: rename-content.preferred-height + 24px;
         Rectangle {
             background: Theme.bg-card;
             border-radius: Theme.card-radius;
             border-width: 1px;
             border-color: Theme.border;
-            VerticalLayout {
-                padding: Theme.card-padding;
+            rename-content := VerticalLayout {
+                x: 12px;
+                y: 12px;
+                width: parent.width - 24px;
+                spacing: 8px;
+                Text {
+                    text: root.t.preset-edit-name + ": " + root.selected-preset-name;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-body;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+                rename-name := LineEdit {
+                    accessible-label: root.t.preset-edit-name-placeholder;
+                    placeholder-text: root.t.preset-edit-name-placeholder;
+                    text <=> root.rename-draft;
+                    accepted(value) => {
+                        if (value != "" && value != root.selected-preset-name) {
+                            root.rename-preset(root.selected-preset-name, value);
+                            rename-popup.close();
+                        }
+                    }
+                }
+                ActionButton {
+                    label: root.t.preset-edit-name-action;
+                    enabled: rename-name.text != "" && rename-name.text != root.selected-preset-name;
+                    clicked => {
+                        root.rename-preset(root.selected-preset-name, rename-name.text);
+                        rename-popup.close();
+                    }
+                }
+            }
+        }
+    }
+
+    source-popup := PopupWindow {
+        close-policy: close-on-click-outside;
+        x: 0px;
+        y: 44px;
+        width: root.dialog-width;
+        height: source-content.preferred-height + 24px;
+        Rectangle {
+            background: Theme.bg-card;
+            border-radius: Theme.card-radius;
+            border-width: 1px;
+            border-color: Theme.border;
+            source-content := VerticalLayout {
+                x: 12px;
+                y: 12px;
+                width: parent.width - 24px;
                 spacing: 8px;
                 Text {
                     text: root.t.preset-load-builtin;
                     color: Theme.text-primary;
                     font-size: Theme.font-body;
                     font-weight: 600;
-                    overflow: elide;
+                    wrap: word-wrap;
                 }
                 built-in-source := ComboBox {
                     accessible-label: root.t.preset-source;
+                    width: parent.width;
                     model: root.preset-source-labels;
                     current-index: root.preset-source-labels.length > 1 ? 1 : 0;
                     selected(_) => {
@@ -270,141 +380,59 @@ export component PerfPresetToolbar inherits HorizontalLayout {
         }
     }
 
-    if root.presets.length > 0 : IconButton {
-        source: @image-url("../../assets/icons/trash-2.svg");
-        tint: Theme.text-error;
-        hint: root.t.preset-delete;
-        clicked => { root.delete-preset(combo.current-value); }
-    }
-
-    Rectangle { horizontal-stretch: 1; }
-
-    // Export selected preset — kept next to Import on the right so the
-    // paired actions live together.
-    if root.presets.length > 0 : IconButton {
-        source: @image-url("../../assets/icons/upload.svg");
-        tint: Theme.text-primary;
-        hint: root.t.preset-export-one;
-        clicked => { root.export-preset(combo.current-value); }
-    }
-
-    // Reset + Save — paired dirty-only icons at the right edge. Reset
-    // reverts sliders to the row references; Save persists them into
-    // the selected preset. Neither is meaningful without unsaved
-    // changes, so both share the has-dirty visibility rule.
-    if root.preset-editor-ready && (root.has-dirty || root.baseline-source-pending) : IconButton {
-        source: @image-url("../../assets/icons/undo-2.svg");
-        tint: Theme.text-primary;
-        hint: root.t.reset-changes;
-        clicked => { root.reset-changes(); }
-    }
-    if root.preset-editor-ready
-        && (root.has-dirty || root.baseline-source-pending)
-        && root.presets.length > 0 : IconButton {
-        source: @image-url("../../assets/icons/save.svg");
-        tint: Theme.text-primary;
-        hint: root.t.preset-save + ": " + combo.current-value;
-        clicked => { root.save-preset(combo.current-value); }
-    }
-    // Import / Export-All click menu.
-    import-menu-btn := Rectangle {
-        width: 36px;
-        height: 36px;
-        border-radius: 8px;
-        background: import-ta.has-hover ? Theme.bg-hover : transparent;
-        border-width: 1px;
-        border-color: Theme.border;
-        Icon {
-            source: @image-url("../../assets/icons/download.svg");
-            tint: Theme.text-primary;
-            size: 18px;
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-        }
-        import-ta := TouchArea {
-            accessible-role: button;
-            accessible-label: root.t.preset-import-file;
-            clicked => { import-menu.show(); }
-            changed has-hover => {
-                if (self.has-hover) {
-                    Tooltip.pending-text = root.t.preset-import-file;
-                    Tooltip.danger = false;
-                    Tooltip.anchor-x = import-menu-btn.absolute-position.x;
-                    Tooltip.anchor-y = import-menu-btn.absolute-position.y;
-                    Tooltip.anchor-w = import-menu-btn.width;
-                    Tooltip.anchor-h = import-menu-btn.height;
-                } else {
-                    Tooltip.pending-text = "";
+    more-popup := PopupWindow {
+        close-policy: close-on-click-outside;
+        x: max(0px, root.width - self.width);
+        y: 44px;
+        width: min(420px, max(300px, root.width - 8px));
+        height: menu-content.preferred-height + 8px;
+        Rectangle {
+            background: Theme.bg-card;
+            border-radius: Theme.card-radius;
+            border-width: 1px;
+            border-color: Theme.border;
+            menu-content := VerticalLayout {
+                x: 4px;
+                y: 4px;
+                width: parent.width - 8px;
+                spacing: 0px;
+                if root.presets.length > 0 : MenuRow {
+                    label: root.t.preset-edit-name;
+                    clicked => {
+                        more-popup.close();
+                        root.rename-draft = root.selected-preset-name;
+                        rename-popup.show();
+                    }
                 }
-            }
-        }
-        import-menu := PopupWindow {
-            width: 240px;
-            close-policy: close-on-click-outside;
-            Rectangle {
-                background: Theme.bg-card;
-                border-radius: 8px;
-                border-width: 1px;
-                border-color: Theme.border;
-                VerticalLayout {
-                    padding: 4px;
-                    spacing: 0px;
-                    Rectangle {
-                        height: 32px;
-                        background: ta3.has-hover ? Theme.bg-hover : transparent;
-                        border-radius: 6px;
-                        Text {
-                            x: 12px;
-                            width: parent.width - 24px;
-                            text: root.t.preset-import-file;
-                            color: Theme.text-primary;
-                            font-size: Theme.font-body;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        ta3 := TouchArea {
-                            accessible-role: button;
-                            accessible-label: root.t.preset-import-file;
-                            clicked => { root.import-file(); }
-                        }
+                if root.presets.length > 0 : MenuRow {
+                    label: root.t.preset-clone;
+                    clicked => { more-popup.close(); clone-popup.show(); }
+                }
+                if root.presets.length > 0 : MenuRow {
+                    label: root.t.preset-export-one;
+                    clicked => {
+                        more-popup.close();
+                        root.export-preset(root.selected-preset-name);
                     }
-                    Rectangle {
-                        height: 32px;
-                        background: ta4.has-hover ? Theme.bg-hover : transparent;
-                        border-radius: 6px;
-                        Text {
-                            x: 12px;
-                            width: parent.width - 24px;
-                            text: root.t.preset-import-llt;
-                            color: Theme.text-primary;
-                            font-size: Theme.font-body;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        ta4 := TouchArea {
-                            accessible-role: button;
-                            accessible-label: root.t.preset-import-llt;
-                            clicked => { root.import-llt(); }
-                        }
-                    }
-                    Rectangle {
-                        height: 32px;
-                        background: ta5.has-hover ? Theme.bg-hover : transparent;
-                        border-radius: 6px;
-                        Text {
-                            x: 12px;
-                            width: parent.width - 24px;
-                            text: root.t.preset-export-all;
-                            color: Theme.text-primary;
-                            font-size: Theme.font-body;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        ta5 := TouchArea {
-                            accessible-role: button;
-                            accessible-label: root.t.preset-export-all;
-                            clicked => { root.export-all-presets(); }
-                        }
+                }
+                MenuRow {
+                    label: root.t.preset-import-file;
+                    clicked => { more-popup.close(); root.import-file(); }
+                }
+                MenuRow {
+                    label: root.t.preset-import-llt;
+                    clicked => { more-popup.close(); root.import-llt(); }
+                }
+                MenuRow {
+                    label: root.t.preset-export-all;
+                    clicked => { more-popup.close(); root.export-all-presets(); }
+                }
+                if root.presets.length > 0 : MenuRow {
+                    label: root.t.preset-delete;
+                    danger: true;
+                    clicked => {
+                        more-popup.close();
+                        root.delete-preset(root.selected-preset-name);
                     }
                 }
             }

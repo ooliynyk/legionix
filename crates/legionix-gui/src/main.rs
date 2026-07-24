@@ -608,6 +608,13 @@ mod layout_tests {
         app.set_dgpu_consumers_many(true);
         app.set_has_system_dgpu_consumers(true);
         app.set_system_dgpu_consumers_many(true);
+        app.set_profile("custom".into());
+        app.set_presets(ModelRc::new(VecModel::from(vec![
+            "Balanced custom".into(),
+            "Long performance preset name".into(),
+        ])));
+        app.set_active_preset_index(0);
+        app.set_active_preset_name("Balanced custom".into());
         app.set_dgpu_consumers_text("browser compositor IDE compute-worker video-encoder".into());
         app.set_system_dgpu_consumers_text("display-manager compositor background-service".into());
         let gpu = |subtitle: &str, status: &str, active: bool| GpuEntry {
@@ -713,16 +720,13 @@ mod layout_tests {
         // sources, and dirty-only actions all visible. This is the state that
         // previously overflowed first at GNOME's minimum window width.
         app.set_page(1);
-        app.set_presets(ModelRc::new(VecModel::from(vec![
-            "Balanced custom".into(),
-            "Long performance preset name".into(),
-        ])));
         app.set_preset_source_labels(ModelRc::new(VecModel::from(vec![
             "Current slider values".into(),
             "Balanced (known firmware values only)".into(),
             "Performance".into(),
         ])));
         app.set_selected_preset_name("Balanced custom".into());
+        app.set_selected_preset_index(0);
         app.set_editor_preset_name("Balanced custom".into());
         app.set_preset_baseline_source("balanced".into());
         app.set_preset_baseline_target("Balanced custom".into());
@@ -730,12 +734,28 @@ mod layout_tests {
             app.get_preset_baseline_pending() && app.get_preset_editor_ready(),
             "matching source, selected preset and loaded editor did not become saveable"
         );
+        assert!(
+            app.get_performance_preset_apply_enabled(),
+            "loaded selected preset was not explicitly applicable"
+        );
         app.set_selected_preset_name("Long performance preset name".into());
+        app.set_selected_preset_index(1);
         assert!(
             !app.get_preset_baseline_pending() && !app.get_preset_editor_ready(),
             "pending selection remained saveable with the previous preset's editor rows"
         );
+        assert!(
+            !app.get_performance_preset_apply_enabled(),
+            "stale editor remained applicable during preset selection debounce"
+        );
+        app.set_editor_preset_name("Long performance preset name".into());
+        assert!(
+            app.get_performance_preset_apply_enabled(),
+            "newly loaded preset did not become explicitly applicable"
+        );
         app.set_selected_preset_name("Balanced custom".into());
+        app.set_selected_preset_index(0);
+        app.set_editor_preset_name("Balanced custom".into());
         assert!(app.get_preset_editor_ready());
         app.set_has_dirty(false);
         // One explicit worst-case assertion for a hidden-only baseline

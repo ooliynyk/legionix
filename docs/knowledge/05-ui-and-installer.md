@@ -271,12 +271,40 @@ the ComboBox selection: Save, Reset, stock-source loading and Apply stay
 unavailable during the 300 ms selection debounce, and Rust validates the same
 target before persisting. This prevents values from preset A being written
 into a newly selected preset B.
+
+Selection, editor ownership and active hardware intent are three separate
+states. Selecting a preset only previews its stored values; it never changes
+`Store.active` and never writes hardware. The accented Apply icon in the top
+toolbar sends the complete visible editor state through
+`ApplyProfileState(custom, attrs, verified_curve)`. The daemon re-reads the
+whole requested attribute bundle, exact profile and optional verified curve
+before returning `applied=true`; only that strict response may move
+`Store.active`. Save remains a config-only operation, so it appears only for
+actual editor changes or a pending stock baseline and is independent from
+Apply. Reloading the preset store preserves a still-valid selection/editor
+instead of snapping both back to the active name.
+
+The Performance toolbar keeps frequent actions (Apply, New, stock source,
+Reset and Save) visible and moves rename/clone/import/export/delete into one
+overflow menu. Preset dialogs use the available toolbar width; their
+ComboBoxes fill the content area and long localized firmware-source labels
+wrap or expand rather than relying on a fixed 300 px popup.
+
+When the platform profile is exactly `custom`, Overview shows a second Preset
+row immediately below Power Mode. Choosing a different entry applies its
+persisted, currently supported attributes through the same strict transaction
+as the Performance Apply icon. Temporarily unavailable attributes remain in
+the stored preset and can be restored by a later reapply when their firmware
+endpoints return.
+
 Partial captures expose only known validated attributes and are labelled
 accordingly. Baseline fan RPM/threshold tables are evidence, not editable
 method-5 levels, and are never converted into a preset curve.
 
 Preset cloning deep-copies tunables and optional user fan settings under a new
-name. It does not change the active preset and performs no hardware write.
+name, selects the copy for review, and performs no hardware write. Renaming
+preserves the full payload and moves the persisted active marker only when the
+renamed preset was already active.
 
 ## Installer flow (`dist/install.sh` + `legionix-gui`)
 

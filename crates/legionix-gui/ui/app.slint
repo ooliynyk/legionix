@@ -51,6 +51,8 @@ export component AppWindow inherits Window {
     out property <length> dashboard-dgpu-card-height: 0px;
     out property <length> dashboard-dgpu-content-height: 0px;
     out property <bool> performance-preset-layout-ok: true;
+    out property <bool> performance-preset-apply-enabled:
+        root.presets.length > 0 && root.preset-editor-ready && !root.preset-applying;
     // Installer journal state exported for semantic headless tests.
     out property <length> installer-log-viewport-y: 0px;
     out property <length> installer-log-bottom-y: 0px;
@@ -137,6 +139,8 @@ export component AppWindow inherits Window {
     in property <[AppRuleRow]> app-rules: [];
     in property <int> active-preset-index: -1;
     in property <string> active-preset-name: "";
+    in-out property <int> selected-preset-index: -1;
+    in-out property <bool> preset-applying: false;
     in property <bool> custom-profile-available: false;
     in property <string> device-model: "";
     in property <string> app-version: "";
@@ -159,15 +163,17 @@ export component AppWindow inherits Window {
     callback add-app-rule(string, int);
     callback remove-app-rule(int);
     callback attr-edited(string, int);
-    callback apply-tunables();
     callback reset-changes();
     callback apply-preset(string);
+    callback apply-stored-preset(string);
+    callback preview-preset(string);
     callback export-preset(string);
     callback export-all-presets();
     callback delete-preset(string);
     callback save-preset(string);
     callback create-preset(string, int);
     callback clone-preset(string, string);
+    callback rename-preset(string, string);
     callback load-preset-source(int);
     callback import-file();
     callback import-llt();
@@ -194,6 +200,7 @@ export component AppWindow inherits Window {
             && root.preset-baseline-target == root.preset-editor-target;
     // Clamp confirmation shown when Apply is clicked with out-of-range values.
     in-out property <bool> clamp-shown: false;
+    in-out property <string> clamp-preset-name;
     in-out property <bool> install-update-shown: false;
     callback install-update-now();
     callback install-update-later();
@@ -670,6 +677,9 @@ export component AppWindow inherits Window {
                 choices: root.choices;
                 choices-display: root.choices-display;
                 active-preset-name: root.active-preset-name;
+                presets: root.presets;
+                active-preset-index: root.active-preset-index;
+                preset-applying: root.preset-applying;
                 conservation: root.conservation;
                 has-rapid-charge: root.has-rapid-charge;
                 rapid-charge: root.rapid-charge;
@@ -681,6 +691,7 @@ export component AppWindow inherits Window {
                 camera-privacy: root.camera-privacy;
                 camera-privacy-enabled: root.camera-privacy-enabled;
                 set-profile(p) => { root.set-profile(p); }
+                apply-preset(n) => { root.apply-stored-preset(n); }
                 set-conservation(v) => { root.set-conservation(v); }
                 set-rapid-charge(v) => { root.set-rapid-charge(v); }
                 set-fn-lock(v) => { root.set-fn-lock(v); }
@@ -736,6 +747,9 @@ export component AppWindow inherits Window {
                 preset-source-labels: root.preset-source-labels;
                 active-preset-index: root.active-preset-index;
                 active-preset-name: root.active-preset-name;
+                selected-preset-index: root.selected-preset-index;
+                selected-preset-name: root.selected-preset-name;
+                preset-applying: root.preset-applying;
                 has-dirty: root.has-dirty;
                 has-writes: root.has-writes;
                 preset-live-dirty: root.preset-live-dirty;
@@ -743,7 +757,7 @@ export component AppWindow inherits Window {
                 preset-editor-ready: root.preset-editor-ready;
                 attr-edited(n, v) => { root.attr-edited(n, v); }
                 apply-preset(name) => { root.apply-preset(name); }
-                apply-tunables => { root.apply-tunables(); }
+                preview-preset(name) => { root.preview-preset(name); }
                 reset-changes => { root.reset-changes(); }
                 export-preset(n) => { root.export-preset(n); }
                 export-all-presets => { root.export-all-presets(); }
@@ -757,6 +771,7 @@ export component AppWindow inherits Window {
                 save-preset(n) => { root.save-preset(n); }
                 create-preset(n, source) => { root.create-preset(n, source); }
                 clone-preset(source, n) => { root.clone-preset(source, n); }
+                rename-preset(old-name, new-name) => { root.rename-preset(old-name, new-name); }
                 load-preset-source(source) => { root.load-preset-source(source); }
                 combo-changed(n) => {
                     root.selected-preset-name = n;
@@ -872,9 +887,9 @@ export component AppWindow inherits Window {
     ClampDialog {
         t: root.t;
         shown: root.clamp-shown;
-        preset-name: root.selected-preset-name;
+        preset-name: root.clamp-preset-name;
         apply-only => { root.clamp-apply(); }
-        apply-save => { root.clamp-apply-save(root.selected-preset-name); }
+        apply-save => { root.clamp-apply-save(root.clamp-preset-name); }
         cancel => { root.clamp-cancel(); }
     }
     DgpuActionDialog {
