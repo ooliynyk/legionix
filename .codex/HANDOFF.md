@@ -28,6 +28,9 @@
   ABI. The safe model is an immutable built-in baseline copied into Custom.
 - GitHub heavy build/audit/publish jobs now run only when
   `[workspace.package].version` changes, or on manual dispatch.
+- `./scripts/release-patch.sh` automates an ordinary patch checkpoint from a
+  clean synchronized `main`: bump, lock refresh, validation, commit, and push.
+  It refuses unexpected diffs and supports `--dry-run` / `--no-push`.
 - Fixed the automation preset ComboBox mapping found by live E2E: index zero
   clears the target and index one now persists the first real preset rather
   than the localized "Off" label.

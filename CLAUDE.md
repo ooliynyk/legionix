@@ -49,6 +49,8 @@ after measuring real disk pressure and reporting the exact proposed targets.
 
 GitHub Actions build, audit, and publish jobs run only for an actual workspace
 version bump or explicit manual dispatch; intermediate commits stay local.
+For an ordinary patch release from a clean synchronized `main`, use
+`./scripts/release-patch.sh`; it bumps, validates, commits, and pushes.
 
 ## Commands
 

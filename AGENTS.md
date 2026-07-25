@@ -32,6 +32,9 @@
   under the current version and bump only at a meaningful release checkpoint,
   after a coherent set of user-facing changes has accumulated or when preparing
   an actual release.
+- For an ordinary patch release from a clean synchronized `main`, use
+  `./scripts/release-patch.sh`. It bumps the workspace and lockfile, validates
+  the workspace, commits, and pushes; `--dry-run` performs only preflight.
 - GitHub Actions build, audit, and publish jobs are release-checkpoint work:
   they run only when `[workspace.package].version` changed (or by explicit
   manual dispatch), not for intermediate main/PR commits.
