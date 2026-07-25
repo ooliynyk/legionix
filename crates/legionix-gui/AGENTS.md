@@ -51,6 +51,12 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
   pages stop polling, and hidden windows skip timer samples. Periodic samples
   use scan-free `Telemetry`; entering Settings and explicit actions may request
   full `Status` inventory. Do not restore a global full-status loop.
+- **Fan chart authority**: only the validated V3 CPU/GPU composition gets
+  real, non-uniform CPU-temperature and target-RPM axes. Unknown layouts keep
+  L1..L10/raw identity. UI dragging still emits only safe firmware levels.
+- **Session state wording**: iGPU-primary shows a relogin warning only while
+  the pin file is newer than the current login session; otherwise report it
+  as applied.
 
 ## Verification
 

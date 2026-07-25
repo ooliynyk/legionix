@@ -48,7 +48,7 @@ perf:
   apply_changes: Застосувати пресет
   reset_changes: Скинути зміни
   fan_curve: Крива кулерів
-  fan_curve_desc: "Лінія — редагована firmware-крива L1–L10. Обери точку, щоб побачити температури контролера CPU і GPU та точні RPM; невідомі firmware-схеми зберігають сирі мітки таблиць. Тягни для зміни, потім явно застосуй."
+  fan_curve_desc: "Для перевіреної схеми графік використовує реальні пороги температури CPU та цільові RPM, але записує лише безпечні рівні прошивки L1–L10. Обери точку для точних значень CPU/GPU; невідомі схеми зберігають сирі рівні й назви таблиць."
   fan_curve_temperature: Точка кривої
   fan_curve_unsupported: "Крива кулерів не підтримується: firmware bridge Legionix недоступний."
   fan_curve_apply: Застосувати криву
@@ -131,6 +131,7 @@ settings:
   igpu_primary: Запускати сесію на iGPU
   igpu_primary_desc: "При наступному вході прив'язати compositor до інтегрованої GPU щоб дискретна могла заснути в D3cold. Пише systemd user-env файл; діє після logout + login."
   igpu_primary_needs_relogin: "Увімкнено — вийди та зайди назад щоб застосувати."
+  igpu_primary_applied: Застосовано до поточної сесії робочого столу.
   igpu_primary_unsupported: "Твій compositor обирає primary GPU через udev — наш env-варіант тут не спрацює. GNOME Mutter потребує switcheroo-control або unload модулів."
   camera_privacy_unsupported: "Прошивка не приймає програмне керування живленням камери на цьому ноутбуці. Ймовірні причини: наявність фізичної шторки/перемикача, BIOS-налаштування, обмеження генерації Legion. Спробуй фізичний перемикач якщо є."
   updates: Оновлення
@@ -158,8 +159,8 @@ system:
   dgpu_runtime_active: Активна (D0)
   dgpu_runtime_suspended: Призупинена (D3)
   dgpu_igpu_only_active: "Policy «Тільки iGPU» обрано, але NVIDIA досі прив’язана до драйвера й активна в цій сесії. Legionix не опитує nvidia-smi в цьому режимі. Від’єднай зовнішні дисплеї та перезапусти сесію або ноутбук."
-  gpu_mode: Policy GPU у firmware
-  gpu_mode_desc: "Policy, яку firmware оголосила для цього ноутбука. Це не поточний стан живлення NVIDIA; перемикання може потребувати перезапуску."
+  gpu_mode: Політика GPU у прошивці
+  gpu_mode_desc: "Політика, яку прошивка оголосила для цього ноутбука. Це не поточний стан живлення NVIDIA; перемикання може потребувати перезапуску."
   gpu_mode_hybrid: Гібридний
   gpu_mode_igpu_only: Тільки iGPU
   gpu_mode_auto: Авто
@@ -226,8 +227,8 @@ tray:
   fan: Кулер
   preset: Пресет
   icon_style: Стиль іконки
-  icon_style_digits: Цифри температури
-  icon_style_dial: Циферблат кулера
+  icon_style_digits: Велика температура
+  icon_style_dial: Температура в кільці
   no_host_gnome: 'Системний трей не виявлено. Встановіть розширення GNOME «AppIndicator and KStatusNotifierItem Support», щоб бачити іконку в треї.'
   no_host_generic: Системний трей не виявлено — іконка трею недоступна у цьому середовищі.
   install_extension: Встановити розширення

@@ -31,6 +31,12 @@ Sysfs/firmware access layer + shared state. No UI, no D-Bus service code
   `/proc/*/fd`. Explicit full-status refreshes may inventory dGPU consumers;
   hardware/process mutations must independently perform a fresh, fail-closed
   HAL scan immediately before acting.
+- **Physical battery identity**: laptop charge status must ignore
+  device-scoped peripheral batteries (`scope=Device`). Never combine BAT0
+  energy/rate with a mouse or keyboard battery's status.
+- **Learned capabilities persist**: verified stable write-support verdicts
+  belong in `GuiConfig.learned_capabilities`; transient transport/daemon
+  failures must not become permanent unsupported flags.
 
 ## Verification
 

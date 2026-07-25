@@ -48,7 +48,7 @@ perf:
   apply_changes: Apply preset
   reset_changes: Discard changes
   fan_curve: Fan curve
-  fan_curve_desc: "The line is the editable L1–L10 firmware curve. Select a point to see its CPU and GPU controller temperatures and exact RPM; unknown firmware layouts retain raw table labels. Drag to edit, then apply explicitly."
+  fan_curve_desc: "The validated chart uses real CPU temperature thresholds and target RPM while still writing only safe firmware levels L1–L10. Select a point for exact CPU/GPU values; unknown layouts keep raw levels and table identity."
   fan_curve_temperature: Curve point
   fan_curve_unsupported: "Fan curve is not supported: the Legionix firmware bridge is unavailable."
   fan_curve_apply: Apply fan curve
@@ -131,6 +131,7 @@ settings:
   igpu_primary: Start desktop session on iGPU
   igpu_primary_desc: "Bind the desktop compositor to the integrated GPU on next login, so the discrete GPU can go to D3cold when idle. Writes a systemd user-env file; takes effect after logout + login."
   igpu_primary_needs_relogin: "Enabled — log out and back in to apply."
+  igpu_primary_applied: Applied to the current desktop session.
   igpu_primary_unsupported: "Your compositor picks its primary GPU via udev — env-var pinning is a no-op here. GNOME Mutter needs switcheroo-control or module unloading instead."
   camera_privacy_unsupported: "The firmware doesn't accept software camera-power control on this laptop. Likely reasons: a hardware shutter/switch, a BIOS setting, or Legion generation limits. Try the physical control if the laptop has one."
   updates: Updates
@@ -225,8 +226,8 @@ tray:
   fan: Fan
   preset: Preset
   icon_style: Icon style
-  icon_style_digits: Temperature digits
-  icon_style_dial: Fan dial
+  icon_style_digits: Large temperature
+  icon_style_dial: Temperature ring
   no_host_gnome: 'No system tray detected. Install the GNOME "AppIndicator and KStatusNotifierItem Support" extension to get the tray icon.'
   no_host_generic: No system tray detected — the tray icon is unavailable in this environment.
   install_extension: Install extension

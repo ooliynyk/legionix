@@ -1,6 +1,7 @@
 //! Small persisted GUI preferences (range offsets), separate from tunable
 //! presets. Stored in `~/.config/legionix/gui.json`.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,11 @@ pub struct GuiConfig {
     /// exposed by Settings are accepted at read time.
     #[serde(default = "default_dashboard_refresh_interval_ms")]
     pub dashboard_refresh_interval_ms: i32,
+    /// Capability verdicts learned from verified user actions. Read probes
+    /// cannot always distinguish a readable switch from firmware that ignores
+    /// writes, so keep those stable verdicts across GUI restarts.
+    #[serde(default)]
+    pub learned_capabilities: BTreeMap<String, bool>,
     /// One-time preference migrations. Revision 1 replaces the pre-release
     /// interval choice with the new daily default; later choices persist.
     #[serde(default)]
@@ -185,6 +191,7 @@ impl Default for GuiConfig {
             auto_update_check: default_auto_update(),
             update_check_interval_min: default_update_interval_min(),
             dashboard_refresh_interval_ms: default_dashboard_refresh_interval_ms(),
+            learned_capabilities: BTreeMap::new(),
             update_interval_revision: CURRENT_UPDATE_INTERVAL_REVISION,
             verified_custom_fan_curve: None,
             tray_icon_style: default_tray_icon_style(),
@@ -209,6 +216,14 @@ fn path() -> PathBuf {
 // The impl above already provided `effective_update_interval_min` — keep
 // the file I/O impl separate so the type stays easy to scan.
 impl GuiConfig {
+    pub fn learned_capability(&self, name: &str) -> Option<bool> {
+        self.learned_capabilities.get(name).copied()
+    }
+
+    pub fn remember_capability(&mut self, name: impl Into<String>, supported: bool) {
+        self.learned_capabilities.insert(name.into(), supported);
+    }
+
     pub fn profile_on_ac_target(&self) -> ProfileTarget {
         ProfileTarget::new(self.profile_on_ac.clone(), self.preset_on_ac.clone())
     }
@@ -398,6 +413,19 @@ mod tests {
         let legacy: GuiConfig = serde_json::from_str(r#"{"language":"uk"}"#)
             .expect("legacy config without dashboard interval");
         assert_eq!(legacy.effective_dashboard_refresh_interval_ms(), 2_000);
+    }
+
+    #[test]
+    fn learned_capabilities_survive_serialization_and_legacy_configs() {
+        let mut config = GuiConfig::default();
+        assert_eq!(config.learned_capability("camera_power_write"), None);
+        config.remember_capability("camera_power_write", false);
+        let raw = serde_json::to_string(&config).unwrap();
+        let loaded: GuiConfig = serde_json::from_str(&raw).unwrap();
+        assert_eq!(loaded.learned_capability("camera_power_write"), Some(false));
+
+        let legacy: GuiConfig = serde_json::from_str(r#"{"language":"uk"}"#).unwrap();
+        assert_eq!(legacy.learned_capability("camera_power_write"), None);
     }
 
     #[test]

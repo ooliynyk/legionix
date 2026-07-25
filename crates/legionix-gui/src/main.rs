@@ -709,11 +709,21 @@ mod layout_tests {
             "CPU".into(),
             "GPU".into(),
         ])));
-        app.set_fan_curve_table_temps(ModelRc::new(VecModel::from(vec![67; 20])));
-        app.set_fan_curve_table_rpms(ModelRc::new(VecModel::from(vec![4200; 20])));
+        app.set_fan_curve_table_temps(ModelRc::new(VecModel::from(vec![
+            40, 45, 50, 67, 72, 76, 80, 83, 88, 92, 53, 53, 53, 53, 56, 59, 63, 68, 74, 74,
+        ])));
+        app.set_fan_curve_table_rpms(ModelRc::new(VecModel::from(vec![
+            2100, 2400, 2500, 2900, 3300, 3500, 4200, 4600, 5800, 6400, 2200, 2500, 2700, 3000,
+            3300, 3700, 4500, 4800, 6000, 6400,
+        ])));
+        app.set_fan_curve_real_axes(true);
         assert!(
             app.get_fan_curve_readout_valid(),
             "CPU/GPU fan rows must satisfy the 10-value readout contract"
+        );
+        assert!(
+            app.get_fan_curve_real_axis_valid(),
+            "validated V3 fan rows must provide increasing real axes"
         );
         app.set_dgpu_consumers_text("browser compositor IDE compute-worker video-encoder".into());
         app.set_system_dgpu_consumers_text("display-manager compositor background-service".into());

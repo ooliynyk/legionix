@@ -14,6 +14,9 @@ export component FanCurveEditor inherits VerticalLayout {
     in property <[string]> fan-curve-table-labels: [];
     in property <[int]> fan-curve-table-temps: [];
     in property <[int]> fan-curve-table-rpms: [];
+    // True only for the validated V3 CPU/GPU composition. Unknown firmware
+    // layouts retain the honest L1..L10 / point-number axes.
+    in property <bool> fan-curve-real-axes: false;
     in-out property <bool> fan-curve-editing: false;
     in-out property <bool> fan-curve-dirty: false;
     in-out property <bool> fan-curve-applying: false;
@@ -71,26 +74,78 @@ export component FanCurveEditor inherits VerticalLayout {
         property <length> plot-h: self.height - self.margin-top - self.margin-bottom;
         property <int> active-index: -1;
         property <bool> curve-dirty: false;
+        property <int> axis-temp-min: root.fan-curve-real-axes
+            ? root.fan-curve-table-temps[0] : 0;
+        property <int> axis-temp-max: root.fan-curve-real-axes
+            ? root.fan-curve-table-temps[9] : 9;
+        property <int> axis-rpm-min: root.fan-curve-real-axes
+            ? root.fan-curve-table-rpms[0] : 0;
+        property <int> axis-rpm-max: root.fan-curve-real-axes
+            ? root.fan-curve-table-rpms[9] : 10;
 
-        for step[j] in [0, 2, 4, 6, 8, 10] : Text {
-            text: step * 10 + "%";
+        pure function axis-x(i: int) -> float {
+            root.fan-curve-real-axes
+                ? root.fan-curve-table-temps[i] - self.axis-temp-min
+                : i
+        }
+        pure function axis-y(level: int) -> float {
+            root.fan-curve-real-axes
+                ? self.axis-rpm-max - root.fan-curve-table-rpms[level - 1]
+                : 10 - level
+        }
+        pure function point-x(i: int) -> length {
+            self.margin-left + self.point-inset
+                + (self.plot-w - 2 * self.point-inset)
+                    * self.axis-x(i) / max(1, self.axis-temp-max - self.axis-temp-min)
+        }
+        pure function point-y(level: int) -> length {
+            self.margin-top + self.point-inset
+                + (self.plot-h - 2 * self.point-inset)
+                    * self.axis-y(level) / max(1, self.axis-rpm-max - self.axis-rpm-min)
+        }
+        pure function point-at(x: length) -> int {
+            x < (self.point-x(0) + self.point-x(1)) / 2 ? 0
+                : x < (self.point-x(1) + self.point-x(2)) / 2 ? 1
+                : x < (self.point-x(2) + self.point-x(3)) / 2 ? 2
+                : x < (self.point-x(3) + self.point-x(4)) / 2 ? 3
+                : x < (self.point-x(4) + self.point-x(5)) / 2 ? 4
+                : x < (self.point-x(5) + self.point-x(6)) / 2 ? 5
+                : x < (self.point-x(6) + self.point-x(7)) / 2 ? 6
+                : x < (self.point-x(7) + self.point-x(8)) / 2 ? 7
+                : x < (self.point-x(8) + self.point-x(9)) / 2 ? 8
+                : 9
+        }
+        pure function level-at(y: length) -> int {
+            y < (self.point-y(10) + self.point-y(9)) / 2 ? 10
+                : y < (self.point-y(9) + self.point-y(8)) / 2 ? 9
+                : y < (self.point-y(8) + self.point-y(7)) / 2 ? 8
+                : y < (self.point-y(7) + self.point-y(6)) / 2 ? 7
+                : y < (self.point-y(6) + self.point-y(5)) / 2 ? 6
+                : y < (self.point-y(5) + self.point-y(4)) / 2 ? 5
+                : y < (self.point-y(4) + self.point-y(3)) / 2 ? 4
+                : y < (self.point-y(3) + self.point-y(2)) / 2 ? 3
+                : y < (self.point-y(2) + self.point-y(1)) / 2 ? 2
+                : 1
+        }
+
+        for level[j] in [1, 3, 5, 7, 9, 10] : Text {
+            text: root.fan-curve-real-axes
+                ? root.fan-curve-table-rpms[level - 1]
+                : "L" + level;
             color: Theme.text-muted;
             font-size: Theme.font-small;
             width: chart.margin-left - Theme.control-gap;
             horizontal-alignment: right;
             x: 0px;
-            y: chart.margin-top + chart.point-inset
-                + (chart.plot-h - 2 * chart.point-inset) * (10 - step) / 10
-                - self.preferred-height / 2;
+            y: chart.point-y(level) - self.preferred-height / 2;
         }
 
-        for guide[j] in [0, 2, 4, 6, 8, 10] : Rectangle {
+        for level[j] in [1, 3, 5, 7, 9, 10] : Rectangle {
             background: Theme.border;
-            opacity: guide == 0 ? 1 : 0.55;
+            opacity: level == 1 ? 1 : 0.55;
             height: Theme.border-width;
             x: chart.margin-left;
-            y: chart.margin-top + chart.point-inset
-                + (chart.plot-h - 2 * chart.point-inset) * (10 - guide) / 10;
+            y: chart.point-y(level);
             width: chart.plot-w;
         }
 
@@ -98,8 +153,7 @@ export component FanCurveEditor inherits VerticalLayout {
             width: Theme.border-width;
             background: Theme.border;
             opacity: 0.45;
-            x: chart.margin-left + chart.point-inset
-                + (chart.plot-w - 2 * chart.point-inset) * tick / 9;
+            x: chart.point-x(tick);
             y: chart.margin-top;
             height: chart.plot-h;
         }
@@ -112,20 +166,22 @@ export component FanCurveEditor inherits VerticalLayout {
             y: chart.margin-top + chart.point-inset;
             width: chart.plot-w - 2 * chart.point-inset;
             height: chart.plot-h - 2 * chart.point-inset;
-            viewbox-width: 9;
-            viewbox-height: 10;
+            viewbox-width: max(1, chart.axis-temp-max - chart.axis-temp-min);
+            viewbox-height: max(1, chart.axis-rpm-max - chart.axis-rpm-min);
             fit: fill;
-            commands: "M 0 10 L 0 " + (10 - root.fan-curve[0])
-                + " L 1 " + (10 - root.fan-curve[1])
-                + " L 2 " + (10 - root.fan-curve[2])
-                + " L 3 " + (10 - root.fan-curve[3])
-                + " L 4 " + (10 - root.fan-curve[4])
-                + " L 5 " + (10 - root.fan-curve[5])
-                + " L 6 " + (10 - root.fan-curve[6])
-                + " L 7 " + (10 - root.fan-curve[7])
-                + " L 8 " + (10 - root.fan-curve[8])
-                + " L 9 " + (10 - root.fan-curve[9])
-                + " L 9 10 Z";
+            commands: "M 0 " + max(1, chart.axis-rpm-max - chart.axis-rpm-min)
+                + " L " + chart.axis-x(0) + " " + chart.axis-y(root.fan-curve[0])
+                + " L " + chart.axis-x(1) + " " + chart.axis-y(root.fan-curve[1])
+                + " L " + chart.axis-x(2) + " " + chart.axis-y(root.fan-curve[2])
+                + " L " + chart.axis-x(3) + " " + chart.axis-y(root.fan-curve[3])
+                + " L " + chart.axis-x(4) + " " + chart.axis-y(root.fan-curve[4])
+                + " L " + chart.axis-x(5) + " " + chart.axis-y(root.fan-curve[5])
+                + " L " + chart.axis-x(6) + " " + chart.axis-y(root.fan-curve[6])
+                + " L " + chart.axis-x(7) + " " + chart.axis-y(root.fan-curve[7])
+                + " L " + chart.axis-x(8) + " " + chart.axis-y(root.fan-curve[8])
+                + " L " + chart.axis-x(9) + " " + chart.axis-y(root.fan-curve[9])
+                + " L " + max(1, chart.axis-temp-max - chart.axis-temp-min)
+                + " " + max(1, chart.axis-rpm-max - chart.axis-rpm-min) + " Z";
             fill: Theme.accent;
             opacity: 0.13;
         }
@@ -134,19 +190,19 @@ export component FanCurveEditor inherits VerticalLayout {
             y: chart.margin-top + chart.point-inset;
             width: chart.plot-w - 2 * chart.point-inset;
             height: chart.plot-h - 2 * chart.point-inset;
-            viewbox-width: 9;
-            viewbox-height: 10;
+            viewbox-width: max(1, chart.axis-temp-max - chart.axis-temp-min);
+            viewbox-height: max(1, chart.axis-rpm-max - chart.axis-rpm-min);
             fit: fill;
-            commands: "M 0 " + (10 - root.fan-curve[0])
-                + " L 1 " + (10 - root.fan-curve[1])
-                + " L 2 " + (10 - root.fan-curve[2])
-                + " L 3 " + (10 - root.fan-curve[3])
-                + " L 4 " + (10 - root.fan-curve[4])
-                + " L 5 " + (10 - root.fan-curve[5])
-                + " L 6 " + (10 - root.fan-curve[6])
-                + " L 7 " + (10 - root.fan-curve[7])
-                + " L 8 " + (10 - root.fan-curve[8])
-                + " L 9 " + (10 - root.fan-curve[9]);
+            commands: "M " + chart.axis-x(0) + " " + chart.axis-y(root.fan-curve[0])
+                + " L " + chart.axis-x(1) + " " + chart.axis-y(root.fan-curve[1])
+                + " L " + chart.axis-x(2) + " " + chart.axis-y(root.fan-curve[2])
+                + " L " + chart.axis-x(3) + " " + chart.axis-y(root.fan-curve[3])
+                + " L " + chart.axis-x(4) + " " + chart.axis-y(root.fan-curve[4])
+                + " L " + chart.axis-x(5) + " " + chart.axis-y(root.fan-curve[5])
+                + " L " + chart.axis-x(6) + " " + chart.axis-y(root.fan-curve[6])
+                + " L " + chart.axis-x(7) + " " + chart.axis-y(root.fan-curve[7])
+                + " L " + chart.axis-x(8) + " " + chart.axis-y(root.fan-curve[8])
+                + " L " + chart.axis-x(9) + " " + chart.axis-y(root.fan-curve[9]);
             fill: transparent;
             stroke: Theme.accent;
             stroke-width: Theme.fan-curve-line-width;
@@ -159,11 +215,8 @@ export component FanCurveEditor inherits VerticalLayout {
             height: Theme.fan-curve-point-size;
             border-radius: self.width / 2;
             background: Theme.accent;
-            x: chart.margin-left + chart.point-inset
-                + (chart.plot-w - 2 * chart.point-inset) * i / 9 - self.width / 2;
-            y: chart.margin-top + chart.point-inset
-                + (chart.plot-h - 2 * chart.point-inset) * (10 - level) / 10
-                - self.height / 2;
+            x: chart.point-x(i) - self.width / 2;
+            y: chart.point-y(level) - self.height / 2;
             border-width: root.selected-point == i
                 ? Theme.fan-curve-selected-border
                 : Theme.border-width;
@@ -171,14 +224,15 @@ export component FanCurveEditor inherits VerticalLayout {
         }
 
         for tick[k] in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] : Text {
-            text: "#" + (k + 1);
+            text: root.fan-curve-real-axes
+                ? root.fan-curve-table-temps[k] + "°"
+                : "#" + (k + 1);
             color: root.selected-point == k ? Theme.text-primary : Theme.text-muted;
             font-size: Theme.font-small;
             font-weight: root.selected-point == k ? 700 : 400;
             horizontal-alignment: center;
             width: Theme.fan-curve-tick-width;
-            x: chart.margin-left + chart.point-inset
-                + (chart.plot-w - 2 * chart.point-inset) * tick / 9 - self.width / 2;
+            x: chart.point-x(tick) - self.width / 2;
             y: chart.height - chart.margin-bottom + Theme.control-gap / 2;
         }
 
@@ -218,7 +272,7 @@ export component FanCurveEditor inherits VerticalLayout {
             }
             pointer-event(ev) => {
                 if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) {
-                    chart.active-index = max(0, min(9, Math.round(self.mouse-x / self.width * 9)));
+                    chart.active-index = chart.point-at(self.mouse-x + chart.margin-left);
                     root.selected-point = chart.active-index;
                     root.fan-curve-editing = true;
                 } else if (ev.kind == PointerEventKind.up) {
@@ -231,12 +285,11 @@ export component FanCurveEditor inherits VerticalLayout {
                 }
             }
             moved => {
-                let hovered = max(0, min(9, Math.round(self.mouse-x / self.width * 9)));
+                let hovered = chart.point-at(self.mouse-x + chart.margin-left);
                 if (!self.pressed) {
                     root.selected-point = hovered;
                 } else if (chart.active-index >= 0) {
-                    let level = max(1, min(10,
-                        Math.round((1.0 - self.mouse-y / self.height) * 10)));
+                    let level = chart.level-at(self.mouse-y + chart.margin-top);
                     if (level != root.fan-curve[chart.active-index]) {
                         root.edit-fan-curve-point(chart.active-index, level);
                         chart.curve-dirty = true;
@@ -259,24 +312,37 @@ export component FanCurveEditor inherits VerticalLayout {
             Text {
                 text: root.t.fan-curve-temperature + " #" + (root.selected-point + 1)
                     + " · L" + root.fan-curve[root.selected-point]
-                    + " · " + (root.fan-curve[root.selected-point] * 10) + "%";
+                    + (root.fan-curve-real-axes
+                        ? " · " + root.fan-curve-table-temps[root.selected-point] + "°C"
+                        : "");
                 color: Theme.text-primary;
                 font-size: Theme.font-body;
                 font-weight: 700;
                 overflow: elide;
             }
-            for label[j] in root.fan-curve-table-labels : Text {
-                text: root.t.fan-curve-table + " " + label + " · "
-                    + (root.fan-curve-table-temps[j * 10 + root.selected-point] >= 127
-                        ? "—"
-                        : root.fan-curve-table-temps[j * 10 + root.selected-point] + "°C")
-                    + " @ "
-                    + root.fan-curve-table-rpms[
-                        j * 10 + root.fan-curve[root.selected-point] - 1]
-                    + " RPM";
-                color: Theme.text-secondary;
-                font-size: Theme.font-small;
-                overflow: elide;
+            for label[j] in root.fan-curve-table-labels : HorizontalLayout {
+                spacing: Theme.control-gap;
+                Text {
+                    text: label;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-small;
+                    font-weight: 600;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                Text {
+                    text: (root.fan-curve-table-temps[j * 10 + root.selected-point] >= 127
+                            ? "—"
+                            : root.fan-curve-table-temps[j * 10 + root.selected-point] + "°C")
+                        + "  →  "
+                        + root.fan-curve-table-rpms[
+                            j * 10 + root.fan-curve[root.selected-point] - 1]
+                        + " RPM";
+                    color: Theme.text-primary;
+                    font-size: Theme.font-small;
+                    font-weight: 600;
+                    horizontal-alignment: right;
+                }
             }
         }
     }

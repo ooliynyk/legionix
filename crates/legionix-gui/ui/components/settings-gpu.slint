@@ -29,6 +29,7 @@ export component SettingsGpu inherits VerticalLayout {
     in property <bool> dgpu-runtime-known: false;
     in property <bool> has-nvidia-dgpu: false;
     in property <bool> igpu-primary: false;
+    in property <bool> igpu-primary-applied: false;
     in property <bool> igpu-primary-supported: false;
     in property <bool> nvidia-loaded: true;
     in property <bool> nvidia-switching: false;
@@ -54,8 +55,7 @@ export component SettingsGpu inherits VerticalLayout {
             alignment: end;
             ComboBox {
                 accessible-label: root.t.gpu-mode;
-                min-width: 0px;
-                max-width: parent.width;
+                width: min(320px, parent.width);
                 enabled: root.has-igpu && !root.gpu-mode-switching;
                 model: root.gpu-mode-option-labels;
                 current-index: root.gpu-mode-index;
@@ -95,7 +95,9 @@ export component SettingsGpu inherits VerticalLayout {
             }
         }
         if root.igpu-primary : Text {
-            text: root.t.igpu-primary-needs-relogin;
+            text: root.igpu-primary-applied
+                ? root.t.igpu-primary-applied
+                : root.t.igpu-primary-needs-relogin;
             color: Theme.accent;
             font-size: Theme.font-small;
             wrap: word-wrap;

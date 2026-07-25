@@ -57,6 +57,12 @@ export component AppWindow inherits Window {
     out property <bool> fan-curve-readout-valid:
         root.fan-curve-table-temps.length == root.fan-curve-table-labels.length * 10
         && root.fan-curve-table-rpms.length == root.fan-curve-table-labels.length * 10;
+    out property <bool> fan-curve-real-axis-valid:
+        !root.fan-curve-real-axes
+        || (root.fan-curve-table-temps.length >= 10
+            && root.fan-curve-table-rpms.length >= 10
+            && root.fan-curve-table-temps[0] < root.fan-curve-table-temps[9]
+            && root.fan-curve-table-rpms[0] < root.fan-curve-table-rpms[9]);
     // Installer journal state exported for semantic headless tests.
     out property <length> installer-log-viewport-y: 0px;
     out property <length> installer-log-bottom-y: 0px;
@@ -230,6 +236,7 @@ export component AppWindow inherits Window {
     in property <int> update-check-interval-min: 1440;
     in property <int> dashboard-refresh-interval-ms: 2000;
     in property <bool> igpu-primary: false;
+    in property <bool> igpu-primary-applied: false;
     /// True when the running compositor actually reads KWIN_ / WLR_
     /// DRM_DEVICES — GNOME (Mutter) doesn't, so on that stack the
     /// toggle is disabled with an explanatory warning.
@@ -292,6 +299,7 @@ export component AppWindow inherits Window {
     in property <[string]> fan-curve-table-labels: [];
     in property <[int]> fan-curve-table-temps: [];
     in property <[int]> fan-curve-table-rpms: [];
+    in property <bool> fan-curve-real-axes: false;
     in-out property <bool> fan-curve-editing: false;
     in-out property <bool> fan-curve-dirty: false;
     in-out property <bool> fan-curve-applying: false;
@@ -760,6 +768,7 @@ export component AppWindow inherits Window {
                 fan-curve-table-labels: root.fan-curve-table-labels;
                 fan-curve-table-temps: root.fan-curve-table-temps;
                 fan-curve-table-rpms: root.fan-curve-table-rpms;
+                fan-curve-real-axes: root.fan-curve-real-axes;
                 fan-curve-editing: root.fan-curve-editing;
                 fan-curve-dirty: root.fan-curve-dirty;
                 fan-curve-applying: root.fan-curve-applying;
@@ -857,6 +866,7 @@ export component AppWindow inherits Window {
                 system-dgpu-consumers-text: root.system-dgpu-consumers-text;
                 has-system-dgpu-consumers: root.has-system-dgpu-consumers;
                 igpu-primary: root.igpu-primary;
+                igpu-primary-applied: root.igpu-primary-applied;
                 igpu-primary-supported: root.igpu-primary-supported;
                 has-dgpu: root.has-dgpu;
                 dgpu-runtime-active: root.dgpu-runtime-active;

@@ -2,8 +2,8 @@
 //!
 //! This is the classic legionix tray look, repainted flat: no gradients,
 //! shadows or backing disc (painterly depth just smears at panel sizes).
-//! The ring inscribes the digits in a circle, so they render smaller than
-//! the digits style; users who prefer the gauge silhouette pick this via
+//! The ring stays close to the canvas edge so the temperature remains legible
+//! at panel sizes; users who prefer the gauge silhouette pick this via
 //! `tray_icon_style`.
 
 use tiny_skia::{Color, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke, Transform};
@@ -31,15 +31,15 @@ struct Recipe {
     segment_stroke: f32,
 }
 
-/// Geometry scales linearly with size; the `max()` floors keep hairlines
-/// from vanishing at 16px. Flat paint needs no per-size hand tuning.
+/// Keep the ring thin and near the outer edge: the temperature is the primary
+/// signal and must not collapse into a tiny centre glyph at 16–24px.
 fn recipe(size: u32) -> Recipe {
     let s = size as f32;
     Recipe {
-        padding: (s * 0.055).max(0.8),
-        stroke: (s * 0.09).max(1.7),
-        safe_gap: (s * 0.045).max(0.8),
-        digit_scale: 0.95,
+        padding: (s * 0.025).max(0.5),
+        stroke: (s * 0.07).round().max(1.0),
+        safe_gap: (s * 0.015).max(0.25),
+        digit_scale: 1.0,
         digit_width: 0.58,
         digit_gap: 0.26,
         segment_stroke: 0.26,

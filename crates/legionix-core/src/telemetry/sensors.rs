@@ -899,9 +899,36 @@ fn sample_mem() -> (Option<f32>, Option<f32>) {
     (Some(bytes_to_gib(used)), Some(bytes_to_gib(total)))
 }
 
+/// Read the chassis battery's status without confusing a Bluetooth mouse or
+/// keyboard (`scope=Device`) for the laptop battery.
+fn physical_battery_status_in(root: &Path) -> Option<String> {
+    let mut entries = std::fs::read_dir(root)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .collect::<Vec<_>>();
+    entries.sort();
+    entries.into_iter().find_map(|path| {
+        let ty = std::fs::read_to_string(path.join("type")).ok()?;
+        if ty.trim() != "Battery" {
+            return None;
+        }
+        let device_scoped = std::fs::read_to_string(path.join("scope"))
+            .is_ok_and(|scope| scope.trim().eq_ignore_ascii_case("Device"));
+        let absent = std::fs::read_to_string(path.join("present"))
+            .is_ok_and(|present| present.trim() == "0");
+        if device_scoped || absent {
+            return None;
+        }
+        std::fs::read_to_string(path.join("status"))
+            .ok()
+            .map(|status| status.trim().to_owned())
+    })
+}
+
 /// Populate every `battery_*` field on the snapshot using the starship-battery
-/// crate. Discovers `BAT0`/`BAT1`/`ACAD`/`ADP0` automatically; picks the first
-/// present battery (laptop = single battery in 99% of chassis).
+/// crate. The authoritative status is read separately from the physical
+/// system-scoped battery selected above.
 fn sample_battery(snap: &mut Snapshot) {
     let manager = match starship_battery::Manager::new() {
         Ok(m) => m,
@@ -937,20 +964,7 @@ fn sample_battery(snap: &mut Snapshot) {
     // starship-battery's coarser enum — the crate collapses "Not charging"
     // (conservation-mode capped, plugged, idle) to `Unknown`, which the
     // UI then paints as "unknown" instead of the actual "idle" state.
-    let sysfs_status = std::fs::read_dir("/sys/class/power_supply/")
-        .ok()
-        .and_then(|mut entries| {
-            entries.find_map(|entry| {
-                let entry = entry.ok()?;
-                let path = entry.path();
-                let ty = std::fs::read_to_string(path.join("type")).ok()?;
-                if ty.trim() != "Battery" {
-                    return None;
-                }
-                std::fs::read_to_string(path.join("status")).ok()
-            })
-        })
-        .map(|s| s.trim().to_string());
+    let sysfs_status = physical_battery_status_in(Path::new("/sys/class/power_supply"));
     let (status, state_sign) = match bat.state() {
         BatteryState::Charging => ("Charging", 1.0f32),
         BatteryState::Discharging => ("Discharging", -1.0),
@@ -1228,6 +1242,7 @@ fn snapshot_with_scope(scope: SnapshotScope) -> Result<Snapshot> {
 #[cfg(test)]
 mod tray_cache_tests {
     use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
     fn fan_max_cache_uses_long_success_ttl() {
@@ -1289,6 +1304,52 @@ mod tray_cache_tests {
     fn periodic_telemetry_excludes_dgpu_consumer_inventory() {
         assert!(SnapshotScope::Full.includes_dgpu_consumers());
         assert!(!SnapshotScope::Telemetry.includes_dgpu_consumers());
+    }
+
+    #[test]
+    fn physical_battery_status_ignores_device_scoped_peripherals() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "legionix-power-supply-{}-{unique}",
+            std::process::id()
+        ));
+        let mouse = root.join("hidpp_battery_0");
+        let laptop = root.join("BAT0");
+        std::fs::create_dir_all(&mouse).unwrap();
+        std::fs::create_dir_all(&laptop).unwrap();
+        for (path, values) in [
+            (
+                &mouse,
+                [
+                    ("type", "Battery"),
+                    ("scope", "Device"),
+                    ("present", "1"),
+                    ("status", "Discharging"),
+                ],
+            ),
+            (
+                &laptop,
+                [
+                    ("type", "Battery"),
+                    ("scope", "System"),
+                    ("present", "1"),
+                    ("status", "Charging"),
+                ],
+            ),
+        ] {
+            for (name, value) in values {
+                std::fs::write(path.join(name), value).unwrap();
+            }
+        }
+
+        assert_eq!(
+            physical_battery_status_in(&root).as_deref(),
+            Some("Charging")
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

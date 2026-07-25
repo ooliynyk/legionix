@@ -168,6 +168,7 @@ pub fn ui_text(lang: Lang) -> UiText {
         igpu_primary: s("settings.igpu_primary", lang),
         igpu_primary_desc: s("settings.igpu_primary_desc", lang),
         igpu_primary_needs_relogin: s("settings.igpu_primary_needs_relogin", lang),
+        igpu_primary_applied: s("settings.igpu_primary_applied", lang),
         igpu_primary_unsupported: s("settings.igpu_primary_unsupported", lang),
         camera_privacy_unsupported: s("settings.camera_privacy_unsupported", lang),
         frequency: s("card.frequency", lang),

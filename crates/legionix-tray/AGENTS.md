@@ -36,6 +36,8 @@ Standalone SNI tray process. No Slint — ksni + tiny-skia, a few MB resident.
 - **Panel parity**: at 16–24px the artwork must read at the same visual
   height as neighbouring status icons — that is the reason the digits style
   exists; don't reintroduce chrome that shrinks the glyphs.
+- **Ring legibility**: the ring style keeps its stroke near the canvas edge;
+  temperature remains the primary signal and must stay readable at 16–24px.
 - **Native sizes**: every size in `render::SIZES` is drawn at its final
   resolution; no bitmap is scaled into another size.
 - **Pixel discipline at panel sizes**: strokes snap to the pixel grid

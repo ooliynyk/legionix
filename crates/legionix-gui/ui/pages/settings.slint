@@ -95,6 +95,7 @@ export component SettingsPage inherits VerticalLayout {
     in property <bool> dgpu-runtime-known: false;
     in property <bool> has-nvidia-dgpu: false;
     in property <bool> igpu-primary: false;
+    in property <bool> igpu-primary-applied: false;
     in property <bool> igpu-primary-supported: false;
     in property <bool> nvidia-loaded: true;
     in property <bool> nvidia-switching: false;
@@ -219,6 +220,7 @@ export component SettingsPage inherits VerticalLayout {
                 dgpu-runtime-known: root.dgpu-runtime-known;
                 has-nvidia-dgpu: root.has-nvidia-dgpu;
                 igpu-primary: root.igpu-primary;
+                igpu-primary-applied: root.igpu-primary-applied;
                 igpu-primary-supported: root.igpu-primary-supported;
                 nvidia-loaded: root.nvidia-loaded;
                 nvidia-switching: root.nvidia-switching;

@@ -104,6 +104,11 @@ fn clear_preset_baseline_source(app: &AppWindow) {
     app.set_preset_baseline_target("".into());
 }
 
+fn camera_error_is_stable_unsupported(error: &str) -> bool {
+    error.contains("firmware did not apply requested operation")
+        || error.contains("operation is not supported by this firmware")
+}
+
 fn normalized_fan_curve_edit(current: &[i32], index: usize, level: i32) -> Option<Vec<i32>> {
     if current.len() != 10 || index >= current.len() {
         return None;
@@ -554,7 +559,9 @@ impl AppState {
         app.set_text_scale(cfg.font_scale);
         app.set_auto_update(cfg.auto_update_check);
         app.set_igpu_primary(legionix_core::compositor::igpu_primary_enabled());
+        app.set_igpu_primary_applied(legionix_core::compositor::igpu_primary_applied());
         app.set_igpu_primary_supported(legionix_core::compositor::igpu_primary_supported());
+        app.set_camera_privacy_enabled(cfg.learned_capability("camera_power_write") != Some(false));
 
         if cfg.auto_update_check {
             run_update_check(self.weak.clone(), false);
@@ -1424,20 +1431,36 @@ impl AppState {
                         match result {
                             Ok(()) => {
                                 app.set_camera_privacy_enabled(true);
+                                if let Err(error) = legionix_core::GuiConfig::update(|config| {
+                                    config.remember_capability("camera_power_write", true);
+                                }) {
+                                    log::warn!(
+                                        "camera capability persistence failed after verified write: {error}"
+                                    );
+                                }
                                 log::info!(
                                     "UI camera privacy result: requested={enabled}; VPC read-back confirmed"
                                 );
                             }
                             Err(e) => {
-                                app.set_camera_privacy_enabled(false);
+                                let stable_unsupported = camera_error_is_stable_unsupported(&e);
+                                if stable_unsupported {
+                                    app.set_camera_privacy_enabled(false);
+                                    if let Err(error) =
+                                        legionix_core::GuiConfig::update(|config| {
+                                            config.remember_capability(
+                                                "camera_power_write",
+                                                false,
+                                            );
+                                        })
+                                    {
+                                        log::warn!(
+                                            "camera capability persistence failed after firmware rejection: {error}"
+                                        );
+                                    }
+                                }
                                 let msg = t!("status.error", detail = e.clone()).into_owned();
                                 service::status_line(&app, msg);
-                                // A writable endpoint may reject one state under
-                                // a particular firmware/session condition. Keep
-                                // the control available: periodic telemetry
-                                // restores its actual checked state instead of
-                                // permanently disabling a capability after one
-                                // failed attempt.
                                 log::warn!("camera_privacy: requested={enabled}; failed: {e}");
                             }
                         }
@@ -2234,6 +2257,9 @@ impl AppState {
                     let applied = legionix_core::compositor::igpu_primary_enabled();
                     log::info!("UI SetIgpuPrimary result: requested={enabled}; user_config_applied={applied}");
                     app.set_igpu_primary(applied);
+                    app.set_igpu_primary_applied(
+                        legionix_core::compositor::igpu_primary_applied(),
+                    );
                 }
             });
         }
@@ -2791,9 +2817,23 @@ mod tests {
     use crate::AppWindow;
 
     use super::{
-        PendingPresetApply, automation_preset_at, normalized_fan_curve_edit, preset_editor_value,
-        take_pending_preset_apply, tunable_restore_result,
+        PendingPresetApply, automation_preset_at, camera_error_is_stable_unsupported,
+        normalized_fan_curve_edit, preset_editor_value, take_pending_preset_apply,
+        tunable_restore_result,
     };
+
+    #[test]
+    fn camera_capability_persists_only_stable_firmware_rejections() {
+        assert!(camera_error_is_stable_unsupported(
+            "firmware did not apply requested operation: camera_power"
+        ));
+        assert!(camera_error_is_stable_unsupported(
+            "operation is not supported by this firmware: camera"
+        ));
+        assert!(!camera_error_is_stable_unsupported(
+            "I/O timeout talking to daemon"
+        ));
+    }
 
     #[test]
     fn automation_preset_indices_skip_only_the_off_option() {

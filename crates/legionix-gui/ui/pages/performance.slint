@@ -47,6 +47,7 @@ export component PerformancePage inherits VerticalLayout {
     in property <[string]> fan-curve-table-labels: [];
     in property <[int]> fan-curve-table-temps: [];
     in property <[int]> fan-curve-table-rpms: [];
+    in property <bool> fan-curve-real-axes: false;
     in-out property <bool> fan-curve-editing: false;
     in-out property <bool> fan-curve-dirty: false;
     in-out property <bool> fan-curve-applying: false;
@@ -108,6 +109,23 @@ export component PerformancePage inherits VerticalLayout {
     ScrollView {
         VerticalLayout {
             spacing: 10px;
+            FanCurveEditor {
+                t: root.t;
+                fan-curve <=> root.fan-curve;
+                fan-curve-table-labels: root.fan-curve-table-labels;
+                fan-curve-table-temps: root.fan-curve-table-temps;
+                fan-curve-table-rpms: root.fan-curve-table-rpms;
+                fan-curve-real-axes: root.fan-curve-real-axes;
+                fan-curve-editing <=> root.fan-curve-editing;
+                fan-curve-dirty <=> root.fan-curve-dirty;
+                fan-curve-applying <=> root.fan-curve-applying;
+                fan-curve-supported: root.fan-curve-supported;
+                custom-profile-active: root.profile == "custom";
+                custom-profile-available: root.custom-profile-available;
+                edit-fan-curve-point(i, level) => { root.edit-fan-curve-point(i, level); }
+                set-fan-curve(c) => { root.set-fan-curve(c); }
+            }
+
             // Headers render only when firmware actually exposes tunables in
             // that group — a 16APH8 has CPU PPT attrs but zero GPU attrs.
             if root.cpu-attrs.length > 0 : Text { text: root.t.cpu; color: Theme.accent; font-size: Theme.font-body; font-weight: 700; overflow: elide; }
@@ -126,21 +144,6 @@ export component PerformancePage inherits VerticalLayout {
                 edited(name, v) => { root.attr-edited(name, v); }
             }
 
-            FanCurveEditor {
-                t: root.t;
-                fan-curve <=> root.fan-curve;
-                fan-curve-table-labels: root.fan-curve-table-labels;
-                fan-curve-table-temps: root.fan-curve-table-temps;
-                fan-curve-table-rpms: root.fan-curve-table-rpms;
-                fan-curve-editing <=> root.fan-curve-editing;
-                fan-curve-dirty <=> root.fan-curve-dirty;
-                fan-curve-applying <=> root.fan-curve-applying;
-                fan-curve-supported: root.fan-curve-supported;
-                custom-profile-active: root.profile == "custom";
-                custom-profile-available: root.custom-profile-available;
-                edit-fan-curve-point(i, level) => { root.edit-fan-curve-point(i, level); }
-                set-fan-curve(c) => { root.set-fan-curve(c); }
-            }
         }
     }
 }

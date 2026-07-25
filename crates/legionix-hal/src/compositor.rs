@@ -10,6 +10,8 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::process::Command;
+use std::time::SystemTime;
 
 use crate::gpu::{GpuKind, discover};
 
@@ -112,6 +114,47 @@ pub fn igpu_drm_path() -> Option<PathBuf> {
 /// Cheap enough to call every sensor refresh.
 pub fn igpu_primary_enabled() -> bool {
     env_file_path().is_some_and(|p| p.exists())
+}
+
+fn session_leader_started_at() -> Option<SystemTime> {
+    let session = std::env::var("XDG_SESSION_ID").ok()?;
+    let output = Command::new("loginctl")
+        .args(["show-session", &session, "--property=Leader", "--value"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let pid = String::from_utf8(output.stdout)
+        .ok()?
+        .trim()
+        .parse::<u32>()
+        .ok()?;
+    std::fs::metadata(format!("/proc/{pid}"))
+        .ok()?
+        .modified()
+        .ok()
+}
+
+fn pin_was_loaded_for_session(file_modified: SystemTime, session_started: SystemTime) -> bool {
+    file_modified <= session_started
+}
+
+/// True when the current login session started after the iGPU pin file was
+/// written. The file's existence is desired state; this read-back separates
+/// that from whether the already-running compositor could have loaded it.
+pub fn igpu_primary_applied() -> bool {
+    let Some(path) = env_file_path() else {
+        return false;
+    };
+    let Some(file_modified) = std::fs::metadata(path)
+        .ok()
+        .and_then(|metadata| metadata.modified().ok())
+    else {
+        return false;
+    };
+    session_leader_started_at()
+        .is_some_and(|session_started| pin_was_loaded_for_session(file_modified, session_started))
 }
 
 /// Body of the Xorg `OutputClass` config that tells Xorg to ignore the
@@ -252,5 +295,24 @@ pub fn set_igpu_primary(enabled: bool) -> std::io::Result<()> {
             drm.display()
         );
         write_res
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pin_was_loaded_for_session;
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn igpu_pin_is_pending_only_when_written_after_session_start() {
+        let session = SystemTime::UNIX_EPOCH + Duration::from_secs(100);
+        assert!(pin_was_loaded_for_session(
+            SystemTime::UNIX_EPOCH + Duration::from_secs(99),
+            session
+        ));
+        assert!(!pin_was_loaded_for_session(
+            SystemTime::UNIX_EPOCH + Duration::from_secs(101),
+            session
+        ));
     }
 }

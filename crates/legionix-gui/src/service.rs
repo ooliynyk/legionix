@@ -342,6 +342,11 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
     // second row. Unknown or inconsistent layouts retain every raw table.
     if !app.get_fan_curve_editing() && !app.get_fan_curve_dirty() {
         let rows = fan_curve_readout_rows(&snap.fan_tables);
+        app.set_fan_curve_real_axes(
+            rows.len() == 2
+                && rows[0].identity == FanCurveReadoutIdentity::Cpu
+                && rows[1].identity == FanCurveReadoutIdentity::Gpu,
+        );
         let text = app.get_t();
         app.set_fan_curve_table_labels(ModelRc::new(VecModel::from(
             rows.iter()

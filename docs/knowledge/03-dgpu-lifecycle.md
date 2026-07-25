@@ -34,6 +34,11 @@ compositor, and userspace consumers.
 +-----------------------------------------------------------+
 ```
 
+The iGPU-primary env file is desired state, not proof that an already-running
+compositor loaded it. The GUI compares the file modification time with the
+current login-session leader start time: a newer file is pending relogin; a
+file that predates the session is reported as applied.
+
 You need coordinated action across ALL of these to actually turn the
 card off. Skip any layer and dGPU stays powered (silently — no error,
 just a full-power card).
