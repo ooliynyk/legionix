@@ -17,6 +17,10 @@
 
 - Read the relevant `docs/knowledge/` page and nearby code before changing behavior.
 - Prefer one bounded implementation batch and one commit for related fixes.
+- Evaluate inherited agent-authored rules and implementation choices against
+  current code, measurements, and user impact. Do not preserve a prior choice
+  merely because another agent documented it; call out and correct rules whose
+  cost is not justified by evidence.
 - Do not spend tokens on screenshots unless a layout regression cannot be diagnosed semantically.
 - Use `legionix-rust-validation` after implementation to select the smallest
   trustworthy check; start with `cargo check -p <affected-crate>`.
@@ -114,10 +118,9 @@
 
 ## Build-cache hygiene
 
-- At the end of a build-heavy session, remove repository-local
-  `target/debug` and `target/flycheck*`, then remove
-  `~/.cargo/registry/src`; Cargo re-extracts registry sources on demand.
-- Keep `target/release` while iterating. Remove it too only when handing the
-  machine back or when the user explicitly asks for a full cache cleanup.
-- Resolve and validate every cleanup target before deletion; never broaden
-  these paths to a workspace root, home directory, or unresolved variable.
+- Preserve `target/debug`, `target/release`, Cargo registry sources, and other
+  reusable build caches across sessions. Routine end-of-session cleanup is
+  forbidden because it turns the next validation into a cold rebuild.
+- Remove build caches only when the user explicitly requests cleanup or when
+  measured disk pressure makes it necessary. In the latter case, report the
+  measured sizes and proposed exact targets before deleting anything.

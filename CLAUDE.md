@@ -42,10 +42,10 @@ hicolor. DE-conditional code is allowed only for capability detection
 
 ## Hygiene
 
-At the end of a build-heavy session: `rm -rf target/debug target/flycheck*`
-(rust-analyzer's debug artifacts dwarf everything else — 10GB+ within days)
-and `rm -rf ~/.cargo/registry/src` (re-extracted on demand). Keep
-`target/release` while iterating; wipe it too when handing the machine back.
+Preserve `target/debug`, `target/release`, Cargo registry sources, and other
+reusable build caches across sessions. Routine cleanup is forbidden because it
+forces cold rebuilds. Delete caches only at the user's explicit request or
+after measuring real disk pressure and reporting the exact proposed targets.
 
 ## Commands
 
