@@ -649,6 +649,18 @@ mod layout_tests {
         ])));
         app.set_active_preset_index(0);
         app.set_active_preset_name("Balanced custom".into());
+        app.set_fan_curve_supported(true);
+        app.set_fan_curve_table_labels(ModelRc::new(VecModel::from(vec![
+            "#9 · F0/S1".into(),
+            "#10 · F0/S1".into(),
+            "#11 · F0/S2".into(),
+        ])));
+        app.set_fan_curve_table_temps(ModelRc::new(VecModel::from(vec![67; 30])));
+        app.set_fan_curve_table_rpms(ModelRc::new(VecModel::from(vec![4200; 30])));
+        assert!(
+            app.get_fan_curve_readout_valid(),
+            "complete Custom firmware tables must satisfy the 10-value readout contract"
+        );
         app.set_dgpu_consumers_text("browser compositor IDE compute-worker video-encoder".into());
         app.set_system_dgpu_consumers_text("display-manager compositor background-service".into());
         let gpu = |subtitle: &str, status: &str, active: bool| GpuEntry {

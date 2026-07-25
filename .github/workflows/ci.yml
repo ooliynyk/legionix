@@ -3,13 +3,53 @@ name: CI
 on:
   push:
     branches: [main]
+    paths: [Cargo.toml]
   pull_request:
+    paths: [Cargo.toml]
   workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  version-change:
+    name: Detect workspace version bump
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.version-change.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Compare workspace versions
+        id: version-change
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_BASE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          base="$PUSH_BASE"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            base="$PR_BASE"
+          fi
+          if [ -z "$base" ] || ! git cat-file -e "$base:Cargo.toml" 2>/dev/null; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          old_version=$(git show "$base:Cargo.toml" | sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' | head -n1)
+          new_version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          if [ -n "$new_version" ] && [ "$old_version" != "$new_version" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
   # Compile the workspace once. `RUSTC_WORKSPACE_WRAPPER=clippy-driver`
   # swaps rustc for clippy-driver on our own crates during the build, so
   # clippy lints run in-line with the actual compile — no separate
@@ -17,6 +57,8 @@ jobs:
   # Lint escalation is controlled by `[workspace.lints]` in Cargo.toml.
   build:
     name: Build & lint
+    needs: [version-change]
+    if: needs.version-change.outputs.changed == 'true'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -62,6 +104,8 @@ jobs:
 
   audit:
     name: Security audit
+    needs: [version-change]
+    if: needs.version-change.outputs.changed == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

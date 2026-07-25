@@ -42,9 +42,16 @@ pub struct GuiConfig {
     /// so manual switches always stick until the next plug/unplug.
     #[serde(default)]
     pub profile_on_ac: String,
+    /// Exact named preset to apply with `profile_on_ac` when it is Custom.
+    /// Empty preserves the legacy "current active preset" behavior.
+    #[serde(default)]
+    pub preset_on_ac: String,
     /// Platform profile to apply when running on battery; "" disables.
     #[serde(default)]
     pub profile_on_battery: String,
+    /// Exact named preset to apply with `profile_on_battery` when it is Custom.
+    #[serde(default)]
+    pub preset_on_battery: String,
     /// Process-triggered profile rules, first match wins. The tray matches
     /// case-insensitive substrings against stable same-UID `/proc` snapshots:
     /// full `exe` basename first, argv[0] fallback, plus `comm` as an alias.
@@ -57,6 +64,53 @@ pub struct GuiConfig {
 pub struct AppProfileRule {
     pub pattern: String,
     pub profile: String,
+    /// Exact named preset for a Custom target. Empty keeps legacy rules valid.
+    #[serde(default)]
+    pub preset: String,
+}
+
+/// One automation destination. Presets are meaningful only for exact Custom;
+/// callers must reject invalid or missing names before changing hardware.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProfileTarget {
+    pub profile: String,
+    pub preset: String,
+}
+
+impl ProfileTarget {
+    pub fn new(profile: impl Into<String>, preset: impl Into<String>) -> Self {
+        let profile = profile.into();
+        Self {
+            preset: if profile == "custom" {
+                preset.into()
+            } else {
+                String::new()
+            },
+            profile,
+        }
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        !self.profile.is_empty()
+    }
+}
+
+impl From<&str> for ProfileTarget {
+    fn from(profile: &str) -> Self {
+        Self::new(profile, "")
+    }
+}
+
+impl From<String> for ProfileTarget {
+    fn from(profile: String) -> Self {
+        Self::new(profile, "")
+    }
+}
+
+impl AppProfileRule {
+    pub fn target(&self) -> ProfileTarget {
+        ProfileTarget::new(self.profile.clone(), self.preset.clone())
+    }
 }
 
 fn default_language() -> String {
@@ -117,7 +171,9 @@ impl Default for GuiConfig {
             verified_custom_fan_curve: None,
             tray_icon_style: default_tray_icon_style(),
             profile_on_ac: String::new(),
+            preset_on_ac: String::new(),
             profile_on_battery: String::new(),
+            preset_on_battery: String::new(),
             app_profile_rules: Vec::new(),
         }
     }
@@ -135,22 +191,26 @@ fn path() -> PathBuf {
 // The impl above already provided `effective_update_interval_min` — keep
 // the file I/O impl separate so the type stays easy to scan.
 impl GuiConfig {
+    pub fn profile_on_ac_target(&self) -> ProfileTarget {
+        ProfileTarget::new(self.profile_on_ac.clone(), self.preset_on_ac.clone())
+    }
+
+    pub fn profile_on_battery_target(&self) -> ProfileTarget {
+        ProfileTarget::new(
+            self.profile_on_battery.clone(),
+            self.preset_on_battery.clone(),
+        )
+    }
+
     /// A valid 10-point firmware fan curve, if the user explicitly applied
     /// one before. Invalid hand-edited config is ignored safely.
     pub fn verified_custom_fan_curve(&self) -> Option<[u8; 10]> {
-        let levels = self.verified_custom_fan_curve.as_ref()?;
-        let array: [u8; 10] = levels.clone().try_into().ok()?;
-        (array.iter().all(|level| (1..=10).contains(level))
-            && array.windows(2).all(|pair| pair[0] <= pair[1]))
-        .then_some(array)
+        valid_custom_fan_curve(self.verified_custom_fan_curve.as_deref()?)
     }
 
     /// Persist a curve only after daemon/HAL read-back has confirmed it.
     pub fn remember_verified_custom_fan_curve(&mut self, levels: &[u8]) -> bool {
-        if levels.len() != 10
-            || !levels.iter().all(|level| (1..=10).contains(level))
-            || !levels.windows(2).all(|pair| pair[0] <= pair[1])
-        {
+        if valid_custom_fan_curve(levels).is_none() {
             log::warn!("gui_config: refusing invalid fan curve: {levels:?}");
             return false;
         }
@@ -259,9 +319,18 @@ impl GuiConfig {
     }
 }
 
+/// Validate the one portable writable fan-curve transport shared by config,
+/// named presets, GUI, tray, and daemon requests.
+pub fn valid_custom_fan_curve(levels: &[u8]) -> Option<[u8; 10]> {
+    let array: [u8; 10] = levels.try_into().ok()?;
+    (array.iter().all(|level| (1..=10).contains(level))
+        && array.windows(2).all(|pair| pair[0] <= pair[1]))
+    .then_some(array)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::GuiConfig;
+    use super::{GuiConfig, ProfileTarget};
 
     #[test]
     fn new_and_legacy_configs_default_to_daily_update_checks() {
@@ -306,5 +375,41 @@ mod tests {
             Some([1, 2, 2, 4, 5, 6, 7, 8, 9, 10])
         );
         assert!(!config.remember_verified_custom_fan_curve(&[1, 2, 3, 4, 3, 6, 7, 8, 9, 10]));
+    }
+
+    #[test]
+    fn legacy_automation_config_loads_without_presets() {
+        let config: GuiConfig = serde_json::from_str(
+            r#"{
+                "profile_on_ac": "custom",
+                "profile_on_battery": "low-power",
+                "app_profile_rules": [
+                    {"pattern":"steam","profile":"custom"}
+                ]
+            }"#,
+        )
+        .expect("legacy automation config");
+
+        assert_eq!(
+            config.profile_on_ac_target(),
+            ProfileTarget::new("custom", "")
+        );
+        assert_eq!(
+            config.profile_on_battery_target(),
+            ProfileTarget::new("low-power", "")
+        );
+        assert_eq!(
+            config.app_profile_rules[0].target(),
+            ProfileTarget::new("custom", "")
+        );
+    }
+
+    #[test]
+    fn presets_are_discarded_for_non_custom_targets() {
+        assert_eq!(
+            ProfileTarget::new("balanced", "Gaming"),
+            ProfileTarget::new("balanced", "")
+        );
+        assert_eq!(ProfileTarget::new("custom", "Gaming").preset, "Gaming");
     }
 }

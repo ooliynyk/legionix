@@ -18,6 +18,10 @@ Sysfs/firmware access layer + shared state. No UI, no D-Bus service code
 - **`GuiConfig`**: atomic write (tmp + rename); every new field gets a
   `#[serde(default = ...)]` so old configs keep loading; unknown string
   values must degrade to the default at the read site, never panic.
+  Custom automation targets may carry an exact named preset; non-Custom
+  targets discard preset names, and legacy profile-only entries remain valid.
+  A named preset's validated fan table travels only through the complete
+  Custom profile transaction.
 - **Locales**: every new key lands in BOTH `locales/en.yml` and
   `locales/uk.yml` in the same change.
 - **No process assumptions**: core is linked into CLI, daemon, GUI and tray —

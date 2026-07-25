@@ -315,23 +315,37 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
         app.set_fan_curve(ModelRc::new(VecModel::from(model)));
     }
     app.set_fan_curve_supported(snap.fan_curve.is_some());
-    // The 10 editable values are firmware levels, not RPM values. A complete
-    // speed vector can translate L1..L10 to physical RPM without assigning
-    // meaning to raw fan/sensor IDs. Accept it only when all complete records
-    // agree. Temperature arrays use firmware-internal sensor domains and must
-    // not be labelled as CPU package °C without an authoritative association.
+    // The editable values are shared L1..L10 levels. Like LLT, show every
+    // complete Custom-mode firmware table in the point readout: each table
+    // contributes its own controller threshold and physical RPM. Raw fan and
+    // sensor IDs stay visible as evidence; they are never guessed into
+    // CPU/GPU labels on generations whose IDs differ.
     if !app.get_fan_curve_editing() && !app.get_fan_curve_dirty() {
-        app.set_fan_curve_temps(ModelRc::new(VecModel::default()));
-        if let Some(rpms) = unique_firmware_speed_levels(&snap.fan_tables) {
-            let max_rpm = rpms.iter().copied().max().unwrap_or_default();
-            app.set_fan_curve_rpms(ModelRc::new(VecModel::from(
-                rpms.into_iter().map(|rpm| rpm as i32).collect::<Vec<_>>(),
-            )));
-            app.set_fan_curve_max_rpm(max_rpm as i32);
-        } else {
-            app.set_fan_curve_rpms(ModelRc::new(VecModel::default()));
-            app.set_fan_curve_max_rpm(0);
-        }
+        let tables = custom_fan_curve_tables(&snap.fan_tables);
+        app.set_fan_curve_table_labels(ModelRc::new(VecModel::from(
+            tables
+                .iter()
+                .map(|table| {
+                    format!(
+                        "#{} · F{}/S{}",
+                        table.instance, table.fan_id, table.sensor_id
+                    )
+                    .into()
+                })
+                .collect::<Vec<SharedString>>(),
+        )));
+        app.set_fan_curve_table_temps(ModelRc::new(VecModel::from(
+            tables
+                .iter()
+                .flat_map(|table| table.temps_c.iter().map(|temp| *temp as i32))
+                .collect::<Vec<_>>(),
+        )));
+        app.set_fan_curve_table_rpms(ModelRc::new(VecModel::from(
+            tables
+                .iter()
+                .flat_map(|table| table.speeds_rpm.iter().map(|rpm| *rpm as i32))
+                .collect::<Vec<_>>(),
+        )));
     }
 
     app.set_cpu_freq(fmt(snap.cpu_freq_mhz));
@@ -601,13 +615,44 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
         let mut auto_profile_options: Vec<SharedString> = vec![app.get_t().auto_profile_off];
         auto_profile_options.extend(choices_display.iter().cloned());
         app.set_auto_profile_options(ModelRc::new(VecModel::from(auto_profile_options)));
+        let custom_profile_option = iface
+            .choices
+            .iter()
+            .position(|choice| choice == "custom")
+            .map(|index| index as i32 + 1)
+            .unwrap_or(-1);
+        app.set_custom_profile_option_index(custom_profile_option);
         app.set_custom_profile_available(iface.choices.iter().any(|choice| choice == "custom"));
+        let preset_names = preset::Store::load()
+            .unwrap_or_default()
+            .presets
+            .into_iter()
+            .map(|preset| preset.name)
+            .collect::<Vec<_>>();
+        let automation_preset_options = std::iter::once(app.get_t().auto_profile_off)
+            .chain(
+                preset_names
+                    .iter()
+                    .map(|name| SharedString::from(name.as_str())),
+            )
+            .collect::<Vec<_>>();
+        app.set_automation_preset_options(ModelRc::new(VecModel::from(automation_preset_options)));
+        let preset_index_of = |value: &str| -> i32 {
+            preset_names
+                .iter()
+                .position(|name| name == value)
+                .map(|index| index as i32 + 1)
+                .unwrap_or(0)
+        };
+        app.set_preset_on_ac_index(preset_index_of(&config.preset_on_ac));
+        app.set_preset_on_battery_index(preset_index_of(&config.preset_on_battery));
         let app_rules: Vec<crate::AppRuleRow> = config
             .app_profile_rules
             .iter()
             .map(|rule| crate::AppRuleRow {
                 pattern: rule.pattern.as_str().into(),
                 profile: translate_profile(&rule.profile, lang).into(),
+                preset: rule.preset.as_str().into(),
             })
             .collect();
         app.set_app_rules(ModelRc::new(VecModel::from(app_rules)));
@@ -617,15 +662,15 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
     }
 }
 
-fn unique_firmware_speed_levels(tables: &[sensors::FanTableSnapshot]) -> Option<Vec<u32>> {
-    let mut candidates = tables
+fn custom_fan_curve_tables(
+    tables: &[sensors::FanTableSnapshot],
+) -> Vec<&sensors::FanTableSnapshot> {
+    tables
         .iter()
-        .filter(|table| table.speeds_rpm.len() == 10)
-        .map(|table| table.speeds_rpm.clone());
-    let first = candidates.next()?;
-    candidates
-        .all(|candidate| candidate == first)
-        .then_some(first)
+        .filter(|table| {
+            table.mode == 0xff && table.speeds_rpm.len() == 10 && table.temps_c.len() == 10
+        })
+        .collect()
 }
 
 /// Read CPU model name via procfs and return a compact form (trims marketing
@@ -1103,14 +1148,14 @@ mod tests {
     use legionix_core::sensors::{FanTableSnapshot, GpuSnapshot};
 
     use super::{
-        GpuRuntimeState, gpu_runtime_state, reconcile_preset_selection,
-        unique_firmware_speed_levels, validate_profile_state_response,
+        GpuRuntimeState, custom_fan_curve_tables, gpu_runtime_state, reconcile_preset_selection,
+        validate_profile_state_response,
     };
 
-    fn table(instance: u8, speeds_rpm: Vec<u32>) -> FanTableSnapshot {
+    fn table(instance: u8, mode: u8, speeds_rpm: Vec<u32>) -> FanTableSnapshot {
         FanTableSnapshot {
             instance,
-            mode: 2,
+            mode,
             fan_id: instance,
             sensor_id: 1,
             speeds_rpm,
@@ -1119,29 +1164,23 @@ mod tests {
     }
 
     #[test]
-    fn rpm_scale_requires_complete_agreeing_firmware_tables() {
+    fn curve_readout_keeps_every_complete_custom_firmware_table() {
         let speeds = vec![2100, 2400, 2500, 2900, 3300, 3500, 4200, 4600, 5800, 6400];
-        assert_eq!(
-            unique_firmware_speed_levels(&[table(0, speeds.clone())]),
-            Some(speeds.clone())
-        );
-        assert_eq!(
-            unique_firmware_speed_levels(&[table(0, speeds.clone()), table(1, speeds.clone())]),
-            Some(speeds.clone())
-        );
-
         let mut different = speeds.clone();
         different[3] = 3000;
+        let tables = [
+            table(0, 0xff, speeds),
+            table(1, 0xff, different),
+            table(2, 0x02, vec![1; 10]),
+            table(3, 0xff, vec![1; 9]),
+        ];
+        let selected = custom_fan_curve_tables(&tables);
         assert_eq!(
-            unique_firmware_speed_levels(&[table(0, speeds.clone()), table(1, different)]),
-            None
-        );
-        assert_eq!(unique_firmware_speed_levels(&[table(0, vec![1; 9])]), None);
-        let mut zero = speeds;
-        zero[0] = 0;
-        assert_eq!(
-            unique_firmware_speed_levels(&[table(0, zero.clone())]),
-            Some(zero)
+            selected
+                .iter()
+                .map(|table| table.instance)
+                .collect::<Vec<_>>(),
+            vec![0, 1]
         );
     }
 

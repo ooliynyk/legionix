@@ -1,7 +1,7 @@
 //! Presets: named sets of firmware tunables. Stored per-user in
-//! `~/.config/legionix/presets.json`. A preset may carry an imported fan table,
-//! but generic tunable application does not write it implicitly; the explicit
-//! fan-curve control owns the validated WMI transaction.
+//! `~/.config/legionix/presets.json`. A preset may carry a verified fan table.
+//! It is applied only by the complete Custom profile transaction; the
+//! low-level tunable-only helper never writes the curve independently.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

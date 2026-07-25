@@ -47,6 +47,9 @@ reusable build caches across sessions. Routine cleanup is forbidden because it
 forces cold rebuilds. Delete caches only at the user's explicit request or
 after measuring real disk pressure and reporting the exact proposed targets.
 
+GitHub Actions build, audit, and publish jobs run only for an actual workspace
+version bump or explicit manual dispatch; intermediate commits stay local.
+
 ## Commands
 
 Allowed without asking: `cargo check/test/build/clippy` (add

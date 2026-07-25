@@ -54,6 +54,9 @@ export component AppWindow inherits Window {
     out property <bool> performance-preset-layout-ok: true;
     out property <bool> performance-preset-apply-enabled:
         root.presets.length > 0 && root.preset-editor-ready && !root.preset-applying;
+    out property <bool> fan-curve-readout-valid:
+        root.fan-curve-table-temps.length == root.fan-curve-table-labels.length * 10
+        && root.fan-curve-table-rpms.length == root.fan-curve-table-labels.length * 10;
     // Installer journal state exported for semantic headless tests.
     out property <length> installer-log-viewport-y: 0px;
     out property <length> installer-log-bottom-y: 0px;
@@ -135,8 +138,12 @@ export component AppWindow inherits Window {
     in property <int> theme-index: 0;
     in property <int> tray-icon-style-index: 0;
     in property <[string]> auto-profile-options: [];
+    in property <[string]> automation-preset-options: [];
+    in property <int> custom-profile-option-index: -1;
     in property <int> profile-on-ac-index: 0;
+    in property <int> preset-on-ac-index: 0;
     in property <int> profile-on-battery-index: 0;
+    in property <int> preset-on-battery-index: 0;
     in property <[AppRuleRow]> app-rules: [];
     in property <int> active-preset-index: -1;
     in property <string> active-preset-name: "";
@@ -160,8 +167,10 @@ export component AppWindow inherits Window {
     callback set-theme(int);
     callback set-tray-icon-style(int);
     callback set-profile-on-ac(int);
+    callback set-preset-on-ac(int);
     callback set-profile-on-battery(int);
-    callback add-app-rule(string, int);
+    callback set-preset-on-battery(int);
+    callback add-app-rule(string, int, int);
     callback remove-app-rule(int);
     callback attr-edited(string, int);
     callback reset-changes();
@@ -278,9 +287,9 @@ export component AppWindow inherits Window {
     in property <[int]> fan-curve: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
     // The firmware's own temperature/RPM table. Empty means this machine
     // exposes editable levels but not a trustworthy physical scale.
-    in property <[int]> fan-curve-temps: [];
-    in property <[int]> fan-curve-rpms: [];
-    in property <int> fan-curve-max-rpm: 0;
+    in property <[string]> fan-curve-table-labels: [];
+    in property <[int]> fan-curve-table-temps: [];
+    in property <[int]> fan-curve-table-rpms: [];
     in-out property <bool> fan-curve-editing: false;
     in-out property <bool> fan-curve-dirty: false;
     in-out property <bool> fan-curve-applying: false;
@@ -746,9 +755,9 @@ export component AppWindow inherits Window {
                 import-llt => { root.import-llt(); }
                 bridge-available: root.bridge-available;
                 fan-curve: root.fan-curve;
-                fan-curve-temps: root.fan-curve-temps;
-                fan-curve-rpms: root.fan-curve-rpms;
-                fan-curve-max-rpm: root.fan-curve-max-rpm;
+                fan-curve-table-labels: root.fan-curve-table-labels;
+                fan-curve-table-temps: root.fan-curve-table-temps;
+                fan-curve-table-rpms: root.fan-curve-table-rpms;
                 fan-curve-editing: root.fan-curve-editing;
                 fan-curve-dirty: root.fan-curve-dirty;
                 fan-curve-applying: root.fan-curve-applying;
@@ -807,8 +816,12 @@ export component AppWindow inherits Window {
                 theme-index: root.theme-index;
                 tray-icon-style-index: root.tray-icon-style-index;
                 auto-profile-options: root.auto-profile-options;
+                automation-preset-options: root.automation-preset-options;
+                custom-profile-option-index: root.custom-profile-option-index;
                 profile-on-ac-index: root.profile-on-ac-index;
+                preset-on-ac-index: root.preset-on-ac-index;
                 profile-on-battery-index: root.profile-on-battery-index;
+                preset-on-battery-index: root.preset-on-battery-index;
                 app-rules: root.app-rules;
                 rule-profile-options: root.choices-display;
                 set-language(i) => { root.set-language(i); }
@@ -817,8 +830,10 @@ export component AppWindow inherits Window {
                 set-theme(i) => { root.set-theme(i); }
                 set-tray-icon-style(i) => { root.set-tray-icon-style(i); }
                 set-profile-on-ac(i) => { root.set-profile-on-ac(i); }
+                set-preset-on-ac(i) => { root.set-preset-on-ac(i); }
                 set-profile-on-battery(i) => { root.set-profile-on-battery(i); }
-                add-app-rule(p, i) => { root.add-app-rule(p, i); }
+                set-preset-on-battery(i) => { root.set-preset-on-battery(i); }
+                add-app-rule(p, i, preset-i) => { root.add-app-rule(p, i, preset-i); }
                 remove-app-rule(i) => { root.remove-app-rule(i); }
                 auto-update: root.auto-update;
                 update-check-interval-min: root.update-check-interval-min;

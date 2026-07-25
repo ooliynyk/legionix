@@ -22,7 +22,9 @@ Standalone SNI tray process. No Slint — ksni + tiny-skia, a few MB resident.
   outrank AC transitions: the AC target becomes the (pinned) revert profile
   while a rule is engaged and survives a failed engage. Custom transitions
   name an exact preset and verified curve; no first-preset fallback is
-  allowed. The daemon applies profile + tunables + curve under one mutation
+  allowed. This includes menu, AC/battery, and app-rule targets; a missing
+  configured preset fails before any hardware mutation. The daemon applies
+  profile + tunables + curve under one mutation
   lock, rejects incomplete outcome sets, and rolls back best-effort. The
   `/proc` scan is UID-filtered and starttime-revalidated against PID reuse;
   names are exe basenames (argv0 fallback) with `comm` kept as an alias.

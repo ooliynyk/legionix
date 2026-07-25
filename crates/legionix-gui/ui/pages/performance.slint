@@ -44,9 +44,9 @@ export component PerformancePage inherits VerticalLayout {
     // curve; all thresholds and RPM values come from that runtime table.
     in property <bool> bridge-available: false;
     in-out property <[int]> fan-curve: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-    in property <[int]> fan-curve-temps: [];
-    in property <[int]> fan-curve-rpms: [];
-    in property <int> fan-curve-max-rpm: 0;
+    in property <[string]> fan-curve-table-labels: [];
+    in property <[int]> fan-curve-table-temps: [];
+    in property <[int]> fan-curve-table-rpms: [];
     in-out property <bool> fan-curve-editing: false;
     in-out property <bool> fan-curve-dirty: false;
     in-out property <bool> fan-curve-applying: false;
@@ -129,9 +129,9 @@ export component PerformancePage inherits VerticalLayout {
             FanCurveEditor {
                 t: root.t;
                 fan-curve <=> root.fan-curve;
-                fan-curve-temps: root.fan-curve-temps;
-                fan-curve-rpms: root.fan-curve-rpms;
-                fan-curve-max-rpm: root.fan-curve-max-rpm;
+                fan-curve-table-labels: root.fan-curve-table-labels;
+                fan-curve-table-temps: root.fan-curve-table-temps;
+                fan-curve-table-rpms: root.fan-curve-table-rpms;
                 fan-curve-editing <=> root.fan-curve-editing;
                 fan-curve-dirty <=> root.fan-curve-dirty;
                 fan-curve-applying <=> root.fan-curve-applying;

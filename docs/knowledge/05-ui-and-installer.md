@@ -219,11 +219,13 @@ pending until success, a newer AC edge, or explicit manual intent.
 
 ## Fan curve editor (Performance page)
 
-Chart-style, 10 draggable dots on a `TouchArea` overlay. Each dot is a
-level 1..10 for a temperature threshold. Y axis = fan level, X axis =
-temperature zone. Exact temperature tuples are available from
-`LENOVO_FAN_TABLE_DATA`; the UI must select them only by a documented
-mode/fan/sensor relation, never by assuming raw IDs equal hwmon indices.
+Chart-style, 10 draggable dots on one `TouchArea` overlay, joined by a real
+path with a restrained fill. Each dot is a level 1..10. Y axis is the portable
+firmware percentage; the point readout lists every complete Custom-mode
+`LENOVO_FAN_TABLE_DATA` record as controller threshold + RPM and preserves its
+raw instance/fan/sensor identity. Multiple records may disagree and must not be
+collapsed. Raw IDs are never relabelled as CPU/GPU or hwmon indices without a
+documented generation capability.
 
 Dragging edits only the local preview. Firmware writes happen after an
 explicit Apply action. A custom curve is valid only in the exact `custom`

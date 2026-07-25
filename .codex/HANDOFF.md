@@ -1,44 +1,51 @@
-# Legionix handoff — 2026-07-25 (UI fixes and Codex workflow)
+# Legionix handoff — 2026-07-25 (exact presets, fan curve, CI gate)
 
-## Baseline
+## Current milestone
 
-- Branch `main`; local history is eight commits ahead of `origin/main` before
-  the current workflow commit. Nothing has been pushed.
-- The latest product commit is `f541fe5`: settings scrolling, changelog
-  scrolling, and the Graphics settings layout were fixed and validated.
-- Subsequent commits tune the agent contract: compact subagent status,
-  bounded UI validation, preserved build caches, and lightweight
-  token-efficiency auditing.
+- Branch `main`; nothing from this batch has been pushed.
+- The implementation batch is complete and is being committed together with
+  this handoff. Treat `HEAD` as the source baseline.
+- Do not bump the workspace version: the new CI contract intentionally reserves
+  version bumps for release checkpoints.
 
-## Codex workflow
+## Implemented
 
-- Global Codex defaults are `gpt-5.6-sol` at `medium`; Plan mode is explicitly
-  `high`.
-- Global `legionix-ui` MCP registration is disabled by default. Start an E2E
-  chat with
-  `codex --config 'mcp_servers.legionix-ui.enabled=true'`.
-- `codex://threads/new` is handled locally by
-  `~/.local/bin/codex-url-handler`; it opens a new Konsole tab, selects the
-  requested workspace, and submits the URL-encoded initial prompt.
-- Root `AGENTS.md` now makes delegation ROI-based, routes reasoning effort by
-  task complexity, byte-caps unknown output, and assigns session lifecycle to
-  the primary agent.
-- Use the project skill `legionix-deliberate-workflow` only for ambiguous,
-  cross-module, risky, or multi-milestone work. Small local fixes stay on the
-  compact workflow.
+- Added an exact `ProfileTarget { profile, preset }` boundary. A preset is kept
+  only for `custom`; stale/missing named presets fail before daemon mutation.
+- Tray custom-profile selection, AC/battery automation, and application rules
+  can target a named Custom preset. Application-rule reverts restore the exact
+  prior Custom state.
+- Preset rename/delete updates or disables references. Legacy configuration
+  remains deserializable.
+- Named presets can own a verified ten-level fan curve; GUI and tray apply it in
+  the existing atomic profile-state transaction.
+- Reworked the fan editor into a connected curve with fill, draggable points,
+  temperature/RPM readouts, and all complete raw Custom firmware records. Raw
+  records remain labelled by instance/fan/sensor; do not invent CPU/GPU names.
+- Direct editing of built-in firmware profiles remains a NO-GO on the current
+  ABI. The safe model is an immutable built-in baseline copied into Custom.
+- GitHub heavy build/audit/publish jobs now run only when
+  `[workspace.package].version` changes, or on manual dispatch.
 
-## Validation
+## Evidence already obtained
 
-- Both changed project skills pass `skill-creator`'s `quick_validate.py`.
-- `codex mcp list` reports `legionix-ui` disabled by default.
-- `codex --config 'mcp_servers.legionix-ui.enabled=true' mcp list` reports it
-  enabled.
-- No Cargo validation is required for this documentation/configuration batch.
+- `cargo fmt --all --check`
+- `git diff --check`
+- `cargo check -p legionix-core -p legionix-tray -p legionix-gui`
+- `cargo test -p legionix-tray`: 35 passed, 1 ignored
+- GUI targeted tests passed:
+  `curve_readout_keeps_every_complete_custom_firmware_table`,
+  `fan_curve_point_edits_preserve_nondecreasing_order`, and
+  `headless_layout_and_installer_journal_regressions`.
+- Core GUI-config tests passed earlier in the batch: 4 passed.
+- No firmware, EC, WMI, sysfs, or fan-curve write was performed.
 
 ## Next session
 
-- This thread accumulated multiple unrelated investigations and was compacted.
-  The primary agent can now start the next task automatically through the
-  registered `codex://threads/new` handler using this handoff and root
-  `AGENTS.md`.
-- There is no pending implementation batch or runtime cleanup.
+- Read root `AGENTS.md`, this handoff, and the latest commit.
+- Inspect the committed diff once, then run semantic live GUI E2E with
+  `legionix-ui` enabled. Exercise fan-curve dragging without pressing Apply;
+  verify preset selectors and persistence without introducing an untracked
+  hardware write.
+- If semantic E2E is clean, report completion. If it finds a defect, make one
+  bounded fix and rerun only the affected check plus final crate check.

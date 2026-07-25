@@ -63,6 +63,11 @@ declared instances and exposes both raw and validated decoded views. This is
 a read-only data-block query, not an unknown method invocation. The old
 candidate GUIDs above were never adopted and must not be retried.
 
+The Custom-mode UI follows LLT's safe shape: the editable transport remains
+one L1..L10 curve, while a selected point lists every complete raw firmware
+record as `controller threshold @ RPM`. It does not choose one disagreeing
+record or guess CPU/GPU labels from generation-dependent IDs.
+
 ---
 
 ## Compositor refresh — KDE-only Plasma restart

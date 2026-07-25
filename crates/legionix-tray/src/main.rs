@@ -26,7 +26,9 @@ use std::{
 use legionix_core::i18n::Lang;
 use legionix_core::t;
 use legionix_core::{
-    GuiConfig, attributes, client, preset,
+    GuiConfig, attributes, client,
+    gui_config::ProfileTarget,
+    preset,
     profile::{ProfileInterface, allows_attribute_writes},
     sensors,
 };
@@ -167,36 +169,49 @@ impl ksni::Tray for LegionixTray {
             } else {
                 format!("   {display}")
             };
+            if choice == "custom"
+                && let Ok(store) = preset::Store::load()
+                && !store.presets.is_empty()
+            {
+                let submenu = store
+                    .presets
+                    .into_iter()
+                    .map(|preset| {
+                        let preset_name = preset.name;
+                        let selected =
+                            self.profile == "custom" && self.active_preset == preset_name;
+                        StandardItem {
+                            label: if selected {
+                                format!("● {preset_name}")
+                            } else {
+                                format!("   {preset_name}")
+                            },
+                            activate: Box::new(move |tray: &mut Self| {
+                                enqueue_manual_target(
+                                    tray,
+                                    ProfileTarget::new("custom", preset_name.clone()),
+                                );
+                            }),
+                            ..Default::default()
+                        }
+                        .into()
+                    })
+                    .collect();
+                items.push(
+                    SubMenu {
+                        label,
+                        submenu,
+                        ..Default::default()
+                    }
+                    .into(),
+                );
+                continue;
+            }
             items.push(
                 StandardItem {
                     label,
                     activate: Box::new(move |tray: &mut Self| {
-                        // Increment before enqueueing. Automatic requests
-                        // carry the tick's older epoch and are cancelled by
-                        // the executor even if they were queued later.
-                        let epoch = tray.manual_epoch.fetch_add(1, Ordering::AcqRel) + 1;
-                        let config = GuiConfig::load();
-                        let state = match target_profile_state(&c, &tray.profile, &config) {
-                            Ok(state) => state,
-                            Err(error) => {
-                                log::warn!("tray: cannot capture manual profile state: {error}");
-                                return;
-                            }
-                        };
-                        if tray
-                            .switch_tx
-                            .send(SwitchRequest {
-                                request_id: next_request_id(&tray.request_seq),
-                                profile: state.profile,
-                                attrs: state.attrs,
-                                fan_curve: state.fan_curve,
-                                kind: RequestKind::Manual,
-                                manual_epoch: epoch,
-                            })
-                            .is_err()
-                        {
-                            log::warn!("tray: profile executor stopped before manual request");
-                        }
+                        enqueue_manual_target(tray, ProfileTarget::new(c.clone(), ""));
                     }),
                     ..Default::default()
                 }
@@ -262,6 +277,34 @@ impl ksni::Tray for LegionixTray {
     }
 }
 
+fn enqueue_manual_target(tray: &mut LegionixTray, target: ProfileTarget) {
+    // Increment before enqueueing. Automatic requests carry the tick's older
+    // epoch and are cancelled even if they were queued later.
+    let epoch = tray.manual_epoch.fetch_add(1, Ordering::AcqRel) + 1;
+    let config = GuiConfig::load();
+    let state = match target_profile_state(&target, &tray.profile, &config) {
+        Ok(state) => state,
+        Err(error) => {
+            log::warn!("tray: cannot capture manual profile state: {error}");
+            return;
+        }
+    };
+    if tray
+        .switch_tx
+        .send(SwitchRequest {
+            request_id: next_request_id(&tray.request_seq),
+            profile: state.profile,
+            attrs: state.attrs,
+            fan_curve: state.fan_curve,
+            kind: RequestKind::Manual,
+            manual_epoch: epoch,
+        })
+        .is_err()
+    {
+        log::warn!("tray: profile executor stopped before manual request");
+    }
+}
+
 /// One profile switch handed to the serialized executor thread.
 struct SwitchRequest {
     request_id: u64,
@@ -284,7 +327,6 @@ enum RequestKind {
 struct SwitchResult {
     request_id: u64,
     kind: RequestKind,
-    profile: String,
     outcome: automation::SwitchOutcome,
 }
 
@@ -298,28 +340,33 @@ struct ProfileState {
 #[derive(Default)]
 struct PowerAutomation {
     observed: Option<bool>,
-    pending: Option<String>,
-    in_flight: Option<(u64, String)>,
+    pending: Option<ProfileTarget>,
+    in_flight: Option<(u64, ProfileTarget)>,
 }
 
 impl PowerAutomation {
     fn observe(&mut self, ac: bool, config: &GuiConfig, choices: &[String]) {
         if self.observed.is_some_and(|previous| previous != ac) {
             let target = if ac {
-                &config.profile_on_ac
+                config.profile_on_ac_target()
             } else {
-                &config.profile_on_battery
+                config.profile_on_battery_target()
             };
-            self.pending = (!target.is_empty() && choices.contains(target)).then(|| target.clone());
+            self.pending =
+                (target.is_enabled() && choices.contains(&target.profile)).then_some(target);
         }
         self.observed = Some(ac);
     }
 
-    fn request(&mut self, current: &str, request_id: u64) -> Option<String> {
+    fn request(&mut self, current: &str, request_id: u64) -> Option<ProfileTarget> {
         if self.in_flight.is_some() {
             return None;
         }
-        if self.pending.as_deref() == Some(current) {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|target| target.profile == current && target.preset.is_empty())
+        {
             self.pending = None;
             return None;
         }
@@ -328,22 +375,23 @@ impl PowerAutomation {
         Some(target)
     }
 
-    fn confirm(&mut self, request_id: u64, profile: &str, outcome: automation::SwitchOutcome) {
+    fn confirm(&mut self, request_id: u64, outcome: automation::SwitchOutcome) {
         if !self
             .in_flight
             .as_ref()
-            .is_some_and(|(bound, target)| *bound == request_id && target == profile)
+            .is_some_and(|(bound, _)| *bound == request_id)
         {
             return;
         }
-        self.in_flight = None;
-        if outcome == automation::SwitchOutcome::Applied && self.pending.as_deref() == Some(profile)
+        let completed = self.in_flight.take().map(|(_, target)| target);
+        if outcome == automation::SwitchOutcome::Applied
+            && self.pending.as_ref() == completed.as_ref()
         {
             self.pending = None;
         }
     }
 
-    fn take_pending(&mut self) -> Option<String> {
+    fn take_pending(&mut self) -> Option<ProfileTarget> {
         self.in_flight = None;
         self.pending.take()
     }
@@ -431,13 +479,44 @@ fn fresh_active_preset_attrs() -> Result<BTreeMap<String, i64>, String> {
 }
 
 fn target_profile_state(
-    profile: &str,
+    target: &ProfileTarget,
     current_profile: &str,
     config: &GuiConfig,
 ) -> Result<ProfileState, String> {
-    let custom = profile == "custom";
+    let custom = target.profile == "custom";
+    if !target.preset.is_empty() {
+        if !custom {
+            return Err(format!(
+                "preset {:?} is invalid for non-Custom profile {:?}",
+                target.preset, target.profile
+            ));
+        }
+        let store =
+            preset::Store::load().map_err(|error| format!("cannot load preset store: {error}"))?;
+        let selected = store
+            .find(&target.preset)
+            .ok_or_else(|| format!("configured preset {:?} does not exist", target.preset))?;
+        let preset_curve = selected
+            .fan_table
+            .as_deref()
+            .map(|levels| {
+                legionix_core::gui_config::valid_custom_fan_curve(levels)
+                    .map(|curve| curve.to_vec())
+                    .ok_or_else(|| format!("preset {:?} has an invalid fan curve", target.preset))
+            })
+            .transpose()?;
+        return Ok(ProfileState {
+            profile: target.profile.clone(),
+            attrs: selected.attrs.clone(),
+            fan_curve: preset_curve.or_else(|| {
+                config
+                    .verified_custom_fan_curve()
+                    .map(|curve| curve.to_vec())
+            }),
+        });
+    }
     if custom && current_profile == "custom" {
-        return current_profile_state(profile);
+        return current_profile_state(&target.profile);
     }
     let fan_curve = if custom {
         config
@@ -447,7 +526,7 @@ fn target_profile_state(
         None
     };
     Ok(ProfileState {
-        profile: profile.to_owned(),
+        profile: target.profile.clone(),
         attrs: if custom {
             fresh_active_preset_attrs()?
         } else {
@@ -709,7 +788,6 @@ fn main() {
                 let _ = confirm_tx.send(SwitchResult {
                     request_id: req.request_id,
                     kind: req.kind,
-                    profile: req.profile,
                     outcome,
                 });
             }
@@ -759,9 +837,7 @@ fn main() {
                             process_restore = None;
                         }
                     }
-                    RequestKind::Power => {
-                        power_auto.confirm(result.request_id, &result.profile, result.outcome)
-                    }
+                    RequestKind::Power => power_auto.confirm(result.request_id, result.outcome),
                     RequestKind::Manual => {}
                 }
             }
@@ -815,7 +891,11 @@ fn main() {
                 if let Some(target) =
                     process_auto.evaluate(&config.app_profile_rules, &running, &profile, &choices)
                 {
-                    log::info!("app automation: switching profile {profile} -> {target}");
+                    log::info!(
+                        "app automation: switching profile {profile} -> {}; preset={:?}",
+                        target.profile,
+                        target.preset
+                    );
                     let engaging = process_auto.awaiting_engage();
                     let mut capture_failed = false;
                     if engaging && !was_engaged {
@@ -832,7 +912,7 @@ fn main() {
                         let captured_revert = if !engaging {
                             process_restore
                                 .as_ref()
-                                .filter(|state| state.profile == target)
+                                .filter(|state| state.profile == target.profile)
                                 .cloned()
                         } else {
                             None
@@ -881,7 +961,9 @@ fn main() {
                 if process_auto.engaged() {
                     if let Some(target) = power_auto.take_pending() {
                         log::info!(
-                            "power-source automation: ac={ac}; app rule active, deferring {target} to revert"
+                            "power-source automation: ac={ac}; app rule active, deferring {}; preset={:?} to revert",
+                            target.profile,
+                            target.preset
                         );
                         process_auto.set_revert(target);
                     }
@@ -889,7 +971,9 @@ fn main() {
                     let request_id = next_request_id(&request_seq);
                     if let Some(target) = power_auto.request(&profile, request_id) {
                         log::info!(
-                            "power-source automation: ac={ac}; switching profile {profile} -> {target}"
+                            "power-source automation: ac={ac}; switching profile {profile} -> {}; preset={:?}",
+                            target.profile,
+                            target.preset
                         );
                         match target_profile_state(&target, &profile, &config) {
                             Ok(target_state) => {
@@ -907,22 +991,15 @@ fn main() {
                                     log::warn!(
                                         "power-source automation: profile executor stopped before request"
                                     );
-                                    power_auto.confirm(
-                                        request_id,
-                                        &target,
-                                        automation::SwitchOutcome::Failed,
-                                    );
+                                    power_auto
+                                        .confirm(request_id, automation::SwitchOutcome::Failed);
                                 }
                             }
                             Err(error) => {
                                 log::warn!(
                                     "power-source automation: cannot capture target state: {error}"
                                 );
-                                power_auto.confirm(
-                                    request_id,
-                                    &target,
-                                    automation::SwitchOutcome::Failed,
-                                );
+                                power_auto.confirm(request_id, automation::SwitchOutcome::Failed);
                             }
                         }
                     }
@@ -970,7 +1047,7 @@ fn main() {
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::{GuiConfig, PowerAutomation, profile_state_outcome};
+    use super::{GuiConfig, PowerAutomation, ProfileTarget, profile_state_outcome};
     use crate::automation::SwitchOutcome;
 
     fn config() -> GuiConfig {
@@ -1042,9 +1119,9 @@ mod tests {
 
         automation.observe(false, &config(), &choices);
         assert_eq!(automation.request("balanced", 2), Some("low-power".into()));
-        automation.confirm(2, "low-power", SwitchOutcome::Failed);
+        automation.confirm(2, SwitchOutcome::Failed);
         assert_eq!(automation.request("balanced", 3), Some("low-power".into()));
-        automation.confirm(3, "low-power", SwitchOutcome::Applied);
+        automation.confirm(3, SwitchOutcome::Applied);
         assert_eq!(automation.request("low-power", 4), None);
 
         automation.observe(true, &config(), &choices);
@@ -1054,6 +1131,34 @@ mod tests {
         );
         automation.manual_override(None);
         assert_eq!(automation.request("low-power", 6), None);
+    }
+
+    #[test]
+    fn power_transition_preserves_exact_custom_preset() {
+        let choices = ["balanced", "custom"].map(String::from).to_vec();
+        let mut config = GuiConfig {
+            profile_on_ac: "custom".into(),
+            preset_on_ac: "Gaming".into(),
+            ..GuiConfig::default()
+        };
+        let mut automation = PowerAutomation::default();
+        automation.observe(false, &config, &choices);
+        automation.observe(true, &config, &choices);
+        assert_eq!(
+            automation.request("custom", 1),
+            Some(ProfileTarget::new("custom", "Gaming"))
+        );
+
+        // A preset accidentally attached to a non-Custom profile is ignored
+        // at the shared target boundary.
+        config.profile_on_ac = "balanced".into();
+        automation.confirm(1, SwitchOutcome::Applied);
+        automation.observe(false, &config, &choices);
+        automation.observe(true, &config, &choices);
+        assert_eq!(
+            automation.request("custom", 2),
+            Some(ProfileTarget::new("balanced", ""))
+        );
     }
 
     #[test]
@@ -1067,7 +1172,7 @@ mod tests {
         assert_eq!(automation.request("balanced", 1), Some("low-power".into()));
 
         automation.observe(true, &config(), &choices);
-        automation.confirm(1, "low-power", SwitchOutcome::Applied);
+        automation.confirm(1, SwitchOutcome::Applied);
         assert_eq!(
             automation.request("low-power", 2),
             Some("performance".into())
@@ -1102,9 +1207,9 @@ mod tests {
         automation.manual_override(Some(true));
         automation.observe(false, &config(), &choices);
         assert_eq!(automation.request("balanced", 11), Some("low-power".into()));
-        automation.confirm(10, "low-power", SwitchOutcome::Applied);
+        automation.confirm(10, SwitchOutcome::Applied);
         assert_eq!(automation.request("balanced", 12), None);
-        automation.confirm(11, "low-power", SwitchOutcome::Applied);
+        automation.confirm(11, SwitchOutcome::Applied);
         assert_eq!(automation.request("low-power", 13), None);
     }
 }

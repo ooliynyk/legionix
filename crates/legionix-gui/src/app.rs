@@ -30,6 +30,65 @@ fn profile_choice_at(app: &AppWindow, index: i32) -> String {
         .unwrap_or_default()
 }
 
+fn automation_preset_at(app: &AppWindow, index: i32) -> String {
+    if index <= 0 {
+        return String::new();
+    }
+    app.get_automation_preset_options()
+        .row_data(index as usize - 1)
+        .map(|preset| preset.to_string())
+        .unwrap_or_default()
+}
+
+fn update_automation_preset_references(
+    old_name: &str,
+    replacement: Option<&str>,
+) -> Result<(), String> {
+    legionix_core::GuiConfig::update(|config| match replacement {
+        Some(new_name) => {
+            if config.preset_on_ac == old_name {
+                config.preset_on_ac = new_name.to_owned();
+            }
+            if config.preset_on_battery == old_name {
+                config.preset_on_battery = new_name.to_owned();
+            }
+            for rule in &mut config.app_profile_rules {
+                if rule.preset == old_name {
+                    rule.preset = new_name.to_owned();
+                }
+            }
+        }
+        None => {
+            if config.preset_on_ac == old_name {
+                config.profile_on_ac.clear();
+                config.preset_on_ac.clear();
+            }
+            if config.preset_on_battery == old_name {
+                config.profile_on_battery.clear();
+                config.preset_on_battery.clear();
+            }
+            config
+                .app_profile_rules
+                .retain(|rule| rule.preset != old_name);
+        }
+    })
+    .map(|_| ())
+}
+
+fn automation_preset_index_at(app: &AppWindow, value: &str) -> i32 {
+    if value.is_empty() {
+        return 0;
+    }
+    (0..app.get_automation_preset_options().row_count())
+        .find_map(|index| {
+            app.get_automation_preset_options()
+                .row_data(index as usize)
+                .filter(|preset| preset.as_str() == value)
+                .map(|_| index as i32)
+        })
+        .unwrap_or(0)
+}
+
 fn preset_source_key_at(app: &AppWindow, index: i32) -> String {
     if index < 0 {
         return String::new();
@@ -138,6 +197,21 @@ fn stored_preset_attrs_for_ui(
     Ok(attrs)
 }
 
+fn stored_preset_curve(name: &str) -> Result<Option<[u8; 10]>, String> {
+    let store = legionix_core::preset::Store::load().map_err(|error| error.to_string())?;
+    let preset = store
+        .find(name)
+        .ok_or_else(|| format!("preset {name:?} no longer exists"))?;
+    preset
+        .fan_table
+        .as_deref()
+        .map(|levels| {
+            legionix_core::gui_config::valid_custom_fan_curve(levels)
+                .ok_or_else(|| format!("preset {name:?} has an invalid fan curve"))
+        })
+        .transpose()
+}
+
 fn promote_normalized_values(app: &AppWindow, applied: &BTreeMap<String, i64>) {
     for model in [app.get_cpu_attrs(), app.get_gpu_attrs()] {
         for index in 0..model.row_count() {
@@ -168,7 +242,15 @@ fn do_apply_preset(
         service::status_line(&app, t!("status.no_changes").into_owned());
         return;
     }
-    let verified_curve = legionix_core::GuiConfig::load().verified_custom_fan_curve();
+    let verified_curve = match stored_preset_curve(&name) {
+        Ok(Some(curve)) => Some(curve),
+        Ok(None) => legionix_core::GuiConfig::load().verified_custom_fan_curve(),
+        Err(error) => {
+            use legionix_core::t;
+            service::status_line(&app, t!("status.error", detail = error).into_owned());
+            return;
+        }
+    };
     app.set_preset_applying(true);
     let weak_after = weak.clone();
     std::thread::spawn(move || {
@@ -1272,6 +1354,31 @@ impl AppState {
                                 log::info!(
                                     "fan curve: stored verified user curve for future custom profile transitions; levels={levels_vec:?}"
                                 );
+                                if !active_preset.is_empty() {
+                                    let preset_result = (|| -> Result<(), String> {
+                                        let mut store = legionix_core::preset::Store::load()
+                                            .map_err(|error| error.to_string())?;
+                                        let preset = store
+                                            .presets
+                                            .iter_mut()
+                                            .find(|preset| preset.name == active_preset)
+                                            .ok_or_else(|| {
+                                                format!(
+                                                    "active preset {active_preset:?} no longer exists"
+                                                )
+                                            })?;
+                                        preset.fan_table = Some(levels_vec.clone());
+                                        store.save().map_err(|error| error.to_string())
+                                    })();
+                                    match preset_result {
+                                        Ok(()) => log::info!(
+                                            "fan curve: attached verified curve to preset {active_preset:?}"
+                                        ),
+                                        Err(error) => log::warn!(
+                                            "fan curve: could not attach curve to preset {active_preset:?}: {error}"
+                                        ),
+                                    }
+                                }
                             }
                             app.set_fan_curve_dirty(false);
                             service::status_line(
@@ -1406,8 +1513,13 @@ impl AppState {
                     service::status_line(&app, t!("status.error", detail = error).into_owned());
                     return;
                 }
+                if let Err(error) = update_automation_preset_references(&name, None) {
+                    log::warn!("preset automation reference cleanup failed: {error}");
+                    service::status_line(&app, t!("status.error", detail = error).into_owned());
+                }
                 clear_preset_baseline_source(&app);
                 service::load_presets(&app);
+                service::refresh_sensors(&app);
                 let selected = app.get_selected_preset_name().to_string();
                 if !selected.is_empty() {
                     app.invoke_preview_preset(selected.into());
@@ -1561,6 +1673,12 @@ impl AppState {
                     );
                     return;
                 }
+                if let Err(error) = update_automation_preset_references(&old_name, Some(&new_name))
+                {
+                    log::warn!("preset automation reference rename failed: {error}");
+                    service::status_line(&app, t!("status.error", detail = error).into_owned());
+                    return;
+                }
                 if app.get_selected_preset_name().as_str() == old_name {
                     app.set_selected_preset_name(new_name.clone().into());
                 }
@@ -1571,6 +1689,7 @@ impl AppState {
                     app.set_preset_baseline_target(new_name.clone().into());
                 }
                 service::load_presets(&app);
+                service::refresh_sensors(&app);
                 app.invoke_preview_preset(new_name.clone().into());
                 service::status_line(
                     &app,
@@ -1893,10 +2012,36 @@ impl AppState {
                     let profile = profile_choice_at(&app, index);
                     if let Err(error) = legionix_core::GuiConfig::update(|config| {
                         config.profile_on_ac = profile;
+                        if config.profile_on_ac != "custom" {
+                            config.preset_on_ac.clear();
+                        }
                     }) {
                         log::warn!("AC profile automation persistence failed: {error}");
                     }
                     app.set_profile_on_ac_index(index);
+                    let preset_index = automation_preset_index_at(
+                        &app,
+                        &legionix_core::GuiConfig::load().preset_on_ac,
+                    );
+                    app.set_preset_on_ac_index(preset_index);
+                }
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_set_preset_on_ac(move |index| {
+                if let Some(app) = weak.upgrade() {
+                    if profile_choice_at(&app, app.get_profile_on_ac_index()) != "custom" {
+                        app.set_preset_on_ac_index(0);
+                        return;
+                    }
+                    let preset = automation_preset_at(&app, index);
+                    if let Err(error) = legionix_core::GuiConfig::update(|config| {
+                        config.preset_on_ac = preset;
+                    }) {
+                        log::warn!("AC preset automation persistence failed: {error}");
+                    }
+                    app.set_preset_on_ac_index(index);
                 }
             });
         }
@@ -1907,16 +2052,42 @@ impl AppState {
                     let profile = profile_choice_at(&app, index);
                     if let Err(error) = legionix_core::GuiConfig::update(|config| {
                         config.profile_on_battery = profile;
+                        if config.profile_on_battery != "custom" {
+                            config.preset_on_battery.clear();
+                        }
                     }) {
                         log::warn!("battery profile automation persistence failed: {error}");
                     }
                     app.set_profile_on_battery_index(index);
+                    let preset_index = automation_preset_index_at(
+                        &app,
+                        &legionix_core::GuiConfig::load().preset_on_battery,
+                    );
+                    app.set_preset_on_battery_index(preset_index);
                 }
             });
         }
         {
             let weak = self.weak.clone();
-            app.on_add_app_rule(move |pattern, profile_index| {
+            app.on_set_preset_on_battery(move |index| {
+                if let Some(app) = weak.upgrade() {
+                    if profile_choice_at(&app, app.get_profile_on_battery_index()) != "custom" {
+                        app.set_preset_on_battery_index(0);
+                        return;
+                    }
+                    let preset = automation_preset_at(&app, index);
+                    if let Err(error) = legionix_core::GuiConfig::update(|config| {
+                        config.preset_on_battery = preset;
+                    }) {
+                        log::warn!("battery preset automation persistence failed: {error}");
+                    }
+                    app.set_preset_on_battery_index(index);
+                }
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_add_app_rule(move |pattern, profile_index, preset_index| {
                 let pattern = pattern.trim().to_string();
                 let Some(app) = weak.upgrade() else { return };
                 // The rules combo has no "off" entry, so the index maps
@@ -1931,17 +2102,26 @@ impl AppState {
                 if pattern.is_empty() {
                     return;
                 }
+                let preset = if profile == "custom" {
+                    automation_preset_at(&app, preset_index)
+                } else {
+                    String::new()
+                };
                 if let Err(error) = legionix_core::GuiConfig::update(|config| {
                     config
                         .app_profile_rules
                         .retain(|rule| rule.pattern != pattern);
                     config
                         .app_profile_rules
-                        .push(legionix_core::gui_config::AppProfileRule { pattern, profile });
+                        .push(legionix_core::gui_config::AppProfileRule {
+                            pattern,
+                            profile,
+                            preset,
+                        });
                 }) {
                     log::warn!("app profile rule persistence failed: {error}");
                 }
-                service::refresh_sensors(&app);
+                service::refresh_models(&app);
             });
         }
         {
@@ -1956,7 +2136,7 @@ impl AppState {
                 }) {
                     log::warn!("app profile rule removal failed: {error}");
                 }
-                service::refresh_sensors(&app);
+                service::refresh_models(&app);
             });
         }
         {

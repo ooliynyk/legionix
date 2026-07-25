@@ -37,6 +37,10 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
   `t!` and land in both `en.yml` and `uk.yml`.
 - **Component size**: a page/component approaching ~400 lines gets split
   along visual-section boundaries into `components/`.
+- **Fan curve evidence**: render the editable L1..L10 transport as one
+  connected curve. Point readouts show every complete Custom-mode firmware
+  table's controller threshold and RPM with raw identity; never collapse
+  disagreeing tables or guess CPU/GPU labels from raw IDs.
 - **No DE branches** in look (root rule); capability checks (tray host
   presence) may branch on the environment, styling may not.
 

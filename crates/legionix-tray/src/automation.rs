@@ -13,7 +13,7 @@
 //! request/confirm cycle: a failed revert retries on the next tick for as
 //! long as the automation's own profile is still in place.
 
-use legionix_core::gui_config::AppProfileRule;
+use legionix_core::gui_config::{AppProfileRule, ProfileTarget};
 use std::os::unix::fs::MetadataExt;
 
 /// Running process names of the current user, lowercased and deduplicated.
@@ -116,12 +116,12 @@ enum Flight {
     Engage {
         request_id: u64,
         pattern: String,
-        profile: String,
+        target: ProfileTarget,
     },
     /// Restoring the pre-automation (or deferred power-source) profile.
     Revert {
         request_id: u64,
-        profile: String,
+        target: ProfileTarget,
         from_profile: String,
     },
 }
@@ -140,18 +140,18 @@ pub enum SwitchOutcome {
 #[derive(Default)]
 pub struct ProcessAutomation {
     /// Pattern + profile of the rule currently in force (switch confirmed).
-    active: Option<(String, String)>,
+    active: Option<(String, ProfileTarget)>,
     /// The profile landed but its strict Custom state did not. A still
     /// matching rule must retry even though the profile name already agrees.
     active_incomplete: bool,
     /// A revert reached its target profile but did not restore the complete
     /// Custom state. Retry before interpreting the profile change as manual.
-    revert_incomplete: Option<String>,
+    revert_incomplete: Option<ProfileTarget>,
     /// Switch handed to the executor but not yet confirmed. While set, the
     /// observed profile is stale and no decisions are taken from it.
     in_flight: Option<Flight>,
     /// Profile to restore when the matching process disappears.
-    revert_to: Option<String>,
+    revert_to: Option<ProfileTarget>,
     /// True when `revert_to` carries a power-source target deferred behind
     /// an engaged rule — it must still be applied even if the rule's own
     /// switch fails, because the AC transition that produced it is gone.
@@ -173,17 +173,17 @@ impl ProcessAutomation {
         running: &[String],
         current_profile: &str,
         choices: &[String],
-    ) -> Option<String> {
+    ) -> Option<ProfileTarget> {
         if self.in_flight.is_some() {
             // A switch is still executing; wait for `confirm` before
             // trusting `current_profile` again.
             return None;
         }
         if let Some(target) = self.revert_incomplete.clone() {
-            if current_profile == target && choices.contains(&target) {
+            if current_profile == target.profile && choices.contains(&target.profile) {
                 self.in_flight = Some(Flight::Revert {
                     request_id: 0,
-                    profile: target.clone(),
+                    target: target.clone(),
                     from_profile: current_profile.to_owned(),
                 });
                 return Some(target);
@@ -194,7 +194,7 @@ impl ProcessAutomation {
             if !self
                 .active
                 .as_ref()
-                .is_some_and(|(_, expected)| expected == current_profile)
+                .is_some_and(|(_, expected)| expected.profile == current_profile)
             {
                 self.manual_override(rules, running);
                 return None;
@@ -213,7 +213,7 @@ impl ProcessAutomation {
         // also cancels a pending failed revert and a deferred AC target —
         // the manual pick is newer than both.
         if let Some((_, expected)) = &self.active
-            && current_profile != expected
+            && current_profile != expected.profile
         {
             for rule in rules {
                 if rule_matches(rule, running) && !self.suppressed.contains(&rule.pattern) {
@@ -237,15 +237,16 @@ impl ProcessAutomation {
         match (&self.active, matched) {
             // The confirmed rule is unchanged and still matching.
             (Some((pattern, expected)), Some(rule))
-                if *pattern == rule.pattern && *expected == rule.profile =>
+                if *pattern == rule.pattern && *expected == rule.target() =>
             {
                 if self.active_incomplete {
+                    let target = rule.target();
                     self.in_flight = Some(Flight::Engage {
                         request_id: 0,
                         pattern: rule.pattern.clone(),
-                        profile: rule.profile.clone(),
+                        target: target.clone(),
                     });
-                    Some(rule.profile.clone())
+                    Some(target)
                 } else {
                     None
                 }
@@ -255,43 +256,48 @@ impl ProcessAutomation {
             (_, Some(rule)) => {
                 // A pinned power-source target outranks the plain snapshot.
                 if self.active.is_none() && !self.revert_pinned {
-                    self.revert_to = Some(current_profile.to_string());
+                    self.revert_to = Some(ProfileTarget::new(current_profile, ""));
                 }
                 if current_profile == rule.profile && rule.profile != "custom" {
                     // Nothing to switch; the rule is trivially in force.
-                    self.active = Some((rule.pattern.clone(), rule.profile.clone()));
+                    self.active = Some((rule.pattern.clone(), rule.target()));
                     self.active_incomplete = false;
                     None
                 } else {
                     // `active` keeps the previous rule until the executor
                     // confirms, so a failed handover keeps its revert state.
+                    let target = rule.target();
                     self.in_flight = Some(Flight::Engage {
                         request_id: 0,
                         pattern: rule.pattern.clone(),
-                        profile: rule.profile.clone(),
+                        target: target.clone(),
                     });
-                    Some(rule.profile.clone())
+                    Some(target)
                 }
             }
             // The matching process disappeared — restore what was before.
             // This is also the path an emptied rule list takes.
             (Some(_), None) => {
-                let worth = self
-                    .revert_to
-                    .as_ref()
-                    .is_some_and(|profile| profile != current_profile && choices.contains(profile));
+                let worth = self.revert_to.as_ref().is_some_and(|target| {
+                    choices.contains(&target.profile)
+                        && (target.profile != current_profile
+                            || self
+                                .active
+                                .as_ref()
+                                .is_some_and(|(_, active)| !active.preset.is_empty()))
+                });
                 if worth {
                     // `active` and `revert_to` stay until the executor
                     // confirms: a failed revert retries next tick, and a
                     // manual switch in the meantime still hits the
                     // override guard above.
-                    let profile = self.revert_to.clone().unwrap();
+                    let target = self.revert_to.clone().unwrap();
                     self.in_flight = Some(Flight::Revert {
                         request_id: 0,
-                        profile: profile.clone(),
+                        target: target.clone(),
                         from_profile: current_profile.to_owned(),
                     });
-                    Some(profile)
+                    Some(target)
                 } else {
                     self.active = None;
                     self.active_incomplete = false;
@@ -310,14 +316,16 @@ impl ProcessAutomation {
                     && let Some(target) = self.revert_to.clone()
                 {
                     if self.pinned_retry_from.as_ref().is_some_and(|before| {
-                        before != current_profile && target != current_profile
+                        before != current_profile && target.profile != current_profile
                     }) {
                         self.revert_to = None;
                         self.revert_pinned = false;
                         self.pinned_retry_from = None;
                         return None;
                     }
-                    if target == current_profile || !choices.contains(&target) {
+                    if (target.profile == current_profile && target.preset.is_empty())
+                        || !choices.contains(&target.profile)
+                    {
                         self.revert_to = None;
                         self.revert_pinned = false;
                         self.pinned_retry_from = None;
@@ -325,7 +333,7 @@ impl ProcessAutomation {
                     } else {
                         self.in_flight = Some(Flight::Revert {
                             request_id: 0,
-                            profile: target.clone(),
+                            target: target.clone(),
                             from_profile: current_profile.to_owned(),
                         });
                         Some(target)
@@ -368,15 +376,15 @@ impl ProcessAutomation {
         }
         match self.in_flight.take() {
             Some(Flight::Engage {
-                pattern, profile, ..
+                pattern, target, ..
             }) if outcome == SwitchOutcome::Applied => {
-                self.active = Some((pattern, profile));
+                self.active = Some((pattern, target));
                 self.active_incomplete = false;
             }
             Some(Flight::Engage {
-                pattern, profile, ..
+                pattern, target, ..
             }) if outcome == SwitchOutcome::ProfileOnly => {
-                self.active = Some((pattern, profile));
+                self.active = Some((pattern, target));
                 self.active_incomplete = true;
             }
             Some(Flight::Engage { .. }) => {
@@ -388,20 +396,20 @@ impl ProcessAutomation {
                     self.revert_to = None;
                 }
             }
-            Some(Flight::Revert { profile, .. }) if outcome == SwitchOutcome::Applied => {
+            Some(Flight::Revert { target, .. }) if outcome == SwitchOutcome::Applied => {
                 self.active = None;
                 self.active_incomplete = false;
                 self.revert_incomplete = None;
                 self.pinned_retry_from = None;
                 // A power-source transition during the revert may have
                 // pinned a newer target; only clear what was applied.
-                if self.revert_to.as_deref() == Some(profile.as_str()) {
+                if self.revert_to.as_ref() == Some(&target) {
                     self.revert_to = None;
                     self.revert_pinned = false;
                 }
             }
-            Some(Flight::Revert { profile, .. }) if outcome == SwitchOutcome::ProfileOnly => {
-                self.revert_incomplete = Some(profile);
+            Some(Flight::Revert { target, .. }) if outcome == SwitchOutcome::ProfileOnly => {
+                self.revert_incomplete = Some(target);
             }
             // With `active` still held the exit path retries normally. An
             // idle pinned revert also retries while the observed profile is
@@ -430,9 +438,9 @@ impl ProcessAutomation {
     /// land on the profile the power source calls for, not the stale
     /// pre-rule one. The pin also survives a failed engage, so the AC
     /// target is applied once the automation goes idle.
-    pub fn set_revert(&mut self, profile: String) {
+    pub fn set_revert(&mut self, target: ProfileTarget) {
         if self.engaged() {
-            self.revert_to = Some(profile);
+            self.revert_to = Some(target);
             self.revert_pinned = true;
             self.pinned_retry_from = None;
         }
@@ -466,7 +474,33 @@ mod tests {
         AppProfileRule {
             pattern: pattern.into(),
             profile: profile.into(),
+            preset: String::new(),
         }
+    }
+
+    fn preset_rule(pattern: &str, preset: &str) -> AppProfileRule {
+        AppProfileRule {
+            pattern: pattern.into(),
+            profile: "custom".into(),
+            preset: preset.into(),
+        }
+    }
+
+    #[test]
+    fn named_custom_preset_is_exact_and_restores_prior_custom_state() {
+        let rules = [preset_rule("steam", "Gaming")];
+        let choices = ["balanced", "custom"].map(String::from).to_vec();
+        let mut auto = ProcessAutomation::default();
+
+        assert_eq!(
+            auto.evaluate(&rules, &running(&["steam"]), "custom", &choices),
+            Some(ProfileTarget::new("custom", "Gaming"))
+        );
+        auto.confirm(0, SwitchOutcome::Applied);
+        assert_eq!(
+            auto.evaluate(&rules, &running(&[]), "custom", &choices),
+            Some(ProfileTarget::new("custom", ""))
+        );
     }
 
     fn choices() -> Vec<String> {

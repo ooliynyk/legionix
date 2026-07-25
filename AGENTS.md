@@ -32,6 +32,9 @@
   under the current version and bump only at a meaningful release checkpoint,
   after a coherent set of user-facing changes has accumulated or when preparing
   an actual release.
+- GitHub Actions build, audit, and publish jobs are release-checkpoint work:
+  they run only when `[workspace.package].version` changed (or by explicit
+  manual dispatch), not for intermediate main/PR commits.
 - Never restart the display manager, compositor, or the user's session as part of an automated test.
 
 ## Delegation
