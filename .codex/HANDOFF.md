@@ -17,6 +17,9 @@
 - Global `legionix-ui` MCP registration is disabled by default. Start an E2E
   chat with
   `codex --config 'mcp_servers.legionix-ui.enabled=true'`.
+- `codex://threads/new` is handled locally by
+  `~/.local/bin/codex-url-handler`; it opens a new Konsole tab, selects the
+  requested workspace, and submits the URL-encoded initial prompt.
 - Root `AGENTS.md` now makes delegation ROI-based, routes reasoning effort by
   task complexity, byte-caps unknown output, and assigns session lifecycle to
   the primary agent.
@@ -34,7 +37,8 @@
 
 ## Next session
 
-- This thread accumulated multiple unrelated investigations and was compacted,
-  so start the next task in a fresh chat from this handoff and root
+- This thread accumulated multiple unrelated investigations and was compacted.
+  The primary agent can now start the next task automatically through the
+  registered `codex://threads/new` handler using this handoff and root
   `AGENTS.md`.
 - There is no pending implementation batch or runtime cleanup.

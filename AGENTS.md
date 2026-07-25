@@ -135,7 +135,11 @@
   repeated rediscovery, or remaining context threatens reliable completion.
   Never switch sessions with uncommitted work or running cleanup/restoration.
   If the current surface cannot create and continue a chat programmatically,
-  prepare the handoff and return the shortest available new-chat action.
+  prepare the handoff and return the shortest available new-chat action. On
+  this workstation, open a URL-encoded
+  `codex://threads/new?path=<absolute-workspace>&prompt=<handoff-prompt>` link;
+  the registered local handler starts a new Codex CLI chat in Konsole and
+  submits the prompt.
 - Quote only the relevant function/file ranges in delegated prompts.
 - Summarize test output once and reuse that summary; do not rerun unchanged probes.
 - Keep tool output bounded: query exact semantic IDs, log patterns, diff paths,
