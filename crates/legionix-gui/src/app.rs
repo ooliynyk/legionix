@@ -35,7 +35,7 @@ fn automation_preset_at(app: &AppWindow, index: i32) -> String {
         return String::new();
     }
     app.get_automation_preset_options()
-        .row_data(index as usize - 1)
+        .row_data(index as usize)
         .map(|preset| preset.to_string())
         .unwrap_or_default()
 }
@@ -2786,10 +2786,28 @@ mod tests {
     use std::collections::BTreeMap;
     use std::sync::Mutex;
 
+    use slint::{ModelRc, VecModel};
+
+    use crate::AppWindow;
+
     use super::{
-        PendingPresetApply, normalized_fan_curve_edit, preset_editor_value,
+        PendingPresetApply, automation_preset_at, normalized_fan_curve_edit, preset_editor_value,
         take_pending_preset_apply, tunable_restore_result,
     };
+
+    #[test]
+    fn automation_preset_indices_skip_only_the_off_option() {
+        let app = AppWindow::new().unwrap();
+        app.set_automation_preset_options(ModelRc::new(VecModel::from(vec![
+            "Off".into(),
+            "opt".into(),
+            "perf opt".into(),
+        ])));
+
+        assert_eq!(automation_preset_at(&app, 0), "");
+        assert_eq!(automation_preset_at(&app, 1), "opt");
+        assert_eq!(automation_preset_at(&app, 2), "perf opt");
+    }
 
     #[test]
     fn fan_curve_point_edits_preserve_nondecreasing_order() {
