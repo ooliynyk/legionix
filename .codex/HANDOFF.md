@@ -2,7 +2,8 @@
 
 ## Current milestone
 
-- Branch `main` is clean and synchronized with `origin/main`.
+- Branch `main` is clean. This local handoff commit is one commit ahead of
+  `origin/main` at `f85da95`.
 - HEAD `c1b4c94` is release `0.3.60`; GitHub Actions run `30154294877`
   completed successfully, including build, audit, and rolling-gist publish.
 - Main implementation commits:
@@ -11,48 +12,43 @@
   - `ee0c2e0 fix(firmware): harden profile tuning preflight`
   - `5e570b0 fix(installer): stage safe local updates`
 
-## Updater contract now implemented
+## Updater live acceptance completed
 
-- `scripts/install-local-build.sh <label> [--skip-gui-restart]` builds the
-  workspace with a non-conflicting identity such as
-  `0.3.60-local.<label>.g<sha>[.dirty]`.
-- It invokes the normal installed updater entry point:
-  `/usr/local/bin/legionix-installer --local-package ABS_PATH CUSTOM_VERSION`.
-- The local path has its own polkit action, validates an absolute non-symlink
-  package and a `-local.` version, then follows the same install lifecycle as a
-  remote update.
-- DKMS versions include a source hash. A new registration is built and
-  installed before the old working registration is touched; old registrations
-  are retained. An already loaded bridge is not hot-unloaded by the updater.
-- CI and targeted source validation passed, including shell syntax, Rust
-  checks/tests, and a custom-version binary probe. The live installed updater
-  path has not yet been accepted end-to-end on this host.
+- Provenance was coherent at `0.3.60` through source `c1b4c94`, rolling
+  metadata, selected `tar.zst`, and all four archive binaries. The first
+  initial divergence was the installed/running `0.3.58`.
+- The normal installed updater successfully installed official `0.3.60`.
+  All four installed binaries expose embedded `0.3.60`; `legionixd` logs
+  `v0.3.60`, D-Bus is reachable, and GUI/tray now execute the current
+  `/usr/local/bin` artifacts.
+- `scripts/install-local-build.sh updater-acceptance --skip-gui-restart`
+  successfully installed and ran
+  `0.3.60-local.updater-acceptance.gf85da95d` through the dedicated polkit
+  path. A second normal remote update restored official `0.3.60`.
+- Firmware state was not mutated for the install test. The profile remained
+  `custom`, the fan curve remained `1 3 4 5 5 6 8 10 10 10`, and the loaded
+  bridge srcversion remained `FBD63A61107531B8D614EA7`.
+- Official DKMS `0.3.60+73232961e152` is installed and selected for the next
+  boot; the resident old bridge was intentionally not hot-unloaded.
+- One live DKMS discrepancy was found: the local build with the identical
+  bridge source hash registered and built
+  `0.3.60-local.updater-acceptance.gf85da95d+73232961e152`, but `dkms install`
+  refused to replace the already installed unversioned module without
+  `--force`. The installer reported a graceful bridge failure and exited zero;
+  local userspace/daemon installation still succeeded and the prior bridge
+  remained usable. Diagnose and fix this separately before claiming that every
+  same-source local update installs its own DKMS version.
+- This Codex session had no `legionix-ui` MCP connector. Package, process,
+  user/system D-Bus, daemon, DKMS, and kernel read-back passed; semantic Slint
+  installer-dialog E2E remains a separate layer.
 
 ## Immediate next task
 
-Answer the user's question with evidence by performing the live updater
-acceptance, not merely rerunning source tests:
-
-1. Re-read root `AGENTS.md`, `CLAUDE.md`, and use
-   `legionix-release-provenance`, `legionix-hardware-safety`, and
-   `legionix-e2e`.
-2. Re-check source → rolling metadata/archive → installed/runtime provenance.
-   Last observed installed/running artifacts were `0.3.58`; do not assume that
-   remains true.
-3. Use the normal updater path to install published `0.3.60`. The repository
-   owner explicitly authorizes stopping exact resolved `legionix-gui` and
-   `legionix-tray` processes for testing. Never stop the display manager,
-   compositor, or desktop session.
-4. Verify installed binary provenance, daemon state/logs, DKMS registrations,
-   and that the currently loaded bridge is intentionally unchanged until
-   reboot when one was already resident.
-5. Then exercise the local-build flag through the same updater with a custom
-   label, verify the installed custom version, and report/restore to the
-   intended final version through the updater. Keep every transition
-   recoverable and do not make a firmware value change merely to test install.
-6. If the session has no `legionix-ui` MCP connector, report that semantic GUI
-   E2E layer separately; use authoritative package/process/D-Bus/kernel
-   read-back for the updater acceptance.
+Diagnose the same-source local DKMS collision above before changing code.
+The first divergent layer is `dkms install`: DKMS permits the differently
+stamped registration to build, but refuses to install it over the existing
+unversioned module path. Keep the resident-module no-hot-unload rule and old
+working registrations intact when designing the fix.
 
 ## Still requested afterward
 
