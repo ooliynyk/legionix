@@ -15,6 +15,10 @@ Sysfs/firmware access layer + shared state. No UI, no D-Bus service code
 
 - **Writes**: clamp to the firmware-reported `[min..max]` before writing;
   read back after; return the read-back value, not the requested one.
+- **Standard firmware profiles**: tune only exact records returned by the
+  bridge's complete, allowlisted VALID+GET+SET inventory. Validate the whole
+  batch before writing and roll back earlier records after any later failure;
+  never switch the active profile as a side effect.
 - **`GuiConfig`**: atomic write (tmp + rename); every new field gets a
   `#[serde(default = ...)]` so old configs keep loading; unknown string
   values must degrade to the default at the read site, never panic.

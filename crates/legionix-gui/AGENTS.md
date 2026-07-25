@@ -57,6 +57,10 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
 - **Session state wording**: iGPU-primary shows a relogin warning only while
   the pin file is newer than the current login session; otherwise report it
   as applied.
+- **Firmware-profile editor**: keep standard-profile controls separate from
+  Custom presets, render only daemon-advertised writable records, require an
+  explicit batch Apply, and never imply that applying switches the active
+  profile.
 
 ## Verification
 

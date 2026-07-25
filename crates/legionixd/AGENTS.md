@@ -17,6 +17,9 @@ an active local session to manage settings without passwords.
 - `Status` is the explicit full snapshot and may inventory dGPU holders.
   `Telemetry` is the high-frequency read surface and must not walk
   `/proc/*/fd`; mutations still run their own fresh fail-closed preflight.
+- `ProfileTunables` is read-only. `ApplyProfileTunables` uses the existing
+  manage action, runs off the bus loop under the global mutation lock, and
+  must preserve core's all-record prevalidation and rollback semantics.
 
 ## Verification
 

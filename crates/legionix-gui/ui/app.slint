@@ -63,6 +63,8 @@ export component AppWindow inherits Window {
             && root.fan-curve-table-rpms.length >= 10
             && root.fan-curve-table-temps[0] < root.fan-curve-table-temps[9]
             && root.fan-curve-table-rpms[0] < root.fan-curve-table-rpms[9]);
+    out property <bool> firmware-profile-editor-visible:
+        root.page == 1 && root.firmware-profile-attrs.length > 0;
     // Installer journal state exported for semantic headless tests.
     out property <length> installer-log-viewport-y: 0px;
     out property <length> installer-log-bottom-y: 0px;
@@ -73,6 +75,9 @@ export component AppWindow inherits Window {
     in property <int> profile-index: 0;
     in property <[AttrRow]> cpu-attrs: [];
     in property <[AttrRow]> gpu-attrs: [];
+    in property <[AttrRow]> firmware-profile-attrs: [];
+    in-out property <bool> firmware-profile-applying: false;
+    in-out property <bool> firmware-profile-has-dirty: false;
     in property <[string]> choices: [];
     in property <[string]> choices-display: [];
     in property <string> cpu-temp: "—";
@@ -179,6 +184,8 @@ export component AppWindow inherits Window {
     callback add-app-rule(string, int, int);
     callback remove-app-rule(int);
     callback attr-edited(string, int);
+    callback firmware-profile-attr-edited(string, int);
+    callback apply-firmware-profile-attrs();
     callback reset-changes();
     callback apply-preset(string);
     callback apply-stored-preset(string);
@@ -724,6 +731,9 @@ export component AppWindow inherits Window {
                 profile: root.profile;
                 cpu-attrs: root.cpu-attrs;
                 gpu-attrs: root.gpu-attrs;
+                firmware-profile-attrs: root.firmware-profile-attrs;
+                firmware-profile-applying: root.firmware-profile-applying;
+                firmware-profile-has-dirty: root.firmware-profile-has-dirty;
                 presets: root.presets;
                 preset-source-labels: root.preset-source-labels;
                 active-preset-index: root.active-preset-index;
@@ -737,6 +747,12 @@ export component AppWindow inherits Window {
                 baseline-source-pending: root.preset-baseline-pending;
                 preset-editor-ready: root.preset-editor-ready;
                 attr-edited(n, v) => { root.attr-edited(n, v); }
+                firmware-profile-attr-edited(n, v) => {
+                    root.firmware-profile-attr-edited(n, v);
+                }
+                apply-firmware-profile-attrs => {
+                    root.apply-firmware-profile-attrs();
+                }
                 apply-preset(name) => { root.apply-preset(name); }
                 preview-preset(name) => { root.preview-preset(name); }
                 reset-changes => { root.reset-changes(); }

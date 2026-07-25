@@ -112,6 +112,8 @@ struct legionix_capabilities {
 	bool capdata00_present;
 	bool capdata00_complete;
 	bool capdata01_present;
+	bool capdata01_complete;
+	bool profile_tunables;
 	u8 fan_mask;
 	bool gpu_mode_get;
 	bool gpu_mode_set;
@@ -228,6 +230,76 @@ static bool legionix_supports(u32 support, u32 required)
 {
 	return (support & (LEGIONIX_SUPPORT_VALID | required)) ==
 		(LEGIONIX_SUPPORT_VALID | required);
+}
+
+static bool legionix_profile_tunable_id(u32 attr_id)
+{
+	switch (attr_id & 0xffff00ffu) {
+	case 0x01010000u: /* ppt_pl2_sppt */
+	case 0x01020000u: /* ppt_pl1_spl */
+	case 0x01030000u: /* ppt_pl3_fppt */
+	case 0x01040000u: /* cpu_temp */
+	case 0x01060000u: /* ppt_cpu_cl */
+	case 0x02010000u: /* gpu_nv_ppab */
+	case 0x02020000u: /* gpu_nv_ctgp */
+	case 0x02030000u: /* gpu_temp */
+	case 0x02040000u: /* gpu_nv_ac_offset */
+		return true;
+	default:
+		return false;
+	}
+}
+
+static bool legionix_standard_profile_mode(u32 attr_id)
+{
+	u8 mode = (attr_id >> 8) & 0xff;
+
+	return mode == 0x01 || mode == 0x02 || mode == 0x03 ||
+	       mode == 0xe0;
+}
+
+static bool legionix_capdata01_shape_valid(
+	const struct legionix_capdata01 *record)
+{
+	return record->step &&
+	       record->min_value <= record->base.default_value &&
+	       record->base.default_value <= record->max_value &&
+	       !((record->base.default_value - record->min_value) %
+		 record->step);
+}
+
+static int legionix_wmi_find_capdata01(
+	u32 attr_id, struct legionix_capdata01 *found)
+{
+	struct legionix_capdata01 record;
+	bool matched = false;
+	int count, instance, err;
+
+	count = wmi_instance_count(LEGIONIX_CAPDATA01_GUID);
+	if (count <= 0 || count > U8_MAX + 1)
+		return count < 0 ? count : -ENODATA;
+	for (instance = 0; instance < count; instance++) {
+		err = legionix_wmi_get_capdata01((u8)instance, &record);
+		if (err)
+			return err;
+		if (record.base.id != attr_id)
+			continue;
+		if (matched)
+			return -EPROTO;
+		*found = record;
+		matched = true;
+	}
+	return matched ? 0 : -ENOENT;
+}
+
+static bool legionix_profile_tunable_record(
+	const struct legionix_capdata01 *record)
+{
+	return legionix_profile_tunable_id(record->base.id) &&
+	       legionix_standard_profile_mode(record->base.id) &&
+	       legionix_capdata01_shape_valid(record) &&
+	       legionix_supports(record->base.supported,
+			LEGIONIX_SUPPORT_GET | LEGIONIX_SUPPORT_SET);
 }
 
 /*
@@ -1252,16 +1324,137 @@ static ssize_t capdata01_show(struct device *dev,
 	return at ? at : -ENODATA;
 }
 
+static ssize_t profile_tunables_show(struct device *dev,
+				     struct device_attribute *attr, char *buf)
+{
+	struct legionix_capdata01 record;
+	ssize_t at = 0;
+	u32 current_value;
+	int count, instance, err;
+
+	if (!legionix_caps.capdata01_complete)
+		return -ENODATA;
+	count = wmi_instance_count(LEGIONIX_CAPDATA01_GUID);
+	if (count <= 0 || count > U8_MAX + 1)
+		return count < 0 ? count : -ENODATA;
+
+	mutex_lock(&legionix_wmi_lock);
+	for (instance = 0; instance < count; instance++) {
+		err = legionix_wmi_get_capdata01((u8)instance, &record);
+		if (err) {
+			at = err;
+			break;
+		}
+		if (!legionix_profile_tunable_record(&record))
+			continue;
+		err = legionix_wmi_get_feature(record.base.id, &current_value);
+		if (err) {
+			at = err;
+			break;
+		}
+		/* Compact fixed-field ABI: at most 5 profiles × 9 allowlisted
+		 * tunables fits in one sysfs page. Never return a partial list. */
+		if (at > PAGE_SIZE - 80) {
+			at = -EOVERFLOW;
+			break;
+		}
+		at += sysfs_emit_at(buf, at, "%08x %08x %u %u %u %u %u\n",
+			record.base.id, record.base.supported, current_value,
+			record.base.default_value, record.step,
+			record.min_value, record.max_value);
+	}
+	mutex_unlock(&legionix_wmi_lock);
+	return at ? at : -ENODATA;
+}
+
+static ssize_t profile_tunables_store(struct device *dev,
+				      struct device_attribute *attr,
+				      const char *buf, size_t count)
+{
+	struct legionix_capdata01 record;
+	u32 attr_id, value, before, observed = 0;
+	char trailing;
+	int err, set_err, read_err = -EIO, attempt;
+
+	if (sscanf(buf, "%x %u %c", &attr_id, &value, &trailing) != 2)
+		return -EINVAL;
+	if (!legionix_caps.capdata01_complete ||
+	    !legionix_profile_tunable_id(attr_id) ||
+	    !legionix_standard_profile_mode(attr_id))
+		return -EOPNOTSUPP;
+
+	mutex_lock(&legionix_wmi_lock);
+	err = legionix_wmi_find_capdata01(attr_id, &record);
+	if (err)
+		goto out;
+	if (!legionix_profile_tunable_record(&record)) {
+		err = -EOPNOTSUPP;
+		goto out;
+	}
+	if (value < record.min_value || value > record.max_value ||
+	    (value - record.min_value) % record.step) {
+		err = -ERANGE;
+		goto out;
+	}
+	err = legionix_wmi_get_feature(attr_id, &before);
+	if (err)
+		goto out;
+	if (before == value) {
+		err = 0;
+		goto out;
+	}
+
+	set_err = legionix_wmi_set_feature(attr_id, value);
+	for (attempt = 0; attempt < 8; attempt++) {
+		read_err = legionix_wmi_get_feature(attr_id, &observed);
+		if (!read_err && observed == value) {
+			err = 0;
+			goto out;
+		}
+		if (attempt < 7)
+			msleep(125);
+	}
+
+	/* Method 18 may consume a write even when ACPI reports an error.
+	 * Restore the exact prior value after every unverified result. */
+	err = legionix_wmi_set_feature(attr_id, before);
+	if (err)
+		goto rollback_failed;
+	for (attempt = 0; attempt < 8; attempt++) {
+		read_err = legionix_wmi_get_feature(attr_id, &observed);
+		if (!read_err && observed == before) {
+			err = set_err ? set_err : -EREMOTEIO;
+			goto out;
+		}
+		if (attempt < 7)
+			msleep(125);
+	}
+
+rollback_failed:
+	pr_err("legionix-wmi-bridge: profile tunable 0x%08x rollback failed; before=%u observed=%u set_err=%d read_err=%d\n",
+	       attr_id, before, observed, set_err, read_err);
+	err = -EREMOTEIO;
+out:
+	mutex_unlock(&legionix_wmi_lock);
+	if (err)
+		return err;
+	pr_info("legionix-wmi-bridge: profile tunable 0x%08x verified=%u\n",
+		attr_id, value);
+	return count;
+}
+
 static ssize_t capabilities_show(struct device *dev,
 				 struct device_attribute *attr, char *buf)
 {
 	return sysfs_emit(buf,
-		"other_instance=%d fan_method_instance=%d capdata00=%u capdata00_complete=%u capdata01=%u fan_mask=0x%02x gpu_mode_get=%u gpu_mode_set=%u gpu_raw_policy_rw=%u gpu_combined_rw=%u gpu_status_get=%u dynamic_display_get=%u dynamic_display_set=%u dynamic_display_unsupported=%u dgpu_notify_set=%u cpu_temperature_get=%u gpu_temperature_get=%u fan_curve_get=%u fan_curve_set=%u fan_table_data=%u\n",
+		"other_instance=%d fan_method_instance=%d capdata00=%u capdata00_complete=%u capdata01=%u capdata01_complete=%u profile_tunables=%u fan_mask=0x%02x gpu_mode_get=%u gpu_mode_set=%u gpu_raw_policy_rw=%u gpu_combined_rw=%u gpu_status_get=%u dynamic_display_get=%u dynamic_display_set=%u dynamic_display_unsupported=%u dgpu_notify_set=%u cpu_temperature_get=%u gpu_temperature_get=%u fan_curve_get=%u fan_curve_set=%u fan_table_data=%u\n",
 		legionix_caps.other_instance,
 		legionix_caps.fan_method_instance,
 		legionix_caps.capdata00_present,
 		legionix_caps.capdata00_complete,
 		legionix_caps.capdata01_present,
+		legionix_caps.capdata01_complete,
+		legionix_caps.profile_tunables,
 		legionix_caps.fan_mask,
 		legionix_caps.gpu_mode_get,
 		legionix_caps.gpu_mode_set,
@@ -1290,6 +1483,7 @@ static DEVICE_ATTR_RO(fan_table_data_raw);
 static DEVICE_ATTR_RO(fan_table);
 static DEVICE_ATTR_RO(capdata00);
 static DEVICE_ATTR_RO(capdata01);
+static DEVICE_ATTR_RW(profile_tunables);
 static DEVICE_ATTR_RO(capabilities);
 
 static struct attribute *legionix_sysfs_attrs[] = {
@@ -1304,6 +1498,7 @@ static struct attribute *legionix_sysfs_attrs[] = {
 	&dev_attr_fan_table.attr,
 	&dev_attr_capdata00.attr,
 	&dev_attr_capdata01.attr,
+	&dev_attr_profile_tunables.attr,
 	&dev_attr_capabilities.attr,
 	NULL,
 };
@@ -1317,6 +1512,8 @@ static umode_t legionix_sysfs_is_visible(struct kobject *kobj,
 		return legionix_caps.capdata00_present ? 0444 : 0;
 	if (attr == &dev_attr_capdata01.attr)
 		return legionix_caps.capdata01_present ? 0444 : 0;
+	if (attr == &dev_attr_profile_tunables.attr)
+		return legionix_caps.profile_tunables ? 0644 : 0;
 	if (attr == &dev_attr_gpu_mode.attr)
 		return legionix_caps.gpu_mode_get ? 0444 : 0;
 	if (attr == &dev_attr_gpu_mode_status.attr)
@@ -1359,6 +1556,7 @@ static struct platform_device *legionix_pdev;
 static void legionix_discover_capabilities(void)
 {
 	struct legionix_capdata00 capdata00;
+	struct legionix_capdata01 capdata01;
 	u8 levels[LEGIONIX_FAN_CURVE_POINTS];
 	u32 support, value, attr;
 	int count, channel, instance;
@@ -1393,6 +1591,27 @@ static void legionix_discover_capabilities(void)
 	}
 	legionix_caps.capdata01_present =
 		wmi_instance_count(LEGIONIX_CAPDATA01_GUID) > 0;
+	legionix_caps.capdata01_complete = legionix_caps.capdata01_present;
+	if (legionix_caps.capdata01_complete) {
+		count = wmi_instance_count(LEGIONIX_CAPDATA01_GUID);
+		if (count > U8_MAX + 1) {
+			legionix_caps.capdata01_complete = false;
+		} else {
+			for (instance = 0; instance < count; instance++) {
+				if (legionix_wmi_get_capdata01((u8)instance,
+							      &capdata01)) {
+					legionix_caps.capdata01_complete = false;
+					break;
+				}
+				if (legionix_profile_tunable_record(&capdata01))
+					legionix_caps.profile_tunables = true;
+			}
+		}
+		if (!legionix_caps.capdata01_complete) {
+			legionix_caps.profile_tunables = false;
+			pr_warn("legionix-wmi-bridge: Capability Data 01 is incomplete; refusing profile-tunable writes\n");
+		}
+	}
 	legionix_caps.fan_table_data =
 		wmi_instance_count(LEGIONIX_FAN_TABLE_DATA_GUID) > 0;
 

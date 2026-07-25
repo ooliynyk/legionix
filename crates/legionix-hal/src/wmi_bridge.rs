@@ -12,6 +12,8 @@ use std::{
     time::Duration,
 };
 
+use serde::{Deserialize, Serialize};
+
 use crate::{Error, Result, read_trimmed, write_str};
 
 const SYSFS_ROOT: &str = "/sys/devices/platform/legionix-wmi-bridge";
@@ -235,6 +237,17 @@ mod tests {
         assert!(parse_fan_table_line(p, torn).is_err());
         assert!(parse_fan_table_line(p, "garbage").is_err());
     }
+
+    #[test]
+    fn profile_tunable_line_is_strict() {
+        let p = Path::new("profile_tunables");
+        let record = parse_profile_tunable_line(p, "01010300 00000007 54 60 1 20 100").unwrap();
+        assert_eq!(record.id, 0x0101_0300);
+        assert_eq!(record.current, 54);
+        assert!(parse_profile_tunable_line(p, "01010300 7 54 60 0 20 100").is_err());
+        assert!(parse_profile_tunable_line(p, "01010300 7 101 60 1 20 100").is_err());
+        assert!(parse_profile_tunable_line(p, "01010300 7 54 60 1 20").is_err());
+    }
 }
 
 pub const FAN_CURVE_POINTS: usize = 10;
@@ -288,6 +301,90 @@ pub struct Capdata01 {
     pub step: u32,
     pub min: u32,
     pub max: u32,
+}
+
+/// One mode-specific tunable that the bridge has allowlisted and confirmed as
+/// readable+writable from a complete Capability Data 01 inventory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileTunable {
+    pub id: u32,
+    pub support: u32,
+    pub current: u32,
+    pub default: u32,
+    pub step: u32,
+    pub min: u32,
+    pub max: u32,
+}
+
+fn parse_profile_tunable_line(p: &Path, line: &str) -> Result<ProfileTunable> {
+    let fields = line.split_ascii_whitespace().collect::<Vec<_>>();
+    if fields.len() != 7 {
+        return Err(Error::Parse {
+            path: p.to_owned(),
+            value: line.to_owned(),
+        });
+    }
+    let hex = |index: usize| {
+        u32::from_str_radix(fields[index], 16).map_err(|_| Error::Parse {
+            path: p.to_owned(),
+            value: line.to_owned(),
+        })
+    };
+    let decimal = |index: usize| {
+        fields[index].parse::<u32>().map_err(|_| Error::Parse {
+            path: p.to_owned(),
+            value: line.to_owned(),
+        })
+    };
+    let record = ProfileTunable {
+        id: hex(0)?,
+        support: hex(1)?,
+        current: decimal(2)?,
+        default: decimal(3)?,
+        step: decimal(4)?,
+        min: decimal(5)?,
+        max: decimal(6)?,
+    };
+    if record.step == 0
+        || record.min > record.max
+        || !(record.min..=record.max).contains(&record.current)
+        || !(record.min..=record.max).contains(&record.default)
+        || !(record.current - record.min).is_multiple_of(record.step)
+        || !(record.default - record.min).is_multiple_of(record.step)
+    {
+        return Err(Error::Parse {
+            path: p.to_owned(),
+            value: line.to_owned(),
+        });
+    }
+    Ok(record)
+}
+
+pub fn get_profile_tunables() -> Result<Vec<ProfileTunable>> {
+    let p = path("profile_tunables");
+    let raw = read_trimmed(&p)?;
+    raw.lines()
+        .map(|line| parse_profile_tunable_line(&p, line))
+        .collect()
+}
+
+pub fn set_profile_tunable(id: u32, value: u32) -> Result<()> {
+    let records = get_profile_tunables()?;
+    let record = records
+        .iter()
+        .find(|record| record.id == id)
+        .ok_or_else(|| Error::NotSupported(format!("profile tunable 0x{id:08x} is unavailable")))?;
+    if !(record.min..=record.max).contains(&value)
+        || !(value - record.min).is_multiple_of(record.step)
+    {
+        return Err(Error::OutOfRange {
+            name: format!("profile_tunable.0x{id:08x}"),
+            value: value as i64,
+            min: record.min as i64,
+            max: record.max as i64,
+        });
+    }
+    write_str(&path("profile_tunables"), &format!("{id:08x} {value}"))
 }
 
 /// Read the bridge's decoded, read-only Capability Data 01 inventory.

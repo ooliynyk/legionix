@@ -42,6 +42,9 @@ pub fn ui_text(lang: Lang) -> UiText {
         apply_preset: s("perf.apply_preset", lang),
         apply_changes: s("perf.apply_changes", lang),
         reset_changes: s("perf.reset_changes", lang),
+        firmware_profiles: s("perf.firmware_profiles", lang),
+        firmware_profiles_desc: s("perf.firmware_profiles_desc", lang),
+        firmware_profiles_apply: s("perf.firmware_profiles_apply", lang),
         charge: s("card.charge", lang),
         power_source: s("card.power_source", lang),
         conservation: s("battery.conservation", lang),
@@ -254,6 +257,9 @@ mod tests {
                 text.preset_actions,
                 text.apply_preset,
                 text.preset_load_builtin,
+                text.firmware_profiles,
+                text.firmware_profiles_desc,
+                text.firmware_profiles_apply,
             ] {
                 assert!(
                     !value.contains("preset."),

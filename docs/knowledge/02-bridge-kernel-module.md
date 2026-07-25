@@ -47,6 +47,7 @@ All under `/sys/devices/platform/legionix-wmi-bridge/`:
 | `fan_max_rpm` | RO | One global ceiling: maximum validated speed across every `LENOVO_FAN_TABLE_DATA` WMI instance. It is not duplicated into fictional per-channel maxima. |
 | `fan_table` | RO | Exact `(mode, fan_id, sensor_id, speeds, temps)` records from every instance. The 72-byte decoder uses `Mode=u16@0`, `Fan_Id=u16@2`, and `Sensor_ID=u32@28`; raw IDs are not assumed to match hwmon channels. |
 | `capdata00` / `capdata01` | RO | Exact firmware capability records used for endpoint gating and immutable base-profile evidence. |
+| `profile_tunables` | RW | Compact inventory/write endpoint for known standard-profile CapData01 records only. It is exposed only after a complete table scan and requires an exact allowlisted ID, standard mode, coherent range/step, and VALID+GET+SET. Each write snapshots method-17, uses method-18, requires bounded exact read-back, and restores the prior value after every unverified result. |
 | `capabilities` | RO | One-line discovery verdict for each bridge endpoint and WMI method instance. |
 
 The module discovers up to four protocol fan channels and registers only
@@ -84,6 +85,14 @@ buffer. Any observed mutation or mismatched read-back triggers a restore plus
 a second verification.
 The same invariant is repeated in HAL, daemon and saved-GUI-config validation
 so direct sysfs/D-Bus users cannot bypass the editor.
+
+Standard-profile tuning follows the same fail-closed shape. User space never
+uses the page-sized diagnostic `capdata01` text as write authority: the bridge
+scans every WMI instance internally and suppresses `profile_tunables` if that
+inventory is incomplete. The daemon validates a whole requested batch before
+the first write, serializes it with other hardware mutations, and restores
+earlier records if a later record fails. Applying these values does not switch
+the active platform profile.
 
 ## `union acpi_object` handling — the type-coercion issue
 

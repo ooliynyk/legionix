@@ -4,6 +4,7 @@ import { Theme } from "../theme.slint";
 import { AttrCard } from "../components/attr-card.slint";
 import { PerfPresetToolbar } from "../components/perf-preset-toolbar.slint";
 import { FanCurveEditor } from "../components/fan-curve-editor.slint";
+import { ActionButton } from "../components/action-button.slint";
 
 export component PerformancePage inherits VerticalLayout {
     in property <UiText> t;
@@ -22,7 +23,12 @@ export component PerformancePage inherits VerticalLayout {
     in property <bool> preset-live-dirty: false;
     in property <bool> baseline-source-pending: false;
     in property <bool> preset-editor-ready: false;
+    in property <[AttrRow]> firmware-profile-attrs;
+    in property <bool> firmware-profile-applying: false;
+    in property <bool> firmware-profile-has-dirty: false;
     callback attr-edited(string, int);
+    callback firmware-profile-attr-edited(string, int);
+    callback apply-firmware-profile-attrs();
     callback apply-preset(string);
     callback preview-preset(string);
     callback reset-changes();
@@ -124,6 +130,36 @@ export component PerformancePage inherits VerticalLayout {
                 custom-profile-available: root.custom-profile-available;
                 edit-fan-curve-point(i, level) => { root.edit-fan-curve-point(i, level); }
                 set-fan-curve(c) => { root.set-fan-curve(c); }
+            }
+
+            if root.firmware-profile-attrs.length > 0 : Rectangle { height: 6px; }
+            if root.firmware-profile-attrs.length > 0 : Text {
+                text: root.t.firmware-profiles;
+                color: Theme.accent;
+                font-size: Theme.font-body;
+                font-weight: 700;
+            }
+            if root.firmware-profile-attrs.length > 0 : Text {
+                text: root.t.firmware-profiles-desc;
+                color: Theme.text-secondary;
+                font-size: Theme.font-caption;
+                wrap: word-wrap;
+            }
+            for a in root.firmware-profile-attrs : AttrCard {
+                a: a;
+                applied-label: root.t.applied;
+                applied-tick-hint: root.t.applied-tick-hint;
+                edited(name, v) => { root.firmware-profile-attr-edited(name, v); }
+            }
+            if root.firmware-profile-attrs.length > 0 : HorizontalLayout {
+                alignment: end;
+                ActionButton {
+                    width: 300px;
+                    label: root.t.firmware-profiles-apply;
+                    enabled: !root.firmware-profile-applying
+                        && root.firmware-profile-has-dirty;
+                    clicked => { root.apply-firmware-profile-attrs(); }
+                }
             }
 
             // Headers render only when firmware actually exposes tunables in

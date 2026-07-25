@@ -501,7 +501,7 @@ mod layout_tests {
     use legionix_core::i18n::Lang;
     use slint::{ComponentHandle, LogicalPosition, ModelRc, PhysicalSize, VecModel};
 
-    use crate::{AppWindow, GpuEntry, strings};
+    use crate::{AppWindow, AttrRow, GpuEntry, strings};
 
     #[derive(Clone, Copy, Debug)]
     struct LayoutCase {
@@ -717,6 +717,29 @@ mod layout_tests {
             3300, 3700, 4500, 4800, 6000, 6400,
         ])));
         app.set_fan_curve_real_axes(true);
+        app.set_firmware_profile_attrs(ModelRc::new(VecModel::from(vec![AttrRow {
+            name: "01010300".into(),
+            title: "Продуктивність · Пікове обмеження потужності ЦП (PL3)".into(),
+            desc: "Параметр, який прошивка явно дозволяє змінювати.".into(),
+            unit: "W".into(),
+            value: 80,
+            min: 55,
+            max: 125,
+            fw_min: 55,
+            fw_max: 125,
+            step: 1,
+            live: 75,
+            reference: 75,
+            out_of_range: false,
+            dirty: true,
+            warning: "".into(),
+        }])));
+        app.set_page(1);
+        assert!(
+            app.get_firmware_profile_editor_visible(),
+            "advertised writable firmware profile record did not expose its editor"
+        );
+        app.set_page(0);
         assert!(
             app.get_fan_curve_readout_valid(),
             "CPU/GPU fan rows must satisfy the 10-value readout contract"

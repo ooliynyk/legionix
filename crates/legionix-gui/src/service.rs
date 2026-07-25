@@ -861,6 +861,64 @@ pub fn load_attrs(app: &AppWindow, lang: Lang) {
     app.set_gpu_attrs(ModelRc::new(VecModel::from(gpu)));
 }
 
+fn profile_tunable_rows(
+    records: Vec<legionix_core::profile_tuning::ProfileTunable>,
+    lang: Lang,
+) -> Vec<AttrRow> {
+    records
+        .into_iter()
+        .map(|record| {
+            let label = labels::label(&record.name, lang);
+            let title = label
+                .as_ref()
+                .map(|label| label.title.as_str())
+                .unwrap_or(record.name.as_str());
+            let profile = translate_profile(&record.profile, lang);
+            AttrRow {
+                name: format!("{:08x}", record.raw_id).into(),
+                title: format!("{profile} · {title}").into(),
+                desc: label
+                    .as_ref()
+                    .map(|label| label.desc.as_str())
+                    .unwrap_or_default()
+                    .into(),
+                unit: label.map(|label| label.unit).unwrap_or_default().into(),
+                value: record.current as i32,
+                min: record.min as i32,
+                max: record.max as i32,
+                fw_min: record.min as i32,
+                fw_max: record.max as i32,
+                step: record.step as i32,
+                live: record.current as i32,
+                reference: record.current as i32,
+                out_of_range: false,
+                dirty: false,
+                warning: "".into(),
+            }
+        })
+        .collect()
+}
+
+pub fn set_profile_tunables(
+    app: &AppWindow,
+    records: Vec<legionix_core::profile_tuning::ProfileTunable>,
+    lang: Lang,
+) {
+    app.set_firmware_profile_attrs(ModelRc::new(VecModel::from(profile_tunable_rows(
+        records, lang,
+    ))));
+    app.set_firmware_profile_has_dirty(false);
+}
+
+pub fn load_profile_tunables(app: &AppWindow, lang: Lang) {
+    let records = client::connect()
+        .and_then(|proxy| proxy.profile_tunables().ok())
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .or_else(|| legionix_core::profile_tuning::list().ok())
+        .unwrap_or_default();
+    set_profile_tunables(app, records, lang);
+}
+
 /// Update only the firmware-derived fields (live, fw bounds, warning,
 /// out_of_range) on each existing row. Preserves the user's slider setpoint,
 /// dirty flag and reference — so Apply/preset flows can refresh the "live"

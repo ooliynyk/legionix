@@ -47,6 +47,10 @@ perf:
   apply_preset: Apply selected preset to the device
   apply_changes: Apply preset
   reset_changes: Discard changes
+  firmware_profiles: Firmware profiles
+  firmware_profiles_desc: "Tune values stored for the standard firmware profiles. Only controls explicitly advertised as writable are shown; applying does not switch the active profile."
+  firmware_profiles_apply: Apply firmware profile changes
+  firmware_profiles_invalid: Invalid firmware profile attribute identifier.
   fan_curve: Fan curve
   fan_curve_desc: "The validated chart uses real CPU temperature thresholds and target RPM while still writing only safe firmware levels L1–L10. Select a point for exact CPU/GPU values; unknown layouts keep raw levels and table identity."
   fan_curve_temperature: Curve point

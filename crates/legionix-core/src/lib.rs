@@ -37,6 +37,7 @@ pub use firmware::wmi_bridge;
 pub use presets::baseline;
 pub use presets::llt;
 pub use presets::preset;
+pub use presets::profile_tuning;
 pub use telemetry::sensors;
 pub use telemetry::system;
 

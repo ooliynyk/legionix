@@ -20,6 +20,8 @@ pub trait Manager {
         tunables_json: &str,
         fan_curve: Vec<u8>,
     ) -> zbus::Result<String>;
+    fn profile_tunables(&self) -> zbus::Result<String>;
+    fn apply_profile_tunables(&self, tunables_json: &str) -> zbus::Result<String>;
     fn set_attribute(&self, name: &str, value: i64) -> zbus::Result<()>;
     fn apply_tunables(&self, tunables_json: &str) -> zbus::Result<String>;
     fn set_battery_conservation(&self, enabled: bool) -> zbus::Result<()>;

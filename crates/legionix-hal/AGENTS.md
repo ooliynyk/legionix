@@ -5,8 +5,12 @@ compositor primary-GPU pinning.
 
 ## Local contracts
 
-- Everything here must be reversible by deleting the file/flag it wrote —
-  no persistent firmware state.
+- Session/compositor helpers must be reversible by deleting the file/flag
+  they wrote. Firmware writes are allowed only through a capability-shaped
+  bridge endpoint that owns exact read-back and rollback.
+- Standard-profile tuning consumes only the bridge's `profile_tunables`
+  inventory; never promote the truncated diagnostic `capdata01` page into
+  write authority.
 - Compositor tuning writes `systemd --user` environment.d files only; it
   never restarts the compositor, display manager or session (the user
   re-logs on their own terms).

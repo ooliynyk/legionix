@@ -541,6 +541,7 @@ impl AppState {
         service::refresh_models(app);
         service::refresh_sensors(app);
         service::load_attrs(app, lang);
+        service::load_profile_tunables(app, lang);
         service::load_presets(app);
         let selected = app.get_selected_preset_name().to_string();
         if !selected.is_empty() {
@@ -729,6 +730,90 @@ impl AppState {
                     }
                 }
                 recompute_state(&app);
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_firmware_profile_attr_edited(move |name, value| {
+                let Some(app) = weak.upgrade() else { return };
+                let model = app.get_firmware_profile_attrs();
+                for i in 0..model.row_count() {
+                    if let Some(mut row) = model.row_data(i)
+                        && row.name == name
+                    {
+                        row.value = value;
+                        row.dirty = value != row.live;
+                        model.set_row_data(i, row);
+                        app.set_firmware_profile_has_dirty(
+                            model.iter().any(|candidate| candidate.dirty),
+                        );
+                        break;
+                    }
+                }
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_apply_firmware_profile_attrs(move || {
+                let Some(app) = weak.upgrade() else { return };
+                if app.get_firmware_profile_applying() {
+                    return;
+                }
+                let requested = app
+                    .get_firmware_profile_attrs()
+                    .iter()
+                    .filter(|row| row.dirty)
+                    .map(|row| {
+                        u32::from_str_radix(row.name.as_str(), 16).map(|id| (id, row.value as u32))
+                    })
+                    .collect::<Result<BTreeMap<_, _>, _>>();
+                let Ok(requested) = requested else {
+                    use legionix_core::t;
+                    service::status_line(&app, t!("perf.firmware_profiles_invalid").into_owned());
+                    return;
+                };
+                if requested.is_empty() {
+                    return;
+                }
+                app.set_firmware_profile_applying(true);
+                let weak = weak.clone();
+                std::thread::spawn(move || {
+                    let result = (|| {
+                        let proxy =
+                            client::connect().ok_or("legionixd is not running".to_string())?;
+                        let payload =
+                            serde_json::to_string(&requested).map_err(|error| error.to_string())?;
+                        let json = proxy
+                            .apply_profile_tunables(&payload)
+                            .map_err(|error| error.to_string())?;
+                        serde_json::from_str::<Vec<legionix_core::profile_tuning::ProfileTunable>>(
+                            &json,
+                        )
+                        .map_err(|error| error.to_string())
+                    })();
+                    let _ = weak.upgrade_in_event_loop(move |app| {
+                        use legionix_core::t;
+                        app.set_firmware_profile_applying(false);
+                        match result {
+                            Ok(records) => {
+                                let total = requested.len();
+                                service::set_profile_tunables(
+                                    &app,
+                                    records,
+                                    i18n::effective_lang(),
+                                );
+                                service::status_line(
+                                    &app,
+                                    t!("status.applied", total = total).into_owned(),
+                                );
+                            }
+                            Err(error) => service::status_line(
+                                &app,
+                                t!("status.error", detail = error).into_owned(),
+                            ),
+                        }
+                    });
+                });
             });
         }
         {

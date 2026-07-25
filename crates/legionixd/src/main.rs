@@ -8,7 +8,7 @@ use zbus::message::Header;
 use zbus::{connection, fdo, interface};
 use zbus_polkit::policykit1::{AuthorityProxy, CheckAuthorizationFlags, Subject};
 
-use legionix_core::{attributes, preset, profile::ProfileInterface, sensors};
+use legionix_core::{attributes, preset, profile::ProfileInterface, profile_tuning, sensors};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -404,6 +404,43 @@ impl Service {
         let _mutation = self.lock_mutations()?;
         serde_json::to_string(&sensors::telemetry_snapshot().map_err(to_fdo)?)
             .map_err(|error| fdo::Error::Failed(error.to_string()))
+    }
+
+    /// Writable standard-profile tunables advertised by the safe bridge API.
+    async fn profile_tunables(&self) -> fdo::Result<String> {
+        let mutation_lock = Arc::clone(&self.mutation_lock);
+        blocking::unblock(move || {
+            let _mutation = mutation_lock
+                .lock()
+                .map_err(|_| fdo::Error::Failed("hardware mutation lock poisoned".into()))?;
+            serde_json::to_string(&profile_tuning::list().map_err(to_fdo)?)
+                .map_err(|error| fdo::Error::Failed(error.to_string()))
+        })
+        .await
+    }
+
+    /// Apply a complete, prevalidated batch without switching the active
+    /// platform profile. The bridge verifies and can roll back each write;
+    /// the core transaction restores earlier records if a later one fails.
+    async fn apply_profile_tunables(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        tunables_json: String,
+    ) -> fdo::Result<String> {
+        self.authorize(&header).await?;
+        let requested: BTreeMap<u32, u32> =
+            serde_json::from_str(&tunables_json).map_err(|error| {
+                fdo::Error::InvalidArgs(format!("bad profile tunables JSON: {error}"))
+            })?;
+        let mutation_lock = Arc::clone(&self.mutation_lock);
+        blocking::unblock(move || {
+            let _mutation = mutation_lock
+                .lock()
+                .map_err(|_| fdo::Error::Failed("hardware mutation lock poisoned".into()))?;
+            let applied = profile_tuning::apply(requested).map_err(to_fdo)?;
+            serde_json::to_string(&applied).map_err(|error| fdo::Error::Failed(error.to_string()))
+        })
+        .await
     }
 
     async fn set_profile(
