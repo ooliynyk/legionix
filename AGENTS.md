@@ -34,9 +34,10 @@
 
 ## Delegation
 
-- For every non-trivial task with an independent read-heavy slice, explicitly
-  route that slice to the narrowest read-only agent before implementation;
-  announce its task, model, and scope in commentary.
+- Before delegating, estimate whether an independent read-heavy slice will
+  reduce total primary-agent work or materially improve evidence. Delegate
+  only when that benefit exceeds the extra prompt, duplicated context, and
+  integration cost; small local fixes stay with the primary agent.
 - Immediately before each subagent spawn, name its task, model, and whether
   its scope is read-only or permits edits. While subagents are active, append
   one compact status line to each substantive commentary update:
@@ -77,6 +78,20 @@
   for exceptional cross-module decisions. Auditors return findings only;
   they never edit, commit, or write hardware.
 
+## Reasoning and planning
+
+- Keep `medium` as the normal primary-agent effort. Use `low` for bounded
+  mechanical inventories, `high` for complex debugging/review or Plan mode,
+  and `xhigh` or above only for exceptional architecture or safety decisions.
+  Select the narrowest matching agent profile rather than raising every
+  worker's effort.
+- Use `legionix-deliberate-workflow` for ambiguous, cross-module, risky, or
+  multi-milestone implementation. Do not invoke it for a well-scoped local
+  fix whose acceptance check is already clear.
+- A plan is a control surface, not a deliverable: keep only decision-bearing
+  steps, update it after changed evidence, and stop planning once the next
+  safe implementation batch is clear.
+
 ## Legionix E2E
 
 - For GUI, firmware, telemetry, GPU, fan, updater, or tray work, use the `legionix-e2e` skill and semantic Slint MCP controls.
@@ -114,11 +129,21 @@
   diagnosed cause and rerun only that check; defer the final validation ladder
   until the source state is stable.
 - Start new sessions from the latest commit plus this file and a short task handoff, not the entire chat transcript.
+- The primary agent owns session lifecycle. At a safe committed milestone,
+  refresh `.codex/HANDOFF.md` and start a fresh chat without asking when the
+  thread has accumulated several unrelated investigations, compaction causes
+  repeated rediscovery, or remaining context threatens reliable completion.
+  Never switch sessions with uncommitted work or running cleanup/restoration.
+  If the current surface cannot create and continue a chat programmatically,
+  prepare the handoff and return the shortest available new-chat action.
 - Quote only the relevant function/file ranges in delegated prompts.
 - Summarize test output once and reuse that summary; do not rerun unchanged probes.
 - Keep tool output bounded: query exact semantic IDs, log patterns, diff paths,
   or JSON fields. Never dump a full Slint tree, journal, build log, or repository
   diff unless the narrower query failed.
+- Byte-cap commands with unknown or single-line output at the source and raise
+  the cap only when truncation hides needed evidence. Prefer structured fields,
+  exact ranges, and tool token limits over repeatedly rereading truncated output.
 - Batch related edits before compiling. Run the smallest validation selected by
   `legionix-rust-validation` once per unchanged source state, then reuse its result.
 - Prefer semantic state, targeted geometry, daemon/kernel read-back, and exit

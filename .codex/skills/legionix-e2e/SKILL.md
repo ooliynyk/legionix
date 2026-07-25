@@ -11,13 +11,18 @@ Slint MCP inspection over screenshots and coordinate automation.
 ## Start a session
 
 1. Read `docs/development/e2e.md` in the repository.
-2. Ensure no installed `legionix-gui` or non-companion tray is running. This
+2. Confirm that the current Codex session has the `legionix-ui` MCP enabled.
+   If it is unavailable, preserve the current work in the handoff and start a
+   fresh session with
+   `codex --config 'mcp_servers.legionix-ui.enabled=true'`; do not enable it
+   globally.
+3. Ensure no installed `legionix-gui` or non-companion tray is running. This
    repository's owner authorizes stopping exact Legionix GUI/tray processes
    for E2E; resolve `/proc/<pid>/exe` first and do not stop any display
    manager, compositor, or desktop session.
-3. Start `./scripts/run-gui-e2e.sh` from the repository and connect to the
+4. Start `./scripts/run-gui-e2e.sh` from the repository and connect to the
    printed loopback MCP endpoint.
-4. Inspect the window/element tree and use element IDs, properties,
+5. Inspect the window/element tree and use element IDs, properties,
    accessibility actions and event recording. Request narrowly scoped output.
 
 ## Scenario discipline

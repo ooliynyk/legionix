@@ -1,0 +1,4 @@
+interface:
+  display_name: "Legionix Deliberate Workflow"
+  short_description: "Plan and execute complex Legionix changes"
+  default_prompt: "Use $legionix-deliberate-workflow to plan and deliver this complex Legionix change with bounded validation."

@@ -12,17 +12,19 @@ The host flow is evidence-driven: a UI transition alone is not a pass. Every
 hardware-affecting scenario must confirm the daemon result and authoritative
 kernel/firmware read-back, then restore its initial value.
 
-## One-time MCP setup
+## On-demand MCP setup
 
-This workstation is configured with the global Codex MCP endpoint:
+The global `legionix-ui` entry is disabled by default so ordinary Codex
+sessions do not attempt an MCP connection. Start an E2E Codex session with an
+explicit override:
 
 ```sh
-codex mcp add legionix-ui --url http://127.0.0.1:17880/mcp
+codex --config 'mcp_servers.legionix-ui.enabled=true'
 ```
 
 It is loopback-only and exists only while the development GUI is running. A
-fresh Codex session discovers the configured server automatically. Do not add
-the endpoint to packaged/release builds.
+session using this override discovers the configured server automatically. Do
+not add the endpoint to packaged/release builds.
 
 ## Host GUI flow
 
