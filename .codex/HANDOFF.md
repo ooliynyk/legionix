@@ -2,15 +2,21 @@
 
 ## Current milestone
 
-- Branch `main`; fix commit `e828541` (`0.3.56`) is synchronized with
+- Branch `main`; fix commit `e828541` and handoff commit `8fd490f` (`0.3.56`)
+  are synchronized with
   `origin/main`.
-- Worktree is clean.
+- Worktree contains only the final live-E2E KB/handoff update; commit and push
+  it after `git diff --check`.
 - Kernel module compiles for running `7.1.2-3-cachyos`; `cargo check -p
   legionix-hal` and `git diff --check` pass.
-- DKMS `0.3.56` is installed and signed for the running kernel; its source
+- DKMS `0.3.56` is installed, signed, and now loaded for the running kernel;
+  loaded and installed `srcversion` both equal
+  `FBD63A61107531B8D614EA7`. Its source
   SHA-256 `c9134c488fab638a479e7de1114afd7f81ec057733000c1f3f598601d8c2eab9`
-  matches the committed bridge source exactly. Do not hot-reload it; ask the
-  owner for a planned reboot before live validation.
+  matches the committed bridge source exactly. The owner explicitly
+  authorized stopping Legionix processes; exact daemon/GUI/tray processes
+  were stopped, the zero-refcount module was reloaded, and all three were
+  restarted successfully without touching the desktop session.
 
 ## Verified defect and fix
 
@@ -46,36 +52,49 @@
   with complete CapData00, exact VALID+GET, one Other-method instance,
   successful read, and a `1..125°C` result. Sensor 1 has no fallback.
 
-## Live-test safety state
+## Live E2E results
 
-- The old `0.3.55` module remains loaded in memory; `0.3.56` is the installed
-  next-boot module. No module reload or firmware write occurred in this
-  investigation.
-- Baseline: profile `custom`, firmware curve
-  `[1,3,4,7,8,10,10,10,10,10]`, CPU limit 85°C, fans approximately
-  4600/4800 RPM. Re-read immediately before any test.
-- The previous sample (~58°C, 27% CPU, 17 W) failed the cooldown precondition.
-  Do not load-test until CPU/controller ≤55°C, utilization <10%, and package
-  power <10 W continuously for 60 seconds.
-- For each scenario change at most one curve point and only upward, read back,
-  use ≤10 seconds of bounded load, stop load first, cool below 65°C, then
-  restore and verify the exact prior curve.
-- Abort immediately at controller/k10temp/acpitz ≥78°C, >5°C rise in 2 s, fan
-  RPM <1800 or >20% fall while temperature rises, missing telemetry, curve or
-  profile mismatch, WMI error, or rollback error.
-- No direct EC access, guessed WMI methods, curve decreases/zero, GPU-mode
-  change, module unload, or compositor/display-session restart.
+- Corrected `fan_table` read-back exposes Custom records:
+  `(fan 1,sensor 4)`, `(fan 1,sensor 1)`, `(fan 2,sensor 5)`.
+- Bridge hwmon exposes `CPU=0x05040000`, `GPU=0x05050000`; discovery verdicts
+  are both true. Initial clean baseline was controller `50/50°C`, curve
+  `[1,3,4,7,8,10,10,10,10,10]`, fans `2900/3000 RPM`, profile `custom`.
+- Sensor-1 marker: daemon `SetFanCurve` changed only point 3 `L4→L5`.
+  Firmware read-back matched; at unchanged `50/50°C`, fans ramped to
+  `3300/3300`, exactly L5. Timed watchdog plus explicit restore returned the
+  exact curve and `2900/3000`. Sensor 1 is active at low temperatures, but its
+  physical meaning/live endpoint remains unknown.
+- GPU scenario: four `vkcube` processes used only AMD 780M. Firmware GPU rose
+  through 53°C while firmware CPU stayed below 67°C; after about 14 seconds
+  fan 2 reached exact L7 `4500 RPM` and fan 1 synchronized at `4200 RPM`.
+  A single `vkcube` had shown `amdgpu edge=55°C` while controller GPU was only
+  51°C, proving the driver sensor is not a threshold oracle.
+- CPU scenario: AVX crypto reached firmware CPU 67°C with GPU 51°C. Five
+  workers held CPU 67–68°C for 11 samples while GPU remained 51–52°C, but no
+  fan response began before GPU heat-soak reached 53°C. Dynamic isolation of
+  sensor 4 is therefore inconclusive, not failed; stronger/hotter testing was
+  refused. LLT static mapping remains the identity evidence.
+- EC upward response delay was about 14 seconds; downward RPM hysteresis after
+  the GPU scenario lasted roughly two minutes. All workloads are gone, final
+  controller temperature is `52/51°C`, fans `2900/3000`, curve and profile
+  exactly restored. No GPU mode, power policy, EC-direct path, method-8 call,
+  display manager, compositor, or session was touched.
 
-## Remaining acceptance work after reboot
+## Environmental cleanup
 
-1. Confirm loaded module is the newly installed `0.3.56` DKMS build.
-2. Verify `fan_table` emits the three corrected Custom tuples and hwmon exposes
-   labelled controller CPU/GPU temperatures.
-3. Record 1 Hz controller CPU/GPU, k10temp, amdgpu/acpitz, fan RPM, curve, and
-   profile through idle/cooldown.
-4. Run separate bounded CPU and iGPU workloads with the upward-only marker
-   protocol. This can validate CPU table 4 and GPU table 5 response
-   correlation; sensor 1 remains indirect because firmware exposes no live
-   read ABI.
-5. Restore the exact baseline curve/profile, verify read-back, update this
-   handoff with results, and report the precise evidence boundary.
+- The initial hot baseline was caused mainly by unused NordLayer 3.5.0:
+  its enabled service had spent 1d18h CPU time in an expired-token retry loop.
+  At the owner's explicit request the package, service/socket, namespaced
+  journal, `/etc/nordlayer`, runtime directory, account, and group were
+  removed. Snapper pre/post snapshots are 851/852.
+- A Firefox RDD media-decoder process had also consumed ~66% of one core for
+  over five hours and ignored SIGTERM before becoming defunct. It now consumes
+  no CPU; Firefox was not restarted and no unsafe permanent sandbox-disable
+  preference was added.
+
+## Remaining acceptance work
+
+1. Run `git diff --check`, commit and push the final KB/handoff update.
+2. Report the exact evidence boundary: sensor 1 and GPU dynamically proven;
+   CPU identity statically proven but dynamic response cannot be isolated
+   before GPU heat-soak on this hardware.

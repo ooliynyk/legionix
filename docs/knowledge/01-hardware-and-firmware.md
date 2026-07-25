@@ -212,6 +212,53 @@ based only on their numeric ranges. `FanTable_Data` holds speeds and
 `SensorTable_Data` holds thresholds in the firmware controller's sensor
 domain. Do not label thresholds as CPU-package °C.
 
+### 14APH8 live fan-demand validation (2026-07-25)
+
+The corrected V3 endpoints made a bounded live response test possible. The
+starting state was Custom profile, curve
+`[1,3,4,7,8,10,10,10,10,10]`, firmware CPU/GPU `50/50°C`, and fans
+`2900/3000 RPM`. Every curve write went through daemon `SetFanCurve`, used
+firmware read-back, had an independent timed rollback, and restored the exact
+starting curve.
+
+Results:
+
+- **Sensor 1 is a real low-temperature demand table.** With temperatures held
+  at `50/50°C`, changing only curve point 3 from `L4` to `L5` eventually moved
+  the fans from `2900/3000` to `3300/3300 RPM`, exactly the fifth RPM entry.
+  Restoring `L4` returned them to `2900/3000`. This proves that the
+  `(fan 1, sensor 1)` record participates at the observed low temperature; it
+  does not identify what physical sensor 1 measures.
+- **Sensor 5 is the V3 GPU controller input.** One `vkcube` raised
+  `amdgpu edge` to `55°C` while the firmware GPU value was only `51°C`, with
+  no fan transition. Four iGPU `vkcube` workloads raised the firmware GPU
+  value through its `53°C` threshold while firmware CPU remained below its
+  `67°C` threshold. After about 14 seconds of controller dwell/ramp delay,
+  fan 2 reached the table's `L7 = 4500 RPM`; fan 1 simultaneously reached its
+  own `L7 = 4200 RPM`. The EC therefore synchronizes both physical fans to the
+  strongest demand even though the triggering tuple is keyed to fan 2.
+- **Sensor 4 remains dynamically inconclusive, not disproven.** A fast
+  CPU-only crypto workload reached firmware CPU `67°C` while firmware GPU
+  stayed `51°C`. Five workers later held CPU at `67–68°C` for 11 samples with
+  GPU at `51–52°C`, but no fan ramp began before GPU heat-soak reached its own
+  `53°C` threshold. The GPU experiment established an approximately
+  14-second response delay, so this machine cannot safely provide a long
+  enough CPU-only dwell before the GPU input becomes a confounder. Do not
+  claim dynamic proof of the CPU table, and do not raise power limits or chase
+  the `72–92°C` thresholds to obtain it.
+
+Timing is part of the firmware contract observed here: upward fan response can
+lag a crossed threshold by roughly 14 seconds, and downward deceleration can
+retain the higher RPM for roughly two minutes after temperature and curve
+return to baseline. A test must wait for both temperatures **and RPM** to
+recover before starting the next scenario; temperature-only cooldown is not
+enough.
+
+This test also demonstrates why driver sensors are unsuitable as threshold
+oracles. `amdgpu edge` and the V3 GPU controller differed by four degrees and
+responded at different rates. Record the capability-gated controller value,
+driver value, both RPMs, curve read-back, and profile once per second.
+
 The bridge enumerates `wmi_instance_count()` and queries every instance,
 validates the fixed 72-byte record and exposes exact tuples through
 `fan_table`. `fan_max_rpm` is one cross-record ceiling. Do not map raw

@@ -62,6 +62,14 @@ but the additional observed sensor ID 1 has no validated live-read endpoint.
 Never synthesize one by changing the method-8 selector or the method-17
 attribute ID.
 
+On the reference 14APH8, fan-control timing is slow enough to affect test
+design: an upward threshold response took about 14 seconds and downward
+deceleration retained high RPM for about two minutes. Treat the response as
+asynchronous. A successful method-17 read or curve write does not imply that
+the fans have already settled; sample controller temperatures and RPM until
+the target or the bounded timeout is reached, then require full RPM recovery
+before another causal scenario.
+
 All bridge WMI evaluations are serialized by one kernel mutex. A raw-policy
 transition snapshots one value; a full working-mode transition snapshots both
 policy and dynamic route. Both roll back only when a write step returns an

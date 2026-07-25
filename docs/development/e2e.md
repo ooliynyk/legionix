@@ -34,6 +34,14 @@ Before every live run, make the preconditions explicit:
 ./scripts/e2e-preflight.sh
 ```
 
+Before a thermal/load scenario, also inspect the current top CPU consumers.
+An unrelated enabled service or a stuck browser media process can keep the
+package hot and invalidate the idle baseline even when Legionix itself is
+healthy. Do not kill unrelated processes automatically: identify the exact
+PID/unit, report it, and obtain the owner's direction. Require a stable
+temperature, package-power, utilization, and RPM baseline rather than relying
+on temperature alone.
+
 Run the actual GUI against the running `legionixd` and firmware, while exposing
 Slint's development-only, loopback MCP endpoint:
 
