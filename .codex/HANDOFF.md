@@ -110,8 +110,7 @@
 
 ## Remaining acceptance work
 
-1. Commit and push the V3 CPU/GPU readout change.
-2. In a future session started with
-   `codex --config 'mcp_servers.legionix-ui.enabled=true'`, run a read-only
-   semantic assertion that the live Custom point readout exposes only localized
-   CPU and GPU rows. Do not apply or edit the curve for that check.
+In a future session started with
+`codex --config 'mcp_servers.legionix-ui.enabled=true'`, run a read-only
+semantic assertion that the live Custom point readout exposes only localized
+CPU and GPU rows. Do not apply or edit the curve for that check.
