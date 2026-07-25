@@ -27,9 +27,11 @@
 - Use `legionix-hardware-safety` before a hardware-affecting change or test.
   Keep operations reversible and verify firmware/kernel read-back.
 - Use `legionix-release-provenance` before diagnosing an updater, installer,
-  tray, or installed/published artifact mismatch. Do not invoke the full
-  provenance workflow for a routine pre-push version bump; compare the
-  workspace version and unpublished bump against `@{upstream}` directly.
+  tray, or installed/published artifact mismatch.
+- Do not bump the workspace version for every commit. Batch related changes
+  under the current version and bump only at a meaningful release checkpoint,
+  after a coherent set of user-facing changes has accumulated or when preparing
+  an actual release.
 - Never restart the display manager, compositor, or the user's session as part of an automated test.
 
 ## Delegation
