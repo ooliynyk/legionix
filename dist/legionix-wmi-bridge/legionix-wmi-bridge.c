@@ -1399,6 +1399,11 @@ static ssize_t profile_tunables_store(struct device *dev,
 	err = legionix_wmi_get_feature(attr_id, &before);
 	if (err)
 		goto out;
+	if (before < record.min_value || before > record.max_value ||
+	    (before - record.min_value) % record.step) {
+		err = -EPROTO;
+		goto out;
+	}
 	if (before == value) {
 		err = 0;
 		goto out;

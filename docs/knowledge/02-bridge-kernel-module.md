@@ -90,9 +90,11 @@ Standard-profile tuning follows the same fail-closed shape. User space never
 uses the page-sized diagnostic `capdata01` text as write authority: the bridge
 scans every WMI instance internally and suppresses `profile_tunables` if that
 inventory is incomplete. The daemon validates a whole requested batch before
-the first write, serializes it with other hardware mutations, and restores
-earlier records if a later record fails. Applying these values does not switch
-the active platform profile.
+the first write, requires the `lenovo-wmi-gamezone` provider plus an advertised
+matching profile choice, serializes it with other hardware mutations, and
+restores earlier records if a later record fails. The bridge also refuses a
+write when the snapshot value itself is outside the declared range/step grid.
+Applying these values does not switch the active platform profile.
 
 ## `union acpi_object` handling — the type-coercion issue
 

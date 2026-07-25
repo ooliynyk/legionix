@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Result, wmi_bridge};
+use crate::{Error, Result, profile::ProfileInterface, wmi_bridge};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileTunable {
@@ -85,8 +85,30 @@ fn map_records(records: Vec<wmi_bridge::ProfileTunable>) -> Result<Vec<ProfileTu
         .collect()
 }
 
+fn filter_advertised(
+    records: Vec<ProfileTunable>,
+    provider: &str,
+    choices: &[String],
+) -> Result<Vec<ProfileTunable>> {
+    if provider != "lenovo-wmi-gamezone" {
+        return Err(Error::NotSupported(format!(
+            "standard profile tuning requires lenovo-wmi-gamezone, found {}",
+            provider
+        )));
+    }
+    Ok(records
+        .into_iter()
+        .filter(|record| choices.contains(&record.profile))
+        .collect())
+}
+
 pub fn list() -> Result<Vec<ProfileTunable>> {
-    map_records(wmi_bridge::get_profile_tunables()?)
+    let interface = ProfileInterface::discover()?;
+    filter_advertised(
+        map_records(wmi_bridge::get_profile_tunables()?)?,
+        interface.provider(),
+        &interface.choices,
+    )
 }
 
 fn rollback(before: &[ProfileTunable], applied: &[u32]) -> std::result::Result<(), Vec<String>> {
@@ -205,5 +227,38 @@ mod tests {
         };
         assert!(map_records(vec![record(0x0101_ff00)]).is_err());
         assert!(map_records(vec![record(0x0199_0300)]).is_err());
+    }
+
+    #[test]
+    fn requires_gamezone_and_matching_advertised_choice() {
+        let records = vec![ProfileTunable {
+            raw_id: 0x0101_0300,
+            profile: "performance".into(),
+            name: "ppt_pl2_sppt".into(),
+            current: 54,
+            default: 60,
+            step: 1,
+            min: 20,
+            max: 100,
+        }];
+        assert!(
+            filter_advertised(
+                records.clone(),
+                "legacy-acpi-platform-profile",
+                &["performance".into()]
+            )
+            .is_err()
+        );
+        assert!(
+            filter_advertised(records.clone(), "lenovo-wmi-gamezone", &["balanced".into()])
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            filter_advertised(records, "lenovo-wmi-gamezone", &["performance".into()])
+                .unwrap()
+                .len(),
+            1
+        );
     }
 }
