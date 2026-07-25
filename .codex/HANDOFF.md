@@ -2,14 +2,15 @@
 
 ## Current milestone
 
-- Branch `main`, baseline `206a59b` (`0.3.56`) is synchronized with
+- Branch `main`; fix commit `e828541` (`0.3.56`) is synchronized with
   `origin/main`.
-- Worktree contains the verified source fix and KB updates, not yet committed:
-  `dist/legionix-wmi-bridge/legionix-wmi-bridge.c` and knowledge pages 01/02.
+- Worktree is clean.
 - Kernel module compiles for running `7.1.2-3-cachyos`; `cargo check -p
   legionix-hal` and `git diff --check` pass.
-- Do not hot-reload the module. Install the `0.3.56` DKMS source for next boot,
-  commit/push, then ask the owner for a planned reboot before live validation.
+- DKMS `0.3.56` is installed and signed for the running kernel; its source
+  SHA-256 `c9134c488fab638a479e7de1114afd7f81ec057733000c1f3f598601d8c2eab9`
+  matches the committed bridge source exactly. Do not hot-reload it; ask the
+  owner for a planned reboot before live validation.
 
 ## Verified defect and fix
 
@@ -47,8 +48,9 @@
 
 ## Live-test safety state
 
-- Installed/running DKMS is still `0.3.55`; no module reload or firmware write
-  has occurred in this investigation.
+- The old `0.3.55` module remains loaded in memory; `0.3.56` is the installed
+  next-boot module. No module reload or firmware write occurred in this
+  investigation.
 - Baseline: profile `custom`, firmware curve
   `[1,3,4,7,8,10,10,10,10,10]`, CPU limit 85°C, fans approximately
   4600/4800 RPM. Re-read immediately before any test.
