@@ -31,9 +31,13 @@
   - `(fan 1, sensor 1)` — additional CPU-fan demand table, sensor meaning and
     live endpoint unknown;
   - `(fan 2, sensor 5)` — LLT V3 GPU table.
-- They are simultaneous controller inputs, not proven sequential pieces of one
-  temperature curve. Sensor-1 tails at `127` are likely inactive points, but
-  that interpretation remains non-authoritative.
+- They are simultaneous strongest-demand inputs, but their thresholds
+  intentionally form an effective low/middle/high envelope: sensor 1 provides
+  distinct `40/45/50` steps then disables its tail with `127`; GPU repeats 53
+  for the first four stages then provides the middle range; CPU repeats 67 for
+  the first four stages then provides the high tail. This confirms the
+  owner's ordering observation without treating the records as one
+  single-sensor table.
 
 ## Firmware temperature ABI
 

@@ -205,12 +205,26 @@ For the observed Custom records:
 - `(fan 1, sensor 1)` is an additional CPU-fan demand table whose sensor name
   and live-read ABI remain unknown.
 
-These are simultaneous controller inputs, not three proven consecutive
-segments of one temperature axis. In particular, thresholds ending in `127`
-are consistent with unused/deactivated tail stages; do not concatenate tables
-based only on their numeric ranges. `FanTable_Data` holds speeds and
+These are simultaneous controller inputs evaluated through strongest-demand
+selection, not one literal single-sensor table. However, their threshold
+layout is intentionally complementary and creates an effective low → middle →
+high envelope:
+
+- sensor 1 supplies the only distinct low-temperature steps `40 → 45 → 50`;
+  its remaining `127` entries disable that input's higher stages;
+- GPU sensor 5 repeats `53` across the first four stages, then supplies the
+  middle steps `56 → 59 → 63 → 68 → 74`;
+- CPU sensor 4 repeats `67` across the first four stages, then extends the high
+  tail `72 → 76 → 80 → 83 → 88 → 92`.
+
+For the active curve `[L1,L3,L4,L7,L8,L10,…]`, the repeated first-four
+thresholds in the CPU/GPU tables mean those tables do not create separate
+temperature steps for `L1/L3/L4`; sensor 1 does. This is why the three records
+look and behave like consecutive low/middle/high sections even though the EC
+still evaluates independent sensors in parallel and overlapping GPU/CPU
+ranges use the strongest demand. `FanTable_Data` holds speeds and
 `SensorTable_Data` holds thresholds in the firmware controller's sensor
-domain. Do not label thresholds as CPU-package °C.
+domain. Do not relabel them as one CPU-package temperature axis.
 
 ### 14APH8 live fan-demand validation (2026-07-25)
 
