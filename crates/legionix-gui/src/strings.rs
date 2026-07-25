@@ -216,6 +216,9 @@ pub fn ui_text(lang: Lang) -> UiText {
         updates_desc: s("settings.updates_desc", lang),
         auto_update: s("settings.auto_update", lang),
         update_interval: s("settings.update_interval", lang),
+        dashboard_refresh_interval: s("settings.dashboard_refresh_interval", lang),
+        dashboard_refresh_interval_desc: s("settings.dashboard_refresh_interval_desc", lang),
+        time_sec: s("time.sec", lang),
         time_min: s("time.min", lang),
         time_hour: s("time.hour", lang),
         check_now: s("settings.check_now", lang),
@@ -254,6 +257,24 @@ mod tests {
                 assert!(
                     !value.contains("preset."),
                     "unresolved preset action label in {}: {value}",
+                    lang.code()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn dashboard_refresh_labels_resolve_in_every_shipped_locale() {
+        for lang in [Lang::En, Lang::Uk] {
+            let text = ui_text(lang);
+            for value in [
+                text.dashboard_refresh_interval,
+                text.dashboard_refresh_interval_desc,
+                text.time_sec,
+            ] {
+                assert!(
+                    !value.contains("settings.") && !value.contains("time."),
+                    "unresolved dashboard refresh label in {}: {value}",
                     lang.code()
                 );
             }

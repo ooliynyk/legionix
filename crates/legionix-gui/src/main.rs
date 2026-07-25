@@ -12,6 +12,7 @@ mod strings;
 mod theme;
 mod update;
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -261,11 +262,9 @@ fn init_logging() {
     }
 }
 
-fn sensor_poll_interval_ms(page: i32) -> Option<u64> {
+fn sensor_poll_interval_ms(page: i32, dashboard_interval_ms: u64) -> Option<u64> {
     match page {
-        // Dashboard telemetry remains responsive without forcing the daemon
-        // through a complete hardware snapshot every second.
-        0 => Some(2_000),
+        0 => Some(dashboard_interval_ms),
         // Battery values and charge state change much more slowly.
         2 => Some(5_000),
         _ => None,
@@ -354,22 +353,32 @@ fn main() -> Result<(), slint::PlatformError> {
                     if let Some(app) = weak.upgrade()
                         && app.window().is_visible()
                     {
-                        service::refresh_sensors(&app);
+                        service::refresh_telemetry(&app);
                     }
                 },
             );
         })
     };
-    restart_timer(sensor_poll_interval_ms(0).unwrap_or(2_000));
+    let dashboard_interval_ms = Rc::new(Cell::new(
+        legionix_core::GuiConfig::load().effective_dashboard_refresh_interval_ms() as u64,
+    ));
+    app.set_dashboard_refresh_interval_ms(dashboard_interval_ms.get() as i32);
+    restart_timer(sensor_poll_interval_ms(0, dashboard_interval_ms.get()).unwrap_or(2_000));
     {
         let restart = restart_timer.clone();
+        let dashboard_interval_ms = dashboard_interval_ms.clone();
         let weak = app.as_weak();
         app.on_set_page_hint(move |page| {
             // Only pages that render live sensor scalars need polling:
             // Dashboard (0, tight) and Battery (2, relaxed). Others stop
             // the timer — no reason to redraw scalar strings under a
             // static Performance / System / Settings screen.
-            restart(sensor_poll_interval_ms(page).unwrap_or(0));
+            restart(sensor_poll_interval_ms(page, dashboard_interval_ms.get()).unwrap_or(0));
+            if page == 4
+                && let Some(app) = weak.upgrade()
+            {
+                service::refresh_sensors(&app);
+            }
             // Clear the stale "up to date" / update-available banner when
             // navigating away from Settings (page 4) so it doesn't linger
             // across tab switches.
@@ -377,6 +386,29 @@ fn main() -> Result<(), slint::PlatformError> {
                 && let Some(app) = weak.upgrade()
             {
                 app.set_update_info_text("".into());
+            }
+        });
+    }
+    {
+        let restart = restart_timer.clone();
+        let dashboard_interval_ms = dashboard_interval_ms.clone();
+        let weak = app.as_weak();
+        app.on_set_dashboard_refresh_interval(move |interval_ms| {
+            let cfg = legionix_core::GuiConfig::update(|cfg| {
+                cfg.dashboard_refresh_interval_ms = interval_ms;
+            });
+            match cfg {
+                Ok(cfg) => {
+                    let interval_ms = cfg.effective_dashboard_refresh_interval_ms();
+                    dashboard_interval_ms.set(interval_ms as u64);
+                    if let Some(app) = weak.upgrade() {
+                        app.set_dashboard_refresh_interval_ms(interval_ms);
+                        if app.get_page() == 0 {
+                            restart(interval_ms as u64);
+                        }
+                    }
+                }
+                Err(error) => log::warn!("dashboard interval persistence failed: {error}"),
             }
         });
     }
@@ -456,10 +488,10 @@ mod polling_tests {
 
     #[test]
     fn only_live_telemetry_pages_poll() {
-        assert_eq!(sensor_poll_interval_ms(0), Some(2_000));
-        assert_eq!(sensor_poll_interval_ms(2), Some(5_000));
+        assert_eq!(sensor_poll_interval_ms(0, 3_000), Some(3_000));
+        assert_eq!(sensor_poll_interval_ms(2, 3_000), Some(5_000));
         for page in [1, 3, 4, 99] {
-            assert_eq!(sensor_poll_interval_ms(page), None);
+            assert_eq!(sensor_poll_interval_ms(page, 3_000), None);
         }
     }
 }

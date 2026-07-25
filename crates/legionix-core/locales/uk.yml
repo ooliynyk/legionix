@@ -137,6 +137,8 @@ settings:
   updates_desc: Перевірка нових версій на GitHub.
   auto_update: Перевіряти автоматично
   update_interval: Інтервал перевірки
+  dashboard_refresh_interval: Частота оновлення Dashboard
+  dashboard_refresh_interval_desc: Як часто оновлювати показники на Dashboard.
   auto_apply_preset_desc: "Коли перемикаєте профіль на Custom — автоматично повторно застосовує активний пресет. Firmware іноді скидає лімити при виході з Custom; цей перемикач їх відновлює без ручного натискання Apply. Кожен перехід у Custom викликає polkit-запит."
   check_now: Перевірити зараз
   update_available: "Доступне оновлення: %{tag} (%{date})"
@@ -244,6 +246,7 @@ sysinfo:
   threads: потоків
 
 time:
+  sec: с
   min: хв
   hour: год
 

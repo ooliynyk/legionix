@@ -12,6 +12,7 @@ use zbus::proxy;
 )]
 pub trait Manager {
     fn status(&self) -> zbus::Result<String>;
+    fn telemetry(&self) -> zbus::Result<String>;
     fn set_profile(&self, profile: &str) -> zbus::Result<()>;
     fn apply_profile_state(
         &self,

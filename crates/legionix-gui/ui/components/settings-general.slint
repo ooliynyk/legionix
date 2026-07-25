@@ -8,6 +8,7 @@ export component SettingsGeneral inherits VerticalLayout {
     in property <UiText> t;
     in property <int> language-index;
     in property <bool> autostart;
+    in property <int> dashboard-refresh-interval-ms: 2000;
     in property <[string]> auto-profile-options;
     in property <[string]> automation-preset-options;
     // Index in auto-profile-options (which includes Off at zero).
@@ -20,6 +21,7 @@ export component SettingsGeneral inherits VerticalLayout {
     in property <[string]> rule-profile-options;
     callback set-language(int);
     callback set-autostart(bool);
+    callback set-dashboard-refresh-interval(int);
     callback set-profile-on-ac(int);
     callback set-preset-on-ac(int);
     callback set-profile-on-battery(int);
@@ -48,6 +50,35 @@ export component SettingsGeneral inherits VerticalLayout {
             model: [root.t.automatic, "English", "Українська"];
             current-index: root.language-index;
             selected(v) => { root.set-language(self.current-index); }
+        }
+    }
+
+    SettingsRow {
+        title: root.t.dashboard-refresh-interval;
+        description: root.t.dashboard-refresh-interval-desc;
+        ComboBox {
+            accessible-label: root.t.dashboard-refresh-interval;
+            width: 200px;
+            model: [
+                "1 " + root.t.time-sec,
+                "2 " + root.t.time-sec,
+                "3 " + root.t.time-sec,
+                "5 " + root.t.time-sec,
+                "10 " + root.t.time-sec,
+            ];
+            current-index: root.dashboard-refresh-interval-ms == 1000 ? 0
+                         : root.dashboard-refresh-interval-ms == 2000 ? 1
+                         : root.dashboard-refresh-interval-ms == 3000 ? 2
+                         : root.dashboard-refresh-interval-ms == 5000 ? 3
+                         : 4;
+            selected(v) => {
+                root.set-dashboard-refresh-interval(
+                    self.current-index == 0 ? 1000
+                  : self.current-index == 1 ? 2000
+                  : self.current-index == 2 ? 3000
+                  : self.current-index == 3 ? 5000
+                  : 10000);
+            }
         }
     }
 

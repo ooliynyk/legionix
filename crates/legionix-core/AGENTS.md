@@ -27,10 +27,10 @@ Sysfs/firmware access layer + shared state. No UI, no D-Bus service code
 - **No process assumptions**: core is linked into CLI, daemon, GUI and tray —
   no blocking prompts, no GUI deps, no session-bus requirements outside the
   `client` feature.
-- **Telemetry versus safety scans**: high-frequency snapshots may cache the
-  expensive `/proc/*/fd` dGPU-consumer inventory for at most five seconds.
-  Hardware/process mutations must bypass that display cache and perform a
-  fresh, fail-closed HAL scan immediately before acting.
+- **Telemetry versus inventory**: high-frequency snapshots never walk
+  `/proc/*/fd`. Explicit full-status refreshes may inventory dGPU consumers;
+  hardware/process mutations must independently perform a fresh, fail-closed
+  HAL scan immediately before acting.
 
 ## Verification
 

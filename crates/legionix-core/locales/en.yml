@@ -137,6 +137,8 @@ settings:
   updates_desc: Check for new versions on GitHub.
   auto_update: Check automatically
   update_interval: Check interval
+  dashboard_refresh_interval: Dashboard refresh
+  dashboard_refresh_interval_desc: How often live Dashboard metrics are updated.
   check_now: Check now
   update_available: "Update available: %{tag} (%{date})"
   update_available_label: "Update available:"
@@ -243,6 +245,7 @@ sysinfo:
   threads: threads
 
 time:
+  sec: s
   min: min
   hour: h
 

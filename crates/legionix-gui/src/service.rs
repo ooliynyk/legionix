@@ -110,17 +110,25 @@ pub fn snapshot() -> sensors::Snapshot {
     sensors::snapshot().unwrap_or_default()
 }
 
+/// Periodic live metrics without the expensive full process inventory.
+pub fn telemetry_snapshot() -> sensors::Snapshot {
+    if let Some(proxy) = client::connect()
+        && let Ok(json) = proxy.telemetry()
+        && let Ok(snap) = serde_json::from_str(&json)
+    {
+        return snap;
+    }
+    sensors::telemetry_snapshot().unwrap_or_default()
+}
+
 /// Serialise concurrent snapshot samples — a Timer that fires while a previous
 /// sample is still in flight would otherwise stack worker threads. First tick
 /// wins, subsequent ticks are dropped until the in-flight one finishes.
 static SAMPLING: AtomicBool = AtomicBool::new(false);
+static TELEMETRY_SAMPLING: AtomicBool = AtomicBool::new(false);
 
-/// Fire-and-forget: sample sensors on a worker thread, apply results on the
-/// event loop. Non-blocking — safe to call from a Timer callback without
-/// stalling UI scrolling / animation. Callers see the same public API as
-/// before; the split into sample+apply is internal.
-pub fn refresh_sensors(app: &AppWindow) {
-    if SAMPLING
+fn refresh_with(app: &AppWindow, sampling: &'static AtomicBool, sample: fn() -> sensors::Snapshot) {
+    if sampling
         .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
         .is_err()
     {
@@ -128,12 +136,22 @@ pub fn refresh_sensors(app: &AppWindow) {
     }
     let weak = app.as_weak();
     std::thread::spawn(move || {
-        let snap = snapshot();
+        let snap = sample();
         let _ = weak.upgrade_in_event_loop(move |app| {
             apply_snapshot(&app, snap);
-            SAMPLING.store(false, Ordering::Release);
+            sampling.store(false, Ordering::Release);
         });
     });
+}
+
+/// Fire-and-forget full inventory for explicit refreshes and action read-back.
+pub fn refresh_sensors(app: &AppWindow) {
+    refresh_with(app, &SAMPLING, snapshot);
+}
+
+/// Fire-and-forget live telemetry for Dashboard/Battery timers.
+pub fn refresh_telemetry(app: &AppWindow) {
+    refresh_with(app, &TELEMETRY_SAMPLING, telemetry_snapshot);
 }
 
 fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
@@ -167,68 +185,70 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
     // listing them would tempt the user into killing their session, so
     // hide them from the UI (they're also silently skipped by the
     // Kill/Restart actions on the daemon side for the same reason).
-    let hide = |name: &str| {
-        matches!(
-            name,
-            "nvidia-powerd"
-                | "kwin_wayland"
-                | "kwin_x11"
-                | "kwin"
-                | "plasmashell"
-                | "mutter"
-                | "gnome-shell"
-                | "sway"
-                | "hyprland"
-                | "Xorg"
-                | "Xwayland"
-                | "sddm"
-                | "sddm-greeter"
-                | "gdm"
-        )
-    };
-    let consumer_name = |c: &legionix_core::gpu::DGpuConsumer| {
-        if c.name.is_empty() {
-            format!("pid {}", c.pid)
-        } else {
-            c.name.clone()
-        }
-    };
-    let mut consumer_names: Vec<String> = snap
-        .dgpu_consumers
-        .iter()
-        .filter(|c| !hide(&c.name))
-        .map(consumer_name)
-        .collect();
-    consumer_names.sort();
-    consumer_names.dedup();
-    app.set_has_dgpu_consumers(!consumer_names.is_empty());
-    app.set_dgpu_consumers_many(consumer_names.len() > 2);
-    app.set_dgpu_consumers_text(
-        consumer_names
+    if snap.dgpu_consumers_scan_requested && snap.dgpu_consumers_scan_complete {
+        let hide = |name: &str| {
+            matches!(
+                name,
+                "nvidia-powerd"
+                    | "kwin_wayland"
+                    | "kwin_x11"
+                    | "kwin"
+                    | "plasmashell"
+                    | "mutter"
+                    | "gnome-shell"
+                    | "sway"
+                    | "hyprland"
+                    | "Xorg"
+                    | "Xwayland"
+                    | "sddm"
+                    | "sddm-greeter"
+                    | "gdm"
+            )
+        };
+        let consumer_name = |c: &legionix_core::gpu::DGpuConsumer| {
+            if c.name.is_empty() {
+                format!("pid {}", c.pid)
+            } else {
+                c.name.clone()
+            }
+        };
+        let mut consumer_names: Vec<String> = snap
+            .dgpu_consumers
             .iter()
-            .map(|name| format!("• {name}"))
-            .collect::<Vec<_>>()
-            .join("\n")
-            .into(),
-    );
-    let mut system_consumer_names: Vec<String> = snap
-        .dgpu_consumers
-        .iter()
-        .filter(|c| hide(&c.name))
-        .map(consumer_name)
-        .collect();
-    system_consumer_names.sort();
-    system_consumer_names.dedup();
-    app.set_has_system_dgpu_consumers(!system_consumer_names.is_empty());
-    app.set_system_dgpu_consumers_many(system_consumer_names.len() > 2);
-    app.set_system_dgpu_consumers_text(
-        system_consumer_names
+            .filter(|c| !hide(&c.name))
+            .map(consumer_name)
+            .collect();
+        consumer_names.sort();
+        consumer_names.dedup();
+        app.set_has_dgpu_consumers(!consumer_names.is_empty());
+        app.set_dgpu_consumers_many(consumer_names.len() > 2);
+        app.set_dgpu_consumers_text(
+            consumer_names
+                .iter()
+                .map(|name| format!("• {name}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+                .into(),
+        );
+        let mut system_consumer_names: Vec<String> = snap
+            .dgpu_consumers
             .iter()
-            .map(|name| format!("• {name}"))
-            .collect::<Vec<_>>()
-            .join("\n")
-            .into(),
-    );
+            .filter(|c| hide(&c.name))
+            .map(consumer_name)
+            .collect();
+        system_consumer_names.sort();
+        system_consumer_names.dedup();
+        app.set_has_system_dgpu_consumers(!system_consumer_names.is_empty());
+        app.set_system_dgpu_consumers_many(system_consumer_names.len() > 2);
+        app.set_system_dgpu_consumers_text(
+            system_consumer_names
+                .iter()
+                .map(|name| format!("• {name}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+                .into(),
+        );
+    }
     let has_dgpu = snap.gpus.iter().any(|gpu| gpu.kind == "Discrete");
     let dgpu_states: Vec<GpuRuntimeState> = snap
         .gpus
@@ -257,11 +277,13 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
     app.set_dgpu_runtime_known(dgpu_runtime_state != GpuRuntimeState::Unknown);
     app.set_has_nvidia_dgpu(has_nvidia_dgpu);
     app.set_dgpu_deactivation_supported(snap.dgpu_deactivation_supported);
-    app.set_nvidia_unload_blocked(
-        snap.nvidia_active_display.unwrap_or(true)
-            || !snap.dgpu_consumers_scan_complete
-            || !snap.dgpu_consumers.is_empty(),
-    );
+    if snap.dgpu_consumers_scan_requested {
+        app.set_nvidia_unload_blocked(
+            !snap.dgpu_consumers_scan_complete
+                || snap.nvidia_active_display.unwrap_or(true)
+                || !snap.dgpu_consumers.is_empty(),
+        );
+    }
     let lang = crate::i18n::effective_lang();
     let labels: Vec<SharedString> = snap
         .gpu_modes

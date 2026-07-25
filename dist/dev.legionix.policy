@@ -4,6 +4,7 @@
 <policyconfig>
   <vendor>legionix</vendor>
 
+  <!-- Read-only Status and Telemetry do not require authorization. -->
   <action id="dev.legionix.manage">
     <description>Manage Legion platform profile and firmware tunables</description>
     <message>Authentication is required to change Legion performance settings</message>

@@ -14,6 +14,9 @@ an active local session to manage settings without passwords.
   thread/timeouts.
 - Interface changes are breaking for installed CLIs/GUIs; keep methods
   backward compatible or version them.
+- `Status` is the explicit full snapshot and may inventory dGPU holders.
+  `Telemetry` is the high-frequency read surface and must not walk
+  `/proc/*/fd`; mutations still run their own fresh fail-closed preflight.
 
 ## Verification
 

@@ -399,6 +399,13 @@ impl Service {
         Ok(value.to_string())
     }
 
+    /// Live dashboard/battery metrics without the full process inventory.
+    fn telemetry(&self) -> fdo::Result<String> {
+        let _mutation = self.lock_mutations()?;
+        serde_json::to_string(&sensors::telemetry_snapshot().map_err(to_fdo)?)
+            .map_err(|error| fdo::Error::Failed(error.to_string()))
+    }
+
     async fn set_profile(
         &self,
         #[zbus(header)] header: Header<'_>,

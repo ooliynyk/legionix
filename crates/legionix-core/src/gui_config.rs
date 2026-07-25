@@ -23,6 +23,10 @@ pub struct GuiConfig {
     /// `MIN_UPDATE_INTERVAL_MIN..=MAX_UPDATE_INTERVAL_MIN` at read time.
     #[serde(default = "default_update_interval_min")]
     pub update_check_interval_min: i32,
+    /// Dashboard telemetry refresh interval in milliseconds. Only values
+    /// exposed by Settings are accepted at read time.
+    #[serde(default = "default_dashboard_refresh_interval_ms")]
+    pub dashboard_refresh_interval_ms: i32,
     /// One-time preference migrations. Revision 1 replaces the pre-release
     /// interval choice with the new daily default; later choices persist.
     #[serde(default)]
@@ -141,12 +145,25 @@ fn default_update_interval_min() -> i32 {
     24 * 60
 }
 
+pub const DASHBOARD_REFRESH_INTERVALS_MS: [i32; 5] = [1_000, 2_000, 3_000, 5_000, 10_000];
+
+fn default_dashboard_refresh_interval_ms() -> i32 {
+    2_000
+}
+
 const CURRENT_UPDATE_INTERVAL_REVISION: u8 = 1;
 
 impl GuiConfig {
     pub fn effective_update_interval_min(&self) -> i32 {
         self.update_check_interval_min
             .clamp(MIN_UPDATE_INTERVAL_MIN, MAX_UPDATE_INTERVAL_MIN)
+    }
+
+    pub fn effective_dashboard_refresh_interval_ms(&self) -> i32 {
+        DASHBOARD_REFRESH_INTERVALS_MS
+            .contains(&self.dashboard_refresh_interval_ms)
+            .then_some(self.dashboard_refresh_interval_ms)
+            .unwrap_or_else(default_dashboard_refresh_interval_ms)
     }
 
     fn migrate(&mut self) -> bool {
@@ -167,6 +184,7 @@ impl Default for GuiConfig {
             font_scale: default_font_scale(),
             auto_update_check: default_auto_update(),
             update_check_interval_min: default_update_interval_min(),
+            dashboard_refresh_interval_ms: default_dashboard_refresh_interval_ms(),
             update_interval_revision: CURRENT_UPDATE_INTERVAL_REVISION,
             verified_custom_fan_curve: None,
             tray_icon_style: default_tray_icon_style(),
@@ -364,6 +382,22 @@ mod tests {
         assert!(pre_release_choice.migrate());
         assert_eq!(pre_release_choice.effective_update_interval_min(), 24 * 60);
         assert!(!pre_release_choice.migrate());
+    }
+
+    #[test]
+    fn dashboard_refresh_uses_supported_intervals_only() {
+        let mut config = GuiConfig::default();
+        assert_eq!(config.effective_dashboard_refresh_interval_ms(), 2_000);
+        for interval in super::DASHBOARD_REFRESH_INTERVALS_MS {
+            config.dashboard_refresh_interval_ms = interval;
+            assert_eq!(config.effective_dashboard_refresh_interval_ms(), interval);
+        }
+        config.dashboard_refresh_interval_ms = 17;
+        assert_eq!(config.effective_dashboard_refresh_interval_ms(), 2_000);
+
+        let legacy: GuiConfig = serde_json::from_str(r#"{"language":"uk"}"#)
+            .expect("legacy config without dashboard interval");
+        assert_eq!(legacy.effective_dashboard_refresh_interval_ms(), 2_000);
     }
 
     #[test]

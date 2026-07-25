@@ -46,10 +46,11 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
   raw identity instead of guessing.
 - **No DE branches** in look (root rule); capability checks (tray host
   presence) may branch on the environment, styling may not.
-- **Bounded telemetry polling**: Dashboard samples at two seconds, Battery at
-  five seconds, static pages stop polling, and hidden windows skip timer
-  samples. Keep immediate explicit refreshes after user actions; do not restore
-  a global one-second full-status loop.
+- **Bounded telemetry polling**: Dashboard samples at the persisted Settings
+  interval (1/2/3/5/10 seconds, default 2), Battery at five seconds, static
+  pages stop polling, and hidden windows skip timer samples. Periodic samples
+  use scan-free `Telemetry`; entering Settings and explicit actions may request
+  full `Status` inventory. Do not restore a global full-status loop.
 
 ## Verification
 

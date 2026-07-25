@@ -37,6 +37,7 @@ export component SettingsPage inherits VerticalLayout {
 
     in property <int> language-index;
     in property <bool> autostart;
+    in property <int> dashboard-refresh-interval-ms: 2000;
     in property <int> font-scale-index;
     in property <int> theme-index;
     in property <int> tray-icon-style-index;
@@ -51,6 +52,7 @@ export component SettingsPage inherits VerticalLayout {
     in property <[string]> rule-profile-options;
     callback set-language(int);
     callback set-autostart(bool);
+    callback set-dashboard-refresh-interval(int);
     callback set-font-scale(int);
     callback set-theme(int);
     callback set-tray-icon-style(int);
@@ -163,6 +165,7 @@ export component SettingsPage inherits VerticalLayout {
                 t: root.t;
                 language-index: root.language-index;
                 autostart: root.autostart;
+                dashboard-refresh-interval-ms: root.dashboard-refresh-interval-ms;
                 auto-profile-options: root.auto-profile-options;
                 automation-preset-options: root.automation-preset-options;
                 custom-profile-option-index: root.custom-profile-option-index;
@@ -174,6 +177,7 @@ export component SettingsPage inherits VerticalLayout {
                 rule-profile-options: root.rule-profile-options;
                 set-language(i) => { root.set-language(i); }
                 set-autostart(v) => { root.set-autostart(v); }
+                set-dashboard-refresh-interval(v) => { root.set-dashboard-refresh-interval(v); }
                 set-profile-on-ac(i) => { root.set-profile-on-ac(i); }
                 set-preset-on-ac(i) => { root.set-preset-on-ac(i); }
                 set-profile-on-battery(i) => { root.set-profile-on-battery(i); }
