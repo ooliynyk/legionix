@@ -38,9 +38,12 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
 - **Component size**: a page/component approaching ~400 lines gets split
   along visual-section boundaries into `components/`.
 - **Fan curve evidence**: render the editable L1..L10 transport as one
-  connected curve. Point readouts show every complete Custom-mode firmware
-  table's controller threshold and RPM with raw identity; never collapse
-  disagreeing tables or guess CPU/GPU labels from raw IDs.
+  connected curve. On the validated V3 layout, compose `(fan 1,sensor 1)` low
+  thresholds followed by `(fan 1,sensor 4)` high thresholds into CPU and show
+  `(fan 2,sensor 5)` as GPU, so every point has exactly CPU and GPU
+  temperature/RPM readouts. Require matching fan-1 RPM tables and the
+  sensor-1 `127` disabled tail; otherwise preserve every complete table with
+  raw identity instead of guessing.
 - **No DE branches** in look (root rule); capability checks (tray host
   presence) may branch on the environment, styling may not.
 

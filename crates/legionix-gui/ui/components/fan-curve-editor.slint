@@ -9,8 +9,8 @@ export component FanCurveEditor inherits VerticalLayout {
     // Fan curve is rendered only when firmware exposes a complete editable
     // curve; all thresholds and RPM values come from that runtime table.
     in-out property <[int]> fan-curve: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-    // Flattened 10-value temperature and RPM arrays for every Custom-mode
-    // LENOVO_FAN_TABLE_DATA record. Labels preserve raw firmware identity.
+    // Flattened 10-value temperature and RPM arrays. A validated V3 layout
+    // supplies CPU/GPU rows; unknown layouts preserve raw firmware identity.
     in property <[string]> fan-curve-table-labels: [];
     in property <[int]> fan-curve-table-temps: [];
     in property <[int]> fan-curve-table-rpms: [];
@@ -105,8 +105,8 @@ export component FanCurveEditor inherits VerticalLayout {
         }
 
         // The curve is a real connected path. Its Y coordinate stays the
-        // portable firmware percentage (L1..L10); exact °C/RPM pairs for
-        // every Custom-mode table are shown in the selected-point readout.
+        // portable firmware percentage (L1..L10); exact °C/RPM pairs from
+        // the validated CPU/GPU composition or raw fallback appear below.
         Path {
             x: chart.margin-left + chart.point-inset;
             y: chart.margin-top + chart.point-inset;

@@ -1,12 +1,24 @@
-# Legionix handoff — 2026-07-25 (V3 fan-table/live-temperature validation)
+# Legionix handoff — 2026-07-25 (V3 fan-curve CPU/GPU readout)
 
 ## Current milestone
 
-- Branch `main`; fix commit `e828541` and handoff commit `8fd490f` (`0.3.56`)
-  are synchronized with
-  `origin/main`.
-- Worktree contains only the final live-E2E KB/handoff update; commit and push
-  it after `git diff --check`.
+- Branch `main`; workspace version `0.3.57`.
+- The V3 fan-table decoder, controller-temperature endpoints, live-response
+  evidence, and detailed KB are synchronized with `origin/main` through
+  `bce0c83`.
+- The GUI now recognizes only the validated three-record V3 layout and presents
+  exactly two point rows:
+  - CPU thresholds `40,45,50,67,72,76,80,83,88,92`, composed from
+    `(fan 1,sensor 1)` low stages followed by `(fan 1,sensor 4)` high stages;
+  - GPU thresholds `53,53,53,53,56,59,63,68,74,74` from
+    `(fan 2,sensor 5)`.
+- Composition requires exactly those three complete Custom records, matching
+  fan-1 RPM tables, and the sensor-1 `127` disabled tail. Any inconsistency
+  preserves every raw table/identity.
+- Targeted composition/fallback tests, the Slint headless readout contract,
+  `cargo fmt --check`, `cargo check -p legionix-gui`, and `git diff --check`
+  pass. The current Codex session does not have the `legionix-ui` MCP enabled,
+  so no live semantic MCP assertion was claimed; no hardware write occurred.
 - Kernel module compiles for running `7.1.2-3-cachyos`; `cargo check -p
   legionix-hal` and `git diff --check` pass.
 - DKMS `0.3.56` is installed, signed, and now loaded for the running kernel;
@@ -98,7 +110,8 @@
 
 ## Remaining acceptance work
 
-1. Run `git diff --check`, commit and push the final KB/handoff update.
-2. Report the exact evidence boundary: sensor 1 and GPU dynamically proven;
-   CPU identity statically proven but dynamic response cannot be isolated
-   before GPU heat-soak on this hardware.
+1. Commit and push the V3 CPU/GPU readout change.
+2. In a future session started with
+   `codex --config 'mcp_servers.legionix-ui.enabled=true'`, run a read-only
+   semantic assertion that the live Custom point readout exposes only localized
+   CPU and GPU rows. Do not apply or edit the curve for that check.

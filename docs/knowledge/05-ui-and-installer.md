@@ -221,11 +221,14 @@ pending until success, a newer AC edge, or explicit manual intent.
 
 Chart-style, 10 draggable dots on one `TouchArea` overlay, joined by a real
 path with a restrained fill. Each dot is a level 1..10. Y axis is the portable
-firmware percentage; the point readout lists every complete Custom-mode
-`LENOVO_FAN_TABLE_DATA` record as controller threshold + RPM and preserves its
-raw instance/fan/sensor identity. Multiple records may disagree and must not be
-collapsed. Raw IDs are never relabelled as CPU/GPU or hwmon indices without a
-documented generation capability.
+firmware percentage. For the documented V3 layout, the point readout composes
+the `(fan 1,sensor 1)` low thresholds followed by the `(fan 1,sensor 4)` high
+thresholds into one CPU row and shows `(fan 2,sensor 5)` as GPU. Thus each
+point has exactly two temperature/RPM readouts. This composition requires
+exactly those three complete Custom records, identical fan-1 RPM tables, and
+the sensor-1 `127` disabled tail. Any extra, missing, malformed, or disagreeing
+record falls back to every complete table with raw instance/fan/sensor identity
+instead of guessing.
 
 Dragging edits only the local preview. Firmware writes happen after an
 explicit Apply action. A custom curve is valid only in the exact `custom`

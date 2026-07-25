@@ -48,7 +48,7 @@ perf:
   apply_changes: Apply preset
   reset_changes: Discard changes
   fan_curve: Fan curve
-  fan_curve_desc: "The line is the editable L1–L10 firmware curve. Select a point to see every Custom-mode controller threshold and its exact RPM; these are firmware sensor values, not CPU-package temperatures. Drag to edit, then apply explicitly."
+  fan_curve_desc: "The line is the editable L1–L10 firmware curve. Select a point to see its CPU and GPU controller temperatures and exact RPM; unknown firmware layouts retain raw table labels. Drag to edit, then apply explicitly."
   fan_curve_temperature: Curve point
   fan_curve_unsupported: "Fan curve is not supported: the Legionix firmware bridge is unavailable."
   fan_curve_apply: Apply fan curve

@@ -315,35 +315,33 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
         app.set_fan_curve(ModelRc::new(VecModel::from(model)));
     }
     app.set_fan_curve_supported(snap.fan_curve.is_some());
-    // The editable values are shared L1..L10 levels. Like LLT, show every
-    // complete Custom-mode firmware table in the point readout: each table
-    // contributes its own controller threshold and physical RPM. Raw fan and
-    // sensor IDs stay visible as evidence; they are never guessed into
-    // CPU/GPU labels on generations whose IDs differ.
+    // The editable values are shared L1..L10 levels. Compose the validated V3
+    // low/high CPU-fan tables into one CPU row and keep the GPU table as the
+    // second row. Unknown or inconsistent layouts retain every raw table.
     if !app.get_fan_curve_editing() && !app.get_fan_curve_dirty() {
-        let tables = custom_fan_curve_tables(&snap.fan_tables);
+        let rows = fan_curve_readout_rows(&snap.fan_tables);
+        let text = app.get_t();
         app.set_fan_curve_table_labels(ModelRc::new(VecModel::from(
-            tables
-                .iter()
-                .map(|table| {
-                    format!(
-                        "#{} · F{}/S{}",
-                        table.instance, table.fan_id, table.sensor_id
-                    )
-                    .into()
+            rows.iter()
+                .map(|row| match row.identity {
+                    FanCurveReadoutIdentity::Cpu => text.cpu.clone(),
+                    FanCurveReadoutIdentity::Gpu => text.gpu.clone(),
+                    FanCurveReadoutIdentity::Raw {
+                        instance,
+                        fan_id,
+                        sensor_id,
+                    } => format!("#{instance} · F{fan_id}/S{sensor_id}").into(),
                 })
                 .collect::<Vec<SharedString>>(),
         )));
         app.set_fan_curve_table_temps(ModelRc::new(VecModel::from(
-            tables
-                .iter()
-                .flat_map(|table| table.temps_c.iter().map(|temp| *temp as i32))
+            rows.iter()
+                .flat_map(|row| row.temps_c.iter().map(|temp| *temp as i32))
                 .collect::<Vec<_>>(),
         )));
         app.set_fan_curve_table_rpms(ModelRc::new(VecModel::from(
-            tables
-                .iter()
-                .flat_map(|table| table.speeds_rpm.iter().map(|rpm| *rpm as i32))
+            rows.iter()
+                .flat_map(|row| row.speeds_rpm.iter().map(|rpm| *rpm as i32))
                 .collect::<Vec<_>>(),
         )));
     }
@@ -662,13 +660,85 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
     }
 }
 
-fn custom_fan_curve_tables(
-    tables: &[sensors::FanTableSnapshot],
-) -> Vec<&sensors::FanTableSnapshot> {
-    tables
+#[derive(Debug, PartialEq, Eq)]
+enum FanCurveReadoutIdentity {
+    Cpu,
+    Gpu,
+    Raw {
+        instance: u8,
+        fan_id: u8,
+        sensor_id: u8,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct FanCurveReadoutRow {
+    identity: FanCurveReadoutIdentity,
+    speeds_rpm: Vec<u32>,
+    temps_c: Vec<u32>,
+}
+
+fn fan_curve_readout_rows(tables: &[sensors::FanTableSnapshot]) -> Vec<FanCurveReadoutRow> {
+    let custom = tables
         .iter()
         .filter(|table| {
             table.mode == 0xff && table.speeds_rpm.len() == 10 && table.temps_c.len() == 10
+        })
+        .collect::<Vec<_>>();
+
+    let find = |fan_id, sensor_id| {
+        custom
+            .iter()
+            .copied()
+            .find(|table| table.fan_id == fan_id && table.sensor_id == sensor_id)
+    };
+    let v3 = if custom.len() == 3 {
+        match (find(1, 1), find(1, 4), find(2, 5)) {
+            (Some(low), Some(high), Some(gpu)) => Some((low, high, gpu)),
+            _ => None,
+        }
+    } else {
+        None
+    }
+    .filter(|(low, high, gpu)| {
+        low.speeds_rpm == high.speeds_rpm
+            && low.temps_c[..3].iter().all(|temp| *temp < 127)
+            && low.temps_c[3..].iter().all(|temp| *temp == 127)
+            && high.temps_c.iter().all(|temp| *temp < 127)
+            && gpu.temps_c.iter().all(|temp| *temp < 127)
+    });
+
+    if let Some((low, high, gpu)) = v3 {
+        let cpu_temps = low
+            .temps_c
+            .iter()
+            .zip(&high.temps_c)
+            .map(|(low, high)| if *low < 127 { *low } else { *high })
+            .collect();
+        return vec![
+            FanCurveReadoutRow {
+                identity: FanCurveReadoutIdentity::Cpu,
+                speeds_rpm: low.speeds_rpm.clone(),
+                temps_c: cpu_temps,
+            },
+            FanCurveReadoutRow {
+                identity: FanCurveReadoutIdentity::Gpu,
+                speeds_rpm: gpu.speeds_rpm.clone(),
+                temps_c: gpu.temps_c.clone(),
+            },
+        ];
+    }
+
+    custom
+        .into_iter()
+        .map(|table| FanCurveReadoutRow {
+            identity: FanCurveReadoutIdentity::Raw {
+                instance: table.instance,
+                fan_id: table.fan_id,
+                sensor_id: table.sensor_id,
+            },
+            speeds_rpm: table.speeds_rpm.clone(),
+            temps_c: table.temps_c.clone(),
         })
         .collect()
 }
@@ -1148,39 +1218,109 @@ mod tests {
     use legionix_core::sensors::{FanTableSnapshot, GpuSnapshot};
 
     use super::{
-        GpuRuntimeState, custom_fan_curve_tables, gpu_runtime_state, reconcile_preset_selection,
-        validate_profile_state_response,
+        FanCurveReadoutIdentity, GpuRuntimeState, fan_curve_readout_rows, gpu_runtime_state,
+        reconcile_preset_selection, validate_profile_state_response,
     };
 
-    fn table(instance: u8, mode: u8, speeds_rpm: Vec<u32>) -> FanTableSnapshot {
+    fn table(
+        instance: u8,
+        mode: u8,
+        fan_id: u8,
+        sensor_id: u8,
+        speeds_rpm: Vec<u32>,
+        temps_c: Vec<u32>,
+    ) -> FanTableSnapshot {
         FanTableSnapshot {
             instance,
             mode,
-            fan_id: instance,
-            sensor_id: 1,
+            fan_id,
+            sensor_id,
             speeds_rpm,
-            temps_c: vec![60; 10],
+            temps_c,
         }
     }
 
     #[test]
-    fn curve_readout_keeps_every_complete_custom_firmware_table() {
-        let speeds = vec![2100, 2400, 2500, 2900, 3300, 3500, 4200, 4600, 5800, 6400];
-        let mut different = speeds.clone();
-        different[3] = 3000;
+    fn curve_readout_composes_validated_v3_cpu_and_gpu_rows() {
+        let cpu_rpms = vec![2100, 2400, 2500, 2900, 3300, 3500, 4200, 4600, 5800, 6400];
+        let gpu_rpms = vec![2200, 2500, 2700, 3000, 3300, 3700, 4500, 4800, 6000, 6400];
         let tables = [
-            table(0, 0xff, speeds),
-            table(1, 0xff, different),
-            table(2, 0x02, vec![1; 10]),
-            table(3, 0xff, vec![1; 9]),
+            table(
+                9,
+                0xff,
+                1,
+                4,
+                cpu_rpms.clone(),
+                vec![67, 67, 67, 67, 72, 76, 80, 83, 88, 92],
+            ),
+            table(
+                10,
+                0xff,
+                1,
+                1,
+                cpu_rpms.clone(),
+                vec![40, 45, 50, 127, 127, 127, 127, 127, 127, 127],
+            ),
+            table(
+                11,
+                0xff,
+                2,
+                5,
+                gpu_rpms.clone(),
+                vec![53, 53, 53, 53, 56, 59, 63, 68, 74, 74],
+            ),
         ];
-        let selected = custom_fan_curve_tables(&tables);
+        let rows = fan_curve_readout_rows(&tables);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].identity, FanCurveReadoutIdentity::Cpu);
         assert_eq!(
-            selected
-                .iter()
-                .map(|table| table.instance)
-                .collect::<Vec<_>>(),
-            vec![0, 1]
+            rows[0].temps_c,
+            vec![40, 45, 50, 67, 72, 76, 80, 83, 88, 92]
+        );
+        assert_eq!(rows[0].speeds_rpm, cpu_rpms);
+        assert_eq!(rows[1].identity, FanCurveReadoutIdentity::Gpu);
+        assert_eq!(
+            rows[1].temps_c,
+            vec![53, 53, 53, 53, 56, 59, 63, 68, 74, 74]
+        );
+        assert_eq!(rows[1].speeds_rpm, gpu_rpms);
+    }
+
+    #[test]
+    fn curve_readout_keeps_raw_tables_when_v3_layout_is_inconsistent() {
+        let speeds = vec![2100; 10];
+        let tables = [
+            table(9, 0xff, 1, 4, speeds.clone(), vec![67; 10]),
+            table(
+                10,
+                0xff,
+                1,
+                1,
+                vec![2200; 10],
+                vec![40, 45, 50, 127, 127, 127, 127, 127, 127, 127],
+            ),
+            table(11, 0xff, 2, 5, speeds, vec![53; 10]),
+        ];
+        let rows = fan_curve_readout_rows(&tables);
+        assert_eq!(
+            rows.iter().map(|row| &row.identity).collect::<Vec<_>>(),
+            vec![
+                &FanCurveReadoutIdentity::Raw {
+                    instance: 9,
+                    fan_id: 1,
+                    sensor_id: 4,
+                },
+                &FanCurveReadoutIdentity::Raw {
+                    instance: 10,
+                    fan_id: 1,
+                    sensor_id: 1,
+                },
+                &FanCurveReadoutIdentity::Raw {
+                    instance: 11,
+                    fan_id: 2,
+                    sensor_id: 5,
+                },
+            ]
         );
     }
 
