@@ -6,8 +6,9 @@
 - The implementation and semantic live E2E are complete. The E2E-discovered
   preset-index fix is being committed together with this handoff; treat `HEAD`
   as the source baseline afterward.
-- Do not bump the workspace version: the new CI contract intentionally reserves
-  version bumps for release checkpoints.
+- Workspace version `0.3.55` is the release checkpoint for this completed
+  batch; pushing its bump intentionally triggers the heavy CI and rolling
+  publish workflow.
 
 ## Implemented
 
@@ -60,4 +61,6 @@
 ## Next session
 
 - No work remains for the exact Custom preset, fan-curve, and CI-gate task.
-- The branch remains unpushed and the workspace version remains unchanged.
+- Release checkpoint `0.3.55` was validated with `cargo fmt --all --check` and
+  `cargo check --workspace`; confirm the GitHub publish workflow before any
+  installed-artifact diagnosis.
