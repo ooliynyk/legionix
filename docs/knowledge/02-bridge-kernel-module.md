@@ -19,14 +19,15 @@ platform_profile) — the bridge is only the WMI-touching subset.
 ## Packaging: DKMS
 
 - Source lives at `dist/legionix-wmi-bridge/` in the repo.
-- `install.sh` copies it to `/usr/src/legionix-wmi-bridge-${VERSION}/`,
-  runs `dkms add|build|install`.
-- The version stamp `@LEGIONIX_VERSION@` gets `sed`-replaced with the
-  workspace version so upgrades don't collide with older builds still
-  registered in `/var/lib/dkms/legionix-wmi-bridge/`.
-- Older stamped versions are `dkms remove …/all`'d before the fresh
-  add — DKMS silently refuses to register two module sources under the
-  same name otherwise.
+- `install.sh` hashes the bridge source and copies it to
+  `/usr/src/legionix-wmi-bridge-${VERSION}+${SOURCE_HASH}/`, then runs
+  `dkms add|build|install`.
+- A new source is completely built and installed before any prior working
+  registration could be considered obsolete. Prior registrations are retained
+  as recovery evidence instead of being deleted before the build.
+- An already-loaded bridge is never hot-unloaded by the updater under live
+  GUI/daemon readers. The newly installed module activates on reboot; a first
+  install may load it immediately when no bridge is resident.
 
 Machines without `dkms` or without kernel headers get a graceful skip
 with a message pointing at the two packages to install. Everything else

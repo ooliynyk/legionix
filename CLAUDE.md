@@ -51,6 +51,9 @@ GitHub Actions build, audit, and publish jobs run only for an actual workspace
 version bump or explicit manual dispatch; intermediate commits stay local.
 For an ordinary patch release from a clean synchronized `main`, use
 `./scripts/release-patch.sh`; it bumps, validates, commits, and pushes.
+Local system builds use `./scripts/install-local-build.sh <label>` and always
+carry a `-local.` prerelease identity. DKMS updates preserve the last working
+registration and never hot-unload an already resident bridge.
 
 ## Commands
 

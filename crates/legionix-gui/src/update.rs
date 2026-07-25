@@ -95,7 +95,7 @@ pub fn check_latest() -> Option<UpdateInfo> {
 /// an update: source builds and distribution metadata may legitimately refer
 /// to different commits carrying the same published version.
 pub fn compare(remote: &UpdateInfo) -> bool {
-    let local_version = env!("CARGO_PKG_VERSION");
+    let local_version = legionix_core::BUILD_VERSION;
     let local_commit = env!("GIT_SHA");
     let newer = is_update(&remote.version, &remote.commit, local_version, local_commit);
     log::info!(
@@ -116,8 +116,29 @@ fn is_update(
 }
 
 fn version_cmp(left: &str, right: &str) -> std::cmp::Ordering {
-    let parts = |s: &str| -> Vec<u32> { s.split('.').filter_map(|p| p.parse().ok()).collect() };
-    parts(left).cmp(&parts(right))
+    let parse = |value: &str| {
+        let without_build = value.split_once('+').map_or(value, |(base, _)| base);
+        let (release, prerelease) = without_build
+            .split_once('-')
+            .map_or((without_build, None), |(base, suffix)| (base, Some(suffix)));
+        (
+            release
+                .split('.')
+                .map(|part| part.parse::<u32>().unwrap_or(0))
+                .collect::<Vec<_>>(),
+            prerelease.map(str::to_owned),
+        )
+    };
+    let (left_release, left_pre) = parse(left);
+    let (right_release, right_pre) = parse(right);
+    left_release.cmp(&right_release).then_with(|| {
+        match (left_pre.as_deref(), right_pre.as_deref()) {
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (Some(left), Some(right)) => left.cmp(right),
+            (None, None) => std::cmp::Ordering::Equal,
+        }
+    })
 }
 
 #[cfg(test)]
@@ -148,5 +169,21 @@ mod tests {
     fn commit_metadata_does_not_change_version_ordering() {
         assert!(is_update("0.3.43", "unknown", "0.3.42", "unknown"));
         assert!(!is_update("0.3.41", "new-sha", "0.3.42", "old-sha"));
+    }
+
+    #[test]
+    fn official_release_supersedes_same_base_local_build() {
+        assert!(is_update(
+            "0.3.59",
+            "release",
+            "0.3.59-local.alex+g1234567",
+            "local"
+        ));
+        assert!(!is_update(
+            "0.3.59-local.alex+g1234567",
+            "local",
+            "0.3.59",
+            "release"
+        ));
     }
 }

@@ -9,6 +9,9 @@ use std::borrow::Cow;
 
 use rust_i18n::Backend;
 
+/// Release version or an explicitly-labelled local build version.
+pub const BUILD_VERSION: &str = env!("LEGIONIX_BUILD_VERSION");
+
 rust_i18n::i18n!("locales");
 
 #[cfg(feature = "client")]

@@ -6,7 +6,7 @@ use legionix_core::{attributes, baseline, llt, preset, profile::ProfileInterface
 #[derive(Parser)]
 #[command(
     name = "legionix",
-    version,
+    version = legionix_core::BUILD_VERSION,
     about = "Control Lenovo Legion laptops via the in-tree lenovo-wmi drivers"
 )]
 struct Cli {

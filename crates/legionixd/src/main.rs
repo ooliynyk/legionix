@@ -990,7 +990,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         log::info!(
             "legionixd v{} serving dev.legionix on the system bus",
-            env!("CARGO_PKG_VERSION")
+            legionix_core::BUILD_VERSION
         );
         std::future::pending::<()>().await;
         Ok(())

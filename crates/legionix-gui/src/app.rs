@@ -536,7 +536,7 @@ impl AppState {
         // same workspace version bump are distinguishable at a glance.
         let sha = env!("GIT_SHA");
         let short = &sha[..sha.len().min(7)];
-        app.set_app_version(format!("v{} · {short}", env!("CARGO_PKG_VERSION")).into());
+        app.set_app_version(format!("v{} · {short}", legionix_core::BUILD_VERSION).into());
         i18n::refresh_text(app);
         service::refresh_models(app);
         service::refresh_sensors(app);

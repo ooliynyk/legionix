@@ -123,7 +123,7 @@ impl ksni::Tray for LegionixTray {
             cpu_bits.join(" · "),
             self.fan_rpm
         );
-        let description = format!("{profile_line}\nv{}", env!("CARGO_PKG_VERSION"));
+        let description = format!("{profile_line}\nv{}", legionix_core::BUILD_VERSION);
         ksni::ToolTip {
             title: stats_line,
             description,
@@ -144,7 +144,7 @@ impl ksni::Tray for LegionixTray {
                 label: format!(
                     "{}\u{00a0}\u{00a0}\u{00a0}\u{00a0}\u{00a0}v{}",
                     t!("tray.open", locale = self.lang.code()),
-                    env!("CARGO_PKG_VERSION")
+                    legionix_core::BUILD_VERSION
                 ),
                 activate: Box::new(|_tray: &mut Self| gui::open_window()),
                 ..Default::default()
@@ -764,7 +764,7 @@ fn main() {
             return;
         }
     };
-    log::info!("legionix-tray v{} starting", env!("CARGO_PKG_VERSION"));
+    log::info!("legionix-tray v{} starting", legionix_core::BUILD_VERSION);
 
     use ksni::TrayMethods;
     async_io::block_on(async {

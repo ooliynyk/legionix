@@ -8,12 +8,34 @@ set -eu
 GIST_ID="a5ee12fa3dec39b36de616b653c109aa"
 BASE="https://gist.githubusercontent.com/ooliynyk/${GIST_ID}/raw"
 
-# Always re-fetch the installer from the gist and delegate to it. Whatever
+# A local package deliberately skips self-refresh/download, but still enters
+# through this same installer and lifecycle. It requires a custom prerelease
+# build version so it can never masquerade as an official release.
+MODE=${1:-install}
+LOCAL_PACKAGE=""
+BUILD_VERSION=""
+if [ "$MODE" = "--local-package" ]; then
+    [ "$#" -ge 3 ] || {
+        echo >&2 "usage: legionix-installer --local-package ABS_PATH CUSTOM_VERSION [--skip-gui-restart]"
+        exit 2
+    }
+    LOCAL_PACKAGE=$2
+    BUILD_VERSION=$3
+    MODE=update
+    shift 3
+fi
+
+if [ -n "$LOCAL_PACKAGE" ] && [ "$(id -u)" -ne 0 ]; then
+    echo >&2 "local package installation must be launched through pkexec"
+    exit 1
+fi
+
+# Always re-fetch the remote installer from the gist and delegate to it. Whatever
 # copy sits on disk at /usr/local/bin/legionix-installer is often stale
 # (users update infrequently), so bugs fixed in the gist would otherwise
 # stay live until the next full reinstall. `LEGIONIX_INSTALLER_FRESH=1`
 # breaks the recursion after we've exec'd the freshly-downloaded copy.
-if [ "${LEGIONIX_INSTALLER_FRESH:-}" != "1" ]; then
+if [ -z "$LOCAL_PACKAGE" ] && [ "${LEGIONIX_INSTALLER_FRESH:-}" != "1" ]; then
     self=$(mktemp --suffix=.sh)
     # Bust Fastly's ~5-min CDN cache on the gist raw URL — unique query
     # param + no-cache header force a fresh origin fetch. Same pattern
@@ -30,10 +52,11 @@ if [ "${LEGIONIX_INSTALLER_FRESH:-}" != "1" ]; then
     exec env LEGIONIX_INSTALLER_FRESH=1 "$self" "$@"
 fi
 
-MODE=${1:-install}
 # The GUI passes --skip-gui-restart so it can show its own confirmation
 # dialog and self-relaunch on the user's terms.
-[ "${2:-}" = "--skip-gui-restart" ] && SKIP_GUI_RESTART=1
+for arg in "$@"; do
+    [ "$arg" = "--skip-gui-restart" ] && SKIP_GUI_RESTART=1
+done
 
 # Machine-readable progress markers. The GUI installer dialog parses lines
 # of the form `##STEP:N/T:key` to advance a progress bar and translate the
@@ -41,10 +64,11 @@ MODE=${1:-install}
 STEP_TOTAL=8
 step() { printf '##STEP:%s/%s:%s\n' "$1" "$STEP_TOTAL" "$2"; }
 
-# Version stamped into the DKMS package name so upgrades don't collide
-# with older builds still registered in /var/lib/dkms.
+# Release component of the DKMS package name. The source hash is appended
+# after extraction so rebuilt rolling packages never collide under one
+# semantic version.
 DKMS_MODULE="legionix-wmi-bridge"
-DKMS_VERSION="@LEGIONIX_VERSION@"
+DKMS_RELEASE="@LEGIONIX_VERSION@"
 
 # Gist API refuses binary uploads, so the tarball is stored base64-encoded.
 # Compression is zstd (better ratio than gzip + fast decode); `tar --zstd`
@@ -59,7 +83,35 @@ require() {
         command -v "$c" >/dev/null 2>&1 || { echo >&2 "missing: $c"; exit 1; }
     done
 }
-require curl tar install base64 zstd
+require install sha256sum cut
+if [ -z "$LOCAL_PACKAGE" ]; then
+    require curl tar base64 zstd
+else
+    case "$LOCAL_PACKAGE" in
+        /*) ;;
+        *) echo >&2 "local package path must be absolute"; exit 2 ;;
+    esac
+    case "$BUILD_VERSION" in
+        *-local.*) ;;
+        *) echo >&2 "local build version must contain the -local. prerelease marker"; exit 2 ;;
+    esac
+    case "$BUILD_VERSION" in
+        *[!0-9A-Za-z.+-]*|'') echo >&2 "invalid local build version"; exit 2 ;;
+    esac
+    [ -d "$LOCAL_PACKAGE" ] && [ ! -L "$LOCAL_PACKAGE" ] || {
+        echo >&2 "local package directory is missing or is a symlink"
+        exit 2
+    }
+    for relative in \
+        bin/legionix bin/legionixd bin/legionix-gui bin/legionix-tray \
+        dist/install.sh dist/legionix-wmi-bridge/legionix-wmi-bridge.c; do
+        [ -f "$LOCAL_PACKAGE/$relative" ] && [ ! -L "$LOCAL_PACKAGE/$relative" ] || {
+            echo >&2 "local package file is missing or is a symlink: $relative"
+            exit 2
+        }
+    done
+    DKMS_RELEASE=$BUILD_VERSION
+fi
 
 # Build + install the optional legionix-wmi-bridge kernel module via DKMS.
 # The module publishes /sys/class/hwmon/hwmonN/fan{1,2}_input for Legion
@@ -85,9 +137,12 @@ install_dkms_module() {
     fi
     step 6 step_dkms
 
+    bridge_hash=$(sha256sum \
+        "$PKG/dist/legionix-wmi-bridge/legionix-wmi-bridge.c" |
+        cut -c1-12)
+    DKMS_VERSION="${DKMS_RELEASE}+${bridge_hash}"
     src="/usr/src/${DKMS_MODULE}-${DKMS_VERSION}"
-    echo "-> installing DKMS source tree at $src"
-    rm -rf "$src"
+    echo "-> staging DKMS source tree at $src"
     install -d "$src"
     install -m644 "$PKG/dist/legionix-wmi-bridge/legionix-wmi-bridge.c" "$src/"
     install -m644 "$PKG/dist/legionix-wmi-bridge/Makefile"              "$src/"
@@ -96,43 +151,70 @@ install_dkms_module() {
     sed "s/@PACKAGE_VERSION@/${DKMS_VERSION}/" \
         "$PKG/dist/legionix-wmi-bridge/dkms.conf" > "$src/dkms.conf"
 
-    # Recreate every registered version, including the version stamped into
-    # this build. Rolling releases can publish a new bridge source without a
-    # Cargo version bump; leaving an identically named DKMS entry registered
-    # makes `dkms add` fail and silently leaves the old module in place.
-    dkms status | awk -F'[,/]' -v m="$DKMS_MODULE" '$1==m {print $2}' \
-        | sort -u \
-        | while IFS= read -r old_ver; do
-            [ -n "$old_ver" ] \
-                && dkms remove "${DKMS_MODULE}/${old_ver}" --all 2>/dev/null || true
-        done
+    # Keep every previously working registration until the new source has
+    # built and installed. If this exact source hash is already registered,
+    # resume its build/install instead of deleting it first.
+    if ! dkms status 2>/dev/null |
+        grep -Fq "${DKMS_MODULE}/${DKMS_VERSION}"; then
+        if ! dkms add "${DKMS_MODULE}/${DKMS_VERSION}"; then
+            echo "-> DKMS registration failed; previous bridge remains available"
+            return 0
+        fi
+    fi
 
-    if dkms add    "${DKMS_MODULE}/${DKMS_VERSION}" 2>/dev/null \
-        && dkms build   "${DKMS_MODULE}/${DKMS_VERSION}" \
-        && dkms install "${DKMS_MODULE}/${DKMS_VERSION}"; then
-        echo "-> fan-RPM bridge built + installed"
+    if dkms status 2>/dev/null |
+        grep -F "${DKMS_MODULE}/${DKMS_VERSION}" |
+        grep -F "$KVER" |
+        grep -q 'installed'; then
+        dkms_ready=1
+    elif dkms build "${DKMS_MODULE}/${DKMS_VERSION}" -k "$KVER" \
+        && dkms install "${DKMS_MODULE}/${DKMS_VERSION}" -k "$KVER"; then
+        dkms_ready=1
+    else
+        dkms_ready=0
+    fi
+
+    if [ "$dkms_ready" = "1" ]; then
+        echo "-> fan-RPM bridge built + installed as ${DKMS_VERSION}"
         # This is a platform module, so it has no hardware modalias that
         # would make kmod load it again after the next boot.
         install -d /etc/modules-load.d
         install -m644 "$PKG/dist/legionix-wmi-bridge/modules-load.conf" \
             /etc/modules-load.d/legionix-wmi-bridge.conf
-        modprobe -r legionix-wmi-bridge 2>/dev/null || true
-        modprobe legionix-wmi-bridge   2>/dev/null || true
+        # Never hot-unload a live firmware bridge under GUI/daemon readers.
+        # The freshly installed module is selected automatically next boot.
+        # When no bridge is loaded yet, loading is safe and gives immediate
+        # functionality on a first install.
+        if grep -q '^legionix_wmi_bridge ' /proc/modules; then
+            echo "-> bridge already loaded; new module will activate after reboot"
+        elif modprobe legionix-wmi-bridge; then
+            echo "-> bridge loaded for the first time"
+        else
+            echo "-> bridge installed but could not be loaded; reboot or inspect kernel logs"
+        fi
     else
-        echo "-> DKMS build failed; other legionix features unaffected"
+        echo "-> DKMS build failed; previous bridge registration was preserved"
     fi
 }
 
-step 1 step_download
-echo "-> downloading $ASSET"
-curl -fsSL -H 'Cache-Control: no-cache' -H 'Pragma: no-cache' \
-    "$BASE/$ASSET_B64?t=$(date +%s)" | base64 -d > "$TMP/$ASSET"
+if [ -n "$LOCAL_PACKAGE" ]; then
+    step 1 step_download
+    echo "-> using local build $BUILD_VERSION from $LOCAL_PACKAGE"
+    step 2 step_extract
+    echo "-> local package already prepared"
+    PKG=$LOCAL_PACKAGE
+else
+    step 1 step_download
+    echo "-> downloading $ASSET"
+    curl -fsSL -H 'Cache-Control: no-cache' -H 'Pragma: no-cache' \
+        "$BASE/$ASSET_B64?t=$(date +%s)" | base64 -d > "$TMP/$ASSET"
 
-step 2 step_extract
-echo "-> extracting"
-tar --zstd -xf "$TMP/$ASSET" -C "$TMP"
-PKG="$TMP/legionix-latest-x86_64"
-[ -d "$PKG" ] || { echo >&2 "unexpected archive layout"; exit 1; }
+    step 2 step_extract
+    echo "-> extracting"
+    tar --zstd -xf "$TMP/$ASSET" -C "$TMP"
+    PKG="$TMP/legionix-latest-x86_64"
+    [ -d "$PKG" ] || { echo >&2 "unexpected archive layout"; exit 1; }
+fi
 
 step 3 step_binaries
 echo "-> installing binaries into /usr/local/bin"
@@ -152,7 +234,8 @@ if [ "$MODE" = "install" ]; then
     install -m644 "$PKG/dist/legionix-tray.desktop"  /etc/xdg/autostart/
     install -d /usr/share/icons/hicolor/scalable/apps
     install -m644 "$PKG/dist/legionix-mark.svg"      /usr/share/icons/hicolor/scalable/apps/legionix.svg
-    install -m755 "$PKG/dist/install.sh"             /usr/local/bin/legionix-installer
+    [ -n "$LOCAL_PACKAGE" ] ||
+        install -m755 "$PKG/dist/install.sh" /usr/local/bin/legionix-installer
 
     step 5 step_daemon
     echo "-> daemon-reload + enable+start legionixd"
@@ -161,8 +244,17 @@ if [ "$MODE" = "install" ]; then
     install_dkms_module
 else
     step 4 step_dist
+    if ! cmp -s "$PKG/dist/dev.legionix.conf" /usr/share/dbus-1/system.d/dev.legionix.conf 2>/dev/null; then
+        install -m644 "$PKG/dist/dev.legionix.conf" /usr/share/dbus-1/system.d/
+    fi
     if ! cmp -s "$PKG/dist/dev.legionix.policy" /usr/share/polkit-1/actions/dev.legionix.policy 2>/dev/null; then
         install -m644 "$PKG/dist/dev.legionix.policy"    /usr/share/polkit-1/actions/
+    fi
+    if ! cmp -s "$PKG/dist/legionixd.service" /etc/systemd/system/legionixd.service 2>/dev/null; then
+        install -m644 "$PKG/dist/legionixd.service" /etc/systemd/system/
+    fi
+    if ! cmp -s "$PKG/dist/legionix-gui.desktop" /usr/share/applications/legionix-gui.desktop 2>/dev/null; then
+        install -m644 "$PKG/dist/legionix-gui.desktop" /usr/share/applications/
     fi
     if ! cmp -s "$PKG/dist/legionix-mark.svg" /usr/share/icons/hicolor/scalable/apps/legionix.svg 2>/dev/null; then
         install -d /usr/share/icons/hicolor/scalable/apps
@@ -171,9 +263,11 @@ else
     if ! cmp -s "$PKG/dist/legionix-tray.desktop" /etc/xdg/autostart/legionix-tray.desktop 2>/dev/null; then
         install -m644 "$PKG/dist/legionix-tray.desktop"  /etc/xdg/autostart/
     fi
-    install -m755 "$PKG/dist/install.sh"             /usr/local/bin/legionix-installer
+    [ -n "$LOCAL_PACKAGE" ] ||
+        install -m755 "$PKG/dist/install.sh" /usr/local/bin/legionix-installer
     step 5 step_daemon
-    echo "-> restarting legionixd"
+    echo "-> daemon-reload + restarting legionixd"
+    systemctl daemon-reload
     systemctl restart legionixd
     install_dkms_module
 fi

@@ -30,4 +30,18 @@
       <allow_active>yes</allow_active>
     </defaults>
   </action>
+
+  <!-- Explicit local-development update path. It is separate from the
+       rolling artifact action and stamps a mandatory -local. prerelease. -->
+  <action id="dev.legionix.install-local">
+    <description>Install a local Legionix development build</description>
+    <message>Authentication is required to install a local Legionix build</message>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/bin/legionix-installer</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">--local-package</annotate>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
 </policyconfig>

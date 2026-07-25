@@ -287,7 +287,7 @@ fn main() -> Result<(), slint::PlatformError> {
         return Ok(());
     }
     legionix_core::diagnostics::log_startup_inventory("legionix-gui");
-    log::info!("legionix-gui v{} starting", env!("CARGO_PKG_VERSION"));
+    log::info!("legionix-gui v{} starting", legionix_core::BUILD_VERSION);
 
     // Winit picks Wayland whenever WAYLAND_DISPLAY is set, but that env
     // var can survive a Wayland → X11 fallback login (SDDM doesn't clean

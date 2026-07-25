@@ -35,6 +35,10 @@
 - For an ordinary patch release from a clean synchronized `main`, use
   `./scripts/release-patch.sh`. It bumps the workspace and lockfile, validates
   the workspace, commits, and pushes; `--dry-run` performs only preflight.
+- Local system builds go through `./scripts/install-local-build.sh <label>`;
+  they must carry a `-local.` prerelease identity so an official same-base
+  release supersedes them. The updater stages source-hashed DKMS versions
+  beside the last working registration and never hot-unloads a resident bridge.
 - GitHub Actions build, audit, and publish jobs are release-checkpoint work:
   they run only when `[workspace.package].version` changed (or by explicit
   manual dispatch), not for intermediate main/PR commits.

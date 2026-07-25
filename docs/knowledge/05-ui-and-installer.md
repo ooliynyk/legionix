@@ -316,7 +316,7 @@ renamed preset was already active.
 
 ## Installer flow (`dist/install.sh` + `legionix-gui`)
 
-### Self-refresh from gist
+### Remote self-refresh and local packages
 
 Every invocation of the installer re-fetches the latest install.sh from
 the gist before running. Reason: users update infrequently, bugs fixed
@@ -338,6 +338,15 @@ fi
 Non-root callers auto-elevate via pkexec. `pkexec` strips env vars by
 default — we explicitly pass `LEGIONIX_INSTALLER_FRESH=1` via `env`.
 
+`--local-package ABS_PATH CUSTOM_VERSION` is the explicit exception: it uses
+the caller-prepared package without fetching the gist, but keeps the same
+binary/dist/daemon/DKMS lifecycle. The custom version must contain a
+`-local.` prerelease marker. `scripts/install-local-build.sh <label>` builds
+the workspace with an identity such as
+`0.3.59-local.fan-e2e.gee0c2e0[.dirty]`, packages it, and invokes the installed
+updater through its dedicated polkit action. Official `0.3.59` sorts above
+the same-base local prerelease, so development builds cannot mask releases.
+
 ### The tarball asset
 
 `legionix-latest-x86_64.tar.zst.b64` in the gist. Base64-encoded because
@@ -347,8 +356,9 @@ distros since 2020).
 
 ### DKMS install (kernel bridge)
 
-See `02-bridge-kernel-module.md` for details. Installer emits progress
-step 6 whether it does or skips DKMS.
+See `02-bridge-kernel-module.md` for details. Installer emits progress step 6
+whether it does or skips DKMS. It stages a source-hashed version beside the
+working registration and does not hot-reload an already resident bridge.
 
 ### Step markers for GUI live progress
 
