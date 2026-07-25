@@ -6,7 +6,7 @@ Mainline `lenovo-wmi-other` increasingly covers these interfaces, but support
 must be checked per endpoint and per boot. The bridge supplies only firmware
 capabilities that are actually declared or validated on the current machine:
 
-1. Fan RPM (as `hwmon` `fan1_input` / `fan2_input`).
+1. Fan RPM and capability-gated V3 controller temperatures through `hwmon`.
 2. GPU policy read/write (Hybrid / iGPU-only / Auto), plus dGPU-only only
    when dynamic display routing is independently advertised.
 3. Fan curve read/write (Fan_Get_Table / Fan_Set_Table).
@@ -45,13 +45,22 @@ All under `/sys/devices/platform/legionix-wmi-bridge/`:
 | `deactivate_dgpu` | WO | Write exactly `1` to send the known dGPU notification feature. It remains unavailable without an authoritative readable dynamic route and dGPU-notify capability; HAL additionally requires a positively identified iGPU. |
 | `fan_curve` | RW | 10-byte u8 vector, validated as non-decreasing levels 1..10 for ten firmware stages. The stages are not labelled as CPU-package temperatures. Read: method 5. Write: method 6 with byte-offset packing, read-back, and rollback to the verified prior curve on failure. |
 | `fan_max_rpm` | RO | One global ceiling: maximum validated speed across every `LENOVO_FAN_TABLE_DATA` WMI instance. It is not duplicated into fictional per-channel maxima. |
-| `fan_table` | RO | Exact `(mode, fan_id, sensor_id, speeds, temps)` records from every instance. Raw IDs are not assumed to match hwmon channels. |
+| `fan_table` | RO | Exact `(mode, fan_id, sensor_id, speeds, temps)` records from every instance. The 72-byte decoder uses `Mode=u16@0`, `Fan_Id=u16@2`, and `Sensor_ID=u32@28`; raw IDs are not assumed to match hwmon channels. |
 | `capdata00` / `capdata01` | RO | Exact firmware capability records used for endpoint gating and immutable base-profile evidence. |
 | `capabilities` | RO | One-line discovery verdict for each bridge endpoint and WMI method instance. |
 
 The module discovers up to four protocol fan channels and registers only
 channels that are GET-capable and successfully readable. It does not assign
-CPU/GPU meaning from the channel number.
+CPU/GPU meaning from the channel number. It additionally exposes labelled
+hwmon temperature inputs `CPU` and `GPU` for the V3 attributes `0x05040000`
+and `0x05050000`, respectively. Those channels require one unambiguous Other
+WMI instance, complete CapData00, VALID+GET for the exact attribute, and a
+successful `1..125°C` discovery read. There is no guessed method-8 fallback.
+
+The V3 temperature IDs intentionally match the V3 fan-table sensor IDs 4/5,
+but the additional observed sensor ID 1 has no validated live-read endpoint.
+Never synthesize one by changing the method-8 selector or the method-17
+attribute ID.
 
 All bridge WMI evaluations are serialized by one kernel mutex. A raw-policy
 transition snapshots one value; a full working-mode transition snapshots both
@@ -133,6 +142,12 @@ delivered; Legionix must not claim firmware refusal became `-EBUSY`.
   `modprobe -r legionix-wmi-bridge && modprobe legionix-wmi-bridge` at
   the tail of DKMS install so the running system gets the fresh module
   without a reboot. Ignore errors (module might not be loaded).
+
+For firmware-response experiments, do not hot-reload the bridge merely to
+start a test. Install the DKMS build and use a planned reboot so daemon,
+hwmon, and sysfs consumers start against one coherent module instance. Record
+the pre-reboot curve/profile first; a module reload is not a rollback
+mechanism for persistent firmware state.
 
 ## Why NOT extend upstream `lenovo-legion-hwmon` or `lenovo-wmi-other`?
 

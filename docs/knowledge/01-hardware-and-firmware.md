@@ -42,22 +42,27 @@ Windows-side namespaces — the same GUID is what matters.
 Every "attribute" is a 32-bit ID packed from four fields:
 
 ```
-0x <feature_id:16> <mode:8> <extension:8>
-   e.g. 0x02010005 = feature=RPM, mode=NONE, extension=fan_id (1=CPU, 2=GPU)
+0x <device:8> <feature:8> <mode:8> <type/extension:8>
+   e.g. 0x04030001 = device=fan, feature=RPM, mode=NONE, channel=1
 ```
 
 Feature IDs (only the ones we use):
 
 | Feature | ID | Notes |
 |---------|----|-------|
-| `RPM`   | `0x0201` | Current fan RPM. Extension = fan_id. |
+| `RPM`   | `0x04030001..04` | Current fan RPM. Low byte is the protocol channel, not a portable CPU/GPU label. |
 | `GPU_MODE` | `0x00010000` | Raw iGPU policy: 0=Hybrid, 1=iGPU-only, 2=Auto. CapData must declare GET+SET before mutation is exposed. |
 | `DYNAMIC_DISPLAY` | `0x00040000` | Optional display-route bit used only to assemble dGPU-only mode. Its absence must not hide raw policy 0/1/2. |
+| `CPU_CURRENT_TEMPERATURE` | `0x05040000` | V3 firmware-controller CPU temperature in °C. Read-only; require complete CapData plus VALID+GET. |
+| `GPU_CURRENT_TEMPERATURE` | `0x05050000` | V3 firmware-controller GPU temperature in °C. Read-only; require complete CapData plus VALID+GET. |
 | `POWER_MODE` (platform profile) | Read from sysfs `/sys/firmware/acpi/platform_profile`, not WMI. |
 
 **Write shape:** `input = u32 attribute_id | u32 value = 8 bytes LE`.
 
-**Read shape:** `input = u32 attribute_id`, output = `u32 value`.
+**Read shape:** the bridge sends
+`struct { u32 attribute_id; u32 reserved_zero; }` (8 bytes LE), output =
+`u32 value`. Keep the second word zero; it is part of the validated method-17
+calling convention, not permission to pass another selector.
 
 Return object type on Linux is `union acpi_object`:
 
@@ -65,6 +70,44 @@ Return object type on Linux is `union acpi_object`:
 - `ACPI_TYPE_BUFFER` — parse `obj->buffer.pointer[0..3]` via
   `get_unaligned_le32()`. Firmware sometimes returns int, sometimes
   buffer — the module handles both.
+
+### Fan/sensor controller generations
+
+Do not mix controller selectors across generations. At upstream revisions
+LenovoLegionLinux `7c19579d13ce686cf1e237699b9a78e80d03c977` and
+LenovoLegionToolkit `63c173024495bae37283e247f11953a09f79ba11`,
+the reusable distinction is:
+
+| LLT controller | Fan-table tuples used for support detection | Live temperature path |
+|----------------|---------------------------------------------|-----------------------|
+| V1 | sensor `0`, fans `0/1` | `LENOVO_FAN_METHOD` method 8, selectors `3` CPU / `4` GPU |
+| V2 | `(fan 0, sensor 3)` CPU and `(fan 1, sensor 4)` GPU | method 8, selectors `3` CPU / `4` GPU |
+| V3 | `(fan 1, sensor 4)` CPU and `(fan 2, sensor 5)` GPU | `LENOVO_OTHER_METHOD` method 17, attributes `0x05040000` CPU / `0x05050000` GPU |
+
+Sources: LLT
+[`SensorsControllerV1.cs`](https://github.com/BartoszCichecki/LenovoLegionToolkit/blob/63c173024495bae37283e247f11953a09f79ba11/LenovoLegionToolkit.Lib/Controllers/Sensors/SensorsControllerV1.cs),
+[`SensorsControllerV2.cs`](https://github.com/BartoszCichecki/LenovoLegionToolkit/blob/63c173024495bae37283e247f11953a09f79ba11/LenovoLegionToolkit.Lib/Controllers/Sensors/SensorsControllerV2.cs),
+[`SensorsControllerV3.cs`](https://github.com/BartoszCichecki/LenovoLegionToolkit/blob/63c173024495bae37283e247f11953a09f79ba11/LenovoLegionToolkit.Lib/Controllers/Sensors/SensorsControllerV3.cs),
+and LLL
+[`FEATURES_AND_TESTING.md`](https://github.com/johnfanv2/LenovoLegionLinux/blob/7c19579d13ce686cf1e237699b9a78e80d03c977/doc/FEATURES_AND_TESTING.md).
+
+The 14APH8 runtime evidence matches V3: CapData00 declares both temperature
+attributes with `support=0x3` (VALID+GET), and its Custom-mode fan-table
+tuples include `(1,4)`, `(1,1)`, and `(2,5)`. Its booted AML handler for
+`LENOVO_FAN_METHOD` implements only methods 5/6, not the legacy method 8.
+Consequences:
+
+- method 8 with raw table sensor IDs `1/4/5` is forbidden; raw tuple IDs are
+  not method-8 selectors;
+- CPU/GPU controller temperatures are safe to expose only after complete
+  CapData discovery, VALID+GET, one unambiguous Other-method instance, a
+  successful read, and a plausible `1..125°C` result;
+- raw sensor `1` has no documented live-read ABI. A table using it can be
+  preserved and displayed, but cannot be assigned a live temperature by
+  analogy;
+- controller temperatures are not interchangeable with `k10temp`,
+  `amdgpu`, ACPI thermal-zone, or dGPU-driver temperatures. Record both
+  domains when validating firmware behavior.
 
 ## `LENOVO_FAN_METHOD` — the fan minefield
 
@@ -136,10 +179,38 @@ in kernel space. In Windows land it's:
 [WmiInstance(NamespacePath = @"root\WMI", ClassName = "LENOVO_FAN_TABLE_DATA")]
 ```
 
-Shape: records preserve raw `(mode, fan_id, sensor_id)` bytes and return
-`FanTable_Data[10]` (speeds) + `SensorTable_Data[10]` (temperature
-thresholds in the firmware controller's sensor domain). Do not label those
-thresholds as CPU-package °C: `k10temp` and the controller sensor can diverge.
+The fixed 72-byte WMI record is:
+
+| Offset | Width | Field |
+|--------|-------|-------|
+| `0` | `u16 LE` | `Mode` |
+| `2` | `u16 LE` | `Fan_Id` |
+| `4` | `u32 LE` | `FanTableSize` |
+| `8` | `u16 LE[10]` | `FanTable_Data` (RPM) |
+| `28` | `u32 LE` | `Sensor_ID` |
+| `32` | `u32 LE` | `SensorTableSize` |
+| `36` | `u16 LE[10]` | `SensorTable_Data` (controller thresholds) |
+| `56` | 16 bytes | remaining WMI metadata; preserve raw until each property offset is independently validated |
+
+This layout is confirmed by the Windows WMI property types, LLT tuple queries,
+and every record observed on the 14APH8. Reading byte 1 (the high byte of
+`Mode`) as fan ID and byte 2 (the low byte of `Fan_Id`) as sensor ID produced
+the false `F0/S1`, `F0/S2` labels; `Sensor_ID` is a 32-bit field at offset
+28, not a byte at offset 2.
+
+For the observed Custom records:
+
+- `(fan 1, sensor 4)` is the V3 CPU table;
+- `(fan 2, sensor 5)` is the V3 GPU table;
+- `(fan 1, sensor 1)` is an additional CPU-fan demand table whose sensor name
+  and live-read ABI remain unknown.
+
+These are simultaneous controller inputs, not three proven consecutive
+segments of one temperature axis. In particular, thresholds ending in `127`
+are consistent with unused/deactivated tail stages; do not concatenate tables
+based only on their numeric ranges. `FanTable_Data` holds speeds and
+`SensorTable_Data` holds thresholds in the firmware controller's sensor
+domain. Do not label thresholds as CPU-package °C.
 
 The bridge enumerates `wmi_instance_count()` and queries every instance,
 validates the fixed 72-byte record and exposes exact tuples through
@@ -147,18 +218,22 @@ validates the fixed 72-byte record and exposes exact tuples through
 `Fan_Id` directly to hwmon indices: generations use different ID schemes
 (the reference firmware has `fan_id=0`, while newer LLT mappings use 1/2/3).
 
-## Fan RPM live values
+## Fan RPM and controller-temperature live values
 
 Through standard hwmon after the bridge or an in-tree driver registers it.
 The bridge probes up to four GET-capable RPM feature channels and registers
 only successful reads; it does not assume two fans or assign CPU/GPU labels
-from channel numbers.
+from channel numbers. On V3 firmware it also registers labelled `CPU` and
+`GPU` temperature channels only when the exact method-17 attributes are
+declared VALID+GET and return a plausible value. No probe-by-guess fallback is
+allowed.
 
 ## Sensors used from bare sysfs
 
-- **CPU temperature:** `/sys/class/hwmon/hwmonN/temp*_input` filtered by
-  `name=k10temp` (Ryzen) or `name=amdgpu` for iGPU temp. Legion doesn't
-  publish CPU temp via WMI — we go direct.
+- **CPU package temperature:** `/sys/class/hwmon/hwmonN/temp*_input` filtered
+  by `name=k10temp` (Ryzen). This is not the firmware-controller CPU value.
+- **Firmware-controller CPU/GPU:** bridge hwmon labels `CPU` / `GPU` when the
+  V3 capability-gated WMI attributes exist.
 - **GPU temperature (dGPU active):** `/sys/class/hwmon/hwmonN/name=nvidia`
   when the Nvidia driver is loaded; unavailable in iGPU-only mode.
 - **AC online:** `/sys/class/power_supply/*/type == "Mains"` **AND**

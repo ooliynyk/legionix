@@ -1,69 +1,79 @@
-# Legionix handoff — 2026-07-25 (exact presets, fan curve, CI gate)
+# Legionix handoff — 2026-07-25 (V3 fan-table/live-temperature validation)
 
 ## Current milestone
 
-- Branch `main`; nothing from this batch has been pushed.
-- The implementation and semantic live E2E are complete. The E2E-discovered
-  preset-index fix is being committed together with this handoff; treat `HEAD`
-  as the source baseline afterward.
-- Workspace version `0.3.55` is the release checkpoint for this completed
-  batch; pushing its bump intentionally triggers the heavy CI and rolling
-  publish workflow.
+- Branch `main`, baseline `206a59b` (`0.3.56`) is synchronized with
+  `origin/main`.
+- Worktree contains the verified source fix and KB updates, not yet committed:
+  `dist/legionix-wmi-bridge/legionix-wmi-bridge.c` and knowledge pages 01/02.
+- Kernel module compiles for running `7.1.2-3-cachyos`; `cargo check -p
+  legionix-hal` and `git diff --check` pass.
+- Do not hot-reload the module. Install the `0.3.56` DKMS source for next boot,
+  commit/push, then ask the owner for a planned reboot before live validation.
 
-## Implemented
+## Verified defect and fix
 
-- Added an exact `ProfileTarget { profile, preset }` boundary. A preset is kept
-  only for `custom`; stale/missing named presets fail before daemon mutation.
-- Tray custom-profile selection, AC/battery automation, and application rules
-  can target a named Custom preset. Application-rule reverts restore the exact
-  prior Custom state.
-- Preset rename/delete updates or disables references. Legacy configuration
-  remains deserializable.
-- Named presets can own a verified ten-level fan curve; GUI and tray apply it in
-  the existing atomic profile-state transaction.
-- Reworked the fan editor into a connected curve with fill, draggable points,
-  temperature/RPM readouts, and all complete raw Custom firmware records. Raw
-  records remain labelled by instance/fan/sensor; do not invent CPU/GPU names.
-- Direct editing of built-in firmware profiles remains a NO-GO on the current
-  ABI. The safe model is an immutable built-in baseline copied into Custom.
-- GitHub heavy build/audit/publish jobs now run only when
-  `[workspace.package].version` changes, or on manual dispatch.
-- `./scripts/release-patch.sh` automates an ordinary patch checkpoint from a
-  clean synchronized `main`: bump, lock refresh, validation, commit, and push.
-  It refuses unexpected diffs and supports `--dry-run` / `--no-push`.
-- Fixed the automation preset ComboBox mapping found by live E2E: index zero
-  clears the target and index one now persists the first real preset rather
-  than the localized "Off" label.
+- `LENOVO_FAN_TABLE_DATA` is a fixed 72-byte record. The old bridge emitted
+  `fan_id=data[1]` and `sensor_id=data[2]`, causing false `F0/S1` and `F0/S2`
+  labels.
+- Correct decoded fields are `Mode=u16 LE @0`, `Fan_Id=u16 LE @2`, and
+  `Sensor_ID=u32 LE @28`. All IDs are range-checked before narrowing to the
+  HAL's byte-sized contract.
+- The observed Custom tuples therefore decode as:
+  - `(fan 1, sensor 4)` — LLT V3 CPU table;
+  - `(fan 1, sensor 1)` — additional CPU-fan demand table, sensor meaning and
+    live endpoint unknown;
+  - `(fan 2, sensor 5)` — LLT V3 GPU table.
+- They are simultaneous controller inputs, not proven sequential pieces of one
+  temperature curve. Sensor-1 tails at `127` are likely inactive points, but
+  that interpretation remains non-authoritative.
 
-## Evidence already obtained
+## Firmware temperature ABI
 
-- `cargo fmt --all --check`
-- `git diff --check`
-- `cargo check -p legionix-core -p legionix-tray -p legionix-gui`
-- `cargo test -p legionix-tray`: 35 passed, 1 ignored
-- GUI targeted tests passed:
-  `curve_readout_keeps_every_complete_custom_firmware_table`,
-  `fan_curve_point_edits_preserve_nondecreasing_order`, and
-  `headless_layout_and_installer_journal_regressions`.
-- Core GUI-config tests passed earlier in the batch: 4 passed.
-- The new targeted GUI regression
-  `app::tests::automation_preset_indices_skip_only_the_off_option` passed.
-- Final `cargo check -p legionix-gui` passed after the E2E fix.
-- Live semantic E2E at `702dd85` verified:
-  - dragging fan point 6 changed only the local preview to L7 and updated all
-    three raw Custom readouts (`#9/#10/#11`);
-  - Apply became available but was never invoked;
-  - AC and battery Custom preset selectors were present;
-  - the corrected battery `opt` selection persisted as `preset_on_battery =
-    "opt"` and was restored to Off afterward;
-  - daemon logs contained no Set/Apply request during the run;
-  - platform profile remained `custom` and the firmware curve remained
-    `1 2 3 6 7 8 8 9 10 10`.
-- No firmware, EC, WMI, sysfs, or fan-curve write was performed.
+- Upstream evidence is pinned in
+  `docs/knowledge/01-hardware-and-firmware.md`:
+  LenovoLegionLinux commit
+  `7c19579d13ce686cf1e237699b9a78e80d03c977` and LenovoLegionToolkit commit
+  `63c173024495bae37283e247f11953a09f79ba11`.
+- LLT V1/V2 uses `LENOVO_FAN_METHOD` method 8 with selectors 3/4. LLT V3 does
+  not: it reads CPU `0x05040000` and GPU `0x05050000` through
+  `LENOVO_OTHER_METHOD` method 17.
+- This 14APH8's complete runtime CapData00 declares both V3 attributes
+  `support=0x3` (VALID+GET). Its booted AML Fan-method handler contains methods
+  5/6 only, so guessed method-8 calls are forbidden.
+- The bridge now publishes labelled standard hwmon CPU/GPU temperatures only
+  with complete CapData00, exact VALID+GET, one Other-method instance,
+  successful read, and a `1..125°C` result. Sensor 1 has no fallback.
 
-## Next session
+## Live-test safety state
 
-- No work remains for the exact Custom preset, fan-curve, and CI-gate task.
-- Release checkpoint `0.3.55` was validated with `cargo fmt --all --check` and
-  `cargo check --workspace`; confirm the GitHub publish workflow before any
-  installed-artifact diagnosis.
+- Installed/running DKMS is still `0.3.55`; no module reload or firmware write
+  has occurred in this investigation.
+- Baseline: profile `custom`, firmware curve
+  `[1,3,4,7,8,10,10,10,10,10]`, CPU limit 85°C, fans approximately
+  4600/4800 RPM. Re-read immediately before any test.
+- The previous sample (~58°C, 27% CPU, 17 W) failed the cooldown precondition.
+  Do not load-test until CPU/controller ≤55°C, utilization <10%, and package
+  power <10 W continuously for 60 seconds.
+- For each scenario change at most one curve point and only upward, read back,
+  use ≤10 seconds of bounded load, stop load first, cool below 65°C, then
+  restore and verify the exact prior curve.
+- Abort immediately at controller/k10temp/acpitz ≥78°C, >5°C rise in 2 s, fan
+  RPM <1800 or >20% fall while temperature rises, missing telemetry, curve or
+  profile mismatch, WMI error, or rollback error.
+- No direct EC access, guessed WMI methods, curve decreases/zero, GPU-mode
+  change, module unload, or compositor/display-session restart.
+
+## Remaining acceptance work after reboot
+
+1. Confirm loaded module is the newly installed `0.3.56` DKMS build.
+2. Verify `fan_table` emits the three corrected Custom tuples and hwmon exposes
+   labelled controller CPU/GPU temperatures.
+3. Record 1 Hz controller CPU/GPU, k10temp, amdgpu/acpitz, fan RPM, curve, and
+   profile through idle/cooldown.
+4. Run separate bounded CPU and iGPU workloads with the upward-only marker
+   protocol. This can validate CPU table 4 and GPU table 5 response
+   correlation; sensor 1 remains indirect because firmware exposes no live
+   read ABI.
+5. Restore the exact baseline curve/profile, verify read-back, update this
+   handoff with results, and report the precise evidence boundary.

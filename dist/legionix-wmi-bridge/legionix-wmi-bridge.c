@@ -66,11 +66,15 @@
 #define LEGIONIX_ATTR_GPU_MODE_STATUS    0x000F0000u
 #define LEGIONIX_ATTR_DYNAMIC_DISPLAY    0x00040000u
 #define LEGIONIX_ATTR_DGPU_NOTIFY        0x02070000u
+#define LEGIONIX_ATTR_CPU_TEMPERATURE    0x05040000u
+#define LEGIONIX_ATTR_GPU_TEMPERATURE    0x05050000u
 
 #define LEGIONIX_SUPPORT_VALID 0x01u
 #define LEGIONIX_SUPPORT_GET   0x02u
 #define LEGIONIX_SUPPORT_SET   0x04u
 #define LEGIONIX_MAX_FANS      4u
+#define LEGIONIX_MIN_TEMPERATURE_C 1u
+#define LEGIONIX_MAX_TEMPERATURE_C 125u
 
 #define LEGIONIX_GPU_WORKING_HYBRID      0u
 #define LEGIONIX_GPU_WORKING_IGPU_ONLY   1u
@@ -116,6 +120,8 @@ struct legionix_capabilities {
 	bool dynamic_display_set;
 	bool dynamic_display_unsupported;
 	bool dgpu_notify_set;
+	bool cpu_temperature_get;
+	bool gpu_temperature_get;
 	bool fan_curve_get;
 	bool fan_curve_set;
 	bool fan_table_data;
@@ -308,14 +314,33 @@ static int legionix_wmi_get_fan_rpm(u32 channel, u32 *rpm)
 	return legionix_wmi_get_feature(attr, rpm);
 }
 
+static int legionix_wmi_get_temperature(u32 attr_id, u32 *temperature)
+{
+	int err;
+
+	err = legionix_wmi_get_feature(attr_id, temperature);
+	if (err)
+		return err;
+	if (*temperature < LEGIONIX_MIN_TEMPERATURE_C ||
+	    *temperature > LEGIONIX_MAX_TEMPERATURE_C)
+		return -EPROTO;
+	return 0;
+}
+
 /* LENOVO_FAN_TABLE_DATA is a WMI data block, not a method. Its fixed record
- * header is mode/fan/sensor/reserved + FanTable_Data[10] + metadata +
- * SensorTable_Data[10]. The table gives actual firmware RPM ceilings and
- * temperature thresholds; unlike method 3 it works across the newer WMI ABI.
+ * layout is Mode(u16), Fan_Id(u16), FanTableSize(u32),
+ * FanTable_Data(u16[10]), Sensor_ID(u32), SensorTableSize(u32),
+ * SensorTable_Data(u16[10]), followed by 16 bytes of metadata that remain
+ * raw until each WMI property offset is independently validated.
+ * The table gives actual firmware RPM ceilings and temperature thresholds;
+ * unlike method 3 it works across the newer WMI ABI.
  */
 #define LEGIONIX_FAN_TABLE_RECORD_SIZE 72u
+#define LEGIONIX_FAN_TABLE_MODE_OFFSET 0u
+#define LEGIONIX_FAN_TABLE_FAN_ID_OFFSET 2u
 #define LEGIONIX_FAN_TABLE_SPEED_COUNT_OFFSET 4u
 #define LEGIONIX_FAN_TABLE_SPEEDS_OFFSET 8u
+#define LEGIONIX_FAN_TABLE_SENSOR_ID_OFFSET 28u
 #define LEGIONIX_FAN_TABLE_SENSOR_COUNT_OFFSET 32u
 #define LEGIONIX_FAN_TABLE_TEMPS_OFFSET 36u
 #define LEGIONIX_FAN_TABLE_MAX_POINTS 10u
@@ -451,7 +476,7 @@ static int legionix_wmi_get_fan_curve(u8 levels[LEGIONIX_FAN_CURVE_POINTS])
 	return ret;
 }
 
-/* ─── hwmon (fan RPM) ────────────────────────────────────────────────── */
+/* ─── hwmon (fan RPM and firmware-controller temperatures) ──────────── */
 
 static umode_t legionix_hwmon_is_visible(const void *drvdata,
 					 enum hwmon_sensor_types type, u32 attr,
@@ -461,6 +486,11 @@ static umode_t legionix_hwmon_is_visible(const void *drvdata,
 	    channel >= 0 && channel < LEGIONIX_MAX_FANS &&
 	    (legionix_caps.fan_mask & BIT(channel)))
 		return 0444;
+	if (type == hwmon_temp &&
+	    (attr == hwmon_temp_input || attr == hwmon_temp_label) &&
+	    ((channel == 0 && legionix_caps.cpu_temperature_get) ||
+	     (channel == 1 && legionix_caps.gpu_temperature_get)))
+		return 0444;
 	return 0;
 }
 
@@ -468,29 +498,55 @@ static int legionix_hwmon_read(struct device *dev,
 			       enum hwmon_sensor_types type, u32 attr,
 			       int channel, long *val)
 {
-	u32 rpm;
+	u32 value;
 	int err;
 
-	if (type != hwmon_fan || attr != hwmon_fan_input)
-		return -EOPNOTSUPP;
-
 	mutex_lock(&legionix_wmi_lock);
-	err = legionix_wmi_get_fan_rpm((u32)channel, &rpm);
+	if (type == hwmon_fan && attr == hwmon_fan_input)
+		err = legionix_wmi_get_fan_rpm((u32)channel, &value);
+	else if (type == hwmon_temp && attr == hwmon_temp_input &&
+		 channel == 0)
+		err = legionix_wmi_get_temperature(
+			LEGIONIX_ATTR_CPU_TEMPERATURE, &value);
+	else if (type == hwmon_temp && attr == hwmon_temp_input &&
+		 channel == 1)
+		err = legionix_wmi_get_temperature(
+			LEGIONIX_ATTR_GPU_TEMPERATURE, &value);
+	else
+		err = -EOPNOTSUPP;
 	mutex_unlock(&legionix_wmi_lock);
 	if (err)
 		return err;
-	*val = rpm;
+	*val = type == hwmon_temp ? (long)value * 1000 : value;
+	return 0;
+}
+
+static int legionix_hwmon_read_string(struct device *dev,
+				      enum hwmon_sensor_types type, u32 attr,
+				      int channel, const char **str)
+{
+	if (type != hwmon_temp || attr != hwmon_temp_label)
+		return -EOPNOTSUPP;
+	if (channel == 0 && legionix_caps.cpu_temperature_get)
+		*str = "CPU";
+	else if (channel == 1 && legionix_caps.gpu_temperature_get)
+		*str = "GPU";
+	else
+		return -EOPNOTSUPP;
 	return 0;
 }
 
 static const struct hwmon_ops legionix_hwmon_ops = {
 	.is_visible = legionix_hwmon_is_visible,
 	.read = legionix_hwmon_read,
+	.read_string = legionix_hwmon_read_string,
 };
 
 static const struct hwmon_channel_info *const legionix_hwmon_info[] = {
 	HWMON_CHANNEL_INFO(fan, HWMON_F_INPUT, HWMON_F_INPUT,
 			  HWMON_F_INPUT, HWMON_F_INPUT),
+	HWMON_CHANNEL_INFO(temp, HWMON_T_INPUT | HWMON_T_LABEL,
+			  HWMON_T_INPUT | HWMON_T_LABEL),
 	NULL,
 };
 
@@ -1078,7 +1134,7 @@ static ssize_t fan_table_show(struct device *dev, struct device_attribute *attr,
 {
 	union acpi_object *obj;
 	u8 *data;
-	u32 offset, points, temps, i;
+	u32 offset, points, mode_id, fan_id, sensor_id, temps, i;
 	ssize_t at = 0;
 	int instance, instances, err;
 
@@ -1105,17 +1161,23 @@ static ssize_t fan_table_show(struct device *dev, struct device_attribute *attr,
 		     offset += LEGIONIX_FAN_TABLE_RECORD_SIZE) {
 			points = get_unaligned_le32(data + offset +
 				LEGIONIX_FAN_TABLE_SPEED_COUNT_OFFSET);
+			mode_id = get_unaligned_le16(data + offset +
+				LEGIONIX_FAN_TABLE_MODE_OFFSET);
+			fan_id = get_unaligned_le16(data + offset +
+				LEGIONIX_FAN_TABLE_FAN_ID_OFFSET);
+			sensor_id = get_unaligned_le32(data + offset +
+				LEGIONIX_FAN_TABLE_SENSOR_ID_OFFSET);
 			temps = get_unaligned_le32(data + offset +
 				LEGIONIX_FAN_TABLE_SENSOR_COUNT_OFFSET);
 			if (!points || points > LEGIONIX_FAN_TABLE_MAX_POINTS ||
-			    points != temps) {
+			    points != temps || mode_id > 0xff ||
+			    fan_id > 0xff || sensor_id > 0xff) {
 				at = -EPROTO;
 				break;
 			}
 			at += sysfs_emit_at(buf, at,
 				"instance=%d mode=%u fan_id=%u sensor_id=%u speeds=",
-				instance, data[offset], data[offset + 1],
-				data[offset + 2]);
+				instance, mode_id, fan_id, sensor_id);
 			for (i = 0; i < points && at < PAGE_SIZE - 12; i++)
 				at += sysfs_emit_at(buf, at, "%s%u", i ? "," : "",
 					get_unaligned_le16(data + offset +
@@ -1194,7 +1256,7 @@ static ssize_t capabilities_show(struct device *dev,
 				 struct device_attribute *attr, char *buf)
 {
 	return sysfs_emit(buf,
-		"other_instance=%d fan_method_instance=%d capdata00=%u capdata00_complete=%u capdata01=%u fan_mask=0x%02x gpu_mode_get=%u gpu_mode_set=%u gpu_raw_policy_rw=%u gpu_combined_rw=%u gpu_status_get=%u dynamic_display_get=%u dynamic_display_set=%u dynamic_display_unsupported=%u dgpu_notify_set=%u fan_curve_get=%u fan_curve_set=%u fan_table_data=%u\n",
+		"other_instance=%d fan_method_instance=%d capdata00=%u capdata00_complete=%u capdata01=%u fan_mask=0x%02x gpu_mode_get=%u gpu_mode_set=%u gpu_raw_policy_rw=%u gpu_combined_rw=%u gpu_status_get=%u dynamic_display_get=%u dynamic_display_set=%u dynamic_display_unsupported=%u dgpu_notify_set=%u cpu_temperature_get=%u gpu_temperature_get=%u fan_curve_get=%u fan_curve_set=%u fan_table_data=%u\n",
 		legionix_caps.other_instance,
 		legionix_caps.fan_method_instance,
 		legionix_caps.capdata00_present,
@@ -1210,6 +1272,8 @@ static ssize_t capabilities_show(struct device *dev,
 		legionix_caps.dynamic_display_set,
 		legionix_caps.dynamic_display_unsupported,
 		legionix_caps.dgpu_notify_set,
+		legionix_caps.cpu_temperature_get,
+		legionix_caps.gpu_temperature_get,
 		legionix_caps.fan_curve_get,
 		legionix_caps.fan_curve_set,
 		legionix_caps.fan_table_data);
@@ -1397,6 +1461,22 @@ static void legionix_discover_capabilities(void)
 			LEGIONIX_ATTR_DGPU_NOTIFY);
 		legionix_caps.dgpu_notify_set =
 			legionix_supports(support, LEGIONIX_SUPPORT_SET);
+
+		support = legionix_wmi_capdata00_support(
+			LEGIONIX_ATTR_CPU_TEMPERATURE);
+		legionix_caps.cpu_temperature_get =
+			legionix_caps.capdata00_complete &&
+			legionix_supports(support, LEGIONIX_SUPPORT_GET) &&
+			!legionix_wmi_get_temperature(
+				LEGIONIX_ATTR_CPU_TEMPERATURE, &value);
+
+		support = legionix_wmi_capdata00_support(
+			LEGIONIX_ATTR_GPU_TEMPERATURE);
+		legionix_caps.gpu_temperature_get =
+			legionix_caps.capdata00_complete &&
+			legionix_supports(support, LEGIONIX_SUPPORT_GET) &&
+			!legionix_wmi_get_temperature(
+				LEGIONIX_ATTR_GPU_TEMPERATURE, &value);
 	}
 
 	if (legionix_caps.fan_method_instance >= 0 &&
@@ -1438,7 +1518,9 @@ static int __init legionix_init(void)
 	if (IS_ERR(legionix_pdev))
 		return PTR_ERR(legionix_pdev);
 
-	if (legionix_caps.fan_mask) {
+	if (legionix_caps.fan_mask ||
+	    legionix_caps.cpu_temperature_get ||
+	    legionix_caps.gpu_temperature_get) {
 		hwmon = devm_hwmon_device_register_with_info(
 			&legionix_pdev->dev, "legionix", NULL,
 			&legionix_hwmon_chip_info, NULL);
