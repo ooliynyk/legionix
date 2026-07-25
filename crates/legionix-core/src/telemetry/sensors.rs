@@ -80,6 +80,8 @@ const PROBE_LOG_TRANSITION_LIMIT: u32 = 4;
 static FAN_SOURCE_STATE: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| Mutex::new(None));
 static TRAY_FAN_MAX_CACHE: LazyLock<Mutex<FanMaxCache>> =
     LazyLock::new(|| Mutex::new(FanMaxCache::default()));
+static DGPU_CONSUMER_CACHE: LazyLock<Mutex<DgpuConsumerCache>> =
+    LazyLock::new(|| Mutex::new(DgpuConsumerCache::default()));
 
 fn note_fan_source(source: &str, count: usize) {
     let state = format!("{source}; channels={count}");
@@ -461,6 +463,69 @@ impl FanMaxCache {
         }
         self.refreshed_at = Some(now);
         self.value.clone()
+    }
+}
+
+/// The full NVIDIA holder scan walks every process and every open file
+/// descriptor. That is appropriate immediately before a destructive action,
+/// but doing it on every dashboard tick burns a measurable fraction of one
+/// CPU core. This cache is display-only: HAL mutations still perform their
+/// own fresh, fail-closed scan.
+#[derive(Debug, Default)]
+struct DgpuConsumerCache {
+    refreshed_at: Option<Instant>,
+    retry_after: Duration,
+    consumers: Vec<legionix_hal::gpu::DGpuConsumer>,
+    complete: bool,
+}
+
+impl DgpuConsumerCache {
+    fn get_or_refresh<F>(
+        &mut self,
+        now: Instant,
+        scan: F,
+    ) -> (Vec<legionix_hal::gpu::DGpuConsumer>, bool)
+    where
+        F: FnOnce() -> std::io::Result<Vec<legionix_hal::gpu::DGpuConsumer>>,
+    {
+        if let Some(at) = self.refreshed_at
+            && now.duration_since(at) < self.retry_after
+        {
+            return (self.consumers.clone(), self.complete);
+        }
+
+        match scan() {
+            Ok(consumers) => {
+                self.consumers = consumers;
+                self.complete = true;
+                self.retry_after = Duration::from_secs(5);
+            }
+            Err(error) => {
+                log::warn!("NVIDIA consumer scan unavailable: {error}");
+                self.consumers.clear();
+                self.complete = false;
+                // Recover promptly after transient /proc churn while keeping
+                // the UI fail-closed until a complete scan succeeds.
+                self.retry_after = Duration::from_secs(1);
+            }
+        }
+        self.refreshed_at = Some(now);
+        (self.consumers.clone(), self.complete)
+    }
+}
+
+fn sample_dgpu_consumers() -> (Vec<legionix_hal::gpu::DGpuConsumer>, bool) {
+    match DGPU_CONSUMER_CACHE.lock() {
+        Ok(mut cache) => cache.get_or_refresh(Instant::now(), || {
+            legionix_hal::gpu::dgpu_consumers_checked()
+        }),
+        Err(_) => match legionix_hal::gpu::dgpu_consumers_checked() {
+            Ok(consumers) => (consumers, true),
+            Err(error) => {
+                log::warn!("NVIDIA consumer scan unavailable: {error}");
+                (Vec::new(), false)
+            }
+        },
     }
 }
 
@@ -1101,13 +1166,7 @@ pub fn snapshot() -> Result<Snapshot> {
         crate::firmware::ideapad::usb_charging(),
     );
 
-    match legionix_hal::gpu::dgpu_consumers_checked() {
-        Ok(consumers) => {
-            snap.dgpu_consumers = consumers;
-            snap.dgpu_consumers_scan_complete = true;
-        }
-        Err(error) => log::warn!("NVIDIA consumer scan unavailable: {error}"),
-    }
+    (snap.dgpu_consumers, snap.dgpu_consumers_scan_complete) = sample_dgpu_consumers();
     snap.extra_temps = sample_extra_temps(&hwmons);
     snap.nvidia_modules = legionix_hal::gpu::nvidia_loaded_modules();
     snap.nvidia_loaded = !snap.nvidia_modules.is_empty();
@@ -1251,6 +1310,54 @@ mod tray_cache_tests {
                 .get_or_refresh(start + Duration::from_secs(60), || Ok(Vec::new()))
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn dgpu_consumer_cache_uses_five_second_success_ttl() {
+        let start = Instant::now();
+        let mut cache = DgpuConsumerCache::default();
+        let first = legionix_hal::gpu::DGpuConsumer {
+            pid: 42,
+            name: "renderer".into(),
+            pgid: 42,
+            leader_name: "browser".into(),
+        };
+        let (consumers, complete) = cache.get_or_refresh(start, || Ok(vec![first.clone()]));
+        assert!(complete);
+        assert_eq!(consumers.len(), 1);
+        assert_eq!(consumers[0].pid, 42);
+
+        let (cached, complete) = cache.get_or_refresh(start + Duration::from_secs(4), || {
+            panic!("successful scan should stay cached for five seconds")
+        });
+        assert!(complete);
+        assert_eq!(cached[0].name, "renderer");
+
+        let (refreshed, complete) =
+            cache.get_or_refresh(start + Duration::from_secs(5), || Ok(Vec::new()));
+        assert!(complete);
+        assert!(refreshed.is_empty());
+    }
+
+    #[test]
+    fn dgpu_consumer_cache_fails_closed_and_retries_quickly() {
+        let start = Instant::now();
+        let mut cache = DgpuConsumerCache::default();
+        let (consumers, complete) = cache.get_or_refresh(start, || {
+            Err(std::io::Error::other("transient procfs failure"))
+        });
+        assert!(!complete);
+        assert!(consumers.is_empty());
+
+        let (_, complete) = cache.get_or_refresh(start + Duration::from_millis(999), || {
+            panic!("failed scans should be held for one second")
+        });
+        assert!(!complete);
+
+        let (consumers, complete) =
+            cache.get_or_refresh(start + Duration::from_secs(1), || Ok(Vec::new()));
+        assert!(complete);
+        assert!(consumers.is_empty());
     }
 
     #[test]

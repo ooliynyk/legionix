@@ -261,6 +261,17 @@ fn init_logging() {
     }
 }
 
+fn sensor_poll_interval_ms(page: i32) -> Option<u64> {
+    match page {
+        // Dashboard telemetry remains responsive without forcing the daemon
+        // through a complete hardware snapshot every second.
+        0 => Some(2_000),
+        // Battery values and charge state change much more slowly.
+        2 => Some(5_000),
+        _ => None,
+    }
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     // Structured logging via `log` + `env_logger`. Level default is `info`;
     // override with `RUST_LOG=debug legionix-gui` etc. Format includes the
@@ -340,14 +351,16 @@ fn main() -> Result<(), slint::PlatformError> {
                 slint::TimerMode::Repeated,
                 Duration::from_millis(interval_ms),
                 move || {
-                    if let Some(app) = weak.upgrade() {
+                    if let Some(app) = weak.upgrade()
+                        && app.window().is_visible()
+                    {
                         service::refresh_sensors(&app);
                     }
                 },
             );
         })
     };
-    restart_timer(1000);
+    restart_timer(sensor_poll_interval_ms(0).unwrap_or(2_000));
     {
         let restart = restart_timer.clone();
         let weak = app.as_weak();
@@ -356,11 +369,7 @@ fn main() -> Result<(), slint::PlatformError> {
             // Dashboard (0, tight) and Battery (2, relaxed). Others stop
             // the timer — no reason to redraw scalar strings under a
             // static Performance / System / Settings screen.
-            restart(match page {
-                0 => 1000,
-                2 => 2000,
-                _ => 0,
-            });
+            restart(sensor_poll_interval_ms(page).unwrap_or(0));
             // Clear the stale "up to date" / update-available banner when
             // navigating away from Settings (page 4) so it doesn't linger
             // across tab switches.
@@ -439,6 +448,20 @@ fn main() -> Result<(), slint::PlatformError> {
 
     app.show()?;
     slint::run_event_loop_until_quit()
+}
+
+#[cfg(test)]
+mod polling_tests {
+    use super::sensor_poll_interval_ms;
+
+    #[test]
+    fn only_live_telemetry_pages_poll() {
+        assert_eq!(sensor_poll_interval_ms(0), Some(2_000));
+        assert_eq!(sensor_poll_interval_ms(2), Some(5_000));
+        for page in [1, 3, 4, 99] {
+            assert_eq!(sensor_poll_interval_ms(page), None);
+        }
+    }
 }
 
 #[cfg(test)]
