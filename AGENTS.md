@@ -86,6 +86,16 @@
 
 ## Context economy
 
+- Treat bounded UI/layout fixes as a small-budget workflow: use at most one
+  read-only subagent, make one batched edit, run one targeted semantic/headless
+  test, then one final `cargo check -p legionix-gui`. Do not run a full crate
+  test suite or live MCP E2E unless the targeted test cannot prove the changed
+  behavior, the change touches real interaction/hardware boundaries, or the
+  user explicitly requests broader validation.
+- Do not repeat builds, audits, documentation searches, or session-history
+  searches after sufficient evidence exists. When a check fails, fix the
+  diagnosed cause and rerun only that check; defer the final validation ladder
+  until the source state is stable.
 - Start new sessions from the latest commit plus this file and a short task handoff, not the entire chat transcript.
 - Quote only the relevant function/file ranges in delegated prompts.
 - Summarize test output once and reuse that summary; do not rerun unchanged probes.
