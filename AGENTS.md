@@ -90,6 +90,15 @@
 
 ## Context economy
 
+- After a large work batch that clearly used more tokens or tool cycles than
+  its complexity justified, perform a mandatory lightweight efficiency audit
+  before handoff. Use only evidence already observed in the batch, identify
+  the concrete avoidable costs, and tighten this agent contract when a
+  repeatable workflow rule would prevent them.
+- The efficiency audit must remain cheaper than the waste it addresses: do not
+  delegate it, browse, search session history, rerun commands, or produce a
+  long retrospective. Keep it to a few findings and at most one small contract
+  patch; skip rule changes when the excess was one-off or not actionable.
 - Treat bounded UI/layout fixes as a small-budget workflow: use at most one
   read-only subagent, make one batched edit, run one targeted semantic/headless
   test, then one final `cargo check -p legionix-gui`. Do not run a full crate
