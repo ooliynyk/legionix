@@ -21,6 +21,7 @@ import { DashboardPage } from "pages/dashboard.slint";
 import { PerformancePage } from "pages/performance.slint";
 import { BatteryPage } from "pages/battery.slint";
 import { SettingsPage } from "pages/settings.slint";
+import { SystemPage } from "pages/system.slint";
 
 export component AppWindow inherits Window {
     title: "legionix";
@@ -747,16 +748,22 @@ export component AppWindow inherits Window {
                     clicked => { root.request-page(1); }
                 }
                 NavItem {
+                    icon-source: @image-url("../assets/icons/settings.svg");
+                    label: root.t.settings;
+                    active: root.page == 3;
+                    clicked => { root.request-page(3); }
+                }
+                NavItem {
                     icon-source: @image-url("../assets/icons/battery.svg");
                     label: root.t.battery;
                     active: root.page == 2;
                     clicked => { root.request-page(2); }
                 }
                 NavItem {
-                    icon-source: @image-url("../assets/icons/sliders-horizontal.svg");
-                    label: root.t.settings;
-                    active: root.page == 3;
-                    clicked => { root.request-page(3); }
+                    icon-source: @image-url("../assets/icons/info-circle.svg");
+                    label: root.t.system;
+                    active: root.page == 4;
+                    clicked => { root.request-page(4); }
                 }
                 Rectangle { }
                 TouchArea {
@@ -1018,7 +1025,6 @@ export component AppWindow inherits Window {
                 preset-on-battery-index: root.preset-on-battery-index;
                 app-rules: root.app-rules;
                 rule-profile-options: root.choices-display;
-                sysinfo: root.sysinfo;
                 set-language(i) => { root.set-language(i); }
                 set-autostart(v) => { root.set-autostart(v); }
                 set-dashboard-refresh-interval(v) => { root.set-dashboard-refresh-interval(v); }
@@ -1075,6 +1081,12 @@ export component AppWindow inherits Window {
                 set-update-check-interval(m) => { root.set-update-check-interval(m); }
                 check-updates => { root.check-updates(); }
                 apply-update => { root.apply-update(); }
+            }
+
+            // System
+            if root.page == 4 : SystemPage {
+                t: root.t;
+                sysinfo: root.sysinfo;
             }
                 }
             }

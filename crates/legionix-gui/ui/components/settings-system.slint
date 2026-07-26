@@ -1,8 +1,7 @@
 import { InfoRow } from "../types.slint";
 import { Theme } from "../theme.slint";
 
-// System inventory lives inside Settings so it shares the same navigation,
-// scroll viewport and visual grid as the configurable sections.
+// System inventory content is hosted by the top-level System page.
 export component SettingsSystem inherits VerticalLayout {
     in property <[InfoRow]> sysinfo;
 

@@ -6,12 +6,14 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
 ## Layout of `ui/`
 
 - `app.slint` — window shell, navigation, page switching.
-- `pages/` — one file per top-level page (dashboard, performance, battery, settings).
+- `pages/` — one file per top-level page (dashboard, performance, settings,
+  battery, system).
 - `components/` — reusable widgets; a widget used by 2+ pages lives here.
-- Settings has four stable tabs: General, Graphics, Appearance and System.
+- Settings has three stable tabs: General, Graphics and Appearance.
   GPU policy and dGPU lifecycle controls belong to Graphics; app theme, font
-  scale and tray artwork belong to Appearance; read-only system inventory
-  belongs to System and must not return as a top-level navigation page.
+  scale and tray artwork belong to Appearance. Read-only system inventory is a
+  separate top-level page placed below Power & Battery, with both pages
+  directly following Settings in the navigation.
   Dashboard may mirror only the
   capability-gated firmware GPU-policy selector, with a direct link to
   Graphics; session routing and dGPU lifecycle controls stay in Graphics.

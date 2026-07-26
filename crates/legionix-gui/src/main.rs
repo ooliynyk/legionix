@@ -348,7 +348,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let weak = app.as_weak();
         Rc::new(move |interval_ms: u64| {
             if interval_ms == 0 {
-                // 0 = "stop polling entirely" — Performance/System/Settings
+                // 0 = "stop polling entirely" — Performance, Settings and
+                // System
                 // pages read attrs once on entry (via `load_attrs` in the
                 // handler above) and don't need periodic sensor refreshes.
                 timer.stop();
@@ -579,6 +580,22 @@ mod layout_tests {
         );
     }
 
+    fn assert_all_elements_horizontally_bounded(app: &AppWindow, label: &str, width: f32) {
+        let elements = ElementHandle::find_by_accessible_label(app, label).collect::<Vec<_>>();
+        assert!(!elements.is_empty(), "missing accessible element {label:?}");
+        for element in elements {
+            let position = element.absolute_position();
+            let size = element.size();
+            assert!(
+                position.x >= -0.5
+                    && size.width > 0.0
+                    && size.height > 0.0
+                    && position.x + size.width <= width + 0.5,
+                "{label:?} escaped the logical viewport: position={position:?}, size={size:?}, width={width}"
+            );
+        }
+    }
+
     fn assert_installer_journal_scrolls(app: &AppWindow) {
         let first_log = (0..80)
             .map(|line| format!("installer output line {line:02} with enough text to wrap"))
@@ -797,7 +814,7 @@ mod layout_tests {
         app.window().set_size(PhysicalSize::new(780, 600));
         app.show().expect("show headless AppWindow");
 
-        for tab in 0..=3 {
+        for tab in 0..=2 {
             app.set_settings_active_tab(tab);
             for _ in 0..6 {
                 slint::platform::update_timers_and_animations();
@@ -807,11 +824,31 @@ mod layout_tests {
                 "Settings tabs clipped or overlapped at Ukrainian 150% text, active tab {tab}"
             );
         }
-        for label in ["Загальні", "Відеокарта", "Оформлення", "Система"]
-        {
+        for label in ["Загальні", "Відеокарта", "Оформлення"] {
             assert_element_horizontally_bounded(&app, label, 780.0);
         }
+        let nav_labels = [
+            "Огляд",
+            "Продуктивність",
+            "Налаштування",
+            "Живлення і батарея",
+            "Система",
+        ];
+        let nav_y = nav_labels.map(|label| accessible_element(&app, label).absolute_position().y);
+        assert!(
+            nav_y.windows(2).all(|pair| pair[0] < pair[1]),
+            "top-level navigation order changed: labels={nav_labels:?}, y={nav_y:?}"
+        );
+        let system_nav = accessible_element(&app, "Система");
+        system_nav.invoke_accessible_default_action();
+        slint::platform::update_timers_and_animations();
+        assert_eq!(
+            app.get_page(),
+            4,
+            "System inventory did not remain a separate navigation page"
+        );
         assert_element_horizontally_bounded(&app, "Ядро Linux", 780.0);
+        app.set_page(3);
 
         // Keep the minimum width while making every conditional notice part
         // of the accessible viewport. Vertical overflow is covered separately
@@ -831,6 +868,7 @@ mod layout_tests {
         for _ in 0..6 {
             slint::platform::update_timers_and_animations();
         }
+        assert_all_elements_horizontally_bounded(&app, "Політика GPU у прошивці", 780.0);
         for label in [
             "Прошивка ще підтверджує перемикання режиму; цей навмисно довгий допоміжний текст має переноситися всередині картки.",
             "Інтегрованої GPU не виявлено. Вимкнення дискретної залишило б систему без відображення — контроли заблоковано.",
@@ -1016,6 +1054,13 @@ mod layout_tests {
             "GPU shortcut did not select the Graphics tab"
         );
         app.set_page(0);
+        app.set_t(strings::ui_text(Lang::Uk));
+        app.set_text_scale(1.5);
+        app.window().set_size(PhysicalSize::new(780, 1600));
+        for _ in 0..6 {
+            slint::platform::update_timers_and_animations();
+        }
+        assert_all_elements_horizontally_bounded(&app, "Політика GPU у прошивці", 780.0);
 
         // Sweep arbitrary logical widths near the supported minimum. This is
         // the cheap boundary search; it is intentionally not just a pair of

@@ -1,17 +1,20 @@
 import { ScrollView } from "std-widgets.slint";
-import { AppRuleRow, InfoRow, UiText } from "../types.slint";
+import { AppRuleRow, UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { Icon } from "../components/icon.slint";
 import { SettingsGeneral } from "../components/settings-general.slint";
 import { SettingsGpu } from "../components/settings-gpu.slint";
 import { SettingsAppearance } from "../components/settings-appearance.slint";
-import { SettingsSystem } from "../components/settings-system.slint";
 
 component SettingsTab inherits Rectangle {
     in property <string> label;
     in property <image> icon-source;
     in property <bool> selected;
     out property <bool> label-fits: tab-label.preferred-width <= tab-label.width;
+    out property <bool> icon-centered:
+        abs(tab-icon.y + tab-icon.height / 2 - root.height / 2) <= 0.5px
+        && abs(tab-image.y + tab-image.height / 2 - tab-icon.height / 2) <= 0.5px;
+    out property <length> tab-icon-x: tab-icon.x;
     callback clicked;
 
     height: 50px;
@@ -23,38 +26,38 @@ component SettingsTab inherits Rectangle {
         ? Theme.bg-card
         : (tab-touch.has-hover ? Theme.bg-hover : transparent);
 
-    HorizontalLayout {
-        padding-left: 4px;
-        padding-right: 4px;
-        spacing: 6px;
-        alignment: center;
-
-        Rectangle {
-            width: 24px;
-            height: 24px;
-            border-radius: 7px;
-            background: root.selected ? Theme.settings-tab-icon-bg : transparent;
-            Icon {
-                x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
-                source: root.icon-source;
-                tint: root.selected ? Theme.accent : Theme.text-secondary;
-                size: 15px;
-            }
+    // Keep icon geometry independent from localized label width. The former
+    // layout stretched the row and left the icon visually off-centre inside
+    // the button at some text scales.
+    tab-icon := Rectangle {
+        x: 8px;
+        y: (root.height - self.height) / 2;
+        width: 24px;
+        height: 24px;
+        border-radius: 7px;
+        background: root.selected ? Theme.settings-tab-icon-bg : transparent;
+        tab-image := Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            source: root.icon-source;
+            tint: root.selected ? Theme.accent : Theme.text-secondary;
+            size: 15px;
         }
-        tab-label := Text {
-            horizontal-stretch: 1;
-            min-width: 0px;
-            text: root.label;
-            color: root.selected ? Theme.text-primary : Theme.text-secondary;
-            // Keep all four localized labels fully visible at the supported
-            // minimum width. Page content still follows the user's full text
-            // scale; this compact navigation rail is capped independently.
-            font-size: min(Theme.font-body, 15px);
-            font-weight: root.selected ? 700 : 600;
-            vertical-alignment: center;
-            overflow: elide;
-        }
+    }
+    tab-label := Text {
+        x: tab-icon.x + tab-icon.width + 6px;
+        y: 0px;
+        width: root.width - self.x - 8px;
+        height: root.height;
+        text: root.label;
+        color: root.selected ? Theme.text-primary : Theme.text-secondary;
+        // Keep localized labels fully visible at the supported minimum
+        // width. Page content still follows the user's full text scale; this
+        // compact navigation rail is capped independently.
+        font-size: min(Theme.font-body, 15px);
+        font-weight: root.selected ? 700 : 600;
+        vertical-alignment: center;
+        overflow: elide;
     }
 
     if root.selected : Rectangle {
@@ -92,7 +95,6 @@ export component SettingsPage inherits VerticalLayout {
     in property <int> preset-on-battery-index;
     in property <[AppRuleRow]> app-rules;
     in property <[string]> rule-profile-options;
-    in property <[InfoRow]> sysinfo;
     callback set-language(int);
     callback set-autostart(bool);
     callback set-dashboard-refresh-interval(int);
@@ -156,12 +158,15 @@ export component SettingsPage inherits VerticalLayout {
         general-tab.label-fits
         && gpu-tab.label-fits
         && appearance-tab.label-fits
-        && system-tab.label-fits
+        && general-tab.icon-centered
+        && gpu-tab.icon-centered
+        && appearance-tab.icon-centered
+        && general-tab.tab-icon-x == gpu-tab.tab-icon-x
+        && gpu-tab.tab-icon-x == appearance-tab.tab-icon-x
         && general-tab.x >= 0px
         && general-tab.x + general-tab.width <= gpu-tab.x
         && gpu-tab.x + gpu-tab.width <= appearance-tab.x
-        && appearance-tab.x + appearance-tab.width <= system-tab.x
-        && system-tab.x + system-tab.width <= tabs-shell.width;
+        && appearance-tab.x + appearance-tab.width <= tabs-shell.width;
 
     // Export the scroll contract for semantic/headless regression tests.
     out property <length> scroll-viewport-y: settings-scroll.viewport-y;
@@ -233,12 +238,6 @@ export component SettingsPage inherits VerticalLayout {
                 icon-source: @image-url("../../assets/icons/palette.svg");
                 selected: root.active-tab == 2;
                 clicked => { root.active-tab = 2; }
-            }
-            system-tab := SettingsTab {
-                label: root.t.system;
-                icon-source: @image-url("../../assets/icons/info-circle.svg");
-                selected: root.active-tab == 3;
-                clicked => { root.active-tab = 3; }
             }
         }
     }
@@ -336,10 +335,6 @@ export component SettingsPage inherits VerticalLayout {
                 set-font-scale(i) => { root.set-font-scale(i); }
                 set-theme(i) => { root.set-theme(i); }
                 set-tray-icon-style(i) => { root.set-tray-icon-style(i); }
-            }
-
-            if root.active-tab == 3 : SettingsSystem {
-                sysinfo: root.sysinfo;
             }
         }
     }

@@ -228,80 +228,88 @@ export component DashboardPage inherits VerticalLayout {
     // Firmware GPU policy only. The detailed session, runtime-power and boot
     // controls remain on Settings > Graphics.
     if root.bridge-available && root.gpu-mode-options.length > 0 : QuickActionCard {
-        HorizontalLayout {
+        gpu-policy-content := VerticalLayout {
             padding: 14px;
-            spacing: 14px;
-            CenteredIcon {
-                source: @image-url("../../assets/icons/gpu.svg");
-                tint: Theme.text-secondary;
-                size: 18px;
-            }
-            VerticalLayout {
-                spacing: 3px;
-                alignment: center;
-                horizontal-stretch: 1;
-                min-width: 0px;
-                Text {
-                    text: root.t.gpu-mode;
-                    color: Theme.text-primary;
-                    font-size: Theme.font-body;
-                    font-weight: 500;
-                    overflow: elide;
+            spacing: Theme.control-gap;
+
+            HorizontalLayout {
+                spacing: 14px;
+                CenteredIcon {
+                    source: @image-url("../../assets/icons/gpu.svg");
+                    tint: Theme.text-secondary;
+                    size: 18px;
                 }
-                Text {
-                    text: root.t.gpu-mode-desc;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-small;
-                    wrap: word-wrap;
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 0;
-                gpu-settings-btn := Rectangle {
-                    width: 32px;
-                    height: 32px;
-                    border-radius: 6px;
-                    background: gpu-settings-ta.has-hover ? Theme.bg-hover : transparent;
-                    Icon {
-                        source: @image-url("../../assets/icons/sliders-horizontal.svg");
-                        tint: Theme.text-secondary;
-                        size: 18px;
-                        x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
+                VerticalLayout {
+                    spacing: 3px;
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    gpu-policy-title := Text {
+                        text: root.t.gpu-mode;
+                        color: Theme.text-primary;
+                        font-size: Theme.font-body;
+                        font-weight: 500;
+                        wrap: word-wrap;
                     }
-                    gpu-settings-ta := TouchArea {
-                        accessible-role: button;
-                        accessible-label: root.t.settings-gpu;
-                        accessible-action-default => { root.open-gpu-settings(); }
-                        clicked => { root.open-gpu-settings(); }
-                        changed has-hover => {
-                            if (self.has-hover && root.t.settings-gpu != "") {
-                                Tooltip.pending-text = root.t.settings-gpu;
-                                Tooltip.danger = false;
-                                Tooltip.anchor-x = gpu-settings-btn.absolute-position.x;
-                                Tooltip.anchor-y = gpu-settings-btn.absolute-position.y;
-                                Tooltip.anchor-w = gpu-settings-btn.width;
-                                Tooltip.anchor-h = gpu-settings-btn.height;
-                            } else {
-                                Tooltip.pending-text = "";
+                    Text {
+                        text: root.t.gpu-mode-desc;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-small;
+                        wrap: word-wrap;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+                    gpu-settings-btn := Rectangle {
+                        width: 32px;
+                        height: 32px;
+                        border-radius: 6px;
+                        background: gpu-settings-ta.has-hover ? Theme.bg-hover : transparent;
+                        Icon {
+                            source: @image-url("../../assets/icons/sliders-horizontal.svg");
+                            tint: Theme.text-secondary;
+                            size: 18px;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                        }
+                        gpu-settings-ta := TouchArea {
+                            accessible-role: button;
+                            accessible-label: root.t.settings-gpu;
+                            accessible-action-default => { root.open-gpu-settings(); }
+                            clicked => { root.open-gpu-settings(); }
+                            changed has-hover => {
+                                if (self.has-hover && root.t.settings-gpu != "") {
+                                    Tooltip.pending-text = root.t.settings-gpu;
+                                    Tooltip.danger = false;
+                                    Tooltip.anchor-x = gpu-settings-btn.absolute-position.x;
+                                    Tooltip.anchor-y = gpu-settings-btn.absolute-position.y;
+                                    Tooltip.anchor-w = gpu-settings-btn.width;
+                                    Tooltip.anchor-h = gpu-settings-btn.height;
+                                } else {
+                                    Tooltip.pending-text = "";
+                                }
                             }
                         }
                     }
                 }
             }
-            GpuModeSelector {
-                width: Theme.dashboard-action-control-width;
-                control-width: self.width;
-                t: root.t;
-                gpu-mode-index: root.gpu-mode-index;
-                gpu-mode-options: root.gpu-mode-options;
-                gpu-mode-option-labels: root.gpu-mode-option-labels;
-                gpu-mode-switching: root.gpu-mode-switching;
-                gpu-mode-detail: root.gpu-mode-detail;
-                gpu-mode-detail-error: root.gpu-mode-detail-error;
-                has-igpu: root.has-igpu;
-                set-gpu-mode(mode) => { root.set-gpu-mode(mode); }
+
+            HorizontalLayout {
+                alignment: end;
+                GpuModeSelector {
+                    width: Theme.dashboard-action-control-width;
+                    control-width: self.width;
+                    t: root.t;
+                    gpu-mode-index: root.gpu-mode-index;
+                    gpu-mode-options: root.gpu-mode-options;
+                    gpu-mode-option-labels: root.gpu-mode-option-labels;
+                    gpu-mode-switching: root.gpu-mode-switching;
+                    gpu-mode-detail: root.gpu-mode-detail;
+                    gpu-mode-detail-error: root.gpu-mode-detail-error;
+                    has-igpu: root.has-igpu;
+                    set-gpu-mode(mode) => { root.set-gpu-mode(mode); }
+                }
             }
         }
     }
