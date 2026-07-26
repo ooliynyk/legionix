@@ -81,11 +81,8 @@ pub(crate) fn render_pixmap_with_custom(
 ) -> Pixmap {
     let state = ThemeState::new(size, temp, fan_frac, profile, light_scheme, custom_color);
     match style {
-        IconStyle::Brasswork => brasswork(state),
         IconStyle::WastelandTerminal => wasteland_terminal(state),
-        IconStyle::ZoneDetector => zone_detector(state),
         IconStyle::NixieBank => nixie_bank(state),
-        IconStyle::ReactorHex => reactor_hex(state),
         IconStyle::Cyberdeck => cyberdeck(state),
         IconStyle::Blueprint => blueprint(state),
         IconStyle::IndustrialStencil => industrial_stencil(state),
@@ -95,7 +92,7 @@ pub(crate) fn render_pixmap_with_custom(
         | IconStyle::CassetteCore
         | IconStyle::CrystalShard
         | IconStyle::OrbitalRelay
-        | IconStyle::MechaCrest => {
+        | IconStyle::OverheatedTux => {
             unreachable!("legacy styles are rendered by their owning modules")
         }
     }
@@ -331,70 +328,6 @@ fn vertical_cells(
     }
 }
 
-/// Brass/copper octagonal instrument with rivets and a geared fan rack.
-fn brasswork(state: ThemeState) -> Pixmap {
-    let mut pixmap = Pixmap::new(state.size, state.size).expect("brasswork pixmap");
-    let s = state.s;
-    let outer = polygon(&[
-        (s * 0.18, s * 0.03),
-        (s * 0.82, s * 0.03),
-        (s * 0.97, s * 0.18),
-        (s * 0.97, s * 0.82),
-        (s * 0.82, s * 0.97),
-        (s * 0.18, s * 0.97),
-        (s * 0.03, s * 0.82),
-        (s * 0.03, s * 0.18),
-    ]);
-    let chassis = if state.light {
-        rgba(0x4B, 0x36, 0x29, 244)
-    } else {
-        rgba(0x2B, 0x21, 0x1D, 246)
-    };
-    let brass = if state.light {
-        rgba(0x9B, 0x64, 0x2F, 255)
-    } else {
-        rgba(0xC0, 0x83, 0x43, 255)
-    };
-    fill_path(&mut pixmap.as_mut(), &outer, chassis);
-    stroke_path(&mut pixmap.as_mut(), &outer, brass, state.stroke());
-    fill_rect(
-        &mut pixmap.as_mut(),
-        s * 0.13,
-        s * 0.15,
-        s * 0.74,
-        s * 0.55,
-        rgba(0x12, 0x16, 0x16, 238),
-    );
-    for &(x, y) in &[(0.16, 0.16), (0.84, 0.16), (0.16, 0.82), (0.84, 0.82)] {
-        fill_circle(
-            &mut pixmap.as_mut(),
-            s * x,
-            s * y,
-            (s * 0.035).max(0.75),
-            brass,
-        );
-    }
-    draw_number(
-        &mut pixmap.as_mut(),
-        state,
-        DigitFace::Tech,
-        s * 0.50,
-        s * 0.43,
-        s * 0.68,
-        s * 0.45,
-    );
-    horizontal_cells(
-        &mut pixmap.as_mut(),
-        state,
-        5,
-        s * 0.18,
-        s * 0.78,
-        s * 0.64,
-        s * 0.12,
-    );
-    pixmap
-}
-
 /// Rugged, cut-corner phosphor terminal with a vertical cooling vent.
 fn wasteland_terminal(state: ThemeState) -> Pixmap {
     let mut pixmap = Pixmap::new(state.size, state.size).expect("wasteland terminal pixmap");
@@ -456,67 +389,6 @@ fn wasteland_terminal(state: ThemeState) -> Pixmap {
         s * 0.86,
         (s * 0.028).max(0.6),
         edge,
-    );
-    pixmap
-}
-
-/// Asymmetric industrial dosimeter with antenna notch and detector bars.
-fn zone_detector(state: ThemeState) -> Pixmap {
-    let mut pixmap = Pixmap::new(state.size, state.size).expect("zone detector pixmap");
-    let s = state.s;
-    let body = polygon(&[
-        (s * 0.16, s * 0.05),
-        (s * 0.67, s * 0.05),
-        (s * 0.67, s * 0.13),
-        (s * 0.88, s * 0.13),
-        (s * 0.96, s * 0.25),
-        (s * 0.91, s * 0.94),
-        (s * 0.11, s * 0.94),
-        (s * 0.04, s * 0.21),
-    ]);
-    let body_color = if state.light {
-        rgba(0x4C, 0x52, 0x50, 244)
-    } else {
-        rgba(0x26, 0x2B, 0x2A, 246)
-    };
-    let marking = if state.light {
-        rgba(0x2D, 0x35, 0x33, 255)
-    } else {
-        rgba(0xA4, 0xAC, 0x9E, 255)
-    };
-    fill_path(&mut pixmap.as_mut(), &body, body_color);
-    stroke_path(&mut pixmap.as_mut(), &body, marking, state.stroke());
-    fill_rect(
-        &mut pixmap.as_mut(),
-        s * 0.13,
-        s * 0.20,
-        s * 0.57,
-        s * 0.59,
-        rgba(0x10, 0x16, 0x15, 242),
-    );
-    draw_number(
-        &mut pixmap.as_mut(),
-        state,
-        DigitFace::Pixel,
-        s * 0.41,
-        s * 0.49,
-        s * 0.52,
-        s * 0.48,
-    );
-    vertical_cells(
-        &mut pixmap.as_mut(),
-        state,
-        6,
-        s * 0.78,
-        s * 0.28,
-        s * 0.10,
-        s * 0.50,
-    );
-    stroke_path(
-        &mut pixmap.as_mut(),
-        &polyline(&[(s * 0.74, s * 0.13), (s * 0.79, s * 0.02)]),
-        marking,
-        state.stroke(),
     );
     pixmap
 }
@@ -588,74 +460,6 @@ fn nixie_bank(state: ThemeState) -> Pixmap {
         s * 0.79,
         s * 0.50,
         s * 0.07,
-    );
-    pixmap
-}
-
-/// Angular hex core whose six cooling cells fill around the perimeter.
-fn reactor_hex(state: ThemeState) -> Pixmap {
-    let mut pixmap = Pixmap::new(state.size, state.size).expect("reactor hex pixmap");
-    let s = state.s;
-    let outer = polygon(&[
-        (s * 0.26, s * 0.04),
-        (s * 0.74, s * 0.04),
-        (s * 0.97, s * 0.50),
-        (s * 0.74, s * 0.96),
-        (s * 0.26, s * 0.96),
-        (s * 0.03, s * 0.50),
-    ]);
-    let inner = polygon(&[
-        (s * 0.31, s * 0.18),
-        (s * 0.69, s * 0.18),
-        (s * 0.84, s * 0.50),
-        (s * 0.69, s * 0.82),
-        (s * 0.31, s * 0.82),
-        (s * 0.16, s * 0.50),
-    ]);
-    let shell = if state.light {
-        rgba(0x36, 0x3B, 0x40, 240)
-    } else {
-        rgba(0x20, 0x26, 0x2B, 246)
-    };
-    let rim = if state.light {
-        rgba(0x4D, 0x5C, 0x61, 255)
-    } else {
-        rgba(0x8C, 0x9A, 0x9A, 255)
-    };
-    fill_path(&mut pixmap.as_mut(), &outer, shell);
-    stroke_path(&mut pixmap.as_mut(), &outer, rim, state.stroke());
-    fill_path(&mut pixmap.as_mut(), &inner, rgba(0x10, 0x15, 0x19, 238));
-    let cells = [
-        (0.39, 0.08),
-        (0.61, 0.08),
-        (0.84, 0.43),
-        (0.61, 0.84),
-        (0.39, 0.84),
-        (0.08, 0.43),
-    ];
-    let active = active_cells(state.fan, cells.len());
-    for (index, (x, y)) in cells.into_iter().enumerate() {
-        fill_rect(
-            &mut pixmap.as_mut(),
-            s * x,
-            s * y,
-            s * 0.10,
-            s * 0.09,
-            if index < active {
-                state.signal
-            } else {
-                state.track()
-            },
-        );
-    }
-    draw_number(
-        &mut pixmap.as_mut(),
-        state,
-        DigitFace::Tech,
-        s * 0.50,
-        s * 0.50,
-        s * 0.56,
-        s * 0.38,
     );
     pixmap
 }

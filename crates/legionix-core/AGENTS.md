@@ -28,8 +28,10 @@ Sysfs/firmware access layer + shared state. No UI, no D-Bus service code
   Custom profile transaction. Startup profile intent is populated only by a
   confirmed manual GUI/tray action; passive read-back never becomes intent.
   Its boot marker makes restoration one-shot rather than continuous.
-  Tray artwork values live in the append-only `TRAY_ICON_STYLE_VALUES` order
-  shared with Settings; never rename or reorder an existing persisted value.
+  Tray artwork values live in `TRAY_ICON_STYLE_VALUES`, shared with Settings.
+  Persist the stable string, never the selector index; explicitly retired or
+  unknown artwork resolves to the documented default rather than another
+  arbitrary style.
 - **Preset store**: loading an empty store must seed and persist an active
   `Default`. Prefer the current tunable snapshot; if inventory is unavailable,
   use an empty neutral payload rather than guessed firmware defaults.

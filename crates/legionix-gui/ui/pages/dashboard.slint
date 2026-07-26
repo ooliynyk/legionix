@@ -7,7 +7,7 @@ import { QuickActionCard, CenteredIcon } from "../components/quick-action-card.s
 import { DashboardTelemetry } from "../components/dashboard-telemetry.slint";
 import { DashboardQuickToggles } from "../components/dashboard-quick-toggles.slint";
 import { GpuModeSelector } from "../components/gpu-mode-selector.slint";
-import { DashboardDropdown } from "../components/dashboard-dropdown.slint";
+import { SolidDropdown } from "../components/solid-dropdown.slint";
 
 export component DashboardPage inherits VerticalLayout {
     in property <UiText> t;
@@ -164,7 +164,7 @@ export component DashboardPage inherits VerticalLayout {
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 0;
-                profile-combo := DashboardDropdown {
+                profile-combo := SolidDropdown {
                     a11y-label: root.t.platform-profile;
                     model: root.choices-display.length > 0 ? root.choices-display : root.choices;
                     current-index: root.profile-index;
@@ -207,7 +207,7 @@ export component DashboardPage inherits VerticalLayout {
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 0;
-                preset-combo := DashboardDropdown {
+                preset-combo := SolidDropdown {
                     a11y-label: root.t.preset-active;
                     model: root.presets;
                     current-index: root.active-preset-index >= 0 ? root.active-preset-index : 0;

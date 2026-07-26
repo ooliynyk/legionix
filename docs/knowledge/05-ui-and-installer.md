@@ -136,20 +136,27 @@ and arc glow; do not loosen it into a visual/tuned width factor.
 
 ### Tray artwork collection
 
-`tray_icon_style` is an append-only persisted identifier. Core owns the
-canonical Settings order:
+`tray_icon_style` persists a stable string identifier; selector indices are
+never stored. Core owns the canonical Settings order:
 
-`digits`, `dial`, `brasswork`, `wasteland-terminal`, `zone-detector`,
-`nixie-bank`, `reactor-hex`, `cyberdeck`, `blueprint`,
-`industrial-stencil`.
+`dial`, `digits`, `wasteland-terminal`, `nixie-bank`, `cyberdeck`, `blueprint`,
+`industrial-stencil`, `clockwork-chronometer`, `cassette-core`,
+`crystal-shard`, `orbital-relay`, `overheated-tux`.
 
-The eight collection styles live in `legionix-tray/src/collection.rs` and do
+`dial` is the default. Unknown, hand-edited, and explicitly retired artwork
+identifiers resolve to `dial` in both GUI and tray. A failed persistence write
+must not leave either process showing an unpersisted selection that appears to
+reset on its next refresh.
+
+The five collection styles live in `legionix-tray/src/collection.rs` and do
 not share one generic gauge template. They encode fan fraction respectively as
-gear teeth, terminal vents, detector bars, cathode pips, hex cooling cells,
-HUD ticks, drafting ruler marks and plate chevrons. Temperature always uses the
-shared state-colour path so profile/custom accents and the 80–92°C alarm blend
-remain consistent. Theme-specific chassis/rim shades are flat; gradients remain
-forbidden.
+terminal vents, cathode pips, HUD ticks, drafting ruler marks and plate
+chevrons. Temperature always uses the shared state-colour path so
+profile/custom accents and the 80–92°C alarm blend remain consistent.
+Theme-specific chassis/rim shades are flat; gradients remain forbidden.
+
+The four object-shaped styles live in `artifacts.rs`; the temperature-reactive
+Tux lives alone in `tux.rs`.
 
 The renderer test matrix covers every style at every advertised native size,
 both panel schemes, 1/2/3-digit temperatures, stopped/partial/full fan states,

@@ -24,13 +24,10 @@ pub const SIZES: &[u32] = &[16, 20, 22, 24, 32, 40, 44, 48, 64, 96, 128, 192, 25
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum IconStyle {
     #[default]
-    Digits,
     Dial,
-    Brasswork,
+    Digits,
     WastelandTerminal,
-    ZoneDetector,
     NixieBank,
-    ReactorHex,
     Cyberdeck,
     Blueprint,
     IndustrialStencil,
@@ -38,18 +35,15 @@ pub enum IconStyle {
     CassetteCore,
     CrystalShard,
     OrbitalRelay,
-    MechaCrest,
+    OverheatedTux,
 }
 
 impl IconStyle {
-    pub const ALL: [Self; 15] = [
-        Self::Digits,
+    pub const ALL: [Self; 12] = [
         Self::Dial,
-        Self::Brasswork,
+        Self::Digits,
         Self::WastelandTerminal,
-        Self::ZoneDetector,
         Self::NixieBank,
-        Self::ReactorHex,
         Self::Cyberdeck,
         Self::Blueprint,
         Self::IndustrialStencil,
@@ -57,17 +51,15 @@ impl IconStyle {
         Self::CassetteCore,
         Self::CrystalShard,
         Self::OrbitalRelay,
-        Self::MechaCrest,
+        Self::OverheatedTux,
     ];
 
     pub fn from_config(value: &str) -> Self {
         match value {
+            "digits" => Self::Digits,
             "dial" => Self::Dial,
-            "brasswork" => Self::Brasswork,
             "wasteland-terminal" => Self::WastelandTerminal,
-            "zone-detector" => Self::ZoneDetector,
             "nixie-bank" => Self::NixieBank,
-            "reactor-hex" => Self::ReactorHex,
             "cyberdeck" => Self::Cyberdeck,
             "blueprint" => Self::Blueprint,
             "industrial-stencil" => Self::IndustrialStencil,
@@ -75,8 +67,8 @@ impl IconStyle {
             "cassette-core" => Self::CassetteCore,
             "crystal-shard" => Self::CrystalShard,
             "orbital-relay" => Self::OrbitalRelay,
-            "mecha-crest" => Self::MechaCrest,
-            _ => Self::Digits,
+            "overheated-tux" => Self::OverheatedTux,
+            _ => Self::Dial,
         }
     }
 
@@ -84,11 +76,8 @@ impl IconStyle {
         match self {
             Self::Digits => "digits",
             Self::Dial => "dial",
-            Self::Brasswork => "brasswork",
             Self::WastelandTerminal => "wasteland-terminal",
-            Self::ZoneDetector => "zone-detector",
             Self::NixieBank => "nixie-bank",
-            Self::ReactorHex => "reactor-hex",
             Self::Cyberdeck => "cyberdeck",
             Self::Blueprint => "blueprint",
             Self::IndustrialStencil => "industrial-stencil",
@@ -96,7 +85,7 @@ impl IconStyle {
             Self::CassetteCore => "cassette-core",
             Self::CrystalShard => "crystal-shard",
             Self::OrbitalRelay => "orbital-relay",
-            Self::MechaCrest => "mecha-crest",
+            Self::OverheatedTux => "overheated-tux",
         }
     }
 
@@ -104,11 +93,8 @@ impl IconStyle {
         match self {
             Self::Digits => "tray.icon_style_digits",
             Self::Dial => "tray.icon_style_dial",
-            Self::Brasswork => "tray.icon_style_brasswork",
             Self::WastelandTerminal => "tray.icon_style_wasteland_terminal",
-            Self::ZoneDetector => "tray.icon_style_zone_detector",
             Self::NixieBank => "tray.icon_style_nixie_bank",
-            Self::ReactorHex => "tray.icon_style_reactor_hex",
             Self::Cyberdeck => "tray.icon_style_cyberdeck",
             Self::Blueprint => "tray.icon_style_blueprint",
             Self::IndustrialStencil => "tray.icon_style_industrial_stencil",
@@ -116,7 +102,7 @@ impl IconStyle {
             Self::CassetteCore => "tray.icon_style_cassette_core",
             Self::CrystalShard => "tray.icon_style_crystal_shard",
             Self::OrbitalRelay => "tray.icon_style_orbital_relay",
-            Self::MechaCrest => "tray.icon_style_mecha_crest",
+            Self::OverheatedTux => "tray.icon_style_overheated_tux",
         }
     }
 }
@@ -394,9 +380,16 @@ pub fn render_icon_with_custom(
         IconStyle::ClockworkChronometer
         | IconStyle::CassetteCore
         | IconStyle::CrystalShard
-        | IconStyle::OrbitalRelay
-        | IconStyle::MechaCrest => crate::artifacts::render_pixmap_with_custom(
+        | IconStyle::OrbitalRelay => crate::artifacts::render_pixmap_with_custom(
             style,
+            size,
+            temp,
+            fan_frac,
+            profile,
+            light_scheme,
+            custom_color,
+        ),
+        IconStyle::OverheatedTux => crate::tux::render_pixmap_with_custom(
             size,
             temp,
             fan_frac,
@@ -464,6 +457,14 @@ mod tests {
             .count()
     }
 
+    fn visible_pixels_in_top_quarter(icon: &ksni::Icon) -> usize {
+        let size = icon.width as usize;
+        icon.data[..size * (size / 4) * 4]
+            .chunks_exact(4)
+            .filter(|pixel| pixel[0] != 0)
+            .count()
+    }
+
     fn pixels_with_panel_contrast(icon: &ksni::Icon, light_scheme: bool) -> usize {
         let background = if light_scheme { 238.0 } else { 35.0 };
         icon.data
@@ -480,7 +481,7 @@ mod tests {
     }
 
     #[test]
-    fn stable_style_inventory_round_trips_and_unknown_values_use_digits() {
+    fn stable_style_inventory_round_trips_and_unknown_values_use_dial() {
         assert_eq!(
             IconStyle::ALL.len(),
             legionix_core::gui_config::TRAY_ICON_STYLE_VALUES.len()
@@ -506,8 +507,13 @@ mod tests {
         }
         assert_eq!(
             IconStyle::from_config("hand-edited-unknown"),
-            IconStyle::Digits
+            IconStyle::Dial
         );
+        assert_eq!(IconStyle::from_config("mecha-crest"), IconStyle::Dial);
+        assert_eq!(IconStyle::from_config("soulshot-crystal"), IconStyle::Dial);
+        assert_eq!(IconStyle::from_config("brasswork"), IconStyle::Dial);
+        assert_eq!(IconStyle::from_config("zone-detector"), IconStyle::Dial);
+        assert_eq!(IconStyle::from_config("reactor-hex"), IconStyle::Dial);
     }
 
     #[test]
@@ -622,6 +628,30 @@ mod tests {
                 "{style:?} duplicates another theme's 24px composition"
             );
         }
+    }
+
+    #[test]
+    fn overheated_tux_adds_a_steam_wisp_at_each_thermal_threshold() {
+        let visible = |temp| {
+            visible_pixels_in_top_quarter(&render_icon(
+                IconStyle::OverheatedTux,
+                64,
+                temp,
+                0.5,
+                "balanced",
+                false,
+            ))
+        };
+        let cool = visible(74);
+        let one_wisp = visible(75);
+        let two_wisps = visible(84);
+        let three_wisps = visible(92);
+        assert!(one_wisp > cool, "75°C must add the first steam wisp");
+        assert!(two_wisps > one_wisp, "84°C must add the second steam wisp");
+        assert!(
+            three_wisps > two_wisps,
+            "92°C must add the third steam wisp"
+        );
     }
 
     #[test]
@@ -811,9 +841,16 @@ mod tests {
                     IconStyle::ClockworkChronometer
                     | IconStyle::CassetteCore
                     | IconStyle::CrystalShard
-                    | IconStyle::OrbitalRelay
-                    | IconStyle::MechaCrest => crate::artifacts::render_pixmap_with_custom(
+                    | IconStyle::OrbitalRelay => crate::artifacts::render_pixmap_with_custom(
                         style,
+                        size,
+                        temp,
+                        0.72,
+                        "performance",
+                        light_scheme,
+                        None,
+                    ),
+                    IconStyle::OverheatedTux => crate::tux::render_pixmap_with_custom(
                         size,
                         temp,
                         0.72,

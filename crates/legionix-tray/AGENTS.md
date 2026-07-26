@@ -4,15 +4,17 @@ Standalone SNI tray process. No Slint — ksni + tiny-skia, a few MB resident.
 
 ## Owns
 
-- `render.rs` — "digits" style (default): full-height temperature digits +
+- `render.rs` — "digits" style: full-height temperature digits +
   profile-coloured fan underline; `IconStyle` enum + dispatch for every style.
-- `dial.rs` — "dial" style: digits inside a flat fan-speed ring.
-- `collection.rs` — eight original instrument styles: Brasswork, Wasteland
-  Terminal, Zone Detector, Nixie Bank, Reactor Hex, Cyberdeck, Blueprint and
-  Industrial Stencil. Each owns a distinct silhouette and fan vocabulary.
-- `artifacts.rs` — five object-shaped styles: Clockwork Chronometer, Cassette
-  Core, Crystal Shard, Orbital Relay and Mecha Crest. Their fan signal must
+- `dial.rs` — default "dial" style: digits inside a flat fan-speed ring.
+- `collection.rs` — five original instrument styles: Wasteland Terminal, Nixie
+  Bank, Cyberdeck, Blueprint and Industrial Stencil. Each owns a distinct
+  silhouette and fan vocabulary.
+- `artifacts.rs` — four object-shaped styles: Clockwork Chronometer, Cassette
+  Core, Crystal Shard and Orbital Relay. Their fan signal must
   animate object-native parts rather than falling back to a ring or underline.
+- `tux.rs` — Overheated Tux. Tux must visibly warm with temperature, add steam
+  at the documented thermal thresholds and use the ice floe as its fan signal.
 - `segdigits.rs` — shared glyph drawing (7-segment + integer pixel font).
 - `automation.rs` — process-triggered rules (`app_profile_rules`), evaluated
   every tick. `main.rs` owns AC-transition state and the shared executor. The
@@ -46,9 +48,9 @@ Standalone SNI tray process. No Slint — ksni + tiny-skia, a few MB resident.
   names are exe basenames (argv0 fallback) with `comm` kept as an alias.
 - Icon style persists as `tray_icon_style` in core's `GuiConfig`; the tray
   re-reads it every refresh tick, the context menu writes it.
-- Persisted icon identifiers and GUI order come from core's append-only
-  `TRAY_ICON_STYLE_VALUES`. Existing strings must never be renamed or reordered;
-  unknown values degrade to `digits`.
+- Persisted icon identifiers and GUI order come from core's
+  `TRAY_ICON_STYLE_VALUES`. Persist strings, never indices. Unknown and
+  explicitly retired artwork values degrade to the default `dial`.
 
 ## Local contracts
 
@@ -80,7 +82,7 @@ Standalone SNI tray process. No Slint — ksni + tiny-skia, a few MB resident.
   (`cargo test -p legionix-tray --release -- --ignored writes_visual_preview_sheet`,
   outputs one `/tmp/legionix-tray-preview-<style>.png` per style) and look at them
   before committing.
-- Unknown `tray_icon_style` values fall back to digits — never panic on
+- Unknown `tray_icon_style` values fall back to dial — never panic on
   hand-edited config.
 - The Custom profile item includes the exact active preset as
   `Custom [name]` when one is known; the preset submenu keeps its generic

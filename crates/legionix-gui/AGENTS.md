@@ -20,6 +20,9 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
 - Settings owns one page-level `ScrollView` with a `VerticalLayout` viewport;
   tab components must not be direct conditional children of the scroll view,
   and switching tabs resets the document offset to the top.
+- Branded selectors shared by Dashboard and Appearance use
+  `components/solid-dropdown.slint`. Long models stay in its bounded,
+  scrollable popup; do not replace them with an unbounded platform ComboBox.
 - Graphics is a vertical list of policy/runtime cards: firmware mode,
   dGPU status/consumers, and NVIDIA driver lifecycle. Runtime module control
   and the next-boot blacklist share one driver card with explicit

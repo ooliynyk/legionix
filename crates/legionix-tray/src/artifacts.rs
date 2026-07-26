@@ -3,7 +3,7 @@
 //!
 //! The five themes deliberately use different visual nouns: a skeleton
 //! chronometer, compact cassette, faceted crystal, orbital relay and winged
-//! mecha crest. Temperature remains the primary state-coloured signal; fan
+//! orbital relay. Temperature remains the primary state-coloured signal; fan
 //! speed animates each object's own moving/energised parts.
 
 use tiny_skia::{
@@ -82,7 +82,6 @@ pub(crate) fn render_pixmap_with_custom(
         IconStyle::CassetteCore => cassette_core(state),
         IconStyle::CrystalShard => crystal_shard(state),
         IconStyle::OrbitalRelay => orbital_relay(state),
-        IconStyle::MechaCrest => mecha_crest(state),
         _ => unreachable!("non-artifact style routed to artifact renderer"),
     }
 }
@@ -621,119 +620,6 @@ fn orbital_relay(state: ArtifactState) -> Pixmap {
         s * 0.53,
         s * 0.48,
         s * 0.34,
-        false,
-    );
-    pixmap
-}
-
-/// Winged mecha insignia. Cooling load lights six armour feathers while the
-/// central shield keeps the temperature readable.
-fn mecha_crest(state: ArtifactState) -> Pixmap {
-    let mut pixmap = Pixmap::new(state.size, state.size).expect("mecha crest pixmap");
-    let s = state.s;
-    let armour = if state.light {
-        rgba(0xC8, 0xCC, 0xCE, 238)
-    } else {
-        rgba(0x36, 0x3C, 0x43, 244)
-    };
-    let edge = if state.light {
-        rgba(0x3E, 0x47, 0x50, 255)
-    } else {
-        rgba(0xA7, 0xB1, 0xBA, 255)
-    };
-    let left_wing = polygon(&[
-        (s * 0.05, s * 0.20),
-        (s * 0.43, s * 0.36),
-        (s * 0.38, s * 0.76),
-        (s * 0.05, s * 0.92),
-        (s * 0.17, s * 0.64),
-        (s * 0.02, s * 0.53),
-    ]);
-    let right_wing = polygon(&[
-        (s * 0.95, s * 0.20),
-        (s * 0.57, s * 0.36),
-        (s * 0.62, s * 0.76),
-        (s * 0.95, s * 0.92),
-        (s * 0.83, s * 0.64),
-        (s * 0.98, s * 0.53),
-    ]);
-    fill_path(&mut pixmap.as_mut(), &left_wing, armour);
-    fill_path(&mut pixmap.as_mut(), &right_wing, armour);
-    stroke_path(&mut pixmap.as_mut(), &left_wing, edge, state.stroke());
-    stroke_path(&mut pixmap.as_mut(), &right_wing, edge, state.stroke());
-
-    let feathers = [
-        polygon(&[
-            (s * 0.06, s * 0.27),
-            (s * 0.35, s * 0.39),
-            (s * 0.16, s * 0.46),
-        ]),
-        polygon(&[
-            (s * 0.04, s * 0.52),
-            (s * 0.34, s * 0.50),
-            (s * 0.16, s * 0.63),
-        ]),
-        polygon(&[
-            (s * 0.11, s * 0.82),
-            (s * 0.35, s * 0.62),
-            (s * 0.27, s * 0.80),
-        ]),
-        polygon(&[
-            (s * 0.94, s * 0.27),
-            (s * 0.65, s * 0.39),
-            (s * 0.84, s * 0.46),
-        ]),
-        polygon(&[
-            (s * 0.96, s * 0.52),
-            (s * 0.66, s * 0.50),
-            (s * 0.84, s * 0.63),
-        ]),
-        polygon(&[
-            (s * 0.89, s * 0.82),
-            (s * 0.65, s * 0.62),
-            (s * 0.73, s * 0.80),
-        ]),
-    ];
-    let active = active_cells(state.fan, feathers.len());
-    for (index, feather) in feathers.iter().enumerate() {
-        fill_path(
-            &mut pixmap.as_mut(),
-            feather,
-            if index < active {
-                state.signal
-            } else {
-                state.track()
-            },
-        );
-    }
-
-    let shield = polygon(&[
-        (s * 0.36, s * 0.11),
-        (s * 0.64, s * 0.11),
-        (s * 0.76, s * 0.34),
-        (s * 0.67, s * 0.78),
-        (s * 0.50, s * 0.96),
-        (s * 0.33, s * 0.78),
-        (s * 0.24, s * 0.34),
-    ]);
-    fill_path(&mut pixmap.as_mut(), &shield, rgba(0x10, 0x15, 0x1A, 244));
-    stroke_path(&mut pixmap.as_mut(), &shield, edge, state.stroke());
-    fill_path(
-        &mut pixmap.as_mut(),
-        &polygon(&[
-            (s * 0.42, s * 0.13),
-            (s * 0.58, s * 0.13),
-            (s * 0.50, s * 0.27),
-        ]),
-        state.signal,
-    );
-    draw_number(
-        &mut pixmap.as_mut(),
-        state,
-        s * 0.50,
-        s * 0.55,
-        s * 0.48,
-        s * 0.33,
         false,
     );
     pixmap

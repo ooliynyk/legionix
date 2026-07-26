@@ -2292,14 +2292,20 @@ impl AppState {
                 let value = legionix_core::gui_config::tray_icon_style_value(
                     usize::try_from(index).unwrap_or(0),
                 );
-                let resolved_index = legionix_core::gui_config::tray_icon_style_index(value) as i32;
-                if let Err(error) = legionix_core::GuiConfig::update(|config| {
+                let persisted = legionix_core::GuiConfig::update(|config| {
                     config.tray_icon_style = value.to_string();
-                }) {
-                    log::warn!("tray icon style persistence failed: {error}");
-                }
+                });
+                let resolved_value = match persisted {
+                    Ok(config) => config.tray_icon_style,
+                    Err(error) => {
+                        log::warn!("tray icon style persistence failed: {error}");
+                        legionix_core::GuiConfig::load().tray_icon_style
+                    }
+                };
                 if let Some(app) = weak.upgrade() {
-                    app.set_tray_icon_style_index(resolved_index);
+                    app.set_tray_icon_style_index(
+                        legionix_core::gui_config::tray_icon_style_index(&resolved_value) as i32,
+                    );
                 }
             });
         }

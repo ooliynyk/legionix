@@ -162,11 +162,8 @@ pub fn ui_text(lang: Lang) -> UiText {
         tray_icon_style_desc: s("settings.tray_icon_style_desc", lang),
         tray_icon_digits: s("tray.icon_style_digits", lang),
         tray_icon_dial: s("tray.icon_style_dial", lang),
-        tray_icon_brasswork: s("tray.icon_style_brasswork", lang),
         tray_icon_wasteland_terminal: s("tray.icon_style_wasteland_terminal", lang),
-        tray_icon_zone_detector: s("tray.icon_style_zone_detector", lang),
         tray_icon_nixie_bank: s("tray.icon_style_nixie_bank", lang),
-        tray_icon_reactor_hex: s("tray.icon_style_reactor_hex", lang),
         tray_icon_cyberdeck: s("tray.icon_style_cyberdeck", lang),
         tray_icon_blueprint: s("tray.icon_style_blueprint", lang),
         tray_icon_industrial_stencil: s("tray.icon_style_industrial_stencil", lang),
@@ -174,7 +171,7 @@ pub fn ui_text(lang: Lang) -> UiText {
         tray_icon_cassette_core: s("tray.icon_style_cassette_core", lang),
         tray_icon_crystal_shard: s("tray.icon_style_crystal_shard", lang),
         tray_icon_orbital_relay: s("tray.icon_style_orbital_relay", lang),
-        tray_icon_mecha_crest: s("tray.icon_style_mecha_crest", lang),
+        tray_icon_overheated_tux: s("tray.icon_style_overheated_tux", lang),
         auto_profile_desc: s("settings.auto_profile_desc", lang),
         auto_profile_ac: s("settings.auto_profile_ac", lang),
         auto_profile_battery: s("settings.auto_profile_battery", lang),
@@ -335,13 +332,10 @@ mod tests {
             let text = ui_text(lang);
             let accessible_label = text.tray_icon_style.to_string();
             let labels = [
-                text.tray_icon_digits.to_string(),
                 text.tray_icon_dial.to_string(),
-                text.tray_icon_brasswork.to_string(),
+                text.tray_icon_digits.to_string(),
                 text.tray_icon_wasteland_terminal.to_string(),
-                text.tray_icon_zone_detector.to_string(),
                 text.tray_icon_nixie_bank.to_string(),
-                text.tray_icon_reactor_hex.to_string(),
                 text.tray_icon_cyberdeck.to_string(),
                 text.tray_icon_blueprint.to_string(),
                 text.tray_icon_industrial_stencil.to_string(),
@@ -349,7 +343,7 @@ mod tests {
                 text.tray_icon_cassette_core.to_string(),
                 text.tray_icon_crystal_shard.to_string(),
                 text.tray_icon_orbital_relay.to_string(),
-                text.tray_icon_mecha_crest.to_string(),
+                text.tray_icon_overheated_tux.to_string(),
             ];
             assert_eq!(
                 labels.len(),

@@ -15,6 +15,7 @@ mod render;
 mod segdigits;
 mod single_instance;
 mod theme;
+mod tux;
 
 use std::time::Duration;
 use std::{
@@ -233,11 +234,16 @@ impl ksni::Tray for LegionixTray {
             StandardItem {
                 label,
                 activate: Box::new(move |tray: &mut Self| {
-                    tray.icon_style = style;
-                    if let Err(error) = GuiConfig::update(|config| {
+                    match GuiConfig::update(|config| {
                         config.tray_icon_style = style.config_value().to_string();
                     }) {
-                        log::warn!("tray: icon style persistence failed: {error}");
+                        Ok(config) => {
+                            tray.icon_style =
+                                render::IconStyle::from_config(&config.tray_icon_style);
+                        }
+                        Err(error) => {
+                            log::warn!("tray: icon style persistence failed: {error}");
+                        }
                     }
                 }),
                 ..Default::default()

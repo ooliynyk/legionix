@@ -1,10 +1,10 @@
 // Shared firmware GPU-policy selector. Settings and Dashboard provide their
 // own section chrome, while this component keeps capability state, mutation
 // gating and read-back feedback identical.
-import { ComboBox } from "std-widgets.slint";
 import { UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { SettingsNotice } from "settings-notice.slint";
+import { SolidDropdown } from "solid-dropdown.slint";
 
 export component GpuModeSelector inherits VerticalLayout {
     in property <UiText> t;
@@ -23,14 +23,16 @@ export component GpuModeSelector inherits VerticalLayout {
 
     HorizontalLayout {
         alignment: end;
-        ComboBox {
-            accessible-label: root.t.gpu-mode;
+        SolidDropdown {
+            a11y-label: root.t.gpu-mode;
             width: min(root.control-width, parent.width);
             enabled: root.has-igpu && !root.gpu-mode-switching;
             model: root.gpu-mode-option-labels;
             current-index: root.gpu-mode-index;
-            selected(v) => {
-                root.set-gpu-mode(root.gpu-mode-options[self.current-index]);
+            selected(_, index) => {
+                if index >= 0 && index < root.gpu-mode-options.length {
+                    root.set-gpu-mode(root.gpu-mode-options[index]);
+                }
             }
         }
     }

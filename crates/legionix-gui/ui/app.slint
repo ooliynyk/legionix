@@ -766,16 +766,30 @@ export component AppWindow inherits Window {
                     clicked => { root.request-page(4); }
                 }
                 Rectangle { }
-                TouchArea {
-                    height: status-text.preferred-height;
-                    mouse-cursor: root.status-text != "" ? pointer : default;
-                    clicked => { if (root.status-text != "") { root.copy-status(); } }
+                if root.status-text != "" : Rectangle {
+                    height: min(status-text.preferred-height + 16px, 112px);
+                    background: status-ta.has-hover ? Theme.bg-hover : Theme.bg-card;
+                    border-radius: Theme.card-radius / 2;
+                    border-width: Theme.border-width;
+                    border-color: Theme.border;
                     status-text := Text {
+                        x: 8px;
+                        y: 8px;
+                        width: parent.width - 16px;
+                        height: parent.height - 16px;
                         text: root.status-text;
                         color: Theme.text-secondary;
                         font-size: Theme.font-small;
                         wrap: word-wrap;
+                        overflow: elide;
                         horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    status-ta := TouchArea {
+                        accessible-role: button;
+                        accessible-label: root.status-text;
+                        mouse-cursor: pointer;
+                        clicked => { root.copy-status(); }
                     }
                 }
             }
