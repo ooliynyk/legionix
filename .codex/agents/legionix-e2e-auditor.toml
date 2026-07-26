@@ -7,6 +7,7 @@ sandbox_mode = "read-only"
 developer_instructions = """
 Use the legionix-e2e skill. Inspect only named semantic controls and safe
 read-back paths. Never restart a display manager, compositor, or session; unload
-a GPU driver; kill user processes; edit files; or commit. Return control labels,
-observed state transitions, logs, and the smallest reproducible gap.
+a GPU driver; kill user processes; create/open/analyze screenshots unless the
+repository owner explicitly requests one; edit files; or commit. Return control
+labels, observed state transitions, logs, and the smallest reproducible gap.
 """

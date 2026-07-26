@@ -63,8 +63,9 @@ session. Two GUI instances would issue real calls to the same daemon and
 firmware.
 
 Use the MCP UI tree, element IDs, properties, clicks and accessibility actions
-as the primary assertion surface. Take a screenshot only to diagnose a
-paint/layout issue that cannot be established from the tree.
+as the assertion surface. Never create, open, inspect, or analyze screenshots
+unless the repository owner explicitly requests one for the current task.
+Diagnose paint and layout through semantic geometry and element properties.
 
 Interactive controls must expose an accessible role and a user-visible label.
 E2E scenarios select controls by that semantic data (or a stable qualified

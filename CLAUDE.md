@@ -40,8 +40,11 @@ writes through `legionixd`.
   hardware-affecting work and `legionix-e2e` for live GUI/daemon/hardware
   validation. These skills implement the standing authorization below; they
   must not narrow it into a no-write or UI-only audit.
-- Prefer semantic Slint state, daemon/kernel read-back and bounded logs over
-  screenshots. Keep build caches and avoid repeating unchanged probes.
+- Never create, open, inspect, or analyze screenshots unless the repository
+  owner explicitly requests a screenshot for the current task. Diagnose and
+  validate GUI behavior through semantic Slint MCP state, geometry/properties,
+  daemon/kernel read-back, and bounded logs. This prohibition applies even
+  when a visual defect appears easier to inspect as an image.
 
 ## Hardware safety (hard rules)
 

@@ -5,8 +5,8 @@ description: Run and debug Legionix live end-to-end scenarios through Slint's de
 
 # Legionix E2E
 
-Test the real desktop app against the real daemon and hardware. Prefer semantic
-Slint MCP inspection over screenshots and coordinate automation.
+Test the real desktop app against the real daemon and hardware through semantic
+Slint MCP inspection and coordinate-free accessibility actions.
 
 The repository owner provides standing authorization for hardware-affecting
 E2E of any supported product behavior, not only the current diff. Exercise the
@@ -49,9 +49,9 @@ request being sent. Treat firmware read-back as authoritative.
 
 ## Safety and efficiency
 
-- Query the smallest useful element subtree; do not repeatedly capture full
-  screenshots. Use a screenshot only for a visual defect that the semantic tree
-  cannot establish.
+- Never create, open, inspect, or analyze screenshots unless the repository
+  owner explicitly requests one for the current task. Use semantic element
+  state, geometry, properties, event recording, logs, and hardware read-back.
 - Do not run a second GUI instance and do not restart the display manager,
   compositor, or user session.
 - GPU-mode and module-lifecycle controls may be tested when advertised by the
