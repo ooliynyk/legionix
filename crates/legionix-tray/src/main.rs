@@ -394,6 +394,8 @@ struct PowerAutomation {
     observed: Option<bool>,
     pending: Option<ProfileTarget>,
     in_flight: Option<(u64, ProfileTarget)>,
+    retry_failures: u8,
+    retry_cooldown_ticks: u8,
 }
 
 impl PowerAutomation {
@@ -406,6 +408,7 @@ impl PowerAutomation {
             };
             self.pending =
                 (target.is_enabled() && choices.contains(&target.profile)).then_some(target);
+            self.reset_retry();
         }
         self.observed = Some(ac);
     }
@@ -420,6 +423,11 @@ impl PowerAutomation {
             .is_some_and(|target| target.profile == current && target.preset.is_empty())
         {
             self.pending = None;
+            self.reset_retry();
+            return None;
+        }
+        if self.retry_cooldown_ticks > 0 {
+            self.retry_cooldown_ticks -= 1;
             return None;
         }
         let target = self.pending.clone()?;
@@ -440,23 +448,39 @@ impl PowerAutomation {
             && self.pending.as_ref() == completed.as_ref()
         {
             self.pending = None;
+            self.reset_retry();
+        } else if self.pending.as_ref() == completed.as_ref() {
+            // A missing capability, sleeping dGPU or temporarily incompatible
+            // daemon must not turn one AC edge into a write every refresh tick.
+            // Keep the transition pending, but back off to at most one retry
+            // per 51 seconds (16 skipped three-second ticks).
+            self.retry_failures = self.retry_failures.saturating_add(1);
+            self.retry_cooldown_ticks =
+                1u8 << u32::from(self.retry_failures.saturating_sub(1).min(4));
         }
     }
 
     fn take_pending(&mut self) -> Option<ProfileTarget> {
         self.in_flight = None;
+        self.reset_retry();
         self.pending.take()
     }
 
     fn manual_override(&mut self, current_ac: Option<bool>) {
         self.pending = None;
         self.in_flight = None;
+        self.reset_retry();
         if let Some(ac) = current_ac {
             // Rebase the edge detector on the sample visible with the manual
             // action. Otherwise an AC edge that happened just before the
             // click but is first sampled now would be queued after it.
             self.observed = Some(ac);
         }
+    }
+
+    fn reset_retry(&mut self) {
+        self.retry_failures = 0;
+        self.retry_cooldown_ticks = 0;
     }
 }
 
@@ -1285,17 +1309,22 @@ mod tests {
         automation.observe(false, &config(), &choices);
         assert_eq!(automation.request("balanced", 2), Some("low-power".into()));
         automation.confirm(2, SwitchOutcome::Failed);
-        assert_eq!(automation.request("balanced", 3), Some("low-power".into()));
-        automation.confirm(3, SwitchOutcome::Applied);
-        assert_eq!(automation.request("low-power", 4), None);
+        assert_eq!(automation.request("balanced", 3), None);
+        assert_eq!(automation.request("balanced", 4), Some("low-power".into()));
+        automation.confirm(4, SwitchOutcome::Failed);
+        assert_eq!(automation.request("balanced", 5), None);
+        assert_eq!(automation.request("balanced", 6), None);
+        assert_eq!(automation.request("balanced", 7), Some("low-power".into()));
+        automation.confirm(7, SwitchOutcome::Applied);
+        assert_eq!(automation.request("low-power", 8), None);
 
         automation.observe(true, &config(), &choices);
         assert_eq!(
-            automation.request("low-power", 5),
+            automation.request("low-power", 9),
             Some("performance".into())
         );
         automation.manual_override(None);
-        assert_eq!(automation.request("low-power", 6), None);
+        assert_eq!(automation.request("low-power", 10), None);
     }
 
     #[test]

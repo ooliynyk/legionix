@@ -1,4 +1,4 @@
-import { Button, ScrollView } from "std-widgets.slint";
+import { Button } from "std-widgets.slint";
 import { UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
 
@@ -29,9 +29,10 @@ export component InstallerProgressDialog inherits Rectangle {
     property <length> manual-log-viewport-y: 0px;
     // Semantic geometry/state exported through AppWindow for cheap headless
     // regression tests. This avoids screenshot loops for scroll behavior.
-    out property <length> log-viewport-y: log-view.viewport-y;
-    out property <length> log-bottom-y:
-        min(0px, log-view.visible-height - log-view.viewport-height);
+    out property <length> log-viewport-y: root.log-following
+        ? log-viewport.bottom-y
+        : max(log-viewport.bottom-y, min(0px, root.manual-log-viewport-y));
+    out property <length> log-bottom-y: log-viewport.bottom-y;
     out property <length> log-wheel-center-x:
         journal-wheel.absolute-position.x + journal-wheel.width / 2;
     out property <length> log-wheel-center-y:
@@ -165,7 +166,7 @@ export component InstallerProgressDialog inherits Rectangle {
                 // `vertical-stretch` alone lets this collapse to its short
                 // content height until the installer emits enough output.
                 height: parent.height - 220px;
-                log-view := ScrollView {
+                log-viewport := Rectangle {
                     x: 0;
                     y: 0;
                     // Reserve a real hit target for the journal scrollbar.
@@ -173,21 +174,10 @@ export component InstallerProgressDialog inherits Rectangle {
                     // and cannot be relied on for pointer capture.
                     width: parent.width - 14px;
                     height: parent.height;
-                    vertical-scrollbar-policy: ScrollBarPolicy.always-off;
-                    horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
-                    // Declare the overflow explicitly. Relying on a wrapped
-                    // Text item's implicit height made the journal alternate
-                    // between scrollable and non-scrollable after relayout.
-                    viewport-width: self.visible-width;
-                    viewport-height:
-                        max(self.visible-height, log-text.preferred-height + 12px);
-                    // Native wheel/drag input is covered by journal-wheel and
-                    // the custom thumb below, so this binding is never broken
-                    // by Flickable. It follows post-layout text height while
-                    // preserving an explicit manual offset during review.
-                    viewport-y: root.log-following
-                        ? min(0px, self.visible-height - self.viewport-height)
-                        : root.manual-log-viewport-y;
+                    clip: true;
+                    property <length> content-height:
+                        max(self.height, log-text.preferred-height + 12px);
+                    property <length> bottom-y: min(0px, self.height - self.content-height);
                     log-text := Text {
                         text: root.log-tail;
                         color: #c9d3e0;
@@ -197,7 +187,7 @@ export component InstallerProgressDialog inherits Rectangle {
                         horizontal-alignment: left;
                         vertical-alignment: top;
                         x: 8px;
-                        y: 6px;
+                        y: root.log-viewport-y + 6px;
                         width: parent.width - 16px;
                         height: self.preferred-height;
                     }
@@ -210,18 +200,15 @@ export component InstallerProgressDialog inherits Rectangle {
                 journal-wheel := TouchArea {
                     x: 0;
                     y: 0;
-                    width: log-view.width;
-                    height: log-view.height;
+                    width: log-viewport.width;
+                    height: log-viewport.height;
                     scroll-event(event) => {
-                        let bottom = min(
-                            0px,
-                            log-view.visible-height - log-view.viewport-height
-                        );
                         root.manual-log-viewport-y = max(
-                            bottom,
-                            min(0px, log-view.viewport-y + event.delta-y)
+                            log-viewport.bottom-y,
+                            min(0px, root.log-viewport-y + event.delta-y)
                         );
-                        root.log-following = root.manual-log-viewport-y <= bottom + 4px;
+                        root.log-following =
+                            root.manual-log-viewport-y <= log-viewport.bottom-y + 4px;
                         return accept;
                     }
                 }
@@ -234,18 +221,18 @@ export component InstallerProgressDialog inherits Rectangle {
                     height: parent.height - 12px;
                     border-radius: 3px;
                     background: #253044;
-                    visible: log-view.viewport-height > log-view.visible-height;
+                    visible: log-viewport.content-height > log-viewport.height;
                     thumb := Rectangle {
                         width: parent.width;
                         height: max(
                             24px,
-                            parent.height * log-view.visible-height
-                                / log-view.viewport-height
+                            parent.height * log-viewport.height
+                                / log-viewport.content-height
                         );
-                        y: (parent.height - self.height) * (-log-view.viewport-y /
+                        y: (parent.height - self.height) * (-root.log-viewport-y /
                             max(
                                 1px,
-                                log-view.viewport-height - log-view.visible-height
+                                log-viewport.content-height - log-viewport.height
                             ));
                         border-radius: 3px;
                         background: #7aa2e3;
@@ -256,7 +243,7 @@ export component InstallerProgressDialog inherits Rectangle {
                         function scroll-to(pointer-y: length) {
                             let max-scroll = max(
                                 0px,
-                                log-view.viewport-height - log-view.visible-height
+                                log-viewport.content-height - log-viewport.height
                             );
                             let travel = max(1px, parent.height - thumb.height);
                             let fraction = max(0.0, min(1.0, (pointer-y - thumb.height / 2) / travel));

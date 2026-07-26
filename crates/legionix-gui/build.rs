@@ -11,5 +11,7 @@ fn main() {
     println!("cargo:rerun-if-changed=../../.git/HEAD");
     println!("cargo:rerun-if-changed=../../.git/refs/heads/main");
 
-    slint_build::compile("ui/app.slint").expect("slint compile");
+    let emit_debug_info = std::env::var("PROFILE").is_ok_and(|profile| profile != "release");
+    let config = slint_build::CompilerConfiguration::new().with_debug_info(emit_debug_info);
+    slint_build::compile_with_config("ui/app.slint", config).expect("slint compile");
 }
