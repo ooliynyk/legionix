@@ -57,6 +57,9 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
 - **Session state wording**: iGPU-primary shows a relogin warning only while
   the pin file is newer than the current login session; otherwise report it
   as applied.
+- **Installer verdicts**: an exit-zero installer may still emit a structured
+  degraded-result warning (for example, optional DKMS was skipped). Keep the
+  restart action available, but never render that outcome as full success.
 - **Firmware-profile editor**: keep standard-profile controls separate from
   Custom presets, render only daemon-advertised writable records, require an
   explicit batch Apply, and never imply that applying switches the active

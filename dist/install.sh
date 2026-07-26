@@ -63,10 +63,11 @@ done
 # step label; other stdout still shows in the log tail.
 STEP_TOTAL=8
 step() { printf '##STEP:%s/%s:%s\n' "$1" "$STEP_TOTAL" "$2"; }
+warn() { printf '##WARN:%s\n' "$1"; }
 
-# Release component of the DKMS package name. The source hash is appended
-# after extraction so rebuilt rolling packages never collide under one
-# semantic version.
+# Release component of the DKMS package name. A composite build-input hash is
+# appended after extraction so rebuilt rolling packages never collide under
+# one semantic version.
 DKMS_MODULE="legionix-wmi-bridge"
 DKMS_RELEASE="@LEGIONIX_VERSION@"
 
@@ -128,28 +129,115 @@ install_dkms_module() {
     if ! command -v dkms >/dev/null 2>&1; then
         step 6 step_dkms_skip
         echo "-> dkms not installed; skipping fan-RPM bridge (install 'dkms' + kernel headers to enable)"
+        warn dkms
         return 0
     fi
     if [ ! -d "/lib/modules/$KVER/build" ]; then
         step 6 step_dkms_skip
         echo "-> kernel headers for $KVER not installed; skipping fan-RPM bridge"
+        warn dkms
         return 0
     fi
+    require awk cmp find grep head modinfo readlink sed
     step 6 step_dkms
 
-    bridge_hash=$(sha256sum \
-        "$PKG/dist/legionix-wmi-bridge/legionix-wmi-bridge.c" |
-        cut -c1-12)
+    bridge_dir="$PKG/dist/legionix-wmi-bridge"
+    bridge_hash=$(
+        for input in legionix-wmi-bridge.c Makefile dkms.conf; do
+            sha256sum "$bridge_dir/$input" | cut -d' ' -f1
+        done |
+            sha256sum |
+            cut -c1-12
+    )
     DKMS_VERSION="${DKMS_RELEASE}+${bridge_hash}"
+    DKMS_ARCH=$(uname -m)
+    DKMS_TREE="/var/lib/dkms/$DKMS_MODULE"
+
+    dkms_installed_versions() {
+        dkms status 2>/dev/null |
+            awk -F'[,/:]' -v module="$DKMS_MODULE" -v kernel="$KVER" '
+                function trim(value) {
+                    sub(/^[[:space:]]+/, "", value)
+                    sub(/[[:space:]]+$/, "", value)
+                    return value
+                }
+                trim($1) == module && trim($3) == kernel &&
+                    trim($5) ~ /^installed/ {
+                    print trim($2)
+                }
+            '
+    }
+
+    dkms_version_ready() {
+        version=$1
+        [ -f "/usr/src/${DKMS_MODULE}-${version}/dkms.conf" ] || return 1
+        active=$(readlink "$DKMS_TREE/kernel-$KVER-$DKMS_ARCH" 2>/dev/null || true)
+        [ "$active" = "$version/$KVER/$DKMS_ARCH" ] || return 1
+        dkms_installed_versions | grep -Fxq "$version" || return 1
+
+        built=$(find "$DKMS_TREE/$version/$KVER/$DKMS_ARCH/module" \
+            -maxdepth 1 -type f -name "${DKMS_MODULE}.ko*" -print 2>/dev/null |
+            head -n1)
+        resolved=$(modinfo -k "$KVER" -n "$DKMS_MODULE" 2>/dev/null || true)
+        [ -n "$built" ] && [ -f "$built" ] || return 1
+        [ -n "$resolved" ] && [ -f "$resolved" ] || return 1
+        cmp -s "$built" "$resolved"
+    }
+
+    dkms_inputs_match() {
+        version=$1
+        registered="/usr/src/${DKMS_MODULE}-${version}"
+        [ -f "$registered/legionix-wmi-bridge.c" ] &&
+            [ -f "$registered/Makefile" ] &&
+            [ -f "$registered/dkms.conf" ] || return 1
+        cmp -s "$bridge_dir/legionix-wmi-bridge.c" \
+            "$registered/legionix-wmi-bridge.c" &&
+            cmp -s "$bridge_dir/Makefile" "$registered/Makefile" &&
+            sed 's/^PACKAGE_VERSION=.*/PACKAGE_VERSION="@PACKAGE_VERSION@"/' \
+                "$registered/dkms.conf" |
+                cmp -s - "$bridge_dir/dkms.conf"
+    }
+
+    bridge_was_loaded=0
+    bridge_sysfs_was_present=0
+    grep -q '^legionix_wmi_bridge ' /proc/modules && bridge_was_loaded=1
+    [ -d /sys/devices/platform/legionix-wmi-bridge ] &&
+        bridge_sysfs_was_present=1
+
+    resident_bridge_intact() {
+        [ "$bridge_was_loaded" = "0" ] ||
+            grep -q '^legionix_wmi_bridge ' /proc/modules || return 1
+        [ "$bridge_sysfs_was_present" = "0" ] ||
+            [ -d /sys/devices/platform/legionix-wmi-bridge ]
+    }
+
+    previous_installed=""
+    for installed_version in $(dkms_installed_versions); do
+        [ -n "$previous_installed" ] ||
+            previous_installed=$installed_version
+        if dkms_inputs_match "$installed_version" &&
+            dkms_version_ready "$installed_version" &&
+            resident_bridge_intact; then
+            echo "-> kernel bridge payload unchanged; keeping installed DKMS ${installed_version}"
+            return 0
+        fi
+    done
+
+    if [ -n "$previous_installed" ] &&
+        ! dkms_version_ready "$previous_installed"; then
+        echo >&2 "-> existing DKMS bridge cannot be verified; refusing an unsafe replacement"
+        return 1
+    fi
+
     src="/usr/src/${DKMS_MODULE}-${DKMS_VERSION}"
     echo "-> staging DKMS source tree at $src"
     install -d "$src"
-    install -m644 "$PKG/dist/legionix-wmi-bridge/legionix-wmi-bridge.c" "$src/"
-    install -m644 "$PKG/dist/legionix-wmi-bridge/Makefile"              "$src/"
+    install -m644 "$bridge_dir/legionix-wmi-bridge.c" "$src/"
+    install -m644 "$bridge_dir/Makefile" "$src/"
     # dkms.conf ships with a @PACKAGE_VERSION@ placeholder so a single
     # source file drives every stamped version consistently.
     sed "s/@PACKAGE_VERSION@/${DKMS_VERSION}/" \
-        "$PKG/dist/legionix-wmi-bridge/dkms.conf" > "$src/dkms.conf"
+        "$bridge_dir/dkms.conf" > "$src/dkms.conf"
 
     # Keep every previously working registration until the new source has
     # built and installed. If this exact source hash is already registered,
@@ -157,24 +245,27 @@ install_dkms_module() {
     if ! dkms status 2>/dev/null |
         grep -Fq "${DKMS_MODULE}/${DKMS_VERSION}"; then
         if ! dkms add "${DKMS_MODULE}/${DKMS_VERSION}"; then
-            echo "-> DKMS registration failed; previous bridge remains available"
-            return 0
+            echo >&2 "-> DKMS registration failed; previous bridge remains available"
+            return 1
         fi
     fi
 
-    if dkms status 2>/dev/null |
-        grep -F "${DKMS_MODULE}/${DKMS_VERSION}" |
-        grep -F "$KVER" |
-        grep -q 'installed'; then
-        dkms_ready=1
-    elif dkms build "${DKMS_MODULE}/${DKMS_VERSION}" -k "$KVER" \
-        && dkms install "${DKMS_MODULE}/${DKMS_VERSION}" -k "$KVER"; then
-        dkms_ready=1
-    else
-        dkms_ready=0
+    if ! dkms build "${DKMS_MODULE}/${DKMS_VERSION}" -k "$KVER"; then
+        echo >&2 "-> DKMS build failed; previous bridge remains installed"
+        return 1
     fi
 
-    if [ "$dkms_ready" = "1" ]; then
+    dkms_install_ok=1
+    if [ -n "$previous_installed" ]; then
+        dkms install "${DKMS_MODULE}/${DKMS_VERSION}" -k "$KVER" --force ||
+            dkms_install_ok=0
+    else
+        dkms install "${DKMS_MODULE}/${DKMS_VERSION}" -k "$KVER" ||
+            dkms_install_ok=0
+    fi
+    if [ "$dkms_install_ok" = "1" ] &&
+        dkms_version_ready "$DKMS_VERSION" &&
+        resident_bridge_intact; then
         echo "-> fan-RPM bridge built + installed as ${DKMS_VERSION}"
         # This is a platform module, so it has no hardware modalias that
         # would make kmod load it again after the next boot.
@@ -191,9 +282,27 @@ install_dkms_module() {
             echo "-> bridge loaded for the first time"
         else
             echo "-> bridge installed but could not be loaded; reboot or inspect kernel logs"
+            warn dkms
         fi
     else
-        echo "-> DKMS build failed; previous bridge registration was preserved"
+        echo >&2 "-> DKMS install/read-back failed"
+        if [ -n "$previous_installed" ]; then
+            if dkms_version_ready "$previous_installed" &&
+                resident_bridge_intact; then
+                echo "-> previous DKMS bridge remained installed"
+            else
+                echo "-> restoring previous DKMS bridge ${previous_installed}"
+                if dkms install "${DKMS_MODULE}/${previous_installed}" \
+                    -k "$KVER" --force &&
+                    dkms_version_ready "$previous_installed" &&
+                    resident_bridge_intact; then
+                    echo "-> previous DKMS bridge restored"
+                else
+                    echo >&2 "-> DKMS rollback failed; inspect dkms status before reboot"
+                fi
+            fi
+        fi
+        return 1
     fi
 }
 

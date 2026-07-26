@@ -11,6 +11,7 @@ export component InstallerProgressDialog inherits Rectangle {
     in property <string> log-tail: "";
     in property <bool> finished: false;
     in property <bool> ok: false;
+    in property <bool> warning: false;
     callback close();
     callback restart-now();
     callback copy-log();
@@ -87,7 +88,9 @@ export component InstallerProgressDialog inherits Rectangle {
                     border-radius: 6px;
                     y: (parent.height - self.height) / 2;
                     background: root.finished
-                        ? (root.ok ? Theme.text-success : Theme.text-error)
+                        ? (root.ok
+                            ? (root.warning ? Theme.text-dirty : Theme.text-success)
+                            : Theme.text-error)
                         : #3b82f6;
                     opacity: root.finished ? 1.0 : (0.35 + 0.65 * abs(root.pulse - 0.5) * 2);
                 }
@@ -136,7 +139,9 @@ export component InstallerProgressDialog inherits Rectangle {
                         : 0);
                     border-radius: 4px;
                     background: root.finished
-                        ? (root.ok ? Theme.text-success : Theme.text-error)
+                        ? (root.ok
+                            ? (root.warning ? Theme.text-dirty : Theme.text-success)
+                            : Theme.text-error)
                         : #3b82f6;
                     animate width { duration: 260ms; easing: ease-in-out; }
                     animate background { duration: 260ms; easing: ease-in-out; }

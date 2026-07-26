@@ -37,8 +37,10 @@
   the workspace, commits, and pushes; `--dry-run` performs only preflight.
 - Local system builds go through `./scripts/install-local-build.sh <label>`;
   they must carry a `-local.` prerelease identity so an official same-base
-  release supersedes them. The updater stages source-hashed DKMS versions
-  beside the last working registration and never hot-unloads a resident bridge.
+  release supersedes them. The updater reuses an installed DKMS bridge only
+  after exact build-input comparison; changed payloads get a composite-hashed
+  registration, verified on-disk replacement, and rollback to the last working
+  registration without ever hot-unloading a resident bridge.
 - GitHub Actions build, audit, and publish jobs are release-checkpoint work:
   they run only when `[workspace.package].version` changed (or by explicit
   manual dispatch), not for intermediate main/PR commits.

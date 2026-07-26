@@ -19,12 +19,16 @@ platform_profile) — the bridge is only the WMI-touching subset.
 ## Packaging: DKMS
 
 - Source lives at `dist/legionix-wmi-bridge/` in the repo.
-- `install.sh` hashes the bridge source and copies it to
-  `/usr/src/legionix-wmi-bridge-${VERSION}+${SOURCE_HASH}/`, then runs
-  `dkms add|build|install`.
-- A new source is completely built and installed before any prior working
-  registration could be considered obsolete. Prior registrations are retained
-  as recovery evidence instead of being deleted before the build.
+- `install.sh` hashes the bridge C source, Makefile, and normalized DKMS
+  configuration, then copies a changed payload to
+  `/usr/src/legionix-wmi-bridge-${VERSION}+${PAYLOAD_HASH}/`.
+- An already-installed payload is reused only when those three build inputs,
+  exact DKMS status, active-version link, built artifact, and kernel resolver
+  all agree. A release-only version change does not rewrite an identical
+  module.
+- A changed payload is completely built before `dkms install --force`
+  replaces the on-disk module for the next boot. The prior registration stays
+  available and is explicitly restored if install or read-back fails.
 - An already-loaded bridge is never hot-unloaded by the updater under live
   GUI/daemon readers. The newly installed module activates on reboot; a first
   install may load it immediately when no bridge is resident.
@@ -153,15 +157,15 @@ The method exposes no authoritative synchronous completion result. A
 successful sysfs write means only that the notification request was
 delivered; Legionix must not claim firmware refusal became `-EBUSY`.
 
-## Loading / reloading the module
+## Loading the module
 
-- Auto-load: the installer creates `/etc/modules-load.d/legionix.conf`
+- Auto-load: the installer creates
+  `/etc/modules-load.d/legionix-wmi-bridge.conf`
   with a single line `legionix-wmi-bridge`.
-- On update: DKMS registers the new version → `depmod -a` runs implicitly
-  → next `modprobe` picks up the new module. We also do
-  `modprobe -r legionix-wmi-bridge && modprobe legionix-wmi-bridge` at
-  the tail of DKMS install so the running system gets the fresh module
-  without a reboot. Ignore errors (module might not be loaded).
+- On update: DKMS registers and verifies the changed version, and its implicit
+  `depmod -a` makes the new module authoritative for the next boot. The
+  installer never unloads a resident bridge; a first install may `modprobe`
+  only when no bridge is loaded yet.
 
 For firmware-response experiments, do not hot-reload the bridge merely to
 start a test. Install the DKMS build and use a planned reboot so daemon,
@@ -192,8 +196,11 @@ discovery.
 - `strace -f -e ioctl /usr/local/bin/legionix-gui` when GPU-mode writes
   seem to no-op — helps distinguish "polkit denied" from "firmware
   refused".
-- If DKMS install fails, `dkms status` + `cat /var/lib/dkms/legionix-wmi-bridge/*/build/make.log`
-  usually shows a missing `linux-headers-$(uname -r)` package.
+- If DKMS build or install fails, inspect `dkms status` plus the newest
+  `/var/lib/dkms/legionix-wmi-bridge/*/*/*/log/make.log`. Missing headers are
+  detected before build; an `Installation aborted` message with a prior
+  version installed indicates an unsafe replacement path that must use the
+  installer's verified force-and-rollback transaction.
 
 ## Kernel API compatibility
 

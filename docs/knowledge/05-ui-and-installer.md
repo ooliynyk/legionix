@@ -357,8 +357,10 @@ distros since 2020).
 ### DKMS install (kernel bridge)
 
 See `02-bridge-kernel-module.md` for details. Installer emits progress step 6
-whether it does or skips DKMS. It stages a source-hashed version beside the
-working registration and does not hot-reload an already resident bridge.
+whether it does or skips DKMS. It reuses an exactly matching installed
+payload, otherwise stages a composite-hashed version beside the working
+registration and performs a verified on-disk replacement with rollback. It
+does not hot-reload an already resident bridge.
 
 ### Step markers for GUI live progress
 
@@ -378,7 +380,10 @@ working registration and does not hot-reload an already resident bridge.
 Format: `##STEP:<N>/<T>:<i18n_key>`. GUI parses stdout+stderr
 line-by-line, matches the pattern, and translates the key via
 `t!(format!("installer.{key}"))`. Everything else lands in the rolling
-log tail (last 200 lines).
+log. Optional degraded outcomes additionally emit `##WARN:<kind>`; GUI keeps
+restart available but renders an amber “installed with warnings” verdict
+instead of full success. A changed-payload DKMS build/install/read-back
+failure remains a non-zero, partial-update failure.
 
 ### GUI installer dialog
 

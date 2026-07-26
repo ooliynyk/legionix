@@ -2366,6 +2366,7 @@ impl AppState {
                     app.set_installer_log(slint::SharedString::from(""));
                     app.set_installer_finished(false);
                     app.set_installer_ok(false);
+                    app.set_installer_warning(false);
                     app.set_installer_shown(true);
                 }
                 spawn_installer(weak.clone());
@@ -2789,8 +2790,13 @@ fn perform_restart() -> Result<(), String> {
 fn spawn_installer(weak: Weak<AppWindow>) {
     use std::io::{BufRead, BufReader};
     use std::process::{Command, Stdio};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
 
     std::thread::spawn(move || {
+        let had_warnings = Arc::new(AtomicBool::new(false));
         let mut child = match Command::new("pkexec")
             .args([
                 "/usr/local/bin/legionix-installer",
@@ -2804,7 +2810,7 @@ fn spawn_installer(weak: Weak<AppWindow>) {
             Ok(c) => c,
             Err(e) => {
                 log::warn!("apply-update: spawn failed: {e}");
-                installer_finish(weak, false, &format!("spawn failed: {e}"));
+                installer_finish(weak, false, false, &format!("spawn failed: {e}"));
                 return;
             }
         };
@@ -2813,14 +2819,22 @@ fn spawn_installer(weak: Weak<AppWindow>) {
         let stderr = child.stderr.take().expect("stderr piped");
 
         let w1 = weak.clone();
+        let warnings1 = had_warnings.clone();
         let t1 = std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if installer_warning_marker(&line) {
+                    warnings1.store(true, Ordering::Relaxed);
+                }
                 installer_ingest(w1.clone(), line);
             }
         });
         let w2 = weak.clone();
+        let warnings2 = had_warnings.clone();
         let t2 = std::thread::spawn(move || {
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                if installer_warning_marker(&line) {
+                    warnings2.store(true, Ordering::Relaxed);
+                }
                 installer_ingest(w2.clone(), line);
             }
         });
@@ -2833,11 +2847,19 @@ fn spawn_installer(weak: Weak<AppWindow>) {
             Ok(s) => format!("exit {s}"),
             Err(e) => format!("wait err: {e}"),
         };
-        installer_finish(weak, ok, &detail);
+        installer_finish(weak, ok, had_warnings.load(Ordering::Relaxed), &detail);
     });
 }
 
+fn installer_warning_marker(line: &str) -> bool {
+    line.strip_prefix("##WARN:")
+        .is_some_and(|warning| !warning.is_empty())
+}
+
 fn installer_ingest(weak: Weak<AppWindow>, line: String) {
+    if installer_warning_marker(&line) {
+        return;
+    }
     if let Some(rest) = line.strip_prefix("##STEP:")
         && let Some((counter, key)) = rest.split_once(':')
         && let Some((n_s, t_s)) = counter.split_once('/')
@@ -2873,13 +2895,19 @@ fn append_log(app: &AppWindow, line: &str) {
     app.set_installer_log(buf.into());
 }
 
-fn installer_finish(weak: Weak<AppWindow>, ok: bool, detail: &str) {
+fn installer_finish(weak: Weak<AppWindow>, ok: bool, had_warnings: bool, detail: &str) {
     let detail_owned = detail.to_string();
     let _ = weak.upgrade_in_event_loop(move |app| {
         use legionix_core::t;
         app.set_installer_finished(true);
         app.set_installer_ok(ok);
-        if ok {
+        app.set_installer_warning(had_warnings);
+        if ok && had_warnings {
+            let total = app.get_installer_step_total();
+            app.set_installer_step(total);
+            app.set_installer_step_label(t!("installer.finished_warning").into_owned().into());
+            service::status_line(&app, t!("settings.update_warning").into_owned());
+        } else if ok {
             let total = app.get_installer_step_total();
             app.set_installer_step(total);
             app.set_installer_step_label(t!("installer.finished_ok").into_owned().into());
@@ -2903,8 +2931,8 @@ mod tests {
 
     use super::{
         PendingPresetApply, automation_preset_at, camera_error_is_stable_unsupported,
-        normalized_fan_curve_edit, preset_editor_value, take_pending_preset_apply,
-        tunable_restore_result,
+        installer_warning_marker, normalized_fan_curve_edit, preset_editor_value,
+        take_pending_preset_apply, tunable_restore_result,
     };
 
     #[test]
@@ -2918,6 +2946,13 @@ mod tests {
         assert!(!camera_error_is_stable_unsupported(
             "I/O timeout talking to daemon"
         ));
+    }
+
+    #[test]
+    fn installer_warning_markers_are_not_plain_log_lines() {
+        assert!(installer_warning_marker("##WARN:dkms"));
+        assert!(!installer_warning_marker("##WARN:"));
+        assert!(!installer_warning_marker("-> DKMS build failed"));
     }
 
     #[test]

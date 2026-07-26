@@ -149,6 +149,7 @@ settings:
   update_available_label: "Update available:"
   update_none: You are up to date.
   update_success: "Update complete — restarting daemon."
+  update_warning: "Update installed with warnings — the kernel bridge needs attention."
   update_restart_prompt: "Update installed. Restart legionix now to load the new build?"
   apply_update: Update now
   restart_now: Restart now
@@ -209,6 +210,7 @@ installer:
   log_tail: Log
   copy_log: Copy log
   finished_ok: "Update installed."
+  finished_warning: "Update installed with warnings. Review the log."
   failed: "Installer exited with an error."
   close: Close
   show_log: Show full log
