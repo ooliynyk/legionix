@@ -20,6 +20,10 @@ across many models).
 
 ## Legion firmware WMI surface — GUID table
 
+For the complete published GameZone method/data/event schema and the native
+Linux 7.1 versus 7.2 coverage matrix, see
+[09-gamezone-wmi-interface.md](09-gamezone-wmi-interface.md).
+
 The known Lenovo firmware surface is split across a handful of WMI GUIDs.
 Never assume WMI instance zero: enumerate the method/data instances at runtime.
 The bridge accepts a method GUID only when exactly one instance exists and

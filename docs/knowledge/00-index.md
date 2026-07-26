@@ -29,6 +29,7 @@ constraints and do not repeat unsafe experiments.
 | 06 | [alternatives-tried.md](06-alternatives-tried.md) | Dead-ends: PGID kill, hardcoded RPM ceiling, session-tracking observed-max, KDE-only compositor restart, direct rmmod without pre-flight, etc. |
 | 07 | [no-runtime-heuristics.md](07-no-runtime-heuristics.md) | Hard rule: never guess with `if value < threshold: transform` magic; decode by documented firmware convention. Audit patterns + acceptable fallbacks. |
 | 08 | [bios-static-analysis.md](08-bios-static-analysis.md) | BIOS image provenance, limits of static `_WDG` analysis, runtime CapData authority, and portable firmware capability boundaries |
+| 09 | [gamezone-wmi-interface.md](09-gamezone-wmi-interface.md) | Complete published GameZone WMI method/data/event schema, native Linux 7.1 vs 7.2 coverage, live 14APH8 inventory and the endpoint-by-endpoint DKMS replacement matrix |
 | — | [models/](models/) | Per-model compatibility test reports (one page per tested chassis): firmware identity, capability matrix, divergences and their fixes. First entry: [16aph8-82y9.md](models/16aph8-82y9.md) |
 
 ## Golden hard rules
