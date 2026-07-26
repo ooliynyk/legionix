@@ -28,8 +28,16 @@ writes through `legionixd`.
 
 ## Hardware safety (hard rules)
 
+- The repository owner grants standing authorization for hardware-affecting
+  E2E through Legionix whenever needed to validate any supported product
+  behavior, not only the current diff. Agents must not invent a
+  `no hardware writes` policy or require fresh per-run approval; they should
+  exercise relevant advertised profiles, tunables, fan curves, GPU controls
+  and reapply flows through the product.
 - Every firmware/sysfs write: clamp to the firmware-reported range, verify by
-  read-back, stay reversible. No guessed WMI/EC methods or buffers, ever.
+  read-back, stay reversible, and restore the captured initial state after the
+  scenario. These are test acceptance requirements, not reasons to omit
+  hardware-affecting E2E. No guessed WMI/EC methods or buffers, ever.
 - Never restart the display manager, compositor, or user session from code,
   tests, or shell commands.
 

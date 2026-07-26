@@ -26,6 +26,14 @@
   trustworthy check; start with `cargo check -p <affected-crate>`.
 - Use `legionix-hardware-safety` before a hardware-affecting change or test.
   Keep operations reversible and verify firmware/kernel read-back.
+- The repository owner grants standing authorization for hardware-affecting
+  E2E through Legionix whenever it is needed to validate supported product
+  behavior, not only behavior changed in the current diff. Do not invent a
+  `no hardware writes` restriction, narrow the audit to UI-only evidence, or
+  ask for per-run permission again. Exercise the relevant advertised profiles,
+  tunables, fan curves, GPU controls and reapply flows through the product;
+  the hardware-safety workflow defines snapshot, read-back, restoration and
+  recovery requirements rather than a reason to skip those tests.
 - Use `legionix-release-provenance` before diagnosing an updater, installer,
   tray, or installed/published artifact mismatch.
 - Do not bump the workspace version for every commit. Batch related changes
