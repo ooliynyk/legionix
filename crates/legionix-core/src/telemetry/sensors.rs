@@ -1150,6 +1150,10 @@ fn should_query_nvidia_metrics(
     matches!(gpu_mode, Some(mode) if mode != 1) && (has_workload || active_display)
 }
 
+fn is_nvidia_metrics_observer(name: &str) -> bool {
+    name == "nvidia-smi"
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SnapshotScope {
     Full,
@@ -1301,15 +1305,16 @@ fn snapshot_with_scope(scope: SnapshotScope) -> Result<Snapshot> {
     }
 
     // `nvidia-smi` wakes an Optimus dGPU or prolongs its D0 residency. Query
-    // vendor metrics only when a real process already holds NVIDIA or it owns
-    // an active display, and the firmware policy is not iGPU-only.
-    // Driver-owned bookkeeping alone is not a workload. Runtime/D-state and
-    // binding remain observable through non-waking sysfs fields in every
-    // snapshot.
-    let has_nvidia_workload = snap
-        .dgpu_consumers
-        .iter()
-        .any(|consumer| !legionix_hal::gpu::is_system_dgpu_holder(&consumer.name));
+    // vendor metrics only when a real workload already holds NVIDIA or it
+    // owns an active display, and the firmware policy is not iGPU-only.
+    // Driver-owned bookkeeping and an existing nvidia-smi observer are not
+    // workload evidence: spawning our own query for either would only prolong
+    // D0 residency. Runtime/D-state and binding remain observable through
+    // non-waking sysfs fields in every snapshot.
+    let has_nvidia_workload = snap.dgpu_consumers.iter().any(|consumer| {
+        !legionix_hal::gpu::is_system_dgpu_holder(&consumer.name)
+            && !is_nvidia_metrics_observer(&consumer.name)
+    });
     let query_nvidia_metrics = should_query_nvidia_metrics(
         snap.gpu_mode,
         has_nvidia_workload,
@@ -1493,5 +1498,11 @@ mod tray_cache_tests {
         assert!(should_query_nvidia_metrics(Some(0), true, false));
         assert!(should_query_nvidia_metrics(Some(0), false, true));
         assert!(!should_query_nvidia_metrics(None, true, true));
+    }
+
+    #[test]
+    fn nvidia_smi_is_not_evidence_for_an_additional_vendor_query() {
+        assert!(is_nvidia_metrics_observer("nvidia-smi"));
+        assert!(!is_nvidia_metrics_observer("blender"));
     }
 }

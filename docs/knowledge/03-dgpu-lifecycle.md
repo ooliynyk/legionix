@@ -240,8 +240,9 @@ current session. The UI must say so directly rather than alternating between
 `nvidia-smi` is intrusive on Optimus: it can wake a suspended dGPU or extend
 its D0 residency. Periodic snapshots therefore query it only when a real
 workload or active NVIDIA display already exists, and never while firmware
-policy is iGPU-only. Binding, runtime status and D-state come from non-waking
-sysfs reads.
+policy is iGPU-only. An existing `nvidia-smi` monitor is itself an intrusive
+observer, not evidence authorizing Legionix to launch a second vendor query.
+Binding, runtime status and D-state come from non-waking sysfs reads.
 
 ## Foot-gun gate
 
