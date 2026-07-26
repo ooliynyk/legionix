@@ -161,8 +161,9 @@ settings:
 system:
   about_desc: Керування ноутбуками Lenovo Legion через штатні драйвери lenovo-wmi.
   daemon_desc: "Демон: dev.legionix (системний D-Bus, polkit)."
-  copy_row: Копіювати рядок
   copy_all: Копіювати все
+  copied_row: "Скопійовано: %{name}"
+  copied_all: Системну інформацію скопійовано
   dgpu_group: Дискретна GPU
   dgpu_group_desc: "Окремо показує policy firmware і фактичний runtime-стан дискретної GPU."
   dgpu_runtime_active: Активна (D0)

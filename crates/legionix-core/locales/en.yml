@@ -160,8 +160,9 @@ settings:
 system:
   about_desc: Control Lenovo Legion laptops through the in-tree lenovo-wmi drivers.
   daemon_desc: "Daemon: dev.legionix (system D-Bus, polkit)."
-  copy_row: Copy row
   copy_all: Copy all
+  copied_row: "Copied: %{name}"
+  copied_all: System information copied
   dgpu_group: Discrete GPU
   dgpu_group_desc: "Shows firmware policy and the discrete GPU's actual runtime state separately."
   dgpu_runtime_active: Active (D0)

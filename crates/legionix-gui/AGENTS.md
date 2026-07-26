@@ -14,8 +14,9 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
   scale and tray artwork belong to Appearance. Read-only system inventory is a
   separate top-level page placed below Power & Battery, with both pages
   directly following Settings in the navigation.
-  Each system inventory row and the full inventory expose plain-text copy
-  actions using `Name: value` lines.
+  Clicking a system inventory row copies its `Name: value` line; the page
+  header exposes full-inventory copy using the same plain-text format. Both
+  actions report clipboard success or failure through the global toast.
   Dashboard may mirror only the
   capability-gated firmware GPU-policy selector, with a direct link to
   Graphics; session routing and dGPU lifecycle controls stay in Graphics.

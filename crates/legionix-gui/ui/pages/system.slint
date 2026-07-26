@@ -58,7 +58,6 @@ export component SystemPage inherits VerticalLayout {
         VerticalLayout {
             width: system-scroll.visible-width;
             SettingsSystem {
-                t: root.t;
                 sysinfo: root.sysinfo;
                 copy-row(key, value) => { root.copy-row(key, value); }
             }

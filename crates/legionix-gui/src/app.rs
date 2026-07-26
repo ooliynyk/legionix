@@ -13,7 +13,7 @@ static CHECK_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 static UPDATE_TOAST_SHOWN: AtomicBool = AtomicBool::new(false);
 
 use legionix_core::preset::Preset;
-use legionix_core::{baseline, client};
+use legionix_core::{baseline, client, t};
 
 use crate::{AppWindow, autostart, i18n, service};
 use service::Resolution;
@@ -47,13 +47,20 @@ fn sysinfo_clipboard_text(rows: impl IntoIterator<Item = (String, String)>) -> S
         .join("\n")
 }
 
-fn set_clipboard_text(context: &str, text: String) {
+fn set_clipboard_text(context: &str, text: String) -> Result<(), String> {
     if text.is_empty() {
-        return;
+        return Ok(());
     }
+    let text_len = text.len();
     match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.set_text(text.clone())) {
-        Ok(()) => log::debug!("copied {context} to clipboard ({} chars)", text.len()),
-        Err(error) => log::warn!("{context} clipboard write failed: {error}"),
+        Ok(()) => {
+            log::debug!("copied {context} to clipboard ({text_len} chars)");
+            Ok(())
+        }
+        Err(error) => {
+            log::warn!("{context} clipboard write failed: {error}");
+            Err(error.to_string())
+        }
     }
 }
 
@@ -2664,15 +2671,26 @@ impl AppState {
             app.on_copy_status(move || {
                 let Some(app) = weak.upgrade() else { return };
                 let text = app.get_status_text().to_string();
-                set_clipboard_text("status", text);
+                let _ = set_clipboard_text("status", text);
             });
         }
         {
+            let weak = self.weak.clone();
             app.on_copy_sysinfo_row(move |key, value| {
-                set_clipboard_text(
+                let Some(app) = weak.upgrade() else { return };
+                let key = key.to_string();
+                match set_clipboard_text(
                     "system information row",
-                    sysinfo_clipboard_text([(key.to_string(), value.to_string())]),
-                );
+                    sysinfo_clipboard_text([(key.clone(), value.to_string())]),
+                ) {
+                    Ok(()) => service::status_success(
+                        &app,
+                        t!("system.copied_row", name = key).into_owned(),
+                    ),
+                    Err(error) => {
+                        service::status_error(&app, t!("status.error", detail = error).into_owned())
+                    }
+                }
             });
         }
         {
@@ -2685,7 +2703,12 @@ impl AppState {
                         .row_data(index)
                         .map(|row| (row.key.to_string(), row.value.to_string()))
                 });
-                set_clipboard_text("system information", sysinfo_clipboard_text(rows));
+                match set_clipboard_text("system information", sysinfo_clipboard_text(rows)) {
+                    Ok(()) => service::status_success(&app, t!("system.copied_all").into_owned()),
+                    Err(error) => {
+                        service::status_error(&app, t!("status.error", detail = error).into_owned())
+                    }
+                }
             });
         }
         {

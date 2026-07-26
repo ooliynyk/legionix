@@ -857,10 +857,14 @@ mod layout_tests {
             "System inventory did not remain a separate navigation page"
         );
         assert_element_horizontally_bounded(&app, "Ядро Linux", 780.0);
-        assert!(
-            ElementHandle::find_by_accessible_label(&app, "Копіювати рядок").count() >= 2,
-            "each system information row must expose a copy action"
-        );
+        for label in [
+            "Ядро Linux: 6.18.0-legionix-with-a-deliberately-long-build-suffix",
+            "Графічний сеанс: Wayland / KDE Plasma",
+        ] {
+            ElementHandle::find_by_accessible_label(&app, label)
+                .next()
+                .unwrap_or_else(|| panic!("system row must be directly clickable: {label}"));
+        }
         ElementHandle::find_by_accessible_label(&app, "Копіювати все")
             .next()
             .expect("copy all system information action");

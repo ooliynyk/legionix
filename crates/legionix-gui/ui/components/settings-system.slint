@@ -1,10 +1,8 @@
-import { InfoRow, UiText } from "../types.slint";
+import { InfoRow } from "../types.slint";
 import { Theme } from "../theme.slint";
-import { ActionButton } from "action-button.slint";
 
 // System inventory content is hosted by the top-level System page.
 export component SettingsSystem inherits VerticalLayout {
-    in property <UiText> t;
     in property <[InfoRow]> sysinfo;
     callback copy-row(string, string);
 
@@ -12,9 +10,7 @@ export component SettingsSystem inherits VerticalLayout {
     min-width: 0px;
 
     for r[i] in root.sysinfo : Rectangle {
-        accessible-role: region;
-        accessible-label: r.key;
-        background: Theme.bg-card;
+        background: row-touch.has-hover ? Theme.bg-hover : Theme.bg-card;
         border-radius: Theme.card-radius;
         border-width: Theme.border-width;
         border-color: Theme.border;
@@ -52,12 +48,13 @@ export component SettingsSystem inherits VerticalLayout {
                 vertical-alignment: center;
                 wrap: word-wrap;
             }
-            ActionButton {
-                width: Theme.system-copy-button-width;
-                label: root.t.system-copy-row;
-                secondary: true;
-                clicked => { root.copy-row(r.key, r.value); }
-            }
+        }
+        row-touch := TouchArea {
+            accessible-role: button;
+            accessible-label: r.key + ": " + r.value;
+            mouse-cursor: pointer;
+            accessible-action-default => { root.copy-row(r.key, r.value); }
+            clicked => { root.copy-row(r.key, r.value); }
         }
     }
 

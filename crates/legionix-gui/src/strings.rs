@@ -74,7 +74,6 @@ pub fn ui_text(lang: Lang) -> UiText {
         start_desc: s("settings.start_desc", lang),
         about_desc: s("system.about_desc", lang),
         daemon_desc: s("system.daemon_desc", lang),
-        system_copy_row: s("system.copy_row", lang),
         system_copy_all: s("system.copy_all", lang),
         gpu_mode: s("system.gpu_mode", lang),
         gpu_mode_desc: s("system.gpu_mode_desc", lang),
