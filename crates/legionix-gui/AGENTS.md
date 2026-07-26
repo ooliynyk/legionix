@@ -102,6 +102,11 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
   Custom presets, render only daemon-advertised writable records, require an
   explicit batch Apply, and never imply that applying switches the active
   profile.
+- **Preset navigation**: entering Performance selects and previews the
+  currently active preset. The leave dialog guards only real unsaved editor
+  changes or a pending built-in baseline, never a persisted preset merely
+  differing from live firmware. Discard reloads the selected preset from the
+  persisted store before completing the pending navigation.
 
 ## Verification
 

@@ -478,6 +478,101 @@ mod tests {
     }
 
     #[test]
+    fn discarding_preset_changes_reloads_saved_values_and_does_not_nag_again() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = AppWindow::new().expect("create headless AppWindow");
+        app.set_t(ui_text(Lang::En));
+        app.set_page(1);
+        app.set_presets(ModelRc::new(VecModel::from(vec!["Gaming".into()])));
+        app.set_selected_preset_index(0);
+        app.set_selected_preset_name("Gaming".into());
+        app.set_editor_preset_name("Gaming".into());
+        app.set_has_dirty(true);
+        app.set_has_writes(true);
+        app.window().set_size(PhysicalSize::new(980, 700));
+
+        let previewed = Rc::new(Cell::new(false));
+        let previewed_from_callback = Rc::clone(&previewed);
+        let weak = app.as_weak();
+        app.on_preview_preset(move |name| {
+            assert_eq!(name.as_str(), "Gaming");
+            previewed_from_callback.set(true);
+            if let Some(app) = weak.upgrade() {
+                // The persisted preset can legitimately differ from live
+                // firmware. That alone must not reopen the leave dialog.
+                app.set_has_dirty(false);
+                app.set_has_writes(true);
+            }
+        });
+        slint::platform::update_timers_and_animations();
+
+        ElementHandle::find_by_accessible_label(&app, "Dashboard")
+            .next()
+            .expect("dashboard nav item")
+            .invoke_accessible_default_action();
+        slint::platform::update_timers_and_animations();
+        assert!(app.get_preset_leave_dialog_visible());
+
+        ElementHandle::find_by_accessible_label(&app, "Discard and continue")
+            .next()
+            .expect("discard preset changes action")
+            .invoke_accessible_default_action();
+        slint::platform::update_timers_and_animations();
+        assert!(previewed.get(), "discard must reload the persisted preset");
+        assert_eq!(app.get_page(), 0);
+        assert!(!app.get_preset_leave_dialog_visible());
+
+        app.set_page(1);
+        ElementHandle::find_by_accessible_label(&app, "Dashboard")
+            .next()
+            .expect("dashboard nav item")
+            .invoke_accessible_default_action();
+        slint::platform::update_timers_and_animations();
+        assert_eq!(app.get_page(), 0);
+        assert!(
+            !app.get_preset_leave_dialog_visible(),
+            "persisted-vs-live drift must not nag after discard"
+        );
+    }
+
+    #[test]
+    fn entering_performance_immediately_selects_the_active_preset() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = AppWindow::new().expect("create headless AppWindow");
+        app.set_t(ui_text(Lang::En));
+        app.set_page(0);
+        app.set_presets(ModelRc::new(VecModel::from(vec![
+            "Gaming".into(),
+            "Quiet".into(),
+        ])));
+        app.set_active_preset_index(0);
+        app.set_active_preset_name("Gaming".into());
+        app.set_selected_preset_index(1);
+        app.set_selected_preset_name("Quiet".into());
+        app.set_editor_preset_name("Quiet".into());
+        app.window().set_size(PhysicalSize::new(980, 700));
+
+        let previewed = Rc::new(Cell::new(false));
+        let previewed_from_callback = Rc::clone(&previewed);
+        app.on_preview_preset(move |name| {
+            assert_eq!(name.as_str(), "Gaming");
+            previewed_from_callback.set(true);
+        });
+        slint::platform::update_timers_and_animations();
+
+        ElementHandle::find_by_accessible_label(&app, "Performance")
+            .next()
+            .expect("performance nav item")
+            .invoke_accessible_default_action();
+        slint::platform::update_timers_and_animations();
+
+        assert_eq!(app.get_page(), 1);
+        assert_eq!(app.get_selected_preset_name().as_str(), "Gaming");
+        assert_eq!(app.get_selected_preset_index(), 0);
+        assert!(previewed.get(), "active preset must be previewed on entry");
+    }
+
+    #[test]
     fn dashboard_power_and_preset_dropdowns_share_geometry() {
         i_slint_backend_testing::init_no_event_loop();
         let app = AppWindow::new().expect("create headless AppWindow");

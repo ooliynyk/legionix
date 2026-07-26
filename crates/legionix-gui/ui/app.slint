@@ -236,15 +236,10 @@ export component AppWindow inherits Window {
     property <string> preset-leave-pending-name;
     property <int> preset-leave-pending-index: -1;
     property <string> preset-preview-pending-name;
-    property <bool> preset-live-save-only:
-        root.preset-live-dirty
-        && root.selected-preset-name == root.active-preset-name
-        && !root.has-dirty
-        && !root.preset-baseline-pending;
     property <bool> preset-leave-save-needed:
-        root.has-dirty || root.preset-baseline-pending || root.preset-live-save-only;
+        root.has-dirty || root.preset-baseline-pending;
     property <bool> preset-leave-apply-needed:
-        root.has-writes && !root.preset-live-save-only;
+        root.preset-leave-save-needed && root.has-writes;
     property <bool> preset-leave-needed:
         root.preset-editor-ready
         && (root.preset-leave-save-needed || root.preset-leave-apply-needed);
@@ -253,6 +248,13 @@ export component AppWindow inherits Window {
         root.page = target;
         if target == 1 {
             root.refresh-attrs();
+            if root.active-preset-name != "" {
+                root.selected-preset-name = root.active-preset-name;
+                root.selected-preset-index = root.active-preset-index;
+                root.preset-preview-pending-name = "";
+                preset-preview-debounce.running = false;
+                root.preview-preset(root.active-preset-name);
+            }
         }
     }
 
@@ -333,7 +335,11 @@ export component AppWindow inherits Window {
     }
 
     function discard-preset-leave() {
-        root.reset-changes();
+        if root.selected-preset-name != "" {
+            root.preview-preset(root.selected-preset-name);
+        } else {
+            root.reset-changes();
+        }
         root.finish-preset-leave();
     }
 
