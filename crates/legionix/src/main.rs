@@ -324,6 +324,46 @@ fn snapshot() -> sensors::Snapshot {
     sensors::snapshot().unwrap_or_default()
 }
 
+fn format_fans(snap: &sensors::Snapshot) -> String {
+    if !snap.fan_readings.is_empty() {
+        let mut auxiliary_index = 0;
+        let values = snap
+            .fan_readings
+            .iter()
+            .map(|fan| {
+                let label = match fan.role {
+                    Some(sensors::FanRole::Cpu) => "CPU".to_string(),
+                    Some(sensors::FanRole::Gpu) => "GPU".to_string(),
+                    Some(sensors::FanRole::Auxiliary) => {
+                        auxiliary_index += 1;
+                        fan.firmware_id.map_or_else(
+                            || format!("auxiliary {auxiliary_index}"),
+                            |id| format!("auxiliary {auxiliary_index} [0x{id:08x}]"),
+                        )
+                    }
+                    None => fan
+                        .driver_label
+                        .clone()
+                        .unwrap_or_else(|| format!("{} fan{}", fan.source, fan.channel)),
+                };
+                format!("{label} {}", fan.rpm)
+            })
+            .collect::<Vec<_>>()
+            .join(" / ");
+        return format!("{values} RPM");
+    }
+    if snap.fans.is_empty() {
+        "—".to_string()
+    } else {
+        snap.fans
+            .iter()
+            .map(|rpm| rpm.to_string())
+            .collect::<Vec<_>>()
+            .join("/")
+            + " RPM"
+    }
+}
+
 fn status(json: bool) -> Result<(), Box<dyn std::error::Error>> {
     let iface = ProfileInterface::discover()?;
     let snap = snapshot();
@@ -363,16 +403,7 @@ fn status(json: bool) -> Result<(), Box<dyn std::error::Error>> {
         fmt(snap.cpu_temp_c, "°C"),
         gpu_summary,
         fmt(snap.nvme_temp_c, "°C"),
-        if snap.fans.is_empty() {
-            "—".to_string()
-        } else {
-            snap.fans
-                .iter()
-                .map(|r| format!("{r}"))
-                .collect::<Vec<_>>()
-                .join("/")
-                + " RPM"
-        },
+        format_fans(&snap),
         snap.ac_online
             .map(|b| if b { "on" } else { "off" })
             .unwrap_or("n/a"),
@@ -450,4 +481,49 @@ fn attr_cmd(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use legionix_core::sensors::{FanReading, FanRole, Snapshot};
+
+    use super::format_fans;
+
+    #[test]
+    fn status_formats_semantic_fan_roles_and_technical_ids() {
+        let snapshot = Snapshot {
+            fans: vec![4100, 4200, 1800],
+            fan_readings: vec![
+                FanReading {
+                    rpm: 4100,
+                    role: Some(FanRole::Cpu),
+                    driver_label: Some("CPU".into()),
+                    source: "legionix".into(),
+                    channel: 1,
+                    firmware_id: Some(0x0403_0001),
+                },
+                FanReading {
+                    rpm: 4200,
+                    role: Some(FanRole::Gpu),
+                    driver_label: Some("GPU".into()),
+                    source: "legionix".into(),
+                    channel: 2,
+                    firmware_id: Some(0x0403_0002),
+                },
+                FanReading {
+                    rpm: 1800,
+                    role: Some(FanRole::Auxiliary),
+                    driver_label: Some("Firmware fan 0x04030003".into()),
+                    source: "legionix".into(),
+                    channel: 3,
+                    firmware_id: Some(0x0403_0003),
+                },
+            ],
+            ..Snapshot::default()
+        };
+        assert_eq!(
+            format_fans(&snapshot),
+            "CPU 4100 / GPU 4200 / auxiliary 1 [0x04030003] 1800 RPM"
+        );
+    }
 }

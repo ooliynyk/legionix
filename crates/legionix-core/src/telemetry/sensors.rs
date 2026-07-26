@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use legionix_hal::gpu::GpuKind;
 use libmedium::hwmon::sync_hwmon::Hwmon;
 use libmedium::parse_hwmons;
+use libmedium::sensors::sync_sensors::SyncSensor;
 use libmedium::sensors::sync_sensors::fan::FanSensor;
 use libmedium::sensors::sync_sensors::temp::TempSensor;
 use serde::{Deserialize, Serialize};
@@ -230,6 +231,33 @@ pub struct FanTableSnapshot {
     pub temps_c: Vec<u32>,
 }
 
+/// Semantic role declared by a sensor driver. Absence means the source only
+/// exposed a channel/technical label and Legionix must not guess its role.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FanRole {
+    Cpu,
+    Gpu,
+    Auxiliary,
+}
+
+/// One fan reading with the identity that accompanied it through hwmon.
+///
+/// `firmware_id` is present only for Legionix's capability-addressed bridge;
+/// other hwmon sources retain their driver label and stable channel instead.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FanReading {
+    pub rpm: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<FanRole>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub driver_label: Option<String>,
+    pub source: String,
+    pub channel: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub firmware_id: Option<u32>,
+}
+
 fn default_true() -> bool {
     true
 }
@@ -279,6 +307,10 @@ pub struct Snapshot {
     /// no source is reachable.
     #[serde(default)]
     pub fans: Vec<i64>,
+    /// Identity-preserving fan telemetry. Kept alongside `fans` so older
+    /// daemon/CLI consumers remain wire-compatible.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fan_readings: Vec<FanReading>,
     #[serde(default)]
     pub ac_online: Option<bool>,
     #[serde(default)]
@@ -420,6 +452,7 @@ pub struct Snapshot {
 pub struct TraySample {
     pub cpu_temp_c: Option<i64>,
     pub fans: Vec<i64>,
+    pub fan_readings: Vec<FanReading>,
     pub fan_max_rpm: Vec<i64>,
     pub cpu_freq_mhz: Option<i64>,
     pub cpu_power_w: Option<f32>,
@@ -826,7 +859,56 @@ fn sample_temps(hwmons: &[&Hwmon], snap: &mut Snapshot) {
     }
 }
 
-fn sample_fans(hwmons: &[&Hwmon]) -> Vec<i64> {
+fn fan_role_from_driver_label(label: &str) -> Option<FanRole> {
+    match label.trim().to_ascii_lowercase().as_str() {
+        "cpu" | "cpu fan" => Some(FanRole::Cpu),
+        "gpu" | "gpu fan" => Some(FanRole::Gpu),
+        _ => None,
+    }
+}
+
+fn assign_auxiliary_roles(readings: &mut [FanReading]) {
+    let has_cpu = readings.iter().any(|fan| fan.role == Some(FanRole::Cpu));
+    let has_gpu = readings.iter().any(|fan| fan.role == Some(FanRole::Gpu));
+    if has_cpu && has_gpu {
+        for fan in readings {
+            if fan.role.is_none() && fan.firmware_id.is_some_and(|id| id > 0x0403_0002) {
+                fan.role = Some(FanRole::Auxiliary);
+            }
+        }
+    }
+}
+
+fn read_fans(h: &Hwmon) -> Vec<FanReading> {
+    let mut readings: Vec<FanReading> = h
+        .fans()
+        .iter()
+        .filter_map(|(&channel, sensor)| {
+            let rpm = sensor.read_input().ok()?.as_rpm() as i64;
+            let fallback_name = format!("fan{channel}");
+            let sensor_name = sensor.name();
+            let driver_label = (sensor_name != fallback_name).then_some(sensor_name);
+            let role = driver_label.as_deref().and_then(fan_role_from_driver_label);
+            let firmware_id = (h.name() == "legionix").then_some(0x0403_0000 | u32::from(channel));
+            Some(FanReading {
+                rpm,
+                role,
+                driver_label,
+                source: h.name().to_string(),
+                channel,
+                firmware_id,
+            })
+        })
+        .collect();
+
+    // Extra capability-addressed channels are auxiliary only after the driver
+    // has authoritatively identified both primary roles. Otherwise leave them
+    // unknown instead of inferring a missing CPU/GPU role by index.
+    assign_auxiliary_roles(&mut readings);
+    readings
+}
+
+fn sample_fans(hwmons: &[&Hwmon]) -> Vec<FanReading> {
     // Preference order for the fan RPM source:
     //   1. `lenovo_wmi_other` — capability-gated in-tree driver.
     //   2. `legionix` — compatibility bridge for endpoints mainline does not
@@ -841,40 +923,25 @@ fn sample_fans(hwmons: &[&Hwmon]) -> Vec<i64> {
         let Some(h) = hwmons.iter().find(|h| h.name() == preferred) else {
             continue;
         };
-        let values: Vec<i64> = h
-            .fans()
-            .values()
-            .filter_map(|s| s.read_input().ok())
-            .map(|rpm| rpm.as_rpm() as i64)
-            .collect();
-        if !values.is_empty() {
-            note_fan_source(preferred, values.len());
-            return values;
+        let readings = read_fans(h);
+        if !readings.is_empty() {
+            note_fan_source(preferred, readings.len());
+            return readings;
         }
     }
-    let others: Vec<i64> = hwmons
+    let others: Vec<FanReading> = hwmons
         .iter()
         .filter(|h| !matches!(h.name(), "yogafan" | "legionix" | "lenovo_wmi_other"))
-        .flat_map(|h| {
-            h.fans()
-                .values()
-                .filter_map(|s| s.read_input().ok())
-                .map(|rpm| rpm.as_rpm() as i64)
-        })
+        .flat_map(|h| read_fans(h))
         .collect();
     if !others.is_empty() {
         note_fan_source("kernel fan hwmon", others.len());
         return others;
     }
-    let fallback: Vec<i64> = hwmons
+    let fallback: Vec<FanReading> = hwmons
         .iter()
         .filter(|h| h.name() == "yogafan")
-        .flat_map(|h| {
-            h.fans()
-                .values()
-                .filter_map(|s| s.read_input().ok())
-                .map(|rpm| rpm.as_rpm() as i64)
-        })
+        .flat_map(|h| read_fans(h))
         .collect();
     if fallback.is_empty() {
         note_fan_source("none", 0);
@@ -1051,9 +1118,12 @@ pub fn tray_sample() -> Result<TraySample> {
             }
         })
         .unwrap_or_default();
+    let fan_readings = sample_fans(&hwmons);
+    let fans = fan_readings.iter().map(|fan| fan.rpm).collect();
     Ok(TraySample {
         cpu_temp_c: temperatures.cpu_temp_c,
-        fans: sample_fans(&hwmons),
+        fans,
+        fan_readings,
         fan_max_rpm,
         cpu_freq_mhz: read_cpu_freq_mhz(),
         cpu_power_w,
@@ -1108,7 +1178,8 @@ fn snapshot_with_scope(scope: SnapshotScope) -> Result<Snapshot> {
 
     sample_temps(&hwmons, &mut snap);
 
-    snap.fans = sample_fans(&hwmons);
+    snap.fan_readings = sample_fans(&hwmons);
+    snap.fans = snap.fan_readings.iter().map(|fan| fan.rpm).collect();
 
     snap.ac_online = sample_ac_online();
     sample_battery(&mut snap);
@@ -1243,6 +1314,50 @@ fn snapshot_with_scope(scope: SnapshotScope) -> Result<Snapshot> {
 mod tray_cache_tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn fan(role: Option<FanRole>, channel: u16) -> FanReading {
+        FanReading {
+            rpm: 3000,
+            role,
+            driver_label: None,
+            source: "legionix".to_string(),
+            channel,
+            firmware_id: Some(0x0403_0000 | u32::from(channel)),
+        }
+    }
+
+    #[test]
+    fn fan_roles_require_explicit_driver_semantics() {
+        assert_eq!(fan_role_from_driver_label("CPU"), Some(FanRole::Cpu));
+        assert_eq!(fan_role_from_driver_label("gpu fan"), Some(FanRole::Gpu));
+        assert_eq!(fan_role_from_driver_label("Firmware fan 0x04030001"), None);
+        assert_eq!(fan_role_from_driver_label("fan1"), None);
+    }
+
+    #[test]
+    fn extra_channels_become_auxiliary_only_beside_a_known_role() {
+        let mut identified = vec![
+            fan(Some(FanRole::Cpu), 1),
+            fan(Some(FanRole::Gpu), 2),
+            fan(None, 3),
+        ];
+        assign_auxiliary_roles(&mut identified);
+        assert_eq!(identified[2].role, Some(FanRole::Auxiliary));
+
+        let mut incomplete = vec![fan(Some(FanRole::Cpu), 1), fan(None, 2)];
+        assign_auxiliary_roles(&mut incomplete);
+        assert!(incomplete[1].role.is_none());
+    }
+
+    #[test]
+    fn legacy_fan_snapshot_without_identity_remains_compatible() {
+        let snapshot: Snapshot = serde_json::from_value(serde_json::json!({
+            "fans": [3100, 3200]
+        }))
+        .unwrap();
+        assert_eq!(snapshot.fans, vec![3100, 3200]);
+        assert!(snapshot.fan_readings.is_empty());
+    }
 
     #[test]
     fn fan_max_cache_uses_long_success_ttl() {

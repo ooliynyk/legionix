@@ -64,6 +64,9 @@ Standalone SNI tray process. No Slint — ksni + tiny-skia, a few MB resident.
   before committing.
 - Unknown `tray_icon_style` values fall back to digits — never panic on
   hand-edited config.
+- The tooltip prefers an explicitly identified CPU fan. If none exists it
+  uses the first readable channel with a neutral/driver-provided label; it
+  never calls channel one CPU by position.
 
 ## Verification
 

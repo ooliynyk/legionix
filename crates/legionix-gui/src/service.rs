@@ -96,6 +96,47 @@ fn translate_profile(name: &str, lang: Lang) -> String {
     }
 }
 
+fn fan_display_label(
+    fan: Option<&sensors::FanReading>,
+    fallback_index: usize,
+    auxiliary_index: &mut usize,
+) -> String {
+    let Some(fan) = fan else {
+        return t!("card.fan_n", n = fallback_index).into_owned();
+    };
+    match fan.role {
+        Some(sensors::FanRole::Cpu) => t!("card.fan_cpu").into_owned(),
+        Some(sensors::FanRole::Gpu) => t!("card.fan_gpu").into_owned(),
+        Some(sensors::FanRole::Auxiliary) => {
+            *auxiliary_index += 1;
+            if let Some(id) = fan.firmware_id {
+                t!(
+                    "card.fan_aux_id",
+                    n = *auxiliary_index,
+                    id = format!("0x{id:08x}")
+                )
+                .into_owned()
+            } else {
+                t!("card.fan_aux_n", n = *auxiliary_index).into_owned()
+            }
+        }
+        None => {
+            if let Some(id) = fan.firmware_id {
+                t!(
+                    "card.fan_firmware",
+                    channel = fan.channel,
+                    id = format!("0x{id:08x}")
+                )
+                .into_owned()
+            } else if let Some(label) = fan.driver_label.as_deref() {
+                label.to_string()
+            } else {
+                t!("card.fan_n", n = fallback_index).into_owned()
+            }
+        }
+    }
+}
+
 /// Snapshot preferring the daemon (root — reads true EC fan RPM), falling back
 /// to a local read (fan speed limited by the yogafan floor).
 pub fn snapshot() -> sensors::Snapshot {
@@ -511,24 +552,31 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
         _ => 0.0,
     };
     app.set_mem_frac(mem_frac);
+    let displayed_fans: Vec<(i64, Option<&sensors::FanReading>)> = if snap.fan_readings.is_empty() {
+        snap.fans.iter().copied().map(|rpm| (rpm, None)).collect()
+    } else {
+        snap.fan_readings
+            .iter()
+            .map(|fan| (fan.rpm, Some(fan)))
+            .collect()
+    };
     // Overall fan gauge = HIGHEST per-fan fraction. Firmware exposes one
     // cross-record ceiling (fan_max_rpm has a single element), so every
     // channel is normalised against that shared max.
-    let peak_frac = snap
-        .fans
+    let peak_frac = displayed_fans
         .iter()
         .enumerate()
-        .filter_map(|(i, &rpm)| fan_max_for(i).map(|max| (rpm as f32 / max).clamp(0.0, 1.0)))
+        .filter_map(|(i, &(rpm, _))| fan_max_for(i).map(|max| (rpm as f32 / max).clamp(0.0, 1.0)))
         .fold(0.0_f32, f32::max);
     app.set_fan_frac(peak_frac);
 
     // Per-fan model — every entry normalised against the shared firmware max.
-    let fan_entries: Vec<FanEntry> = snap
-        .fans
+    let mut auxiliary_index = 0;
+    let fan_entries: Vec<FanEntry> = displayed_fans
         .iter()
         .enumerate()
-        .map(|(i, &rpm)| FanEntry {
-            label: t!("card.fan_n", n = i + 1).into_owned().into(),
+        .map(|(i, &(rpm, fan))| FanEntry {
+            label: fan_display_label(fan, i + 1, &mut auxiliary_index).into(),
             rpm: rpm.to_string().into(),
             // Negative hides the progress bar in MetricRow instead of
             // pretending an unverified ceiling is a percentage.
@@ -1452,11 +1500,11 @@ fn validate_profile_state_response(
 mod tests {
     use std::collections::BTreeMap;
 
-    use legionix_core::sensors::{FanTableSnapshot, GpuSnapshot};
+    use legionix_core::sensors::{FanReading, FanRole, FanTableSnapshot, GpuSnapshot};
 
     use super::{
-        FanCurveTableIdentity, GpuRuntimeState, fan_curve_presentation, gpu_runtime_state,
-        reconcile_preset_selection, validate_profile_state_response,
+        FanCurveTableIdentity, GpuRuntimeState, fan_curve_presentation, fan_display_label,
+        gpu_runtime_state, reconcile_preset_selection, validate_profile_state_response,
     };
 
     fn table(
@@ -1475,6 +1523,48 @@ mod tests {
             speeds_rpm,
             temps_c,
         }
+    }
+
+    #[test]
+    fn fan_labels_use_roles_and_keep_driver_identity() {
+        legionix_core::set_locale("en");
+        let cpu = FanReading {
+            rpm: 4200,
+            role: Some(FanRole::Cpu),
+            driver_label: Some("CPU".into()),
+            source: "legionix".into(),
+            channel: 1,
+            firmware_id: Some(0x0403_0001),
+        };
+        let auxiliary = FanReading {
+            rpm: 4300,
+            role: Some(FanRole::Auxiliary),
+            driver_label: Some("Firmware fan 0x04030003".into()),
+            source: "legionix".into(),
+            channel: 3,
+            firmware_id: Some(0x0403_0003),
+        };
+        let labelled = FanReading {
+            rpm: 1200,
+            role: None,
+            driver_label: Some("Rear chassis".into()),
+            source: "nct6687".into(),
+            channel: 4,
+            firmware_id: None,
+        };
+        let mut auxiliary_index = 0;
+        assert_eq!(
+            fan_display_label(Some(&cpu), 1, &mut auxiliary_index),
+            "CPU fan"
+        );
+        assert_eq!(
+            fan_display_label(Some(&auxiliary), 3, &mut auxiliary_index),
+            "Auxiliary fan 1 · 0x04030003"
+        );
+        assert_eq!(
+            fan_display_label(Some(&labelled), 4, &mut auxiliary_index),
+            "Rear chassis"
+        );
     }
 
     #[test]

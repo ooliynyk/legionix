@@ -41,6 +41,10 @@ Sysfs/firmware access layer + shared state. No UI, no D-Bus service code
 - **Physical battery identity**: laptop charge status must ignore
   device-scoped peripheral batteries (`scope=Device`). Never combine BAT0
   energy/rate with a mouse or keyboard battery's status.
+- **Fan identity survives telemetry**: preserve the selected hwmon source,
+  channel, driver `fanN_label` and known firmware capability ID. Keep the
+  legacy RPM array for wire compatibility, but never derive CPU/GPU from its
+  position; only an explicit driver role may assign it.
 - **Learned capabilities persist**: verified stable write-support verdicts
   belong in `GuiConfig.learned_capabilities`; transient transport/daemon
   failures must not become permanent unsupported flags.

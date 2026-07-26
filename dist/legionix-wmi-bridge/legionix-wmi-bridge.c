@@ -68,6 +68,8 @@
 #define LEGIONIX_ATTR_DGPU_NOTIFY        0x02070000u
 #define LEGIONIX_ATTR_CPU_TEMPERATURE    0x05040000u
 #define LEGIONIX_ATTR_GPU_TEMPERATURE    0x05050000u
+#define LEGIONIX_ATTR_CPU_FAN_RPM        0x04030001u
+#define LEGIONIX_ATTR_GPU_FAN_RPM        0x04030002u
 
 #define LEGIONIX_SUPPORT_VALID 0x01u
 #define LEGIONIX_SUPPORT_GET   0x02u
@@ -115,6 +117,7 @@ struct legionix_capabilities {
 	bool capdata01_complete;
 	bool profile_tunables;
 	u8 fan_mask;
+	u8 fan_identity_mask;
 	bool gpu_mode_get;
 	bool gpu_mode_set;
 	bool gpu_status_get;
@@ -213,17 +216,25 @@ static int legionix_wmi_get_capdata01(u8 instance,
 static u32 legionix_wmi_capdata00_support(u32 attr_id)
 {
 	struct legionix_capdata00 record;
+	u32 support = 0;
 	int count, instance;
+	bool matched = false;
 
 	count = wmi_instance_count(LEGIONIX_CAPDATA00_GUID);
-	if (count <= 0)
+	if (count <= 0 || count > U8_MAX + 1)
 		return 0;
 	for (instance = 0; instance < count; instance++) {
-		if (!legionix_wmi_get_capdata00((u8)instance, &record) &&
-		    record.id == attr_id)
-			return record.supported;
+		if (legionix_wmi_get_capdata00((u8)instance, &record) ||
+		    record.id != attr_id)
+			continue;
+		/* Duplicate exact IDs make the inventory ambiguous. All callers
+		 * fail closed instead of accepting whichever record came first. */
+		if (matched)
+			return 0;
+		matched = true;
+		support = record.supported;
 	}
-	return 0;
+	return matched ? support : 0;
 }
 
 static bool legionix_supports(u32 support, u32 required)
@@ -554,7 +565,8 @@ static umode_t legionix_hwmon_is_visible(const void *drvdata,
 					 enum hwmon_sensor_types type, u32 attr,
 					 int channel)
 {
-	if (type == hwmon_fan && attr == hwmon_fan_input &&
+	if (type == hwmon_fan &&
+	    (attr == hwmon_fan_input || attr == hwmon_fan_label) &&
 	    channel >= 0 && channel < LEGIONIX_MAX_FANS &&
 	    (legionix_caps.fan_mask & BIT(channel)))
 		return 0444;
@@ -597,6 +609,28 @@ static int legionix_hwmon_read_string(struct device *dev,
 				      enum hwmon_sensor_types type, u32 attr,
 				      int channel, const char **str)
 {
+	static const char * const firmware_fan_labels[LEGIONIX_MAX_FANS] = {
+		"Firmware fan 0x04030001",
+		"Firmware fan 0x04030002",
+		"Firmware fan 0x04030003",
+		"Firmware fan 0x04030004",
+	};
+
+	if (type == hwmon_fan && attr == hwmon_fan_label &&
+	    channel >= 0 && channel < LEGIONIX_MAX_FANS &&
+	    (legionix_caps.fan_mask & BIT(channel))) {
+		/* CPU/GPU are V3 capability semantics, not channel guesses. Only
+		 * a complete, unique VALID+GET CapData record may assign them. */
+		if (channel == 0 &&
+		    (legionix_caps.fan_identity_mask & BIT(channel)))
+			*str = "CPU";
+		else if (channel == 1 &&
+			 (legionix_caps.fan_identity_mask & BIT(channel)))
+			*str = "GPU";
+		else
+			*str = firmware_fan_labels[channel];
+		return 0;
+	}
 	if (type != hwmon_temp || attr != hwmon_temp_label)
 		return -EOPNOTSUPP;
 	if (channel == 0 && legionix_caps.cpu_temperature_get)
@@ -615,8 +649,10 @@ static const struct hwmon_ops legionix_hwmon_ops = {
 };
 
 static const struct hwmon_channel_info *const legionix_hwmon_info[] = {
-	HWMON_CHANNEL_INFO(fan, HWMON_F_INPUT, HWMON_F_INPUT,
-			  HWMON_F_INPUT, HWMON_F_INPUT),
+	HWMON_CHANNEL_INFO(fan, HWMON_F_INPUT | HWMON_F_LABEL,
+			  HWMON_F_INPUT | HWMON_F_LABEL,
+			  HWMON_F_INPUT | HWMON_F_LABEL,
+			  HWMON_F_INPUT | HWMON_F_LABEL),
 	HWMON_CHANNEL_INFO(temp, HWMON_T_INPUT | HWMON_T_LABEL,
 			  HWMON_T_INPUT | HWMON_T_LABEL),
 	NULL,
@@ -1452,7 +1488,7 @@ static ssize_t capabilities_show(struct device *dev,
 				 struct device_attribute *attr, char *buf)
 {
 	return sysfs_emit(buf,
-		"other_instance=%d fan_method_instance=%d capdata00=%u capdata00_complete=%u capdata01=%u capdata01_complete=%u profile_tunables=%u fan_mask=0x%02x gpu_mode_get=%u gpu_mode_set=%u gpu_raw_policy_rw=%u gpu_combined_rw=%u gpu_status_get=%u dynamic_display_get=%u dynamic_display_set=%u dynamic_display_unsupported=%u dgpu_notify_set=%u cpu_temperature_get=%u gpu_temperature_get=%u fan_curve_get=%u fan_curve_set=%u fan_table_data=%u\n",
+		"other_instance=%d fan_method_instance=%d capdata00=%u capdata00_complete=%u capdata01=%u capdata01_complete=%u profile_tunables=%u fan_mask=0x%02x fan_identity_mask=0x%02x gpu_mode_get=%u gpu_mode_set=%u gpu_raw_policy_rw=%u gpu_combined_rw=%u gpu_status_get=%u dynamic_display_get=%u dynamic_display_set=%u dynamic_display_unsupported=%u dgpu_notify_set=%u cpu_temperature_get=%u gpu_temperature_get=%u fan_curve_get=%u fan_curve_set=%u fan_table_data=%u\n",
 		legionix_caps.other_instance,
 		legionix_caps.fan_method_instance,
 		legionix_caps.capdata00_present,
@@ -1461,6 +1497,7 @@ static ssize_t capabilities_show(struct device *dev,
 		legionix_caps.capdata01_complete,
 		legionix_caps.profile_tunables,
 		legionix_caps.fan_mask,
+		legionix_caps.fan_identity_mask,
 		legionix_caps.gpu_mode_get,
 		legionix_caps.gpu_mode_set,
 		legionix_gpu_raw_policy_rw(),
@@ -1585,14 +1622,19 @@ static void legionix_discover_capabilities(void)
 	legionix_caps.capdata00_complete = legionix_caps.capdata00_present;
 	if (legionix_caps.capdata00_complete) {
 		count = wmi_instance_count(LEGIONIX_CAPDATA00_GUID);
-		for (instance = 0; instance < count; instance++) {
-			if (legionix_wmi_get_capdata00((u8)instance,
-						      &capdata00)) {
-				legionix_caps.capdata00_complete = false;
-				pr_warn("legionix-wmi-bridge: Capability Data 00 is incomplete; refusing capability-by-absence fallbacks\n");
-				break;
+		if (count > U8_MAX + 1) {
+			legionix_caps.capdata00_complete = false;
+		} else {
+			for (instance = 0; instance < count; instance++) {
+				if (legionix_wmi_get_capdata00((u8)instance,
+							      &capdata00)) {
+					legionix_caps.capdata00_complete = false;
+					break;
+				}
 			}
 		}
+		if (!legionix_caps.capdata00_complete)
+			pr_warn("legionix-wmi-bridge: Capability Data 00 is incomplete; refusing capability-by-absence fallbacks\n");
 	}
 	legionix_caps.capdata01_present =
 		wmi_instance_count(LEGIONIX_CAPDATA01_GUID) > 0;
@@ -1631,6 +1673,11 @@ static void legionix_discover_capabilities(void)
 			    legionix_wmi_get_fan_rpm(channel, &value))
 				continue;
 			legionix_caps.fan_mask |= BIT(channel);
+			if (legionix_caps.capdata00_complete &&
+			    (attr == LEGIONIX_ATTR_CPU_FAN_RPM ||
+			     attr == LEGIONIX_ATTR_GPU_FAN_RPM) &&
+			    legionix_supports(support, LEGIONIX_SUPPORT_GET))
+				legionix_caps.fan_identity_mask |= BIT(channel);
 		}
 
 		support = legionix_wmi_capdata00_support(

@@ -32,6 +32,11 @@ card:
   temperature: Температура
   cooling: Охолодження
   fan_n: "Кулер %{n}"
+  fan_cpu: Кулер CPU
+  fan_gpu: Кулер GPU
+  fan_aux_n: "Додатковий кулер %{n}"
+  fan_aux_id: "Додатковий кулер %{n} · %{id}"
+  fan_firmware: "Кулер прошивки %{channel} · %{id}"
   applied: застосовано
   fans_unavailable: Оберти кулерів не читаються на цій моделі.
 

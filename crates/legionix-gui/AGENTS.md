@@ -61,6 +61,10 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
   independent controller sensors are one CPU-package temperature. Unknown
   layouts keep L1..L10/raw identity. UI dragging still emits only safe
   firmware levels, and every point sharing a stage moves from the same value.
+- **Fan telemetry names**: show localized CPU/GPU names only from the
+  structured driver role, preserve arbitrary driver labels, and number
+  auxiliary fans separately with their firmware capability ID when known.
+  Never infer a role from display order.
 - **Session state wording**: iGPU-primary shows a relogin warning only while
   the pin file is newer than the current login session; otherwise report it
   as applied.

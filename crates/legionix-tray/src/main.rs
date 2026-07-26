@@ -40,6 +40,7 @@ struct LegionixTray {
     /// Primary exposed fan only. The tray is a thermal-load summary, not a
     /// full telemetry dashboard; the main UI shows every fan channel.
     fan_rpm: i64,
+    fan_label: String,
     fan_frac: f32,
     cpu_freq_mhz: Option<i64>,
     cpu_power_w: Option<f32>,
@@ -115,9 +116,11 @@ impl ksni::Tray for LegionixTray {
         if let Some(pw) = self.cpu_power_w {
             cpu_bits.push(format!("{pw:.0} W"));
         }
-        // The first RPM channel is not necessarily the CPU fan (raw firmware
-        // fan IDs are not CPU/GPU labels) — use the neutral fan label.
-        let fan_label = t!("card.fan_n", locale = code, n = 1);
+        let fan_label = if self.fan_label.is_empty() {
+            t!("card.fan_n", locale = code, n = 1).into_owned()
+        } else {
+            self.fan_label.clone()
+        };
         let stats_line = format!(
             "CPU {} · {fan_label} {} RPM",
             cpu_bits.join(" · "),
@@ -780,6 +783,57 @@ fn effective_lang(config: &GuiConfig) -> Lang {
     lang
 }
 
+fn tray_fan_display_label(
+    fan: Option<&sensors::FanReading>,
+    all_fans: &[sensors::FanReading],
+    locale: &str,
+) -> String {
+    let Some(fan) = fan else {
+        return t!("card.fan_n", locale = locale, n = 1).into_owned();
+    };
+    match fan.role {
+        Some(sensors::FanRole::Cpu) => t!("card.fan_cpu", locale = locale).into_owned(),
+        Some(sensors::FanRole::Gpu) => t!("card.fan_gpu", locale = locale).into_owned(),
+        Some(sensors::FanRole::Auxiliary) => {
+            let position = all_fans
+                .iter()
+                .position(|candidate| candidate == fan)
+                .unwrap_or(0);
+            let n = all_fans[..position]
+                .iter()
+                .filter(|candidate| candidate.role == Some(sensors::FanRole::Auxiliary))
+                .count()
+                + 1;
+            if let Some(id) = fan.firmware_id {
+                t!(
+                    "card.fan_aux_id",
+                    locale = locale,
+                    n = n,
+                    id = format!("0x{id:08x}")
+                )
+                .into_owned()
+            } else {
+                t!("card.fan_aux_n", locale = locale, n = n).into_owned()
+            }
+        }
+        None => {
+            if let Some(id) = fan.firmware_id {
+                t!(
+                    "card.fan_firmware",
+                    locale = locale,
+                    channel = fan.channel,
+                    id = format!("0x{id:08x}")
+                )
+                .into_owned()
+            } else if let Some(label) = fan.driver_label.as_deref() {
+                label.to_string()
+            } else {
+                t!("card.fan_n", locale = locale, n = fan.channel).into_owned()
+            }
+        }
+    }
+}
+
 fn persist_active_preset(name: &str) -> Result<(), String> {
     let mut store =
         preset::Store::load().map_err(|error| format!("cannot load preset store: {error}"))?;
@@ -898,6 +952,7 @@ fn main() {
         let tray = LegionixTray {
             temp: 0,
             fan_rpm: 0,
+            fan_label: String::new(),
             fan_frac: 0.0,
             cpu_freq_mhz: None,
             cpu_power_w: None,
@@ -1126,12 +1181,27 @@ fn main() {
             let profile_for_update = profile.clone();
             let choices_for_update = choices.clone();
             let active_preset_for_update = active_preset.clone();
+            let primary_fan = snap
+                .fan_readings
+                .iter()
+                .find(|fan| fan.role == Some(sensors::FanRole::Cpu))
+                .or_else(|| snap.fan_readings.first())
+                .cloned();
+            let primary_rpm = primary_fan
+                .as_ref()
+                .map(|fan| fan.rpm)
+                .or_else(|| snap.fans.first().copied())
+                .unwrap_or(0);
+            let primary_fan_label =
+                tray_fan_display_label(primary_fan.as_ref(), &snap.fan_readings, lang.code());
             let updated = handle
                 .update(move |tray| {
                     tray.temp = snap.cpu_temp_c.unwrap_or(0);
-                    // Tray tracks the primary exposed fan channel only.
+                    // Prefer an explicitly identified CPU fan; otherwise the
+                    // tray falls back to the first exposed channel.
                     // A fraction exists only with a firmware-declared max.
-                    tray.fan_rpm = snap.fans.first().copied().unwrap_or(0);
+                    tray.fan_rpm = primary_rpm;
+                    tray.fan_label = primary_fan_label.clone();
                     tray.fan_frac = snap
                         .fan_max_rpm
                         .first()
@@ -1167,11 +1237,12 @@ mod tests {
 
     use super::{
         GuiConfig, PowerAutomation, ProfileTarget, active_custom_target_from,
-        available_preset_attrs, profile_state_outcome,
+        available_preset_attrs, profile_state_outcome, tray_fan_display_label,
     };
     use crate::automation::SwitchOutcome;
     use legionix_core::attributes::Attribute;
     use legionix_core::preset::{Preset, Store};
+    use legionix_core::sensors::{FanReading, FanRole};
 
     fn config() -> GuiConfig {
         GuiConfig {
@@ -1179,6 +1250,36 @@ mod tests {
             profile_on_battery: "low-power".into(),
             ..GuiConfig::default()
         }
+    }
+
+    #[test]
+    fn tray_uses_localized_semantic_fan_names() {
+        let fans = vec![
+            FanReading {
+                rpm: 4200,
+                role: Some(FanRole::Cpu),
+                driver_label: Some("CPU".into()),
+                source: "legionix".into(),
+                channel: 1,
+                firmware_id: Some(0x0403_0001),
+            },
+            FanReading {
+                rpm: 4300,
+                role: Some(FanRole::Auxiliary),
+                driver_label: Some("Firmware fan 0x04030003".into()),
+                source: "legionix".into(),
+                channel: 3,
+                firmware_id: Some(0x0403_0003),
+            },
+        ];
+        assert_eq!(
+            tray_fan_display_label(Some(&fans[0]), &fans, "uk"),
+            "Кулер CPU"
+        );
+        assert_eq!(
+            tray_fan_display_label(Some(&fans[1]), &fans, "uk"),
+            "Додатковий кулер 1 · 0x04030003"
+        );
     }
 
     #[test]

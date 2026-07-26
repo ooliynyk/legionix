@@ -50,7 +50,7 @@ Feature IDs (only the ones we use):
 
 | Feature | ID | Notes |
 |---------|----|-------|
-| `RPM`   | `0x04030001..04` | Current fan RPM. Low byte is the protocol channel, not a portable CPU/GPU label. |
+| `RPM`   | `0x04030001..04` | Current fan RPM. In a complete V3 CapData inventory, exact IDs `0x04030001` and `0x04030002` mean CPU and GPU current fan speed. The low byte/channel by itself is not a portable role label. |
 | `GPU_MODE` | `0x00010000` | Raw iGPU policy: 0=Hybrid, 1=iGPU-only, 2=Auto. CapData must declare GET+SET before mutation is exposed. |
 | `DYNAMIC_DISPLAY` | `0x00040000` | Optional display-route bit used only to assemble dGPU-only mode. Its absence must not hide raw policy 0/1/2. |
 | `CPU_CURRENT_TEMPERATURE` | `0x05040000` | V3 firmware-controller CPU temperature in °C. Read-only; require complete CapData plus VALID+GET. |
@@ -97,6 +97,13 @@ tuples include `(1,4)`, `(1,1)`, and `(2,5)`. Its booted AML handler for
 `LENOVO_FAN_METHOD` implements only methods 5/6, not the legacy method 8.
 Consequences:
 
+- exact V3 fan-RPM IDs `0x04030001/02` may label hwmon channels CPU/GPU only
+  when each ID occurs exactly once in complete CapData with VALID+GET and its
+  RPM read succeeds. Incomplete, duplicate, legacy, or index-only evidence
+  stays neutral;
+- additional readable V3 RPM IDs retain their technical capability identity
+  (`0x04030003/04`) and are auxiliary only when the same complete source has
+  identified both CPU and GPU fan roles;
 - method 8 with raw table sensor IDs `1/4/5` is forbidden; raw tuple IDs are
   not method-8 selectors;
 - CPU/GPU controller temperatures are safe to expose only after complete

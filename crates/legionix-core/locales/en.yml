@@ -32,6 +32,11 @@ card:
   temperature: Temperature
   cooling: Cooling
   fan_n: "Fan %{n}"
+  fan_cpu: CPU fan
+  fan_gpu: GPU fan
+  fan_aux_n: "Auxiliary fan %{n}"
+  fan_aux_id: "Auxiliary fan %{n} · %{id}"
+  fan_firmware: "Firmware fan %{channel} · %{id}"
   applied: applied
   fans_unavailable: Fan RPM not detectable on this model.
 
