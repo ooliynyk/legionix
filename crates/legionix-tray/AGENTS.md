@@ -23,8 +23,12 @@ Standalone SNI tray process. No Slint — ksni + tiny-skia, a few MB resident.
   while a rule is engaged and survives a failed engage. Custom transitions
   name an exact preset and verified curve; no first-preset fallback is
   allowed. This includes menu, AC/battery, and app-rule targets; a missing
-  configured preset fails before any hardware mutation. The daemon applies
-  profile + tunables + curve under one mutation
+  configured preset fails before any hardware mutation. Only that preset's
+  currently exposed tunables enter the transaction; temporarily absent dGPU
+  knobs remain stored for a later apply. The Custom parent item applies the
+  active exact preset directly; a fresh empty store resolves only to its
+  seeded `Default`, never to an arbitrary first user preset. The daemon
+  applies profile + tunables + curve under one mutation
   lock, rejects incomplete outcome sets, and rolls back best-effort. The
   `/proc` scan is UID-filtered and starttime-revalidated against PID reuse;
   names are exe basenames (argv0 fallback) with `comm` kept as an alias.

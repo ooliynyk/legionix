@@ -117,17 +117,25 @@ impl Store {
         } else {
             Self::default()
         };
-        // Seed a Default preset whenever the list is empty (fresh install,
-        // or the user cleared everything). Safe fallback: snapshot the
-        // current firmware attrs so a subsequent auto-apply preserves
-        // whatever the user was already running instead of resetting to
-        // firmware defaults (which are the hottest per-attr on Legion —
-        // cpu_temp default = 100 °C on Slim 5).
-        if store.presets.is_empty()
-            && let Ok(seed) = from_current("Default")
-        {
+        // Seed and persist a Default preset whenever the list is empty (fresh
+        // install, or the user cleared everything). Prefer a snapshot of the
+        // current firmware attrs so a later apply preserves the running
+        // limits. If inventory is temporarily unavailable, an empty neutral
+        // preset is safer than guessing firmware defaults; it still gives the
+        // tray a deterministic Custom target and can be edited later.
+        if store.presets.is_empty() {
+            let seed = from_current("Default").unwrap_or_else(|error| {
+                log::warn!("cannot snapshot tunables for Default preset: {error}");
+                Preset {
+                    name: "Default".into(),
+                    attrs: BTreeMap::new(),
+                    fan_table: None,
+                    fan_full_speed: None,
+                }
+            });
             store.presets.push(seed);
-            let _ = store.save();
+            store.active = Some("Default".into());
+            store.save()?;
         }
         Ok(store)
     }

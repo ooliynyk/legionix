@@ -169,10 +169,23 @@ impl ksni::Tray for LegionixTray {
             } else {
                 format!("   {display}")
             };
-            if choice == "custom"
-                && let Ok(store) = preset::Store::load()
-                && !store.presets.is_empty()
-            {
+            if choice == "custom" {
+                items.push(
+                    StandardItem {
+                        label,
+                        activate: Box::new(|tray: &mut Self| {
+                            enqueue_active_custom_preset(tray);
+                        }),
+                        ..Default::default()
+                    }
+                    .into(),
+                );
+                let Ok(store) = preset::Store::load() else {
+                    continue;
+                };
+                if store.presets.is_empty() {
+                    continue;
+                }
                 let submenu = store
                     .presets
                     .into_iter()
@@ -199,7 +212,7 @@ impl ksni::Tray for LegionixTray {
                     .collect();
                 items.push(
                     SubMenu {
-                        label,
+                        label: format!("   {}", t!("tray.preset", locale = self.lang.code())),
                         submenu,
                         ..Default::default()
                     }
@@ -281,6 +294,10 @@ fn enqueue_manual_target(tray: &mut LegionixTray, target: ProfileTarget) {
     // Increment before enqueueing. Automatic requests carry the tick's older
     // epoch and are cancelled even if they were queued later.
     let epoch = tray.manual_epoch.fetch_add(1, Ordering::AcqRel) + 1;
+    enqueue_manual_target_at_epoch(tray, target, epoch);
+}
+
+fn enqueue_manual_target_at_epoch(tray: &mut LegionixTray, target: ProfileTarget, epoch: u64) {
     let config = GuiConfig::load();
     let state = match target_profile_state(&target, &tray.profile, &config) {
         Ok(state) => state,
@@ -294,6 +311,7 @@ fn enqueue_manual_target(tray: &mut LegionixTray, target: ProfileTarget) {
         .send(SwitchRequest {
             request_id: next_request_id(&tray.request_seq),
             profile: state.profile,
+            preset: (!target.preset.is_empty()).then_some(target.preset),
             attrs: state.attrs,
             fan_curve: state.fan_curve,
             kind: RequestKind::Manual,
@@ -305,10 +323,43 @@ fn enqueue_manual_target(tray: &mut LegionixTray, target: ProfileTarget) {
     }
 }
 
+fn enqueue_active_custom_preset(tray: &mut LegionixTray) {
+    // Manual intent wins from the instant the parent item is clicked, before
+    // resolving the preset or reading capabilities.
+    let epoch = tray.manual_epoch.fetch_add(1, Ordering::AcqRel) + 1;
+    match active_custom_target() {
+        Ok(target) => enqueue_manual_target_at_epoch(tray, target, epoch),
+        Err(error) => log::warn!("tray: cannot resolve active Custom preset: {error}"),
+    }
+}
+
+fn active_custom_target() -> Result<ProfileTarget, String> {
+    let store =
+        preset::Store::load().map_err(|error| format!("cannot load preset store: {error}"))?;
+    let live = available_tunables()?;
+    active_custom_target_from(&store, &live)
+}
+
+fn active_custom_target_from(
+    store: &preset::Store,
+    live: &[legionix_core::attributes::Attribute],
+) -> Result<ProfileTarget, String> {
+    let selected = store.find_active(&live).or_else(|| {
+        (store.presets.len() == 1)
+            .then(|| store.find("Default"))
+            .flatten()
+    });
+    selected
+        .map(|preset| ProfileTarget::new("custom", preset.name.clone()))
+        .ok_or_else(|| "no active preset is available".into())
+}
+
 /// One profile switch handed to the serialized executor thread.
 struct SwitchRequest {
     request_id: u64,
     profile: String,
+    /// Exact Custom preset chosen by the user or automation, if any.
+    preset: Option<String>,
     /// Immutable state captured when ordering was decided. The executor never
     /// reloads a mutable preset store later.
     attrs: BTreeMap<String, i64>,
@@ -327,6 +378,7 @@ enum RequestKind {
 struct SwitchResult {
     request_id: u64,
     kind: RequestKind,
+    preset: Option<String>,
     outcome: automation::SwitchOutcome,
 }
 
@@ -449,6 +501,17 @@ fn live_tunable_values() -> Result<BTreeMap<String, i64>, String> {
     })
 }
 
+fn available_preset_attrs(
+    stored: &BTreeMap<String, i64>,
+    live: &[legionix_core::attributes::Attribute],
+) -> BTreeMap<String, i64> {
+    stored
+        .iter()
+        .filter(|(name, _)| live.iter().any(|attribute| attribute.name == name.as_str()))
+        .map(|(name, value)| (name.clone(), *value))
+        .collect()
+}
+
 fn current_profile_state(profile: &str) -> Result<ProfileState, String> {
     if profile == "custom" {
         Ok(ProfileState {
@@ -496,6 +559,7 @@ fn target_profile_state(
         let selected = store
             .find(&target.preset)
             .ok_or_else(|| format!("configured preset {:?} does not exist", target.preset))?;
+        let live = available_tunables()?;
         let preset_curve = selected
             .fan_table
             .as_deref()
@@ -507,7 +571,7 @@ fn target_profile_state(
             .transpose()?;
         return Ok(ProfileState {
             profile: target.profile.clone(),
-            attrs: selected.attrs.clone(),
+            attrs: available_preset_attrs(&selected.attrs, &live),
             fan_curve: preset_curve.or_else(|| {
                 config
                     .verified_custom_fan_curve()
@@ -692,6 +756,18 @@ fn effective_lang(config: &GuiConfig) -> Lang {
     lang
 }
 
+fn persist_active_preset(name: &str) -> Result<(), String> {
+    let mut store =
+        preset::Store::load().map_err(|error| format!("cannot load preset store: {error}"))?;
+    if store.find(name).is_none() {
+        return Err(format!("preset {name:?} no longer exists"));
+    }
+    store.active = Some(name.to_owned());
+    store
+        .save()
+        .map_err(|error| format!("cannot save active preset: {error}"))
+}
+
 /// Tray actions can mutate profiles and presets even while the main GUI is
 /// closed. Keep their outcomes in a separate user-readable file rather than
 /// mixing multiple processes into the GUI log (which makes rotation unsafe).
@@ -788,6 +864,7 @@ fn main() {
                 let _ = confirm_tx.send(SwitchResult {
                     request_id: req.request_id,
                     kind: req.kind,
+                    preset: req.preset,
                     outcome,
                 });
             }
@@ -838,7 +915,20 @@ fn main() {
                         }
                     }
                     RequestKind::Power => power_auto.confirm(result.request_id, result.outcome),
-                    RequestKind::Manual => {}
+                    RequestKind::Manual => {
+                        if result.outcome == automation::SwitchOutcome::Applied
+                            && let Some(name) = result.preset
+                        {
+                            match persist_active_preset(&name) {
+                                Ok(()) => active_preset = name,
+                                Err(error) => {
+                                    log::warn!(
+                                        "tray: applied preset but could not persist it as active: {error}"
+                                    );
+                                }
+                            }
+                        }
+                    }
                 }
             }
             let tick_epoch = manual_epoch.load(Ordering::Acquire);
@@ -928,6 +1018,8 @@ fn main() {
                                     .send(SwitchRequest {
                                         request_id,
                                         profile: target_state.profile,
+                                        preset: (!target.preset.is_empty())
+                                            .then_some(target.preset.clone()),
                                         attrs: target_state.attrs,
                                         fan_curve: target_state.fan_curve,
                                         kind: RequestKind::Process,
@@ -981,6 +1073,8 @@ fn main() {
                                     .send(SwitchRequest {
                                         request_id,
                                         profile: target_state.profile,
+                                        preset: (!target.preset.is_empty())
+                                            .then_some(target.preset.clone()),
                                         attrs: target_state.attrs,
                                         fan_curve: target_state.fan_curve,
                                         kind: RequestKind::Power,
@@ -1047,8 +1141,13 @@ fn main() {
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::{GuiConfig, PowerAutomation, ProfileTarget, profile_state_outcome};
+    use super::{
+        GuiConfig, PowerAutomation, ProfileTarget, active_custom_target_from,
+        available_preset_attrs, profile_state_outcome,
+    };
     use crate::automation::SwitchOutcome;
+    use legionix_core::attributes::Attribute;
+    use legionix_core::preset::{Preset, Store};
 
     fn config() -> GuiConfig {
         GuiConfig {
@@ -1105,6 +1204,72 @@ mod tests {
         assert_eq!(
             profile_state_outcome(&no_tunables, "custom", &BTreeMap::new(), false),
             Ok(SwitchOutcome::Applied)
+        );
+    }
+
+    #[test]
+    fn custom_preset_payload_omits_temporarily_unavailable_tunables() {
+        let stored = BTreeMap::from([("ppt_pl1_spl".into(), 45), ("gpu_nv_ppab".into(), 25)]);
+        let live = vec![Attribute {
+            name: "ppt_pl1_spl".into(),
+            display_name: "CPU power".into(),
+            current: 40,
+            min: 20,
+            max: 80,
+            default: 45,
+            increment: None,
+        }];
+
+        assert_eq!(
+            available_preset_attrs(&stored, &live),
+            BTreeMap::from([("ppt_pl1_spl".into(), 45)])
+        );
+        assert!(available_preset_attrs(&stored, &[]).is_empty());
+    }
+
+    #[test]
+    fn custom_parent_uses_active_or_seeded_default_but_never_first_user_preset() {
+        let default = Preset {
+            name: "Default".into(),
+            attrs: BTreeMap::new(),
+            fan_table: None,
+            fan_full_speed: None,
+        };
+        let gaming = Preset {
+            name: "Gaming".into(),
+            attrs: BTreeMap::new(),
+            fan_table: None,
+            fan_full_speed: None,
+        };
+        let target = active_custom_target_from(
+            &Store {
+                active: Some("Gaming".into()),
+                presets: vec![default.clone(), gaming.clone()],
+            },
+            &[],
+        )
+        .unwrap();
+        assert_eq!(target, ProfileTarget::new("custom", "Gaming"));
+
+        let target = active_custom_target_from(
+            &Store {
+                active: None,
+                presets: vec![default],
+            },
+            &[],
+        )
+        .unwrap();
+        assert_eq!(target, ProfileTarget::new("custom", "Default"));
+
+        assert!(
+            active_custom_target_from(
+                &Store {
+                    active: None,
+                    presets: vec![gaming],
+                },
+                &[],
+            )
+            .is_err()
         );
     }
 

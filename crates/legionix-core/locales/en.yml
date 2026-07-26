@@ -258,6 +258,7 @@ time:
 
 notification:
   profile_changed: "Profile: %{name}"
+  profile_preset_changed: "Profile: %{profile}\nPreset: %{preset}"
   ac_connected: AC power connected
   ac_disconnected: Running on battery
   battery_low: "Battery low: %{pct}%"

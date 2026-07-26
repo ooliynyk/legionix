@@ -6,7 +6,58 @@
 
 use std::time::{Duration, Instant};
 
+use legionix_core::i18n::Lang;
 use notify_rust::Notification;
+
+#[derive(Debug, PartialEq, Eq)]
+struct ProfileNotice {
+    profile: String,
+    preset: String,
+}
+
+fn translated_profile(name: &str, lang: Lang) -> String {
+    use legionix_core::t;
+    let key = format!("profile.{name}");
+    let translated = t!(&key, locale = lang.code());
+    if translated == key {
+        name.to_owned()
+    } else {
+        translated.into_owned()
+    }
+}
+
+fn profile_notice(profile: String) -> ProfileNotice {
+    let preset = if legionix_core::profile::allows_attribute_writes(&profile) {
+        legionix_core::preset::Store::load()
+            .ok()
+            .and_then(|store| store.active().map(|preset| preset.name.clone()))
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    ProfileNotice { profile, preset }
+}
+
+fn profile_notice_body(notice: &ProfileNotice, lang: Lang) -> String {
+    use legionix_core::t;
+    let profile = translated_profile(&notice.profile, lang);
+    if notice.preset.is_empty() {
+        t!(
+            "notification.profile_changed",
+            locale = lang.code(),
+            name = profile
+        )
+        .into_owned()
+    } else {
+        t!(
+            "notification.profile_preset_changed",
+            locale = lang.code(),
+            profile = profile,
+            preset = notice.preset.as_str()
+        )
+        .into_owned()
+    }
+}
 
 pub fn notify(summary: &str, body: &str) {
     let result = Notification::new()
@@ -23,16 +74,17 @@ pub fn notify(summary: &str, body: &str) {
 
 pub fn spawn_state_watcher(_weak: slint::Weak<crate::AppWindow>) {
     std::thread::spawn(move || {
-        let mut last_profile: Option<String> = None;
+        let mut last_profile: Option<ProfileNotice> = None;
         let mut last_ac: Option<bool> = None;
         let mut last_low_batt_at: Option<Instant> = None;
         loop {
             std::thread::sleep(Duration::from_secs(5));
             let snap = crate::service::snapshot();
+            let lang = crate::i18n::effective_lang();
 
             let profile = match legionix_core::profile::ProfileInterface::discover() {
                 Ok(iface) => match iface.current() {
-                    Ok(p) => Some(p),
+                    Ok(profile) => Some(profile_notice(profile)),
                     Err(e) => {
                         log::debug!("state watcher: read profile failed: {e}");
                         None
@@ -45,8 +97,8 @@ pub fn spawn_state_watcher(_weak: slint::Weak<crate::AppWindow>) {
             };
             use legionix_core::t;
             if profile.is_some() && profile != last_profile {
-                if let Some(p) = &profile {
-                    notify("legionix", &t!("notification.profile_changed", name = p));
+                if let Some(notice) = &profile {
+                    notify("legionix", &profile_notice_body(notice, lang));
                 }
                 last_profile = profile;
             }
@@ -75,4 +127,35 @@ pub fn spawn_state_watcher(_weak: slint::Weak<crate::AppWindow>) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ProfileNotice, profile_notice_body};
+    use legionix_core::i18n::Lang;
+
+    #[test]
+    fn profile_notifications_translate_profile_and_include_custom_preset() {
+        let custom = ProfileNotice {
+            profile: "custom".into(),
+            preset: "Gaming".into(),
+        };
+        assert_eq!(
+            profile_notice_body(&custom, Lang::En),
+            "Profile: Custom\nPreset: Gaming"
+        );
+        assert_eq!(
+            profile_notice_body(&custom, Lang::Uk),
+            "Профіль: Користувацький\nПресет: Gaming"
+        );
+
+        let balanced = ProfileNotice {
+            profile: "balanced".into(),
+            preset: String::new(),
+        };
+        assert_eq!(
+            profile_notice_body(&balanced, Lang::Uk),
+            "Профіль: Збалансований"
+        );
+    }
 }

@@ -35,6 +35,9 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
   longest locale (Ukrainian) at font scale 1.3.
 - **i18n**: no user-visible literals in `.slint` or Rust; keys go through
   `t!` and land in both `en.yml` and `uk.yml`.
+- **Profile notifications**: translate the firmware profile name and include
+  the active preset whenever Custom is active; a preset-only change while
+  remaining in Custom is a new notification state.
 - **Component size**: a page/component approaching ~400 lines gets split
   along visual-section boundaries into `components/`.
 - **Fan curve evidence**: render the editable L1..L10 transport as one
