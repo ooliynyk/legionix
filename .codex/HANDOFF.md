@@ -1,70 +1,191 @@
-# Legionix handoff — 2026-07-25
+# Legionix handoff — GameZone dGPU-only implementation
 
-## Current milestone
+## Objective
 
-- Branch `main` is clean. This local handoff commit is one commit ahead of
-  `origin/main` at `f85da95`.
-- HEAD `c1b4c94` is release `0.3.60`; GitHub Actions run `30154294877`
-  completed successfully, including build, audit, and rolling-gist publish.
-- Main implementation commits:
-  - `23aeead fix(ui): reconcile persisted hardware state`
-  - `246c089 feat(firmware): safely tune standard profiles`
-  - `ee0c2e0 fix(firmware): harden profile tuning preflight`
-  - `5e570b0 fix(installer): stage safe local updates`
+Implement the missing fourth firmware GPU working mode (`dGPU-only`,
+user-facing Lenovo “Hybrid Off”) through the separate
+`LENOVO_GAMEZONE_DATA` WMI route, without weakening the existing
+capability/read-back/rollback safety model.
 
-## Updater live acceptance completed
+The completed behavior must expose `[Hybrid, iGPU-only, Auto, dGPU-only]`
+only when the exact running firmware proves the fourth route readable and
+writable. Machines without that proof must continue exposing only their
+current safe subset.
 
-- Provenance was coherent at `0.3.60` through source `c1b4c94`, rolling
-  metadata, selected `tar.zst`, and all four archive binaries. The first
-  initial divergence was the installed/running `0.3.58`.
-- The normal installed updater successfully installed official `0.3.60`.
-  All four installed binaries expose embedded `0.3.60`; `legionixd` logs
-  `v0.3.60`, D-Bus is reachable, and GUI/tray now execute the current
-  `/usr/local/bin` artifacts.
-- `scripts/install-local-build.sh updater-acceptance --skip-gui-restart`
-  successfully installed and ran
-  `0.3.60-local.updater-acceptance.gf85da95d` through the dedicated polkit
-  path. A second normal remote update restored official `0.3.60`.
-- Firmware state was not mutated for the install test. The profile remained
-  `custom`, the fan curve remained `1 3 4 5 5 6 8 10 10 10`, and the loaded
-  bridge srcversion remained `FBD63A61107531B8D614EA7`.
-- Official DKMS `0.3.60+73232961e152` is installed and selected for the next
-  boot; the resident old bridge was intentionally not hot-unloaded.
-- One live DKMS discrepancy was found: the local build with the identical
-  bridge source hash registered and built
-  `0.3.60-local.updater-acceptance.gf85da95d+73232961e152`, but `dkms install`
-  refused to replace the already installed unversioned module without
-  `--force`. The installer reported a graceful bridge failure and exited zero;
-  local userspace/daemon installation still succeeded and the prior bridge
-  remained usable. Diagnose and fix this separately before claiming that every
-  same-source local update installs its own DKMS version.
-- This Codex session had no `legionix-ui` MCP connector. Package, process,
-  user/system D-Bus, daemon, DKMS, and kernel read-back passed; semantic Slint
-  installer-dialog E2E remains a separate layer.
+## Repository state
 
-## Immediate next task
+- Branch: `main`
+- Starting HEAD: `e0aa436ad6fab330399964835a4780946d73b366`
+  (`chore(release): bump version to 0.3.64`)
+- Worktree was clean before this handoff update.
+- Relevant recent commits:
+  - `0a51ec7 feat(gui): add GPU mode to dashboard`
+  - `191c252 fix(tray): attach preset name to Custom`
+  - `fab5ed2 fix(gui): restore fan curve fill`
+  - `812d073 fix(telemetry): avoid redundant NVIDIA queries`
 
-Diagnose the same-source local DKMS collision above before changing code.
-The first divergent layer is `dkms install`: DKMS permits the differently
-stamped registration to build, but refuses to install it over the existing
-unversioned module path. Keep the resident-module no-hot-unload rule and old
-working registrations intact when designing the fix.
+Read `CLAUDE.md`, nearest subtree `AGENTS.md`, and use:
 
-## Still requested afterward
+- `legionix-deliberate-workflow`
+- `legionix-hardware-safety`
+- `legionix-rust-validation`
+- `legionix-e2e` only after the implementation passes static/unit checks
 
-- Review Dima's `.claude/agents/` additions for useful Codex equivalents,
-  especially Slint. Preliminary finding: hardware safety overlaps the existing
-  specialist; Slint/tray checklists may contain small reusable validation
-  rules, but avoid duplicating roles already covered by GUI contracts,
-  localization, E2E, and Linux GUI auditors.
-- Research the actual exposed functionality of upstream
-  `lenovo-wmi-gamezone` and changes targeting Linux 7.2. Use current primary
-  kernel sources/docs and distinguish MOF-declared methods from functions the
-  driver really exposes.
+Do not revert concurrent/user edits. Use `apply_patch` for edits.
 
-## Session discipline
+## Confirmed evidence
 
-This handoff exists because the previous session accumulated unrelated
-investigations and compacted. Do not continue that pattern: finish the updater
-acceptance as one bounded batch, refresh this file at the next safe committed
-milestone, and start another session before context compaction.
+Exact machine:
+
+- `82Y5 / Legion Slim 5 14APH8`
+- BIOS `MACN38WW`
+- kernel `7.1.2-3-cachyos`
+- NVIDIA RTX 4060 plus AMD iGPU
+- AMD is `boot_vga=1` and owns the active internal `eDP-2`
+- NVIDIA connectors were disabled/disconnected during the read-only audit
+
+Current bridge evidence:
+
+- `GPU_MODE 0x00010000 support=0x7`
+- `DYNAMIC_DISPLAY 0x00040000 support=0x0`
+- `gpu_raw_policy_rw=1`
+- `gpu_combined_rw=0`
+- `gpu_working_modes="0 1 2"`
+- current raw/canonical mode `0` (Hybrid)
+
+Separate GameZone evidence:
+
+- GUID `887B54E3-DDDC-4B2C-8B88-68A26A8835D0`
+- exact runtime `instance_count=1`
+- bound upstream driver: `lenovo_wmi_gamezone`
+- LenovoLegionLinux maps:
+  - `IsSupportGSync = method 40`
+  - `GetGSyncStatus = method 41`
+  - `SetGSyncStatus = method 42`
+- LenovoLegionToolkit canonical pairs:
+  - Hybrid: `GSync=0`, `IGPUMode=0`
+  - iGPU-only: `GSync=0`, `IGPUMode=1`
+  - Auto: `GSync=0`, `IGPUMode=2`
+  - dGPU-only/Hybrid Off: `GSync=1`, `IGPUMode=0`
+- Exact-model Lenovo PSREF advertises DDS 1.0.
+
+The prior read-only `firmware_safety_auditor` returned **conditional GO** for
+an implementation with the gates and transaction below, and **NO-GO** for
+exposing mode 3 merely because the GUID exists.
+
+## Required capability model
+
+GameZone must supplement, not replace, the existing OtherMethod dynamic
+display route.
+
+1. Require `wmi_instance_count(GameZone) == 1`; otherwise fail closed.
+2. Method 40, with no arguments, must successfully return Integer or Buffer
+   of at least four bytes with value `> 0` (`0x02` is known valid support).
+3. Method 41 must successfully read exactly `0` or `1`.
+4. `GPU_MODE` must remain proven by complete CapData00 as VALID+GET+SET.
+5. Method 42 accepts only `{0,1}` using its exact one-byte `u8` buffer ABI.
+   Do not reuse the eight-byte OtherMethod input ABI.
+6. Expose separate diagnostics such as `gamezone_instance`,
+   `gamezone_gsync_support/get/set`.
+7. If Other `0x00040000` is fully VALID+GET+SET, keep it as the primary
+   route. If it is authoritatively unusable, allow the GameZone fallback.
+8. Never read through one route and set through another. If two usable
+   routes disagree, hide mode 3 and log a capability conflict.
+
+## Required transaction semantics
+
+Snapshot `(IGPUMode, GSync)` under the bridge mutex.
+
+- Hybrid/iGPU-only/Auto:
+  1. `SetGSyncStatus(0)` and exact read-back.
+  2. Set `GPU_MODE` to `0/1/2` and exact read-back.
+- dGPU-only:
+  1. Set `GPU_MODE=0` and exact read-back.
+  2. `SetGSyncStatus(1)` and exact read-back.
+- No-op transitions must not call setters.
+- A canonical successful dGPU-only result is exactly `(IGPUMode=0,GSync=1)`.
+- Diagnose non-canonical initial pairs; do not normalize them automatically.
+
+On an explicit setter error, immediately reread both values, restore the exact
+snapshot in dependency-safe order, and verify the restoration. If a setter
+returns success but bounded read-back remains delayed/mismatched, return
+NotApplied/EUCLEAN and do not blindly roll back over a possibly queued
+firmware transition.
+
+Method 41 proves configured firmware state, not live post-reboot DRM routing.
+The UI must communicate reboot-required state. Never restart the display
+manager, compositor, or user session.
+
+## Userspace safety
+
+Keep the existing path:
+
+`GUI/CLI -> D-Bus SetGpuMode -> polkit dev.legionix.manage -> daemon global
+mutation lock -> HAL sysfs -> bridge mutex -> WMI`
+
+- Consider moving the longer `SetGpuMode` call to a bounded blocking worker
+  while retaining the daemon mutation lock through preflight/write/read-back.
+- Before mode 3, require a present NVIDIA VGA/3D PCI function, bound driver
+  and modules, and no NVIDIA boot blacklist.
+- Before iGPU-only, require a fresh fail-closed holder/DRM scan, positive
+  AMD/Intel boot-VGA internal-panel fallback, and no active NVIDIA display or
+  critical holders.
+- Do not kill processes, unload modules, or alter services as an implicit
+  part of switching modes.
+
+## Implementation ownership and likely files
+
+The implementation session owns the coherent cross-layer change:
+
+- `dist/legionix-wmi-bridge/legionix-wmi-bridge.c`
+- `crates/legionix-hal/src/wmi_bridge.rs`
+- daemon/D-Bus call path under `crates/legionixd/` or the actual owning crate
+- GUI strings/state only where reboot-required or capability feedback changes
+- relevant `AGENTS.md` and knowledge docs
+
+Do not change the existing numeric D-Bus mode contract (`0..3`) unless code
+inspection proves it insufficient.
+
+## Minimum verification
+
+Before any live write:
+
+- route-selection matrix: GameZone count `0/1/>1`, support `0/2/error`,
+  status `0/1/invalid`, Other supported/unsupported/conflicting
+- pack/unpack all four modes and reject non-canonical raw pairs
+- exact sequence tests for both transition directions, no-op, failure of
+  every step, successful rollback, rollback failure, delayed mismatch without
+  false success
+- sysfs visibility: exact 82Y5 fixture becomes `0 1 2 3`; no GameZone remains
+  `0 1 2`
+- build bridge against current headers
+- smallest trustworthy HAL/core/daemon/GUI validation selected by
+  `legionix-rust-validation`
+- final diff review for ABI widths, mutex scope, localization, diagnostics,
+  rollback, and unrelated changes
+
+Live E2E is a later bounded milestone, not the first experiment:
+
+1. Install through the supported local-build flow; no hot-unload of the
+   resident bridge.
+2. Reboot when needed to load the new bridge and verify provenance.
+3. Capture initial raw pair, DRM topology, holders, blacklist and UI state.
+4. Exercise one advertised `Hybrid <-> dGPU-only` transition at a time.
+5. Verify UI, daemon request/result, both firmware read-backs, and
+   reboot-aware DRM behavior.
+6. Restore the exact initial Hybrid state and verify again.
+
+Never invent unsupported raw values or bypass the product capability gate to
+obtain coverage.
+
+## Completion proof
+
+The task is complete only when:
+
+- mode 3 is advertised on the exact 82Y5 through proven GameZone support;
+- unsupported/conflicting machines remain fail-closed;
+- all unit/build/static validations pass on the final source state;
+- the safe live transition and exact restoration pass after installing the
+  correct bridge and rebooting as required;
+- stable contracts/docs are updated and the coherent implementation is
+  committed.
