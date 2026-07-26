@@ -34,6 +34,7 @@ pub use firmware::battery;
 pub use firmware::compositor;
 pub use firmware::cpufreq;
 pub use firmware::gpu;
+pub use firmware::gpu_guard;
 pub use firmware::ideapad;
 pub use firmware::profile;
 pub use firmware::wmi_bridge;

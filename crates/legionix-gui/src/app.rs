@@ -283,13 +283,8 @@ fn do_apply_preset(
     let weak_after = weak.clone();
     std::thread::spawn(move || {
         let result = service::apply_preset_state(&attrs, verified_curve).and_then(|message| {
-            let mut store =
-                legionix_core::preset::Store::load().map_err(|error| error.to_string())?;
-            if store.find(&name).is_none() {
-                return Err(format!("preset {name:?} no longer exists"));
-            }
-            store.active = Some(name.clone());
-            store.save().map_err(|error| error.to_string())?;
+            legionix_core::preset::Store::mark_applied_persisted(&name)
+                .map_err(|error| error.to_string())?;
             Ok(message)
         });
         let _ = weak_after.upgrade_in_event_loop(move |app| {
@@ -470,6 +465,13 @@ fn active_preset_payload(name: &str) -> Result<Option<String>, String> {
         .map_err(|error| error.to_string())
 }
 
+fn selected_preset_name() -> String {
+    legionix_core::preset::Store::load()
+        .ok()
+        .and_then(|store| store.selected().map(|preset| preset.name.clone()))
+        .unwrap_or_default()
+}
+
 fn tunable_restore_result(outcomes_json: &str) -> Result<(), String> {
     let outcomes: Vec<serde_json::Value> =
         serde_json::from_str(outcomes_json).map_err(|error| error.to_string())?;
@@ -615,13 +617,9 @@ impl AppState {
             run_update_check(self.weak.clone(), false);
         }
 
-        // Firmware routinely resets tunables after reboot. If the machine
-        // starts in Custom, restore the active preset by default. Not in
-        // max-power: attribute writes there return EBUSY (verified 16APH8).
-        let active = app.get_active_preset_name().to_string();
-        if legionix_core::profile::allows_attribute_writes(app.get_profile().as_str()) {
-            std::thread::spawn(move || startup_reapply_preset(active));
-        }
+        // Startup is read-back only. Firmware is authoritative after reboot;
+        // load_presets reconciles the effective marker without rewriting
+        // limits from a stale last-selected preset.
     }
 
     pub fn wire_callbacks(&self, app: &AppWindow) {
@@ -630,10 +628,7 @@ impl AppState {
             app.on_set_profile(move |profile| {
                 let weak = weak.clone();
                 let profile = profile.to_string();
-                let active_preset = weak
-                    .upgrade()
-                    .map(|app| app.get_active_preset_name().to_string())
-                    .unwrap_or_default();
+                let selected_preset = selected_preset_name();
                 std::thread::spawn(move || {
                     use legionix_core::t;
                     // Changing a platform profile can make Legion firmware
@@ -653,7 +648,7 @@ impl AppState {
                             let result = proxy.set_profile(&profile).map_err(|e| e.to_string());
                             let preset_restore_warning =
                                 if result.is_ok() && custom_profile {
-                                    active_preset_restore_warning(&proxy, &active_preset)
+                                    active_preset_restore_warning(&proxy, &selected_preset)
                                 } else {
                                     None
                                 };
@@ -692,7 +687,7 @@ impl AppState {
                                 );
                                 if let Some(detail) = preset_restore_warning {
                                     log::warn!(
-                                        "profile switch: active preset {active_preset:?} was not fully restored after profile={profile}: {detail}"
+                                        "profile switch: selected preset {selected_preset:?} was not fully restored after profile={profile}: {detail}"
                                     );
                                     service::status_line(
                                         &app,
@@ -1452,24 +1447,31 @@ impl AppState {
                 let weak = weak.clone();
                 let (levels_vec, current_profile, custom_available, active_preset) =
                     if let Some(app) = weak.upgrade() {
-                    let levels_vec = fan_curve_levels(&app)
-                        .into_iter()
-                        .map(|value| value as u8)
-                        .collect::<Vec<_>>();
-                    // A verified WMI write may take a moment. Lock this one
-                    // action until read-back/refresh completes so repeated
-                    // clicks cannot submit duplicate firmware writes.
-                    app.set_fan_curve_applying(true);
-                    log::info!("UI SetFanCurve request: levels={levels_vec:?}");
-                    (
-                        levels_vec,
-                        app.get_profile().to_string(),
-                        app.get_custom_profile_available(),
-                        app.get_active_preset_name().to_string(),
-                    )
-                } else {
-                    return;
-                };
+                        let levels_vec = fan_curve_levels(&app)
+                            .into_iter()
+                            .map(|value| value as u8)
+                            .collect::<Vec<_>>();
+                        let current_profile = app.get_profile().to_string();
+                        let active_preset =
+                            if legionix_core::profile::allows_attribute_writes(&current_profile) {
+                                app.get_active_preset_name().to_string()
+                            } else {
+                                selected_preset_name()
+                            };
+                        // A verified WMI write may take a moment. Lock this one
+                        // action until read-back/refresh completes so repeated
+                        // clicks cannot submit duplicate firmware writes.
+                        app.set_fan_curve_applying(true);
+                        log::info!("UI SetFanCurve request: levels={levels_vec:?}");
+                        (
+                            levels_vec,
+                            current_profile,
+                            app.get_custom_profile_available(),
+                            active_preset,
+                        )
+                    } else {
+                        return;
+                    };
                 std::thread::spawn(move || {
                     let needs_custom = current_profile != "custom";
                     let (switched, result, preset_restore_warning) = match client::connect() {
@@ -2486,14 +2488,13 @@ impl AppState {
             let weak = self.weak.clone();
             app.on_set_igpu_primary(move |enabled| {
                 log::info!("UI SetIgpuPrimary request: enabled={enabled}");
-                // Wayland side — user env file, GUI writes it directly
-                // (lives in ~/.config, no daemon needed).
+                // Session side — store role + PCI intent in the user config.
+                // The login generator resolves current DRM nodes.
                 if let Err(e) = legionix_core::compositor::set_igpu_primary(enabled) {
                     log::warn!("set_igpu_primary user env ({enabled}) failed: {e}");
                 }
-                // X11 side — /etc/X11/xorg.conf.d write, needs root, so
-                // goes through the polkit-gated daemon method. Non-fatal
-                // on failure: user still gets the Wayland fix.
+                // System side — Xorg materialization and Mutter/GDM udev
+                // policy need root, so they go through the daemon.
                 if let Some(proxy) = client::connect()
                     && let Err(e) = proxy.set_xorg_igpu_primary(enabled)
                 {
@@ -2723,88 +2724,6 @@ fn advance_import(app: &AppWindow, session: &Arc<Mutex<Option<ImportSession>>>) 
     };
     service::status_line(app, msg);
     service::load_presets(app);
-}
-
-/// Push a preset's attrs to the daemon on startup, but only when the
-/// firmware is currently in a custom-family profile — otherwise the
-/// tunables would be no-ops and we'd still trigger a polkit round-trip.
-///
-/// `preset_name` is the app's current "active preset" pick; empty means
-/// nothing matched, in which case we fall back to the seeded default
-/// preset (first entry in the store) so the machine always starts up in a
-/// known limits state instead of firmware defaults.
-fn startup_reapply_preset(preset_name: String) {
-    use legionix_core::{preset, profile::ProfileInterface};
-    let iface = match ProfileInterface::discover() {
-        Ok(i) => i,
-        Err(e) => {
-            log::debug!("startup reapply: profile discover failed: {e}");
-            return;
-        }
-    };
-    let current = iface.current().unwrap_or_default();
-    if !legionix_core::profile::allows_attribute_writes(current.as_str()) {
-        return;
-    }
-    let store = match preset::Store::load() {
-        Ok(s) => s,
-        Err(e) => {
-            log::warn!("startup reapply: preset store load failed: {e}");
-            return;
-        }
-    };
-    let preset = if !preset_name.is_empty()
-        && let Some(p) = store.find(&preset_name)
-    {
-        p
-    } else if let Some(p) = store.presets.first() {
-        log::info!(
-            "startup reapply: no active preset, falling back to {:?}",
-            p.name
-        );
-        p
-    } else {
-        log::debug!("startup reapply: preset store empty");
-        return;
-    };
-    let json = match serde_json::to_string(&preset.attrs) {
-        Ok(j) => j,
-        Err(e) => {
-            log::warn!("startup reapply: serialize failed: {e}");
-            return;
-        }
-    };
-    let Some(proxy) = client::connect() else {
-        log::debug!("startup reapply: daemon unreachable");
-        return;
-    };
-    match proxy.apply_tunables(&json) {
-        Ok(outcomes) => {
-            let parsed: Vec<serde_json::Value> =
-                serde_json::from_str(&outcomes).unwrap_or_default();
-            let non_applied: Vec<&serde_json::Value> = parsed
-                .iter()
-                .filter(|o| {
-                    matches!(
-                        o["status"].as_str(),
-                        Some("failed") | Some("skipped") | Some("clamped")
-                    )
-                })
-                .collect();
-            if non_applied.is_empty() {
-                log::info!(
-                    "startup: re-applied preset {:?} on {current}; outcomes={outcomes}",
-                    preset.name
-                );
-            } else {
-                log::warn!(
-                    "startup: preset {:?} applied with non-applied outcomes on {current}: {outcomes}",
-                    preset.name
-                );
-            }
-        }
-        Err(e) => log::warn!("startup: apply_tunables failed: {e}"),
-    }
 }
 
 /// Format ISO 8601 UTC ("2026-07-22T20:50:45Z") as a locale-friendly local

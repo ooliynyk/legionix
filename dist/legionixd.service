@@ -1,11 +1,18 @@
 [Unit]
 Description=Legion platform control daemon
 After=dbus.service systemd-modules-load.service
+Before=systemd-user-sessions.service display-manager.service
+Before=gdm.service sddm.service lightdm.service greetd.service ly.service
 
 [Service]
 Type=simple
+# Recovery is best-effort and must never hold the display manager in a restart
+# loop. The daemon also has an early-return one-shot contract for this mode;
+# timeout is the outer process-tree bound for modprobe/udevadm failures.
+ExecStartPre=-/usr/bin/timeout --signal=TERM --kill-after=1s 12s /usr/local/bin/legionixd --gpu-guard-boot
 ExecStart=/usr/local/bin/legionixd
 Restart=on-failure
+TimeoutStartSec=15s
 
 [Install]
 WantedBy=multi-user.target

@@ -54,6 +54,11 @@ enum Command {
         /// `on` or `off` (omit to print the current state)
         state: Option<String>,
     },
+    /// Inspect or generate early-session GPU recovery policy
+    GpuGuard {
+        #[command(subcommand)]
+        action: GpuGuardAction,
+    },
 }
 
 #[derive(Subcommand)]
@@ -76,6 +81,14 @@ enum BaselineAction {
     Show,
 }
 
+#[derive(Subcommand)]
+enum GpuGuardAction {
+    /// Emit systemd user-environment generator assignments
+    Environment,
+    /// Read current topology and report boot repairs without applying them
+    Check,
+}
+
 fn main() {
     let cli = Cli::parse();
     if let Err(err) = run(cli) {
@@ -93,7 +106,34 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::Baseline { action } => baseline_cmd(action, cli.json),
         Command::Import { path } => import_cmd(&path),
         Command::Battery { state } => battery_cmd(state),
+        Command::GpuGuard { action } => gpu_guard_cmd(action),
     }
+}
+
+fn gpu_guard_cmd(action: GpuGuardAction) -> Result<(), Box<dyn std::error::Error>> {
+    match action {
+        GpuGuardAction::Environment => {
+            let home = std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .ok_or("HOME is unavailable")?;
+            let plan = legionix_core::gpu_guard::run_user_environment_generator(&home)?;
+            eprintln!("legionix gpu guard: {}", plan.detail);
+            print!("{}", plan.render());
+        }
+        GpuGuardAction::Check => {
+            let report = legionix_core::gpu_guard::run_boot_guard(true)?;
+            if report.actions.is_empty() && report.warnings.is_empty() {
+                println!("GPU configuration is coherent with current DRM topology");
+            }
+            for action in report.actions {
+                println!("{action}");
+            }
+            for warning in report.warnings {
+                eprintln!("warning: {warning}");
+            }
+        }
+    }
+    Ok(())
 }
 
 fn baseline_cmd(action: BaselineAction, json: bool) -> Result<(), Box<dyn std::error::Error>> {

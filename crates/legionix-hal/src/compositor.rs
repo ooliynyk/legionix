@@ -2,11 +2,10 @@
 //! primary" toggle. Lives here (not in `legionix-core`) so both the GUI
 //! and any future headless CLI can drive it.
 //!
-//! The mechanism: write a `systemd --user` environment.d file that pins
-//! both KWin's and wlroots' primary DRM device to the integrated GPU.
-//! Mutter picks primary GPU via udev at compositor start and doesn't
-//! expose an env-override, so on pure GNOME this is a no-op — we still
-//! ship the file, harmless if the compositor ignores it.
+//! Persistent state records only the desired integrated-GPU role and stable
+//! PCI identity. A late systemd user-environment generator resolves that
+//! intent to the current boot's `/dev/dri/cardN` for KWin, wlroots and
+//! Aquamarine. Mutter and other auto-probing compositors ignore those vars.
 
 use std::fs;
 use std::path::PathBuf;
@@ -14,47 +13,53 @@ use std::process::Command;
 use std::time::SystemTime;
 
 use crate::gpu::{GpuKind, discover};
+use crate::gpu_guard::{
+    DRM_DEVICE_ENV_VARS, DrmTopology, GpuPrimaryIntent, LEGACY_USER_ENV_RELATIVE,
+    SYSTEM_INTENT_PATH, USER_INTENT_RELATIVE,
+};
 
-const ENV_FILE_NAME: &str = "50-legionix-igpu-primary.conf";
 /// Path Xorg reads at server start — writing here needs root so the
 /// daemon does it. Filename uses `20-` prefix to sort before typical
 /// nvidia autoconfig which lives at 30- or later.
-pub const XORG_CONF_PATH: &str = "/etc/X11/xorg.conf.d/20-legionix-igpu-primary.conf";
+pub const XORG_CONF_PATH: &str = crate::gpu_guard::XORG_CONF_PATH;
 
-/// Compositor families and whether our env-file approach lands.
+/// Compositor families and their supported primary-GPU selection ABI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompositorKind {
     /// KDE Plasma — reads `KWIN_DRM_DEVICES` on start.
     Kde,
-    /// wlroots-based (Sway, Hyprland, river, Wayfire) — reads
+    /// wlroots-based (Sway, river, Wayfire) — reads
     /// `WLR_DRM_DEVICES`.
     Wlroots,
+    /// Aquamarine-based compositors such as Hyprland — reads
+    /// `AQ_DRM_DEVICES`.
+    Aquamarine,
     /// GNOME / Mutter — picks primary GPU via udev, no env override.
-    /// Our env file is a no-op on this stack.
+    /// Legionix uses an ephemeral udev preferred-primary tag.
     Gnome,
-    /// Anything we don't recognise. Ships the file anyway — worst case
-    /// the comp ignores it.
+    /// Anything without a known, safe primary-GPU selection ABI.
     Other,
 }
 
 impl CompositorKind {
-    /// True when the compositor actually reads the env vars our file
-    /// writes. False → the toggle is misleading, UI should warn.
-    fn supports_wayland_env_pinning(self) -> bool {
-        matches!(self, Self::Kde | Self::Wlroots)
+    /// False means the toggle would be misleading, so the UI should warn.
+    fn supports_gpu_primary_policy(self) -> bool {
+        matches!(
+            self,
+            Self::Kde | Self::Wlroots | Self::Aquamarine | Self::Gnome
+        )
     }
 }
 
-/// True when the iGPU-primary toggle actually does something on this
-/// session. Wayland-only compositors like Mutter ignore the env vars,
-/// but on X11 the xorg.conf.d OutputClass path works for any DE — so
-/// the toggle stays useful for X11+GNOME users too.
+/// True when the iGPU-primary toggle has a safe routing ABI for this session.
+/// X11 is handled globally by Xorg. Mutter uses udev tags rather than the
+/// explicit device variables used by KWin, wlroots and Aquamarine.
 pub fn igpu_primary_supported() -> bool {
     let session_type = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
     if session_type.eq_ignore_ascii_case("x11") {
         return true;
     }
-    detect_compositor().supports_wayland_env_pinning()
+    detect_compositor().supports_gpu_primary_policy()
 }
 
 /// Best-effort detection from `XDG_CURRENT_DESKTOP` (the freedesktop
@@ -66,10 +71,14 @@ pub fn detect_compositor() -> CompositorKind {
     // Compositor names as they appear in XDG_CURRENT_DESKTOP.
     if up.contains("KDE") || up.contains("PLASMA") {
         CompositorKind::Kde
+    } else if up.contains("HYPRLAND") {
+        CompositorKind::Aquamarine
     } else if up.contains("SWAY")
-        || up.contains("HYPRLAND")
         || up.contains("RIVER")
         || up.contains("WAYFIRE")
+        || up.contains("LABWC")
+        || up.contains("CAGE")
+        || up.contains("PHOSH")
     {
         CompositorKind::Wlroots
     } else if up.contains("GNOME") {
@@ -79,15 +88,18 @@ pub fn detect_compositor() -> CompositorKind {
     }
 }
 
-fn env_file_dir() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
+fn config_dir() -> Option<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(base.join("environment.d"))
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
 }
 
 fn env_file_path() -> Option<PathBuf> {
-    env_file_dir().map(|d| d.join(ENV_FILE_NAME))
+    config_dir().map(|dir| dir.join(LEGACY_USER_ENV_RELATIVE))
+}
+
+fn intent_file_path() -> Option<PathBuf> {
+    config_dir().map(|dir| dir.join(USER_INTENT_RELATIVE))
 }
 
 /// Absolute `/dev/dri/cardN` path for the first integrated GPU we can
@@ -113,7 +125,8 @@ pub fn igpu_drm_path() -> Option<PathBuf> {
 /// True when the env file currently exists — the toggle's ON state.
 /// Cheap enough to call every sensor refresh.
 pub fn igpu_primary_enabled() -> bool {
-    env_file_path().is_some_and(|p| p.exists())
+    intent_file_path().is_some_and(|path| path.is_file())
+        || env_file_path().is_some_and(|path| path.is_file())
 }
 
 fn session_leader_started_at() -> Option<SystemTime> {
@@ -144,7 +157,10 @@ fn pin_was_loaded_for_session(file_modified: SystemTime, session_started: System
 /// written. The file's existence is desired state; this read-back separates
 /// that from whether the already-running compositor could have loaded it.
 pub fn igpu_primary_applied() -> bool {
-    let Some(path) = env_file_path() else {
+    let Some(path) = intent_file_path()
+        .filter(|path| path.is_file())
+        .or_else(|| env_file_path().filter(|path| path.is_file()))
+    else {
         return false;
     };
     let Some(file_modified) = std::fs::metadata(path)
@@ -183,12 +199,13 @@ pub fn xorg_conf_body() -> String {
 
 /// True when the Xorg config file currently exists.
 pub fn xorg_igpu_primary_enabled() -> bool {
-    std::path::Path::new(XORG_CONF_PATH).exists()
+    std::path::Path::new(SYSTEM_INTENT_PATH).is_file()
+        || std::path::Path::new(XORG_CONF_PATH).is_file()
 }
 
-/// Write / remove the Xorg config. Requires root — daemon calls it via
-/// a polkit-gated D-Bus method. GUI paths keep going through the user
-/// environment.d file for the Wayland side.
+/// Store or remove the system-wide Xorg iGPU-primary intent. The concrete
+/// OutputClass file is materialized only while current topology proves that
+/// an integrated GPU owns a connected display.
 pub fn set_xorg_igpu_primary(enabled: bool) -> std::io::Result<()> {
     let path = std::path::Path::new(XORG_CONF_PATH);
     log::info!(
@@ -196,21 +213,49 @@ pub fn set_xorg_igpu_primary(enabled: bool) -> std::io::Result<()> {
         path.display()
     );
     if !enabled {
-        let result = match fs::remove_file(path) {
+        let intent_result = match fs::remove_file(SYSTEM_INTENT_PATH) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        };
+        let config_result = match fs::remove_file(path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(e),
         };
+        let mut result = intent_result.and(config_result);
+        if result.is_ok()
+            && let Ok(topology) = DrmTopology::scan()
+        {
+            let mut report = crate::gpu_guard::BootGuardReport::default();
+            crate::gpu_guard::reconcile_mutter_policy(&topology, false, &mut report);
+            for action in report.actions {
+                log::info!("system GPU-primary reconciliation: {action}");
+            }
+            if !report.warnings.is_empty() {
+                result = Err(std::io::Error::other(report.warnings.join("; ")));
+            }
+        }
         log::info!(
             "xorg iGPU-primary result={result:?}; enabled_after={}",
             xorg_igpu_primary_enabled()
         );
         return result;
     }
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
+    let pci = integrated_gpu_pci();
+    GpuPrimaryIntent { pci }.store(std::path::Path::new(SYSTEM_INTENT_PATH))?;
+    let topology = DrmTopology::scan()?;
+    let mut report = crate::gpu_guard::BootGuardReport::default();
+    crate::gpu_guard::reconcile_system_xorg_intent(&topology, false, &mut report);
+    crate::gpu_guard::reconcile_mutter_policy(&topology, false, &mut report);
+    for action in report.actions {
+        log::info!("xorg iGPU-primary reconciliation: {action}");
     }
-    let result = fs::write(path, xorg_conf_body());
+    let result = if report.warnings.is_empty() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(report.warnings.join("; ")))
+    };
     log::info!(
         "xorg iGPU-primary result={result:?}; enabled_after={}",
         xorg_igpu_primary_enabled()
@@ -218,81 +263,90 @@ pub fn set_xorg_igpu_primary(enabled: bool) -> std::io::Result<()> {
     result
 }
 
-/// Write / remove the env-file that pins the compositor to the iGPU on
-/// the next login. No side-effects on the currently-running session —
-/// systemd --user reads this dir only at startup.
+fn integrated_gpu_pci() -> Option<String> {
+    discover()
+        .into_iter()
+        .find(|gpu| gpu.kind() == GpuKind::Integrated)
+        .map(|gpu| gpu.id())
+}
+
+fn update_user_manager_environment(intent: Option<&GpuPrimaryIntent>) {
+    let Ok(topology) = DrmTopology::scan() else {
+        return;
+    };
+    let current_values: Vec<_> = DRM_DEVICE_ENV_VARS
+        .iter()
+        .map(|variable| (*variable, std::env::var(variable).ok()))
+        .collect();
+    let current_refs: Vec<_> = current_values
+        .iter()
+        .map(|(variable, value)| (*variable, value.as_deref()))
+        .collect();
+    let plan = crate::gpu_guard::environment_plan(&topology, intent, &current_refs);
+    if !plan.assignments.is_empty() {
+        let mut command = std::process::Command::new("systemctl");
+        command.args(["--user", "set-environment"]);
+        for (variable, value) in plan.assignments {
+            command.arg(format!("{variable}={value}"));
+        }
+        let _ = command.status();
+    }
+    let _ = std::process::Command::new("systemctl")
+        .args(["--user", "daemon-reload"])
+        .status();
+}
+
+/// Store or remove the desired integrated-GPU role. The current `cardN` is
+/// resolved by the installed user environment generator at every login.
 pub fn set_igpu_primary(enabled: bool) -> std::io::Result<()> {
-    let Some(path) = env_file_path() else {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "no XDG_CONFIG_HOME / HOME",
-        ));
+    let Some(intent_path) = intent_file_path() else {
+        return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no HOME"));
     };
     log::info!(
         "session iGPU-primary request={enabled}; compositor={:?}; path={}",
         detect_compositor(),
-        path.display()
+        intent_path.display()
     );
     if !enabled {
-        let file_res = match fs::remove_file(&path) {
+        let intent_result = match fs::remove_file(&intent_path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(e),
         };
-        // Also unset from the live `systemd --user` env so next login
-        // starts clean without needing a reboot. Best-effort: failure
-        // is non-fatal (worst case user reboots to clear it).
-        let _ = std::process::Command::new("systemctl")
-            .args([
-                "--user",
-                "unset-environment",
-                "KWIN_DRM_DEVICES",
-                "WLR_DRM_DEVICES",
-            ])
-            .status();
+        let legacy_result = match env_file_path().map(fs::remove_file) {
+            Some(Ok(())) | None => Ok(()),
+            Some(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Some(Err(error)) => Err(error),
+        };
+        let mut command = std::process::Command::new("systemctl");
+        command.args(["--user", "unset-environment"]);
+        command.args(DRM_DEVICE_ENV_VARS);
+        let _ = command.status();
+        let file_res = intent_result.and(legacy_result);
         log::info!(
             "session iGPU-primary result={file_res:?}; enabled_after={}",
             igpu_primary_enabled()
         );
         file_res
     } else {
-        let Some(drm) = igpu_drm_path() else {
+        let Some(pci) = integrated_gpu_pci() else {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
                 "no integrated GPU detected",
             ));
         };
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir)?;
+        let intent = GpuPrimaryIntent { pci: Some(pci) };
+        let write_res = intent.store(&intent_path);
+        if write_res.is_ok() {
+            if let Some(legacy) = env_file_path() {
+                let _ = fs::remove_file(legacy);
+            }
+            update_user_manager_environment(Some(&intent));
         }
-        // Both env vars written — the compositor that isn't running
-        // just ignores its neighbour. Comment header identifies the
-        // owner so a user reading the file knows why it's there.
-        let body = format!(
-            "# legionix — pin compositor to the integrated GPU so the\n\
-             # discrete GPU can go to D3cold when unused. Delete this\n\
-             # file (or toggle off in Settings) to revert. Requires\n\
-             # logout / login for the change to take effect.\n\
-             KWIN_DRM_DEVICES={drm}\n\
-             WLR_DRM_DEVICES={drm}\n",
-            drm = drm.display()
-        );
-        let write_res = fs::write(&path, body);
-        // Push into the live systemd-user env too so the next login
-        // (without a reboot) picks up the fresh path.
-        let drm_str = drm.to_string_lossy().into_owned();
-        let _ = std::process::Command::new("systemctl")
-            .args([
-                "--user",
-                "set-environment",
-                &format!("KWIN_DRM_DEVICES={drm_str}"),
-                &format!("WLR_DRM_DEVICES={drm_str}"),
-            ])
-            .status();
         log::info!(
-            "session iGPU-primary result={write_res:?}; enabled_after={}; drm={}",
+            "session iGPU-primary result={write_res:?}; enabled_after={}; pci={}",
             igpu_primary_enabled(),
-            drm.display()
+            intent.pci.as_deref().unwrap_or_default()
         );
         write_res
     }

@@ -664,10 +664,8 @@ impl Service {
         result
     }
 
-    /// Write / remove the system-wide Xorg OutputClass config that
-    /// pins X11 primary GPU to the iGPU and tells Xorg to skip Nvidia.
-    /// Wayland side of the same toggle lives in ~/.config/environment.d
-    /// and is written by the GUI directly (user's HOME, no polkit hop).
+    /// Store/remove system iGPU-primary intent, then reconcile Xorg and
+    /// Mutter/GDM policy against the current display topology.
     async fn set_xorg_igpu_primary(
         &self,
         #[zbus(header)] header: Header<'_>,
@@ -981,6 +979,39 @@ fn init_logging() {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     init_logging();
+
+    match std::env::args().nth(1).as_deref() {
+        Some("--gpu-guard-boot") => {
+            let report = legionix_core::gpu_guard::run_boot_guard(false)?;
+            for action in &report.actions {
+                log::warn!("GPU boot guard repaired configuration: {action}");
+            }
+            for warning in &report.warnings {
+                log::warn!("GPU boot guard degraded: {warning}");
+            }
+            log::info!(
+                "GPU boot guard complete: changed={}; actions={}; warnings={}",
+                report.changed(),
+                report.actions.len(),
+                report.warnings.len()
+            );
+            return Ok(());
+        }
+        Some("--gpu-guard-check") => {
+            let report = legionix_core::gpu_guard::run_boot_guard(true)?;
+            for action in &report.actions {
+                println!("{action}");
+            }
+            for warning in &report.warnings {
+                eprintln!("warning: {warning}");
+            }
+            return Ok(());
+        }
+        Some(argument) => {
+            return Err(format!("unknown legionixd argument: {argument}").into());
+        }
+        None => {}
+    }
 
     legionix_core::diagnostics::log_startup_inventory("legionixd");
 

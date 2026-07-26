@@ -336,15 +336,11 @@ fn enqueue_active_custom_preset(tray: &mut LegionixTray) {
 fn active_custom_target() -> Result<ProfileTarget, String> {
     let store =
         preset::Store::load().map_err(|error| format!("cannot load preset store: {error}"))?;
-    let live = available_tunables()?;
-    active_custom_target_from(&store, &live)
+    active_custom_target_from(&store)
 }
 
-fn active_custom_target_from(
-    store: &preset::Store,
-    live: &[legionix_core::attributes::Attribute],
-) -> Result<ProfileTarget, String> {
-    let selected = store.find_active(&live).or_else(|| {
+fn active_custom_target_from(store: &preset::Store) -> Result<ProfileTarget, String> {
+    let selected = store.selected().or_else(|| {
         (store.presets.len() == 1)
             .then(|| store.find("Default"))
             .flatten()
@@ -560,9 +556,9 @@ fn fresh_active_preset_attrs() -> Result<BTreeMap<String, i64>, String> {
     let store =
         preset::Store::load().map_err(|error| format!("cannot load preset store: {error}"))?;
     store
-        .find_active(&live)
-        .map(|preset| preset.attrs.clone())
-        .ok_or_else(|| "live tunables do not match an exact saved preset".into())
+        .selected()
+        .map(|preset| available_preset_attrs(&preset.attrs, &live))
+        .ok_or_else(|| "no selected preset is available".into())
 }
 
 fn target_profile_state(
@@ -851,14 +847,8 @@ fn tray_fan_display_label(
 }
 
 fn persist_active_preset(name: &str) -> Result<(), String> {
-    let mut store =
-        preset::Store::load().map_err(|error| format!("cannot load preset store: {error}"))?;
-    if store.find(name).is_none() {
-        return Err(format!("preset {name:?} no longer exists"));
-    }
-    store.active = Some(name.to_owned());
-    store
-        .save()
+    preset::Store::mark_applied_persisted(name)
+        .map(|_| ())
         .map_err(|error| format!("cannot save active preset: {error}"))
 }
 
@@ -1048,19 +1038,33 @@ fn main() {
             // switch: a rule firing on the very first tick would otherwise
             // apply a fallback preset's hardware limits instead of the
             // actually active ones.
-            let preset_store = preset::Store::load().ok();
-            if let Some(explicit) = preset_store.as_ref().and_then(preset::Store::active) {
-                // Config-only changes (including the preset tray colour) land
-                // within one refresh interval without rescanning firmware.
-                active_preset = explicit.name.clone();
+            let mut preset_store = preset::Store::load().ok();
+            if !legionix_core::profile::allows_attribute_writes(&profile) {
+                active_preset.clear();
             } else if slow_tick == 0 {
-                active_preset = preset_store
-                    .as_ref()
-                    .and_then(|store| {
-                        let live = attributes::list().unwrap_or_default();
-                        store.find_active(&live).map(|preset| preset.name.clone())
-                    })
-                    .unwrap_or_default();
+                let live = attributes::list().unwrap_or_default();
+                let fan_curve = legionix_core::wmi_bridge::get_fan_curve().ok();
+                match preset::Store::reconcile_effective_persisted(
+                    &profile,
+                    &live,
+                    fan_curve.as_ref().map(|curve| curve.as_slice()),
+                ) {
+                    Ok(store) => {
+                        active_preset = store
+                            .active()
+                            .map(|preset| preset.name.clone())
+                            .unwrap_or_default();
+                        preset_store = Some(store);
+                    }
+                    Err(error) => {
+                        log::warn!("tray: firmware preset reconciliation failed: {error}");
+                        active_preset = preset_store
+                            .as_ref()
+                            .and_then(|store| store.active())
+                            .map(|preset| preset.name.clone())
+                            .unwrap_or_default();
+                    }
+                }
             }
             slow_tick = (slow_tick + 1) % 10;
 
@@ -1446,34 +1450,28 @@ mod tests {
             fan_full_speed: None,
             tray_color: None,
         };
-        let target = active_custom_target_from(
-            &Store {
-                active: Some("Gaming".into()),
-                presets: vec![default.clone(), gaming.clone()],
-            },
-            &[],
-        )
+        let target = active_custom_target_from(&Store {
+            active: Some("Gaming".into()),
+            effective_active: None,
+            presets: vec![default.clone(), gaming.clone()],
+        })
         .unwrap();
         assert_eq!(target, ProfileTarget::new("custom", "Gaming"));
 
-        let target = active_custom_target_from(
-            &Store {
-                active: None,
-                presets: vec![default],
-            },
-            &[],
-        )
+        let target = active_custom_target_from(&Store {
+            active: None,
+            effective_active: None,
+            presets: vec![default],
+        })
         .unwrap();
         assert_eq!(target, ProfileTarget::new("custom", "Default"));
 
         assert!(
-            active_custom_target_from(
-                &Store {
-                    active: None,
-                    presets: vec![gaming],
-                },
-                &[],
-            )
+            active_custom_target_from(&Store {
+                active: None,
+                effective_active: None,
+                presets: vec![gaming],
+            })
             .is_err()
         );
     }

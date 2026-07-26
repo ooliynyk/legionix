@@ -1011,6 +1011,75 @@ pub fn load_sysinfo(app: &AppWindow, lang: Lang) {
     app.set_sysinfo(ModelRc::new(VecModel::from(rows)));
 }
 
+fn firmware_reconciled_preset_store() -> (preset::Store, Vec<Attribute>, String) {
+    let live: Vec<Attribute> = attributes::list().unwrap_or_default();
+    let profile = ProfileInterface::discover()
+        .and_then(|interface| interface.current())
+        .unwrap_or_default();
+    let fan_curve = legionix_core::profile::allows_attribute_writes(&profile)
+        .then(|| legionix_core::wmi_bridge::get_fan_curve().ok())
+        .flatten();
+    let store = preset::Store::reconcile_effective_persisted(
+        &profile,
+        &live,
+        fan_curve.as_ref().map(|curve| curve.as_slice()),
+    )
+    .unwrap_or_else(|error| {
+        log::warn!("preset effective-state reconciliation failed: {error}");
+        preset::Store::load().unwrap_or_default()
+    });
+    log::debug!(
+        "preset effective-state: profile={profile}; selected={:?}; effective={:?}",
+        store.active,
+        store.effective_active
+    );
+    (store, live, profile)
+}
+
+fn apply_effective_preset_state(
+    app: &AppWindow,
+    store: &preset::Store,
+    live: &[Attribute],
+) -> String {
+    let active = store.active().cloned();
+    let active_idx = active.as_ref().and_then(|item| {
+        store
+            .presets
+            .iter()
+            .position(|preset| preset.name == item.name)
+    });
+    let active_name = active_idx
+        .and_then(|index| store.presets.get(index).map(|preset| preset.name.clone()))
+        .unwrap_or_default();
+    let preset_live_dirty = match active.as_ref() {
+        Some(item) => item.attrs.iter().any(|(name, want)| {
+            live.iter()
+                .find(|attribute| &attribute.name == name)
+                .map(|attribute| attribute.current != *want)
+                .unwrap_or(false)
+        }),
+        None => false,
+    };
+    app.set_preset_live_dirty(preset_live_dirty);
+    set_active_preset_tray_color(app, active.as_ref());
+    app.set_active_preset_index(active_idx.map(|index| index as i32).unwrap_or(-1));
+    app.set_active_preset_name(active_name.clone().into());
+    active_name
+}
+
+/// Low-frequency runtime reconciliation that does not disturb the preset
+/// currently selected or being edited in the UI.
+pub fn refresh_effective_preset(app: &AppWindow) {
+    let previous = app.get_active_preset_name().to_string();
+    let (store, live, profile) = firmware_reconciled_preset_store();
+    let active_name = apply_effective_preset_state(app, &store, &live);
+    if previous != active_name {
+        log::info!(
+            "firmware state changed effective preset: profile={profile}; {previous:?} -> {active_name:?}"
+        );
+    }
+}
+
 pub fn load_presets(app: &AppWindow) {
     static BASELINE_CAPTURE_STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     if BASELINE_CAPTURE_STARTED.set(()).is_ok() {
@@ -1029,31 +1098,10 @@ pub fn load_presets(app: &AppWindow) {
         });
     }
     load_baseline_sources(app);
-    let store = preset::Store::load().unwrap_or_default();
+    let (store, live, _) = firmware_reconciled_preset_store();
     let names_raw: Vec<String> = store.presets.iter().map(|p| p.name.clone()).collect();
     let names: Vec<SharedString> = names_raw.iter().map(|name| name.as_str().into()).collect();
-    let live: Vec<Attribute> = attributes::list().unwrap_or_default();
-    let active = store.find_active(&live).cloned();
-    let active_idx = active
-        .as_ref()
-        .and_then(|a| store.presets.iter().position(|p| p.name == a.name));
-    // Preset is "live-dirty" when the active preset's stored attrs no longer
-    // exactly match the firmware-current values (typically because Apply
-    // clamped a preset value to the firmware range). Save then lets the
-    // user persist the clamped state back into the preset.
-    let preset_live_dirty = match active.as_ref() {
-        Some(a) => a.attrs.iter().any(|(name, want)| {
-            live.iter()
-                .find(|attr| &attr.name == name)
-                .map(|attr| attr.current != *want)
-                .unwrap_or(false)
-        }),
-        None => false,
-    };
-    app.set_preset_live_dirty(preset_live_dirty);
-    let active_name = active_idx
-        .and_then(|i| store.presets.get(i).map(|p| p.name.clone()))
-        .unwrap_or_default();
+    let active_name = apply_effective_preset_state(app, &store, &live);
     let previous_selected = app.get_selected_preset_name().to_string();
     let previous_editor = app.get_editor_preset_name().to_string();
     let (selected_name, editor_name) = reconcile_preset_selection(
@@ -1067,11 +1115,8 @@ pub fn load_presets(app: &AppWindow) {
         .position(|name| name == &selected_name)
         .map(|index| index as i32)
         .unwrap_or(-1);
-    set_active_preset_tray_color(app, active.as_ref());
     set_selected_preset_tray_color(app, store.find(&selected_name));
     app.set_presets(ModelRc::new(VecModel::from(names)));
-    app.set_active_preset_index(active_idx.map(|i| i as i32).unwrap_or(-1));
-    app.set_active_preset_name(active_name.into());
     app.set_selected_preset_index(selected_idx);
     app.set_selected_preset_name(selected_name.into());
     app.set_editor_preset_name(editor_name.into());
@@ -1258,6 +1303,9 @@ pub fn delete_preset(name: &str) -> Result<(), String> {
     }
     if store.active.as_deref() == Some(name) {
         store.active = None;
+    }
+    if store.effective_active.as_deref() == Some(name) {
+        store.effective_active = None;
     }
     store.save().map_err(|e| e.to_string())?;
     Ok(())

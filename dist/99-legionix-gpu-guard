@@ -1,0 +1,6 @@
+#!/bin/sh
+# systemd user-environment generator: stdout must contain assignments only.
+if [ -x /usr/local/bin/legionix ]; then
+    exec /usr/local/bin/legionix gpu-guard environment
+fi
+exit 0

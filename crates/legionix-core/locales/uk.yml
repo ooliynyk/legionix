@@ -139,10 +139,10 @@ settings:
   camera_privacy: Конфіденційність камери
   camera_privacy_desc: "Вимкнути вбудовану камеру на апаратному рівні."
   igpu_primary: Запускати сесію на iGPU
-  igpu_primary_desc: "При наступному вході прив'язати compositor до інтегрованої GPU щоб дискретна могла заснути в D3cold. Пише systemd user-env файл; діє після logout + login."
+  igpu_primary_desc: "При наступному вході віддати перевагу інтегрованій GPU, щоб дискретна могла заснути в D3cold. Зберігається стабільний PCI-намір, а login guard знаходить актуального власника дисплея. GNOME використовує udev-політику Mutter."
   igpu_primary_needs_relogin: "Увімкнено — вийди та зайди назад щоб застосувати."
   igpu_primary_applied: Застосовано до поточної сесії робочого столу.
-  igpu_primary_unsupported: "Твій compositor обирає primary GPU через udev — наш env-варіант тут не спрацює. GNOME Mutter потребує switcheroo-control або unload модулів."
+  igpu_primary_unsupported: "Для цього композитора немає відомого безпечного інтерфейсу вибору primary GPU. Legionix залишає його штатне автовиявлення GPU."
   camera_privacy_unsupported: "Прошивка не приймає програмне керування живленням камери на цьому ноутбуці. Ймовірні причини: наявність фізичної шторки/перемикача, BIOS-налаштування, обмеження генерації Legion. Спробуй фізичний перемикач якщо є."
   updates: Оновлення
   updates_desc: Перевірка нових версій на GitHub.

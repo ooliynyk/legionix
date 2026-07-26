@@ -24,7 +24,7 @@ constraints and do not repeat unsafe experiments.
 | 01 | [hardware-and-firmware.md](01-hardware-and-firmware.md) | Legion Slim 5 14APH8 topology, EC/BIOS state, validated Lenovo WMI ABIs, data-block layouts, battery charge modes and instance discovery |
 | 02 | [bridge-kernel-module.md](02-bridge-kernel-module.md) | `legionix-wmi-bridge` DKMS module — why it exists, sysfs endpoints, ACPI object type handling, DKMS packaging notes |
 | 03 | [dgpu-lifecycle.md](03-dgpu-lifecycle.md) | Full Nvidia dGPU story: runtime unload, PCI power-state, firmware iGPU-only mode, boot blacklist, consumer processes, PCI-fallback discovery |
-| 04 | [session-and-compositors.md](04-session-and-compositors.md) | Wayland vs X11 detection, SDDM stale-env probe, `KWIN_/WLR_DRM_DEVICES`, xorg.conf.d, GNOME Mutter limitation, `/dev/dri/by-path` canonicalisation |
+| 04 | [session-and-compositors.md](04-session-and-compositors.md) | Wayland/X11 detection, stable GPU intent, boot/login self-healing, KWin/wlroots/Aquamarine, Xorg, and GNOME/Mutter udev policy |
 | 05 | [ui-and-installer.md](05-ui-and-installer.md) | Slint 1.17 caveats, tray icon piecewise sizing, installer live-progress protocol, i18n patterns |
 | 06 | [alternatives-tried.md](06-alternatives-tried.md) | Dead-ends: PGID kill, hardcoded RPM ceiling, session-tracking observed-max, KDE-only compositor restart, direct rmmod without pre-flight, etc. |
 | 07 | [no-runtime-heuristics.md](07-no-runtime-heuristics.md) | Hard rule: never guess with `if value < threshold: transform` magic; decode by documented firmware convention. Audit patterns + acceptable fallbacks. |

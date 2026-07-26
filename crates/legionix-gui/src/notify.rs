@@ -72,15 +72,29 @@ pub fn notify(summary: &str, body: &str) {
     }
 }
 
-pub fn spawn_state_watcher(_weak: slint::Weak<crate::AppWindow>) {
+pub fn spawn_state_watcher(weak: slint::Weak<crate::AppWindow>) {
     std::thread::spawn(move || {
         let mut last_profile: Option<ProfileNotice> = None;
         let mut last_ac: Option<bool> = None;
         let mut last_low_batt_at: Option<Instant> = None;
+        let mut preset_reconciliation_tick = 0u8;
         loop {
             std::thread::sleep(Duration::from_secs(5));
             let snap = crate::service::snapshot();
             let lang = crate::i18n::effective_lang();
+
+            if preset_reconciliation_tick == 0 {
+                let weak = weak.clone();
+                if weak
+                    .upgrade_in_event_loop(|app| {
+                        crate::service::refresh_effective_preset(&app);
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+            preset_reconciliation_tick = (preset_reconciliation_tick + 1) % 6;
 
             let profile = match legionix_core::profile::ProfileInterface::discover() {
                 Ok(iface) => match iface.current() {

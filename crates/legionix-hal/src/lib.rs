@@ -5,6 +5,7 @@ pub mod compositor;
 pub mod cpufreq;
 pub mod error;
 pub mod gpu;
+pub mod gpu_guard;
 pub mod ideapad;
 pub mod wmi_bridge;
 

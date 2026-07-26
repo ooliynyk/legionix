@@ -109,6 +109,7 @@ else
     for relative in \
         bin/legionix bin/legionixd bin/legionix-gui bin/legionix-tray \
         dist/install.sh \
+        dist/99-legionix-gpu-guard \
         dist/legionix-wmi-bridge/legionix-wmi-bridge.c \
         dist/legionix-wmi-bridge/gpu-mode-transaction.h \
         dist/legionix-wmi-bridge/install-lifecycle.sh \
@@ -398,6 +399,9 @@ if [ "$MODE" = "install" ]; then
     install -m644 "$PKG/dist/dev.legionix.conf"      /usr/share/dbus-1/system.d/
     install -m644 "$PKG/dist/dev.legionix.policy"    /usr/share/polkit-1/actions/
     install -m644 "$PKG/dist/legionixd.service"      /etc/systemd/system/
+    install -d /usr/local/lib/systemd/user-environment-generators
+    install -m755 "$PKG/dist/99-legionix-gpu-guard" \
+        /usr/local/lib/systemd/user-environment-generators/
     install -m644 "$PKG/dist/legionix-gui.desktop"   /usr/share/applications/
     install -m644 "$PKG/dist/legionixd.desktop"      /usr/share/applications/
     install -m644 "$PKG/dist/legionix-tray.desktop"  /etc/xdg/autostart/
@@ -420,6 +424,13 @@ else
     fi
     if ! cmp -s "$PKG/dist/legionixd.service" /etc/systemd/system/legionixd.service 2>/dev/null; then
         install -m644 "$PKG/dist/legionixd.service" /etc/systemd/system/
+    fi
+    if ! cmp -s "$PKG/dist/99-legionix-gpu-guard" \
+        /usr/local/lib/systemd/user-environment-generators/99-legionix-gpu-guard \
+        2>/dev/null; then
+        install -d /usr/local/lib/systemd/user-environment-generators
+        install -m755 "$PKG/dist/99-legionix-gpu-guard" \
+            /usr/local/lib/systemd/user-environment-generators/
     fi
     if ! cmp -s "$PKG/dist/legionix-gui.desktop" /usr/share/applications/legionix-gui.desktop 2>/dev/null; then
         install -m644 "$PKG/dist/legionix-gui.desktop" /usr/share/applications/

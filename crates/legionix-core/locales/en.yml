@@ -139,10 +139,10 @@ settings:
   camera_privacy: Camera Privacy
   camera_privacy_desc: "Disable the built-in camera at the hardware level."
   igpu_primary: Start desktop session on iGPU
-  igpu_primary_desc: "Bind the desktop compositor to the integrated GPU on next login, so the discrete GPU can go to D3cold when idle. Writes a systemd user-env file; takes effect after logout + login."
+  igpu_primary_desc: "Prefer the integrated GPU on next login so the discrete GPU can reach D3cold when idle. Stores a stable PCI intent; the login guard resolves the current display owner. GNOME uses Mutter's udev policy."
   igpu_primary_needs_relogin: "Enabled — log out and back in to apply."
   igpu_primary_applied: Applied to the current desktop session.
-  igpu_primary_unsupported: "Your compositor picks its primary GPU via udev — env-var pinning is a no-op here. GNOME Mutter needs switcheroo-control or module unloading instead."
+  igpu_primary_unsupported: "This compositor has no known safe primary-GPU routing interface. Legionix leaves its native GPU probing enabled."
   camera_privacy_unsupported: "The firmware doesn't accept software camera-power control on this laptop. Likely reasons: a hardware shutter/switch, a BIOS setting, or Legion generation limits. Try the physical control if the laptop has one."
   updates: Updates
   updates_desc: Check for new versions on GitHub.

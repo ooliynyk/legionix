@@ -29,8 +29,14 @@ pub struct Preset {
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Store {
+    /// Last preset explicitly chosen by the user. This is desired state and
+    /// survives profile switches; it is not proof that firmware still matches.
     #[serde(default)]
     pub active: Option<String>,
+    /// Preset whose payload was last reconciled against authoritative live
+    /// firmware state. UI/tray use this for the word "active".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_active: Option<String>,
     #[serde(default)]
     pub presets: Vec<Preset>,
 }
@@ -106,59 +112,118 @@ fn restore_ownership(path: &std::path::Path) {
 }
 
 impl Store {
-    pub fn load() -> Result<Self> {
-        let path = store_path();
-        let mut store = if path.exists() {
-            let raw = std::fs::read_to_string(&path).map_err(|source| Error::Read {
-                path: path.clone(),
+    fn load_unlocked(path: &std::path::Path) -> Result<Self> {
+        let store = if path.exists() {
+            let raw = std::fs::read_to_string(path).map_err(|source| Error::Read {
+                path: path.to_path_buf(),
                 source,
             })?;
             serde_json::from_str::<Self>(&raw).map_err(|e| Error::Parse {
-                path: path.clone(),
+                path: path.to_path_buf(),
                 value: e.to_string(),
             })?
         } else {
             Self::default()
         };
-        // Seed and persist a Default preset whenever the list is empty (fresh
-        // install, or the user cleared everything). Prefer a snapshot of the
-        // current firmware attrs so a later apply preserves the running
-        // limits. If inventory is temporarily unavailable, an empty neutral
-        // preset is safer than guessing firmware defaults; it still gives the
-        // tray a deterministic Custom target and can be edited later.
-        if store.presets.is_empty() {
-            let seed = from_current("Default").unwrap_or_else(|error| {
-                log::warn!("cannot snapshot tunables for Default preset: {error}");
-                Preset {
-                    name: "Default".into(),
-                    attrs: BTreeMap::new(),
-                    fan_table: None,
-                    fan_full_speed: None,
-                    tray_color: None,
-                }
-            });
-            store.presets.push(seed);
-            store.active = Some("Default".into());
-            store.save()?;
-        }
         Ok(store)
     }
 
-    pub fn save(&self) -> Result<()> {
-        let path = store_path();
+    fn ensure_parent(path: &std::path::Path) -> Result<()> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|source| Error::Write {
                 path: dir.to_path_buf(),
                 source,
             })?;
         }
-        let raw = serde_json::to_string_pretty(self).expect("presets serialize");
-        std::fs::write(&path, raw).map_err(|source| Error::Write {
-            path: path.clone(),
+        Ok(())
+    }
+
+    fn lock_for(path: &std::path::Path) -> Result<std::fs::File> {
+        let lock_path = path.with_extension("json.lock");
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+            .map_err(|source| Error::Write {
+                path: lock_path.clone(),
+                source,
+            })?;
+        file.lock().map_err(|source| Error::Write {
+            path: lock_path.clone(),
             source,
         })?;
-        restore_ownership(&path);
+        restore_ownership(&lock_path);
+        Ok(file)
+    }
+
+    fn seed_if_empty(&mut self) -> bool {
+        if !self.presets.is_empty() {
+            return false;
+        }
+        // Seed and persist a Default preset whenever the list is empty (fresh
+        // install, or the user cleared everything). Prefer a snapshot of the
+        // current firmware attrs so a later apply preserves the running
+        // limits. If inventory is temporarily unavailable, an empty neutral
+        // preset is safer than guessing firmware defaults; it still gives the
+        // tray a deterministic Custom target and can be edited later.
+        let seed = from_current("Default").unwrap_or_else(|error| {
+            log::warn!("cannot snapshot tunables for Default preset: {error}");
+            Preset {
+                name: "Default".into(),
+                attrs: BTreeMap::new(),
+                fan_table: None,
+                fan_full_speed: None,
+                tray_color: None,
+            }
+        });
+        self.presets.push(seed);
+        self.active = Some("Default".into());
+        true
+    }
+
+    fn save_unlocked(&self, path: &std::path::Path) -> Result<()> {
+        static TEMP_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let raw = serde_json::to_string_pretty(self).expect("presets serialize");
+        let sequence = TEMP_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = path.with_extension(format!("json.{}.{sequence}.tmp", std::process::id()));
+        std::fs::write(&tmp, raw).map_err(|source| Error::Write {
+            path: tmp.clone(),
+            source,
+        })?;
+        std::fs::rename(&tmp, path).map_err(|source| {
+            let _ = std::fs::remove_file(&tmp);
+            Error::Write {
+                path: path.to_path_buf(),
+                source,
+            }
+        })?;
+        restore_ownership(path);
         Ok(())
+    }
+
+    pub fn load() -> Result<Self> {
+        let path = store_path();
+        let store = Self::load_unlocked(&path)?;
+        if !store.presets.is_empty() {
+            return Ok(store);
+        }
+
+        Self::ensure_parent(&path)?;
+        let _lock = Self::lock_for(&path)?;
+        let mut latest = Self::load_unlocked(&path)?;
+        if latest.seed_if_empty() {
+            latest.save_unlocked(&path)?;
+        }
+        Ok(latest)
+    }
+
+    pub fn save(&self) -> Result<()> {
+        let path = store_path();
+        Self::ensure_parent(&path)?;
+        let _lock = Self::lock_for(&path)?;
+        self.save_unlocked(&path)
     }
 
     pub fn find(&self, name: &str) -> Option<&Preset> {
@@ -217,58 +282,133 @@ impl Store {
         if self.active.as_deref() == Some(old_name) {
             self.active = Some(new_name.to_owned());
         }
+        if self.effective_active.as_deref() == Some(old_name) {
+            self.effective_active = Some(new_name.to_owned());
+        }
         Ok(())
     }
 
-    /// Explicit active preset — the one the user chose. Value-matching in
-    /// `find_active` is only a heuristic used when nothing is chosen yet;
-    /// this field is the source of truth otherwise.
+    /// Firmware-reconciled active preset. Desired selection remains available
+    /// through [`Self::selected`] even when firmware no longer matches it.
     pub fn active(&self) -> Option<&Preset> {
+        self.effective_active
+            .as_deref()
+            .and_then(|name| self.presets.iter().find(|p| p.name == name))
+    }
+
+    pub fn selected(&self) -> Option<&Preset> {
         self.active
             .as_deref()
             .and_then(|name| self.presets.iter().find(|p| p.name == name))
     }
 
-    /// Value-matching fallback: which preset does the current live snapshot
-    /// look most like? Used only when `active` is empty (e.g. fresh install
-    /// before any explicit Save).
+    /// Which preset exactly matches current firmware-visible values.
     ///
     /// Each preset value is clamped to the attribute's firmware [min..max]
-    /// before comparing to the live value — the same clamping we do on apply,
-    /// so a preset declaring an out-of-range target still matches once its
-    /// clamped value is what's live.
-    ///
-    /// Tolerance per attr: `|clamped_want - live| <= max(1, clamped_want / 20)`
-    /// (5%). Presets whose attrs are all within tolerance qualify; the one
-    /// with the most matched attrs wins, with declaration order as tiebreaker.
-    pub fn find_active(&self, live: &[Attribute]) -> Option<&Preset> {
-        if let Some(p) = self.active() {
-            return Some(p);
-        }
-        let mut best: Option<(usize, &Preset)> = None;
-        for p in &self.presets {
+    /// and increment before exact comparison, matching the apply path.
+    /// Unavailable attributes are not evidence either way. A stored fan curve
+    /// participates when the bridge exposes a live curve.
+    pub fn find_effective(&self, live: &[Attribute], fan_curve: Option<&[u8]>) -> Option<&Preset> {
+        let mut best: Option<((bool, bool, usize), &Preset)> = None;
+        for preset in &self.presets {
             let mut matched = 0usize;
-            let mut all_ok = true;
-            for (attr, &want) in &p.attrs {
-                // Skip attrs the driver isn't currently exposing — e.g. the
-                // dGPU is asleep or this model doesn't have that knob. Can't
-                // verify but shouldn't disqualify.
-                let Some(a) = live.iter().find(|a| a.name == *attr) else {
+            let mut exact = true;
+            for (name, &want) in &preset.attrs {
+                let Some(attribute) = live.iter().find(|attribute| attribute.name == *name) else {
                     continue;
                 };
-                let clamped_want = normalized_target(want, a);
-                let tolerance = std::cmp::max(1, (clamped_want.abs() / 20).max(1));
-                if (clamped_want - a.current).abs() > tolerance {
-                    all_ok = false;
+                if normalized_target(want, attribute) != attribute.current {
+                    exact = false;
                     break;
                 }
                 matched += 1;
             }
-            if all_ok && matched > 0 && best.map(|(m, _)| matched > m).unwrap_or(true) {
-                best = Some((matched, p));
+            if !exact {
+                continue;
+            }
+            if let (Some(want), Some(observed)) = (preset.fan_table.as_deref(), fan_curve) {
+                if want != observed {
+                    continue;
+                }
+                matched += 1;
+            }
+            if matched == 0 {
+                continue;
+            }
+            let rank = (
+                self.active.as_deref() == Some(preset.name.as_str()),
+                self.effective_active.as_deref() == Some(preset.name.as_str()),
+                matched,
+            );
+            if best.as_ref().is_none_or(|(best_rank, _)| rank > *best_rank) {
+                best = Some((rank, preset));
             }
         }
-        best.map(|(_, p)| p)
+        best.map(|(_, preset)| preset)
+    }
+
+    /// Refresh the persisted effective marker from real firmware state.
+    /// Returns true only when the marker changed and should be saved.
+    pub fn reconcile_effective(
+        &mut self,
+        profile: &str,
+        live: &[Attribute],
+        fan_curve: Option<&[u8]>,
+    ) -> bool {
+        let effective = if crate::profile::allows_attribute_writes(profile) {
+            self.find_effective(live, fan_curve)
+                .map(|preset| preset.name.clone())
+        } else {
+            None
+        };
+        if self.effective_active == effective {
+            return false;
+        }
+        self.effective_active = effective;
+        true
+    }
+
+    /// Cross-process firmware reconciliation. GUI and tray both call this,
+    /// so re-read under the store lock and mutate only the effective marker.
+    pub fn reconcile_effective_persisted(
+        profile: &str,
+        live: &[Attribute],
+        fan_curve: Option<&[u8]>,
+    ) -> Result<Self> {
+        let path = store_path();
+        Self::ensure_parent(&path)?;
+        let _lock = Self::lock_for(&path)?;
+        let mut latest = Self::load_unlocked(&path)?;
+        let seeded = latest.seed_if_empty();
+        let changed = latest.reconcile_effective(profile, live, fan_curve);
+        if seeded || changed {
+            latest.save_unlocked(&path)?;
+        }
+        Ok(latest)
+    }
+
+    /// Persist a user selection only after the complete daemon transaction
+    /// has confirmed profile, tunables and optional fan-curve read-back.
+    pub fn mark_applied_persisted(name: &str) -> Result<Self> {
+        let path = store_path();
+        Self::ensure_parent(&path)?;
+        let _lock = Self::lock_for(&path)?;
+        let mut latest = Self::load_unlocked(&path)?;
+        latest.seed_if_empty();
+        if latest.find(name).is_none() {
+            return Err(Error::NotSupported(format!(
+                "preset {name:?} does not exist"
+            )));
+        }
+        latest.active = Some(name.to_owned());
+        latest.effective_active = Some(name.to_owned());
+        latest.save_unlocked(&path)?;
+        Ok(latest)
+    }
+
+    /// Compatibility helper for callers that only have tunable read-back.
+    pub fn find_active(&self, live: &[Attribute]) -> Option<&Preset> {
+        self.find_effective(live, None)
     }
 
     pub fn export_all(&self) -> serde_json::Result<String> {
@@ -448,6 +588,7 @@ mod tests {
     fn exact_match_wins() {
         let store = Store {
             active: None,
+            effective_active: None,
             presets: vec![
                 preset("Quiet", &[("ppt_pl1_spl", 30)]),
                 preset("Perf", &[("ppt_pl1_spl", 65)]),
@@ -458,27 +599,107 @@ mod tests {
     }
 
     #[test]
-    fn tolerance_5_percent() {
+    fn firmware_divergence_clears_effective_match_without_tolerance() {
         let store = Store {
             active: None,
+            effective_active: None,
             presets: vec![preset("Perf", &[("ppt_pl1_spl", 65)])],
         };
-        // 65 * 5% = 3.25, floored to 3.
         assert!(
             store
-                .find_active(&live(&[("ppt_pl1_spl", 62, 0, 100)]))
-                .is_some()
-        );
-        assert!(
-            store
-                .find_active(&live(&[("ppt_pl1_spl", 68, 0, 100)]))
-                .is_some()
-        );
-        assert!(
-            store
-                .find_active(&live(&[("ppt_pl1_spl", 61, 0, 100)]))
+                .find_active(&live(&[("ppt_pl1_spl", 64, 0, 100)]))
                 .is_none()
         );
+        assert!(
+            store
+                .find_active(&live(&[("ppt_pl1_spl", 65, 0, 100)]))
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn reconciliation_tracks_firmware_without_losing_user_intent() {
+        let mut store = Store {
+            active: Some("Gaming".into()),
+            effective_active: Some("Gaming".into()),
+            presets: vec![
+                preset("Quiet", &[("ppt_pl1_spl", 30)]),
+                preset("Gaming", &[("ppt_pl1_spl", 65)]),
+            ],
+        };
+
+        assert!(store.reconcile_effective("custom", &live(&[("ppt_pl1_spl", 30, 0, 100)]), None,));
+        assert_eq!(
+            store.selected().map(|preset| preset.name.as_str()),
+            Some("Gaming")
+        );
+        assert_eq!(
+            store.active().map(|preset| preset.name.as_str()),
+            Some("Quiet")
+        );
+
+        assert!(store.reconcile_effective("custom", &live(&[("ppt_pl1_spl", 42, 0, 100)]), None,));
+        assert_eq!(
+            store.selected().map(|preset| preset.name.as_str()),
+            Some("Gaming")
+        );
+        assert!(store.active().is_none());
+    }
+
+    #[test]
+    fn non_custom_profile_clears_only_effective_preset() {
+        let mut store = Store {
+            active: Some("Gaming".into()),
+            effective_active: Some("Gaming".into()),
+            presets: vec![preset("Gaming", &[("ppt_pl1_spl", 65)])],
+        };
+
+        assert!(
+            store.reconcile_effective("balanced", &live(&[("ppt_pl1_spl", 65, 0, 100)]), None,)
+        );
+        assert_eq!(
+            store.selected().map(|preset| preset.name.as_str()),
+            Some("Gaming")
+        );
+        assert!(store.active().is_none());
+    }
+
+    #[test]
+    fn live_fan_curve_participates_in_effective_match() {
+        let mut gaming = preset("Gaming", &[("ppt_pl1_spl", 65)]);
+        gaming.fan_table = Some(vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+        let store = Store {
+            active: Some("Gaming".into()),
+            effective_active: None,
+            presets: vec![gaming],
+        };
+        let attrs = live(&[("ppt_pl1_spl", 65, 0, 100)]);
+
+        assert!(
+            store
+                .find_effective(&attrs, Some(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 9]))
+                .is_none()
+        );
+        assert_eq!(
+            store
+                .find_effective(&attrs, Some(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]))
+                .map(|preset| preset.name.as_str()),
+            Some("Gaming")
+        );
+    }
+
+    #[test]
+    fn legacy_store_without_effective_marker_still_loads() {
+        let store: Store = serde_json::from_str(
+            r#"{"active":"Gaming","presets":[{"name":"Gaming","attrs":{"ppt_pl1_spl":65}}]}"#,
+        )
+        .expect("legacy store");
+
+        assert_eq!(
+            store.selected().map(|preset| preset.name.as_str()),
+            Some("Gaming")
+        );
+        assert!(store.active().is_none());
     }
 
     #[test]
@@ -488,6 +709,7 @@ mod tests {
         // the preset is still considered active.
         let store = Store {
             active: None,
+            effective_active: None,
             presets: vec![preset("Perf", &[("ppt_pl1_spl", 65), ("ppt_pl2_sppt", 80)])],
         };
         let active = store.find_active(&live(&[("ppt_pl1_spl", 65, 0, 100)]));
@@ -500,6 +722,7 @@ mod tests {
         // effective value is 60. The active check should still match.
         let store = Store {
             active: None,
+            effective_active: None,
             presets: vec![preset("Beast", &[("ppt_pl1_spl", 100)])],
         };
         let active = store.find_active(&live(&[("ppt_pl1_spl", 60, 20, 60)]));
@@ -541,6 +764,7 @@ mod tests {
         };
         let mut store = Store {
             active: Some("Original".into()),
+            effective_active: Some("Original".into()),
             presets: vec![original.clone()],
         };
 
@@ -566,12 +790,14 @@ mod tests {
         };
         let mut store = Store {
             active: Some("Original".into()),
+            effective_active: Some("Original".into()),
             presets: vec![original.clone(), preset("Existing", &[])],
         };
 
         store.rename_preset("Original", "Renamed").unwrap();
 
         assert_eq!(store.active.as_deref(), Some("Renamed"));
+        assert_eq!(store.effective_active.as_deref(), Some("Renamed"));
         let renamed = store.find("Renamed").unwrap();
         assert_eq!(renamed.attrs, original.attrs);
         assert_eq!(renamed.fan_table, original.fan_table);
