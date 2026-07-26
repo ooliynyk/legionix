@@ -1,5 +1,60 @@
 # Legionix handoff — GameZone dGPU-only implementation
 
+## Current checkpoint — 2026-07-26
+
+Static implementation is complete in:
+
+- `649d302 feat(gpu): add GameZone dGPU-only route`
+
+That commit adds the exact one-byte GameZone 40/41/42 ABI, one-instance and
+support/status gates, Other-primary/GameZone-fallback route selection,
+cross-route conflict refusal, canonical pair transactions, exact
+read-back/rollback tests, HAL topology preflights, a blocking daemon worker,
+reboot-aware GUI feedback, packaging, contracts, and knowledge docs.
+
+Fresh final-source static proof:
+
+- `make -C dist/legionix-wmi-bridge test` — PASS;
+- bridge build against running `7.1.2-3-cachyos` headers — PASS;
+- kernel `checkpatch.pl` — 0 errors/0 warnings for the new header and bridge
+  change (only the source's pre-existing comment/braces categories ignored);
+- `cargo fmt --check` — PASS;
+- HAL 21, core 35, daemon 4, GUI 25 tests — PASS;
+- `bash -n dist/install.sh` and `git diff --check` — PASS.
+
+Read-only host preflight captured before any new install or firmware write:
+
+- resident old bridge still advertises `gpu_working_modes="0 1 2"`;
+- exact initial firmware state is Hybrid: `gpu_working_mode=0`, `gpu_mode=0`;
+- AMD `card2`, `amdgpu`, `boot_vga=1` owns connected+enabled `eDP-2`;
+- NVIDIA `0000:01:00.0` is bound to `nvidia`, `D0/active`, with all NVIDIA
+  connectors disconnected+disabled;
+- `nvidia`, `nvidia_modeset`, `nvidia_drm`, `nvidia_uvm` are loaded;
+- no NVIDIA cmdline/modprobe blacklist was found;
+- the fresh daemon inventory saw critical holders including `kwin_wayland`
+  and `nvidia-powerd`, plus `nvidia-smi` and `cef_server`;
+- no install, WMI/sysfs mutation, service change, module unload, or process
+  termination has occurred in this implementation session.
+
+Live completion remains gated:
+
+1. Do not install while the concurrent GUI worktree is dirty. Wait for its
+   coherent commit and a clean exact source state.
+2. Install with `./scripts/install-local-build.sh gamezone-dgpu`; never use
+   `--skip-gui-restart` and never hot-unload the resident bridge.
+3. Verify staged DKMS/module resolver and all live Legionix executable
+   provenance, then reboot so the new bridge becomes resident.
+4. Start a fresh Codex session with
+   `codex --config 'mcp_servers.legionix-ui.enabled=true'`; this session did
+   not expose the `legionix-ui` MCP tool.
+5. Re-capture the canonical pair, modes, `capabilities`, DRM, modules,
+   blacklist and holders. The exact 82Y5 must advertise `0 1 2 3` with
+   `gpu_route=gamezone`.
+6. Through one semantic GUI action, apply Hybrid → dGPU-only, require daemon
+   result plus both firmware read-backs, and communicate reboot-required state.
+7. Restore exact Hybrid through the product path and verify both firmware
+   values again. Do not restart the compositor/display manager/session.
+
 ## Objective
 
 Implement the missing fourth firmware GPU working mode (`dGPU-only`,
