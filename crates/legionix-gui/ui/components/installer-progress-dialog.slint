@@ -12,6 +12,7 @@ export component InstallerProgressDialog inherits Rectangle {
     in property <bool> finished: false;
     in property <bool> ok: false;
     in property <bool> warning: false;
+    in property <bool> reboot-required: false;
     callback close();
     callback restart-now();
     callback copy-log();
@@ -165,7 +166,9 @@ export component InstallerProgressDialog inherits Rectangle {
                 // Consume the remaining dialog space from the first frame.
                 // `vertical-stretch` alone lets this collapse to its short
                 // content height until the installer emits enough output.
-                height: parent.height - 220px;
+                height: parent.height - (root.finished && root.ok && root.reboot-required
+                    ? 260px
+                    : 220px);
                 log-viewport := Rectangle {
                     x: 0;
                     y: 0;
@@ -263,6 +266,14 @@ export component InstallerProgressDialog inherits Rectangle {
                 }
             }
 
+            if root.finished && root.ok && root.reboot-required : Text {
+                text: root.t.installer-reboot-required;
+                color: Theme.text-dirty;
+                font-size: Theme.font-small;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+
             HorizontalLayout {
                 spacing: 8px;
                 alignment: end;
@@ -272,11 +283,15 @@ export component InstallerProgressDialog inherits Rectangle {
                     clicked => { root.copy-log(); }
                 }
                 if root.finished && root.ok : Button {
-                    text: root.t.installer-restart-later;
+                    text: root.reboot-required
+                        ? root.t.installer-reboot-later
+                        : root.t.installer-restart-later;
                     clicked => { root.close(); }
                 }
                 if root.finished && root.ok : Button {
-                    text: root.t.installer-restart-now;
+                    text: root.reboot-required
+                        ? root.t.installer-reboot-now
+                        : root.t.installer-restart-now;
                     primary: true;
                     clicked => { root.restart-now(); }
                 }

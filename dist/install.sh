@@ -287,10 +287,12 @@ install_dkms_module() {
         # functionality on a first install.
         if grep -q '^legionix_wmi_bridge ' /proc/modules; then
             echo "-> bridge already loaded; new module will activate after reboot"
+            echo "##REBOOT_REQUIRED:kernel_bridge"
         elif modprobe legionix-wmi-bridge; then
             echo "-> bridge loaded for the first time"
         else
             echo "-> bridge installed but could not be loaded; reboot or inspect kernel logs"
+            echo "##REBOOT_REQUIRED:kernel_bridge"
             warn dkms
         fi
     else

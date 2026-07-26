@@ -222,6 +222,9 @@ installer:
   show_log: Show full log
   restart_now: Restart legionix now
   restart_later: Restart later
+  reboot_required: "The kernel bridge was updated but cannot be activated in this session. Reboot the system to load its new GPU and firmware capabilities."
+  reboot_now: Reboot system now
+  reboot_later: Reboot later
   step_download: "Downloading update"
   step_extract: "Unpacking"
   step_binaries: "Installing binaries"

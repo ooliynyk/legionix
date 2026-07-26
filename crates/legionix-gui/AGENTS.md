@@ -85,6 +85,13 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
 - **Installer verdicts**: an exit-zero installer may still emit a structured
   degraded-result warning (for example, optional DKMS was skipped). Keep the
   restart action available, but never render that outcome as full success.
+  A replaced DKMS payload with an already resident bridge is a separate
+  successful-but-reboot-required state: offer a system reboot, never imply
+  that restarting only Legionix activates the new kernel module.
+- **Unavailable hardware toggles**: when a learned firmware write capability
+  is unavailable, keep its switch disabled and visually off across every
+  telemetry refresh. Read-only hardware state must not make an unsupported
+  action look enabled.
 - **Firmware-profile editor**: keep standard-profile controls separate from
   Custom presets, render only daemon-advertised writable records, require an
   explicit batch Apply, and never imply that applying switches the active

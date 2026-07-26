@@ -213,7 +213,10 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
     app.set_usb_charging(snap.usb_charging.unwrap_or(false));
     app.set_has_camera_privacy(snap.camera_power.is_some());
     // UI: "Camera Privacy" = camera OFF, so we invert the raw camera_power state.
-    app.set_camera_privacy(snap.camera_power.map(|v| !v).unwrap_or(false));
+    app.set_camera_privacy(camera_privacy_state(
+        snap.camera_power,
+        app.get_camera_privacy_enabled(),
+    ));
 
     // ── legionix-wmi-bridge fields ──────────────────────────────────
     // A GPU selector exists only when the firmware itself returned a
@@ -711,6 +714,10 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
         app.set_choices(ModelRc::new(VecModel::from(choices)));
         app.set_choices_display(ModelRc::new(VecModel::from(choices_display)));
     }
+}
+
+fn camera_privacy_state(camera_power: Option<bool>, write_enabled: bool) -> bool {
+    write_enabled && camera_power.is_some_and(|powered| !powered)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1374,8 +1381,8 @@ mod tests {
     use legionix_core::sensors::{FanReading, FanRole, FanTableSnapshot, GpuSnapshot};
 
     use super::{
-        GpuRuntimeState, fan_curve_presentation, fan_display_label, gpu_runtime_state,
-        reconcile_preset_selection, validate_profile_state_response,
+        GpuRuntimeState, camera_privacy_state, fan_curve_presentation, fan_display_label,
+        gpu_runtime_state, reconcile_preset_selection, validate_profile_state_response,
     };
 
     fn table(
@@ -1436,6 +1443,14 @@ mod tests {
             fan_display_label(Some(&labelled), 4, &mut auxiliary_index),
             "Rear chassis"
         );
+    }
+
+    #[test]
+    fn unavailable_camera_privacy_is_always_presented_off() {
+        assert!(camera_privacy_state(Some(false), true));
+        assert!(!camera_privacy_state(Some(true), true));
+        assert!(!camera_privacy_state(Some(false), false));
+        assert!(!camera_privacy_state(None, false));
     }
 
     #[test]

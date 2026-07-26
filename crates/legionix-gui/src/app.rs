@@ -605,7 +605,11 @@ impl AppState {
         app.set_igpu_primary(legionix_core::compositor::igpu_primary_enabled());
         app.set_igpu_primary_applied(legionix_core::compositor::igpu_primary_applied());
         app.set_igpu_primary_supported(legionix_core::compositor::igpu_primary_supported());
-        app.set_camera_privacy_enabled(cfg.learned_capability("camera_power_write") != Some(false));
+        let camera_privacy_enabled = cfg.learned_capability("camera_power_write") != Some(false);
+        app.set_camera_privacy_enabled(camera_privacy_enabled);
+        if !camera_privacy_enabled {
+            app.set_camera_privacy(false);
+        }
 
         if cfg.auto_update_check {
             run_update_check(self.weak.clone(), false);
@@ -1635,6 +1639,7 @@ impl AppState {
                                 let stable_unsupported = camera_error_is_stable_unsupported(&e);
                                 if stable_unsupported {
                                     app.set_camera_privacy_enabled(false);
+                                    app.set_camera_privacy(false);
                                     if let Err(error) =
                                         legionix_core::GuiConfig::update(|config| {
                                             config.remember_capability(
@@ -2523,6 +2528,7 @@ impl AppState {
                     app.set_installer_finished(false);
                     app.set_installer_ok(false);
                     app.set_installer_warning(false);
+                    app.set_installer_reboot_required(false);
                     app.set_installer_shown(true);
                 }
                 spawn_installer(weak.clone());
@@ -2538,16 +2544,26 @@ impl AppState {
         }
         {
             let weak = self.weak.clone();
-            app.on_installer_restart_now(move || match perform_restart() {
-                Ok(()) => {
-                    if let Some(app) = weak.upgrade() {
-                        app.set_installer_shown(false);
+            app.on_installer_restart_now(move || {
+                let reboot_required = weak
+                    .upgrade()
+                    .is_some_and(|app| app.get_installer_reboot_required());
+                let result = if reboot_required {
+                    perform_system_reboot()
+                } else {
+                    perform_restart()
+                };
+                match result {
+                    Ok(()) => {
+                        if let Some(app) = weak.upgrade() {
+                            app.set_installer_shown(false);
+                        }
                     }
-                }
-                Err(error) => {
-                    log::warn!("restart handoff failed: {error}");
-                    if let Some(app) = weak.upgrade() {
-                        service::status_line(&app, error);
+                    Err(error) => {
+                        log::warn!("restart handoff failed: {error}");
+                        if let Some(app) = weak.upgrade() {
+                            service::status_line(&app, error);
+                        }
                     }
                 }
             });
@@ -2939,6 +2955,18 @@ fn perform_restart() -> Result<(), String> {
     slint::quit_event_loop().map_err(|error| format!("failed to stop old GUI: {error}"))
 }
 
+fn perform_system_reboot() -> Result<(), String> {
+    let status = std::process::Command::new("systemctl")
+        .arg("reboot")
+        .status()
+        .map_err(|error| format!("failed to request system reboot: {error}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("system reboot request exited with {status}"))
+    }
+}
+
 /// Spawn the pkexec installer child and pump its stdout/stderr into the
 /// live-progress dialog. Stdout carries both human `-> ...` lines and the
 /// machine-readable `##STEP:N/T:key` markers emitted by install.sh; both
@@ -2953,6 +2981,7 @@ fn spawn_installer(weak: Weak<AppWindow>) {
 
     std::thread::spawn(move || {
         let had_warnings = Arc::new(AtomicBool::new(false));
+        let reboot_required = Arc::new(AtomicBool::new(false));
         let mut child = match Command::new("pkexec")
             .args([
                 "/usr/local/bin/legionix-installer",
@@ -2966,7 +2995,7 @@ fn spawn_installer(weak: Weak<AppWindow>) {
             Ok(c) => c,
             Err(e) => {
                 log::warn!("apply-update: spawn failed: {e}");
-                installer_finish(weak, false, false, &format!("spawn failed: {e}"));
+                installer_finish(weak, false, false, false, &format!("spawn failed: {e}"));
                 return;
             }
         };
@@ -2976,20 +3005,28 @@ fn spawn_installer(weak: Weak<AppWindow>) {
 
         let w1 = weak.clone();
         let warnings1 = had_warnings.clone();
+        let reboot1 = reboot_required.clone();
         let t1 = std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 if installer_warning_marker(&line) {
                     warnings1.store(true, Ordering::Relaxed);
+                }
+                if installer_reboot_marker(&line) {
+                    reboot1.store(true, Ordering::Relaxed);
                 }
                 installer_ingest(w1.clone(), line);
             }
         });
         let w2 = weak.clone();
         let warnings2 = had_warnings.clone();
+        let reboot2 = reboot_required.clone();
         let t2 = std::thread::spawn(move || {
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
                 if installer_warning_marker(&line) {
                     warnings2.store(true, Ordering::Relaxed);
+                }
+                if installer_reboot_marker(&line) {
+                    reboot2.store(true, Ordering::Relaxed);
                 }
                 installer_ingest(w2.clone(), line);
             }
@@ -3003,7 +3040,13 @@ fn spawn_installer(weak: Weak<AppWindow>) {
             Ok(s) => format!("exit {s}"),
             Err(e) => format!("wait err: {e}"),
         };
-        installer_finish(weak, ok, had_warnings.load(Ordering::Relaxed), &detail);
+        installer_finish(
+            weak,
+            ok,
+            had_warnings.load(Ordering::Relaxed),
+            reboot_required.load(Ordering::Relaxed),
+            &detail,
+        );
     });
 }
 
@@ -3012,8 +3055,13 @@ fn installer_warning_marker(line: &str) -> bool {
         .is_some_and(|warning| !warning.is_empty())
 }
 
+fn installer_reboot_marker(line: &str) -> bool {
+    line.strip_prefix("##REBOOT_REQUIRED:")
+        .is_some_and(|reason| !reason.is_empty())
+}
+
 fn installer_ingest(weak: Weak<AppWindow>, line: String) {
-    if installer_warning_marker(&line) {
+    if installer_warning_marker(&line) || installer_reboot_marker(&line) {
         return;
     }
     if let Some(rest) = line.strip_prefix("##STEP:")
@@ -3051,13 +3099,20 @@ fn append_log(app: &AppWindow, line: &str) {
     app.set_installer_log(buf.into());
 }
 
-fn installer_finish(weak: Weak<AppWindow>, ok: bool, had_warnings: bool, detail: &str) {
+fn installer_finish(
+    weak: Weak<AppWindow>,
+    ok: bool,
+    had_warnings: bool,
+    reboot_required: bool,
+    detail: &str,
+) {
     let detail_owned = detail.to_string();
     let _ = weak.upgrade_in_event_loop(move |app| {
         use legionix_core::t;
         app.set_installer_finished(true);
         app.set_installer_ok(ok);
         app.set_installer_warning(had_warnings);
+        app.set_installer_reboot_required(ok && reboot_required);
         if ok && had_warnings {
             let total = app.get_installer_step_total();
             app.set_installer_step(total);
@@ -3066,8 +3121,13 @@ fn installer_finish(weak: Weak<AppWindow>, ok: bool, had_warnings: bool, detail:
         } else if ok {
             let total = app.get_installer_step_total();
             app.set_installer_step(total);
-            app.set_installer_step_label(t!("installer.finished_ok").into_owned().into());
-            service::status_line(&app, t!("settings.update_success").into_owned());
+            if reboot_required {
+                app.set_installer_step_label(t!("installer.reboot_required").into_owned().into());
+                service::status_line(&app, t!("installer.reboot_required").into_owned());
+            } else {
+                app.set_installer_step_label(t!("installer.finished_ok").into_owned().into());
+                service::status_line(&app, t!("settings.update_success").into_owned());
+            }
         } else {
             let msg = format!("{}: {}", t!("installer.failed"), detail_owned);
             app.set_installer_step_label(msg.into());
@@ -3087,8 +3147,8 @@ mod tests {
 
     use super::{
         PendingPresetApply, automation_preset_at, camera_error_is_stable_unsupported,
-        installer_warning_marker, normalized_fan_curve_edit, preset_editor_value,
-        take_pending_preset_apply, tunable_restore_result,
+        installer_reboot_marker, installer_warning_marker, normalized_fan_curve_edit,
+        preset_editor_value, take_pending_preset_apply, tunable_restore_result,
     };
 
     #[test]
@@ -3109,6 +3169,15 @@ mod tests {
         assert!(installer_warning_marker("##WARN:dkms"));
         assert!(!installer_warning_marker("##WARN:"));
         assert!(!installer_warning_marker("-> DKMS build failed"));
+    }
+
+    #[test]
+    fn installer_reboot_markers_require_a_reason() {
+        assert!(installer_reboot_marker("##REBOOT_REQUIRED:kernel_bridge"));
+        assert!(!installer_reboot_marker("##REBOOT_REQUIRED:"));
+        assert!(!installer_reboot_marker(
+            "-> bridge already loaded; new module will activate after reboot"
+        ));
     }
 
     #[test]

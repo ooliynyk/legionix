@@ -369,7 +369,10 @@ See `02-bridge-kernel-module.md` for details. Installer emits progress step 6
 whether it does or skips DKMS. It reuses an exactly matching installed
 payload, otherwise stages a composite-hashed version beside the working
 registration and performs a verified on-disk replacement with rollback. It
-does not hot-reload an already resident bridge.
+does not hot-reload an already resident bridge. When a new payload replaces
+the on-disk module while the old bridge is resident, the installer emits
+`##REBOOT_REQUIRED:kernel_bridge`; the new module cannot be claimed live until
+the system reboots.
 
 ### Step markers for GUI live progress
 
@@ -392,7 +395,9 @@ line-by-line, matches the pattern, and translates the key via
 log. Optional degraded outcomes additionally emit `##WARN:<kind>`; GUI keeps
 restart available but renders an amber “installed with warnings” verdict
 instead of full success. A changed-payload DKMS build/install/read-back
-failure remains a non-zero, partial-update failure.
+failure remains a non-zero, partial-update failure. Successful replacement of
+a resident bridge emits `##REBOOT_REQUIRED:<reason>`, which is parsed
+separately from warnings and hidden from the human log.
 
 ### GUI installer dialog
 
@@ -413,8 +418,9 @@ failure remains a non-zero, partial-update failure.
 - The headless GUI regression test dispatches real Slint wheel events against
   the exported journal geometry and verifies bottom-follow, manual history
   review, and follow restoration without screenshots or a live installer.
-- Buttons: "Restart now" (primary) + "Later" on success; "Close" on
-  fail (nothing while running).
+- Buttons: application "Restart now" (primary) + "Later" on ordinary success;
+  explicit system "Reboot now" + "Reboot later" when the kernel bridge marker
+  was received; "Close" on failure (nothing while running).
 
 ### Piped child, live parsing
 
@@ -428,9 +434,11 @@ drives the `installer_finished` + `installer_ok` state.
 
 ### Restart flow
 
-Old code: `SKIP_GUI_RESTART=1` + Slint `RestartDialog` after installer
-success. Kept. New: `installer-restart-now` callback closes the
-progress dialog and opens the RestartDialog for the actual bounce.
+For an ordinary update, `installer-restart-now` launches the freshly installed
+GUI as a detached supervisor, then quits the old event loop. For a successful
+update carrying `##REBOOT_REQUIRED:kernel_bridge`, the same user-facing action
+is relabelled as a system reboot and calls `systemctl reboot`; an
+application-only bounce cannot activate the replaced module.
 
 ## Header profile badge (clickable profile dropdown)
 

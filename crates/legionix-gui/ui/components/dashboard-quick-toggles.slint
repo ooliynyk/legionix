@@ -154,7 +154,7 @@ export component DashboardQuickToggles inherits VerticalLayout {
                 horizontal-stretch: 0;
                 Switch {
                     accessible-label: root.t.camera-privacy;
-                    checked: root.camera-privacy;
+                    checked: root.camera-privacy-enabled && root.camera-privacy;
                     enabled: root.camera-privacy-enabled;
                     toggled => { root.set-camera-privacy(self.checked); }
                 }

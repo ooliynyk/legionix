@@ -674,6 +674,51 @@ mod layout_tests {
         );
     }
 
+    #[test]
+    fn unavailable_camera_privacy_toggle_is_disabled_and_off() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = AppWindow::new().expect("create headless AppWindow");
+        app.set_t(strings::ui_text(Lang::En));
+        app.set_page(0);
+        app.set_has_camera_privacy(true);
+        app.set_camera_privacy(true);
+        app.set_camera_privacy_enabled(false);
+        app.show().expect("show headless AppWindow");
+        slint::platform::update_timers_and_animations();
+
+        let toggle = ElementHandle::find_by_accessible_label(&app, "Camera Privacy")
+            .find(|element| element.accessible_checked().is_some())
+            .expect("camera privacy toggle");
+        assert_eq!(toggle.accessible_enabled(), Some(false));
+        assert_eq!(toggle.accessible_checked(), Some(false));
+    }
+
+    #[test]
+    fn installer_reboot_requirement_uses_system_reboot_actions() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = AppWindow::new().expect("create headless AppWindow");
+        app.set_t(strings::ui_text(Lang::En));
+        app.set_installer_shown(true);
+        app.set_installer_finished(true);
+        app.set_installer_ok(true);
+        app.set_installer_reboot_required(true);
+        app.show().expect("show headless AppWindow");
+        slint::platform::update_timers_and_animations();
+
+        ElementHandle::find_by_accessible_label(&app, "Reboot system now")
+            .next()
+            .expect("system reboot action");
+        ElementHandle::find_by_accessible_label(&app, "Reboot later")
+            .next()
+            .expect("deferred reboot action");
+        assert!(
+            ElementHandle::find_by_accessible_label(&app, "Restart legionix now")
+                .next()
+                .is_none(),
+            "application-only restart remained visible when a kernel reboot is required"
+        );
+    }
+
     fn set_validated_fan_curve_fixture(app: &AppWindow) {
         app.set_fan_curve_supported(true);
         let point_temperatures = [40, 45, 50, 67, 72, 76, 80, 83, 88, 92];

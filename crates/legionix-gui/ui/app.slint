@@ -437,6 +437,7 @@ export component AppWindow inherits Window {
     in property <bool> installer-finished: false;
     in property <bool> installer-ok: false;
     in property <bool> installer-warning: false;
+    in property <bool> installer-reboot-required: false;
     callback installer-close();
     callback installer-restart-now();
     callback installer-copy-log();
@@ -1169,6 +1170,7 @@ export component AppWindow inherits Window {
         finished: root.installer-finished;
         ok: root.installer-ok;
         warning: root.installer-warning;
+        reboot-required: root.installer-reboot-required;
         close => { root.installer-close(); }
         restart-now => { root.installer-restart-now(); }
         copy-log => { root.installer-copy-log(); }
