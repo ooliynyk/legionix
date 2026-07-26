@@ -161,7 +161,28 @@ export component FanCurveChart inherits Rectangle {
             height: chart.plot-h;
         }
 
-        // A repeater keeps the path data-driven: no hard-coded ten-command
+        // Fill each interval down to the lowest firmware level. Segment
+        // polygons keep the area data-driven while visually composing into
+        // the same translucent fill that the original curve editor had.
+        for point[i] in root.points : Path {
+            visible: i > 0;
+            x: chart.margin-left + chart.point-inset;
+            y: chart.margin-top + chart.point-inset;
+            width: chart.plot-w - 2 * chart.point-inset;
+            height: chart.plot-h - 2 * chart.point-inset;
+            viewbox-width: max(1, root.points.length - 1);
+            viewbox-height: 9;
+            fit: fill;
+            commands: i == 0 ? ""
+                : "M " + chart.axis-x-value(i - 1) + " " + chart.axis-y-value(i - 1)
+                    + " L " + chart.axis-x-value(i) + " " + chart.axis-y-value(i)
+                    + " L " + chart.axis-x-value(i) + " 9"
+                    + " L " + chart.axis-x-value(i - 1) + " 9 Z";
+            fill: Theme.accent;
+            opacity: 0.13;
+        }
+
+        // A repeater keeps the stroke data-driven: no hard-coded ten-command
         // string, and each segment reacts to its source stage independently.
         for point[i] in root.points : Path {
             x: chart.margin-left + chart.point-inset;
