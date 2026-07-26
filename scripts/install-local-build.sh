@@ -9,6 +9,8 @@ Usage: ./scripts/install-local-build.sh <label> [--skip-gui-restart]
 
 Example result: 0.3.59-local.fan-e2e.gee0c2e0[.dirty]
 The prerelease marker prevents collision with official release versions.
+--skip-gui-restart is only for the GUI-owned restart dialog or an explicit
+user request; do not use it for installed-build E2E.
 EOF
 }
 

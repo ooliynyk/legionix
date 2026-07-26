@@ -34,6 +34,12 @@ Before every live run, make the preconditions explicit:
 ./scripts/e2e-preflight.sh
 ```
 
+An installed-build E2E must use `./scripts/install-local-build.sh <label>`
+without `--skip-gui-restart`. That flag is only for the GUI updater's own
+restart dialog or an explicit owner request. Confirm every running
+`legionix-gui` and `legionix-tray` resolves to the newly installed executable,
+not a `(deleted)` inode, before treating the installed GUI as tested.
+
 Before a thermal/load scenario, also inspect the current top CPU consumers.
 An unrelated enabled service or a stuck browser media process can keep the
 package hot and invalidate the idle baseline even when Legionix itself is

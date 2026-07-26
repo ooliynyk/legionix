@@ -79,6 +79,12 @@ For an ordinary patch release from a clean synchronized `main`, use
 Local system builds use `./scripts/install-local-build.sh <label>` and always
 carry a `-local.` prerelease identity. DKMS updates preserve the last working
 registration and never hot-unload an already resident bridge.
+For installed-GUI work, agents must use the script's normal restart flow.
+`--skip-gui-restart` is allowed only when the running GUI itself owns the
+post-install restart dialog or when the user explicitly requests it; avoiding
+window disruption is not a reason. After installation, verify every live
+`legionix-gui`/`legionix-tray` executable resolves to the new file and not a
+`(deleted)` inode before claiming installed E2E.
 
 ## Commands
 

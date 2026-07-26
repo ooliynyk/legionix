@@ -31,6 +31,12 @@ UI-only audit or ask for per-run permission.
 5. Inspect the window/element tree and use element IDs, properties,
    accessibility actions and event recording. Request narrowly scoped output.
 
+For installed-build E2E, install through the normal local-build restart flow.
+Do not pass `--skip-gui-restart` merely to avoid disturbing the user's window;
+that flag is reserved for the GUI's own restart-dialog flow or an explicit
+user request. Before testing, resolve `/proc/<pid>/exe` for every live
+`legionix-gui` and `legionix-tray` and reject stale `(deleted)` executables.
+
 ## Scenario discipline
 
 1. Record the initial UI state and firmware/kernel state.
