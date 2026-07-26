@@ -502,10 +502,11 @@ if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database -q /usr/share/applications 2>/dev/null || true
 fi
 
-# Restart / start legionix-gui after install. The GUI owns tray lifecycle
-# (spawns it on startup, kills+respawns on its own "Restart now" flow), so
-# the installer never touches the tray directly — restarting the GUI is
-# enough to bring the whole app onto the new binary.
+# Restart / start legionix-gui after install. A plain fresh GUI would preserve
+# any existing tray D-Bus owner, even when that owner still executes the
+# replaced `(deleted)` binary. Relaunch through the GUI's restart handoff so
+# it acquires the GUI singleton, stops the exact session tray owner, and then
+# spawns the newly installed tray companion.
 # `SKIP_GUI_RESTART=1` skips this entirely (GUI update button sets it
 # because it drives its own Slint restart dialog).
 restart_processes() {
@@ -549,7 +550,7 @@ restart_processes() {
     echo "-> restarting legionix-gui (pid $gui_pid) as $uname"
     kill "$gui_pid" 2>/dev/null || true
     sleep 1
-    su - "$uname" -c "$env_str setsid /usr/local/bin/legionix-gui </dev/null >/dev/null 2>&1 &" || true
+    su - "$uname" -c "$env_str setsid /usr/local/bin/legionix-gui --restart-after-pid $gui_pid </dev/null >/dev/null 2>&1 &" || true
 }
 restart_processes
 
