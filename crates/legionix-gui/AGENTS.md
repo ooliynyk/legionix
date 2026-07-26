@@ -41,12 +41,15 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
 - **Component size**: a page/component approaching ~400 lines gets split
   along visual-section boundaries into `components/`.
 - **Fan curve evidence**: collapse validated firmware records in Rust into one
-  ten-element Slint model. Every row contains only ordinal `1..10`, editable
-  level, CPU threshold and GPU threshold. Slint must never receive raw tables,
-  source rows, RPM arrays or a separate temperature axis. X uses the ordinal,
-  so all ten draggable points are evenly spaced. The tooltip renders exactly
-  CPU first and GPU second from that same row; disabled `127` sentinels never
-  cross the presentation boundary.
+  ten-element Slint model. Every row contains ordinal `1..10`, editable level,
+  CPU/GPU thresholds, and the CPU/GPU RPM lookup for the firmware level equal
+  to that ordinal. Slint must never receive raw tables, source rows, separate
+  RPM arrays, or a separate temperature-axis model. X geometry uses the
+  ordinal so all ten draggable points are evenly spaced, while its labels show
+  the real CPU thresholds. Y geometry and labels use real CPU RPM. The tooltip
+  renders exactly CPU first and GPU second, with temperature and current-level
+  RPM in each row; disabled `127` sentinels never cross the presentation
+  boundary.
 - **No DE branches** in look (root rule); capability checks (tray host
   presence) may branch on the environment, styling may not.
 - **Bounded telemetry polling**: Dashboard samples at the persisted Settings
@@ -54,11 +57,13 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
   pages stop polling, and hidden windows skip timer samples. Periodic samples
   use scan-free `Telemetry`; entering Settings and explicit actions may request
   full `Status` inventory. Do not restore a global full-status loop.
-- **Fan chart authority**: X is the point ordinal, never a temperature-derived
-  distance. CPU thresholds are the active `(fan 1,sensor 1)` prefix followed
-  by `(fan 1,sensor 4)` after `127`; GPU thresholds come from
-  `(fan 2,sensor 5)`. Y is the writable firmware level. Temperature values are
-  tooltip metadata and do not affect point geometry.
+- **Fan chart authority**: X distance is the point ordinal, never a
+  temperature-derived distance, but X labels are the real CPU thresholds.
+  CPU thresholds are the active `(fan 1,sensor 1)` prefix followed by
+  `(fan 1,sensor 4)` after `127`; GPU thresholds come from
+  `(fan 2,sensor 5)`. Y maps the writable firmware level through the validated
+  CPU RPM table and displays real RPM values. GPU temperature/RPM remain the
+  second tooltip row and do not affect point geometry.
 - **Fan telemetry names**: show localized CPU/GPU names only from the
   structured driver role, preserve arbitrary driver labels, and number
   auxiliary fans separately with their firmware capability ID when known.

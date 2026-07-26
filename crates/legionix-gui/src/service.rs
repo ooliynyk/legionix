@@ -385,6 +385,8 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
                     level: point.level as i32,
                     cpu_temperature: point.cpu_temperature as i32,
                     gpu_temperature: point.gpu_temperature as i32,
+                    cpu_rpm: point.cpu_rpm as i32,
+                    gpu_rpm: point.gpu_rpm as i32,
                 })
                 .collect::<Vec<_>>(),
         )));
@@ -717,6 +719,8 @@ struct FanCurveDisplayPoint {
     level: u8,
     cpu_temperature: u32,
     gpu_temperature: u32,
+    cpu_rpm: u32,
+    gpu_rpm: u32,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -762,6 +766,7 @@ fn fan_curve_presentation(
             && high.temps_c.windows(2).all(|pair| pair[0] <= pair[1])
             && gpu.temps_c.iter().all(|temp| *temp < 127)
             && gpu.temps_c.windows(2).all(|pair| pair[0] <= pair[1])
+            && low.speeds_rpm == high.speeds_rpm
             && [*low, *high, *gpu].into_iter().all(rpm_axis_valid)
     });
 
@@ -779,6 +784,8 @@ fn fan_curve_presentation(
                     level: levels.get(stage).copied().unwrap_or(stage as u8 + 1),
                     cpu_temperature,
                     gpu_temperature: gpu.temps_c[stage],
+                    cpu_rpm: high.speeds_rpm[stage],
+                    gpu_rpm: gpu.speeds_rpm[stage],
                 }
             })
             .collect();
@@ -796,6 +803,8 @@ fn fan_curve_presentation(
                 level: levels.get(stage).copied().unwrap_or(stage as u8 + 1),
                 cpu_temperature: 0,
                 gpu_temperature: 0,
+                cpu_rpm: 0,
+                gpu_rpm: 0,
             })
             .collect(),
     }
@@ -1463,6 +1472,22 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![53, 53, 53, 53, 56, 59, 63, 68, 74, 74]
         );
+        assert_eq!(
+            presentation
+                .points
+                .iter()
+                .map(|point| point.cpu_rpm)
+                .collect::<Vec<_>>(),
+            cpu_rpms
+        );
+        assert_eq!(
+            presentation
+                .points
+                .iter()
+                .map(|point| point.gpu_rpm)
+                .collect::<Vec<_>>(),
+            gpu_rpms
+        );
     }
 
     #[test]
@@ -1488,7 +1513,10 @@ mod tests {
             presentation
                 .points
                 .iter()
-                .all(|point| point.cpu_temperature == 0 && point.gpu_temperature == 0)
+                .all(|point| point.cpu_temperature == 0
+                    && point.gpu_temperature == 0
+                    && point.cpu_rpm == 0
+                    && point.gpu_rpm == 0)
         );
         assert_eq!(
             presentation

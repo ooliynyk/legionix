@@ -133,6 +133,7 @@ pub fn ui_text(lang: Lang) -> UiText {
         fan_curve_apply: s("perf.fan_curve_apply", lang),
         fan_curve_reset: s("perf.fan_curve_reset", lang),
         fan_curve_y_label: s("perf.fan_curve_y_label", lang),
+        fan_curve_level: s("perf.fan_curve_level", lang),
         fan_curve_table: s("perf.fan_curve_table", lang),
         fan_curve_custom_required: s("perf.fan_curve_custom_required", lang),
         fan_curve_switch_apply: s("perf.fan_curve_switch_apply", lang),

@@ -30,12 +30,42 @@ export component FanCurveChart inherits Rectangle {
         property <int> active-index: -1;
         property <int> tooltip-index:
             self.active-index >= 0 ? self.active-index : self.hover-index;
+        property <bool> has-real-data:
+            root.points.length == 10
+            && root.points[0].cpu-temperature > 0
+            && root.points[9].cpu-temperature > root.points[0].cpu-temperature
+            && root.points[0].cpu-rpm > 0
+            && root.points[9].cpu-rpm > root.points[0].cpu-rpm;
+        property <int> rpm-step: self.has-real-data
+            && root.points[9].cpu-rpm - root.points[0].cpu-rpm <= 2500
+            ? 500
+            : 1000;
+        property <int> rpm-min: self.has-real-data
+            ? root.points[0].cpu-rpm
+            : 1;
+        property <int> rpm-max: self.has-real-data
+            ? root.points[9].cpu-rpm
+            : 10;
         pure function axis-x-value(i: int) -> float {
             root.points[i].index - 1
         }
 
+        pure function cpu-rpm-for-level(level: int) -> int {
+            root.points.length == 10 && level >= 1 && level <= 10
+                ? root.points[level - 1].cpu-rpm
+                : 0
+        }
+
+        pure function gpu-rpm-for-level(level: int) -> int {
+            root.points.length == 10 && level >= 1 && level <= 10
+                ? root.points[level - 1].gpu-rpm
+                : 0
+        }
+
         pure function axis-y-value(i: int) -> float {
-            10 - root.points[i].level
+            self.has-real-data
+                ? self.rpm-max - self.cpu-rpm-for-level(root.points[i].level)
+                : 10 - root.points[i].level
         }
 
         pure function point-x(i: int) -> length {
@@ -47,7 +77,11 @@ export component FanCurveChart inherits Rectangle {
 
         pure function level-y(level: int) -> length {
             self.margin-top + self.point-inset
-                + (self.plot-h - 2 * self.point-inset) * (10 - level) / 9
+                + (self.plot-h - 2 * self.point-inset)
+                    * (self.has-real-data
+                        ? self.rpm-max - self.cpu-rpm-for-level(level)
+                        : 10 - level)
+                    / (self.has-real-data ? self.rpm-max - self.rpm-min : 9)
         }
 
         pure function point-y(i: int) -> length {
@@ -67,32 +101,83 @@ export component FanCurveChart inherits Rectangle {
                 : 1
         }
 
-        for level[j] in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] : Rectangle {
+        for tick[j] in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] : Rectangle {
+            property <int> rpm: chart.rpm-min + tick * chart.rpm-step;
+            visible: chart.has-real-data && self.rpm < chart.rpm-max;
             background: Theme.border;
             opacity: 0.48;
             height: Theme.border-width;
             x: chart.margin-left;
-            y: chart.level-y(level);
+            y: chart.margin-top + chart.point-inset
+                + (chart.plot-h - 2 * chart.point-inset)
+                    * (chart.rpm-max - self.rpm)
+                    / (chart.rpm-max - chart.rpm-min);
             width: chart.plot-w;
         }
-        for level[j] in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] : Text {
-            visible: level == 1 || level == 5 || level == 10;
-            text: "L" + level;
+        for tick[j] in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] : Text {
+            property <int> rpm: chart.rpm-min + tick * chart.rpm-step;
+            visible: chart.has-real-data && self.rpm < chart.rpm-max;
+            text: self.rpm;
             color: Theme.text-muted;
             font-size: Theme.font-small;
             width: chart.margin-left - Theme.control-gap;
             horizontal-alignment: right;
             x: 0px;
-            y: chart.level-y(level) - self.preferred-height / 2;
+            y: chart.margin-top + chart.point-inset
+                + (chart.plot-h - 2 * chart.point-inset)
+                    * (chart.rpm-max - self.rpm)
+                    / (chart.rpm-max - chart.rpm-min)
+                - self.preferred-height / 2;
+        }
+        Rectangle {
+            visible: chart.has-real-data;
+            background: Theme.border;
+            opacity: 0.48;
+            height: Theme.border-width;
+            x: chart.margin-left;
+            y: chart.margin-top + chart.point-inset;
+            width: chart.plot-w;
+        }
+        Text {
+            visible: chart.has-real-data;
+            text: chart.rpm-max;
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+            width: chart.margin-left - Theme.control-gap;
+            horizontal-alignment: right;
+            x: 0px;
+            y: chart.margin-top + chart.point-inset - self.preferred-height / 2;
+        }
+        Text {
+            visible: chart.has-real-data;
+            text: "RPM";
+            color: Theme.text-secondary;
+            font-size: Theme.font-small;
+            font-weight: 700;
+            width: chart.margin-left - Theme.control-gap;
+            horizontal-alignment: right;
+            x: 0px;
+            y: chart.margin-top;
         }
 
         for point[i] in root.points : Text {
-            text: point.index;
+            text: chart.has-real-data ? point.cpu-temperature + "°" : point.index;
             color: Theme.text-muted;
             font-size: Theme.font-small;
             width: Theme.fan-curve-tick-width;
             horizontal-alignment: center;
             x: chart.point-x(i) - self.width / 2;
+            y: chart.height - chart.margin-bottom + Theme.control-gap / 2;
+        }
+        Text {
+            visible: chart.has-real-data;
+            text: root.t.cpu + " °C";
+            color: Theme.text-secondary;
+            font-size: Theme.font-small;
+            font-weight: 700;
+            width: chart.margin-left - Theme.control-gap;
+            horizontal-alignment: right;
+            x: 0px;
             y: chart.height - chart.margin-bottom + Theme.control-gap / 2;
         }
 
@@ -113,7 +198,9 @@ export component FanCurveChart inherits Rectangle {
             width: chart.plot-w - 2 * chart.point-inset;
             height: chart.plot-h - 2 * chart.point-inset;
             viewbox-width: max(1, root.points.length - 1);
-            viewbox-height: 9;
+            viewbox-height: chart.has-real-data
+                ? max(1, chart.rpm-max - chart.rpm-min)
+                : 9;
             fit: fill;
             commands: i == 0
                 ? "M " + chart.axis-x-value(0) + " " + chart.axis-y-value(0)
@@ -254,7 +341,9 @@ export component FanCurveChart inherits Rectangle {
                 text: chart.tooltip-index < 0 ? ""
                     : root.t.fan-curve-temperature + " #"
                         + root.points[chart.tooltip-index].index
-                        + " · L"
+                        + " · "
+                        + root.t.fan-curve-level
+                        + " "
                         + root.points[chart.tooltip-index].level;
                 color: Theme.text-primary;
                 font-size: Theme.font-body;
@@ -287,7 +376,17 @@ export component FanCurveChart inherits Rectangle {
                         : row == 0
                         ? root.points[chart.tooltip-index].cpu-temperature
                         : root.points[chart.tooltip-index].gpu-temperature;
-                    text: self.temperature > 0 ? self.temperature + "°C" : "—";
+                    property <int> rpm: chart.tooltip-index < 0 ? 0
+                        : row == 0
+                        ? chart.cpu-rpm-for-level(
+                            root.points[chart.tooltip-index].level,
+                        )
+                        : chart.gpu-rpm-for-level(
+                            root.points[chart.tooltip-index].level,
+                        );
+                    text: self.temperature > 0 && self.rpm > 0
+                        ? self.temperature + "°C · " + self.rpm + " RPM"
+                        : "—";
                     color: Theme.text-primary;
                     font-size: Theme.font-small;
                     font-weight: 600;

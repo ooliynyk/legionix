@@ -46,6 +46,10 @@ export struct FanCurvePoint {
     level: int,
     cpu-temperature: int,
     gpu-temperature: int,
+    // RPM lookup for the firmware level equal to `index`. A point whose
+    // editable level is N uses row N's CPU/GPU RPM.
+    cpu-rpm: int,
+    gpu-rpm: int,
 }
 
 export struct GpuEntry {
@@ -176,6 +180,7 @@ export struct UiText {
     fan-curve-apply: string,
     fan-curve-reset: string,
     fan-curve-y-label: string,
+    fan-curve-level: string,
     fan-curve-table: string,
     fan-curve-custom-required: string,
     fan-curve-switch-apply: string,

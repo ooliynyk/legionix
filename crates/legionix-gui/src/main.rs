@@ -677,6 +677,8 @@ mod layout_tests {
         app.set_fan_curve_supported(true);
         let point_temperatures = [40, 45, 50, 67, 72, 76, 80, 83, 88, 92];
         let gpu_temperatures = [53, 53, 53, 53, 56, 59, 63, 68, 74, 74];
+        let cpu_rpms = [2100, 2400, 2500, 2900, 3300, 3500, 4200, 4600, 5800, 6400];
+        let gpu_rpms = [2200, 2500, 2700, 3000, 3300, 3700, 4500, 4800, 6000, 6400];
         let levels = [1, 3, 4, 5, 5, 6, 8, 10, 10, 10];
         app.set_fan_curve_points(ModelRc::new(VecModel::from(
             point_temperatures
@@ -687,6 +689,8 @@ mod layout_tests {
                     level: levels[stage],
                     cpu_temperature,
                     gpu_temperature: gpu_temperatures[stage],
+                    cpu_rpm: cpu_rpms[stage],
+                    gpu_rpm: gpu_rpms[stage],
                 })
                 .collect::<Vec<_>>(),
         )));
