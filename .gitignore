@@ -18,6 +18,7 @@ target
 
 # Superpowers brainstorming/plan artifacts — local scratchpad, not shipped
 docs/superpowers/
+/local-data/
 .claude/*
 !.claude/agents/
 /legionix.iml
