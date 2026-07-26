@@ -6,11 +6,13 @@ tunables, telemetry. Rust workspace; GNOME-first UI polish happens on the
 
 ## DOX chain
 
-For any edit: read this file, then the `AGENTS.md` of every crate you touch
-(each crate dir has `CLAUDE.md` symlinked to its `AGENTS.md`). Nearest doc
-controls local details; no crate doc may weaken a rule here. After a
-meaningful change, update the closest owning `AGENTS.md` — docs are stable
-contracts, not changelogs. Dated design records go to `docs/plans/`.
+This file is the single canonical root contract. Root `AGENTS.md` is only a
+discovery shim that points here and must not duplicate project rules. For any
+edit, read this file, then the `AGENTS.md` of every crate you touch (each crate
+dir has `CLAUDE.md` symlinked to its `AGENTS.md`). Nearest docs control local
+details but may not weaken this contract. After a meaningful change, update
+the closest owning contract when its stable invariant changed. Contracts are
+not changelogs; dated design records go to `docs/plans/`.
 
 ## Architecture (one line each)
 
@@ -25,6 +27,21 @@ contracts, not changelogs. Dated design records go to `docs/plans/`.
 Dependency rule: UI crates depend on core; core depends only on hal; hal
 depends on nothing in-repo. Never the reverse. Cross-crate features route
 writes through `legionixd`.
+
+## Agent workflow
+
+- Read the relevant `docs/knowledge/` page and nearby code before changing
+  behavior.
+- Use `legionix-triage` before fixing a reported bug,
+  `legionix-deliberate-workflow` for ambiguous/cross-module work,
+  `legionix-release-provenance` for installed or published artifact reports,
+  and `legionix-rust-validation` after implementation.
+- Use `legionix-hardware-safety` as the execution protocol for
+  hardware-affecting work and `legionix-e2e` for live GUI/daemon/hardware
+  validation. These skills implement the standing authorization below; they
+  must not narrow it into a no-write or UI-only audit.
+- Prefer semantic Slint state, daemon/kernel read-back and bounded logs over
+  screenshots. Keep build caches and avoid repeating unchanged probes.
 
 ## Hardware safety (hard rules)
 
@@ -65,13 +82,17 @@ registration and never hot-unload an already resident bridge.
 
 ## Commands
 
-Allowed without asking: `cargo check/test/build/clippy` (add
-`export PATH="$HOME/.cargo/bin:$PATH"` first), tray preview
+Standing authorization covers exact Legionix service restarts, local
+test/install commands and product-driven hardware actions required by the
+workflows above; do not ask again merely because they elevate through the
+project's polkit/systemd path. Also allowed without asking:
+`cargo check/test/build/clippy` (add `export PATH="$HOME/.cargo/bin:$PATH"`
+first), tray preview
 (`cargo test -p legionix-tray --release -- --ignored writes_visual_preview_sheet`
 → `/tmp/legionix-tray-preview-{digits,dial}.png`), SVG preview via
-`gdk-pixbuf-thumbnailer`. Needs explicit approval: anything under `sudo`
-(installs to `/usr/local/bin`), `git push`, killing user processes other than
-`legionix-gui`/`legionix-tray`.
+`gdk-pixbuf-thumbnailer`. Unrelated ad-hoc `sudo`, `git push`, and killing user
+processes other than exact `legionix-gui`/`legionix-tray` targets remain
+outside that standing authorization.
 
 ## User preferences
 
@@ -87,4 +108,4 @@ Allowed without asking: `cargo check/test/build/clippy` (add
 - `crates/legionix-gui/AGENTS.md` — Slint structure, theming, i18n, layout rules.
 - `crates/legionix-tray/AGENTS.md` — icon styles, pixel rules, preview flow.
 - `crates/legionix-hal/AGENTS.md` — GPU/compositor tuning limits.
-- `AGENTS.md` (root) — upstream agent workflow (delegation, e2e, context economy).
+- `AGENTS.md` (root) — discovery shim pointing to this canonical contract.

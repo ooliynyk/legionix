@@ -24,4 +24,6 @@ an active local session to manage settings without passwords.
 ## Verification
 
 `cargo check -p legionixd && cargo test -p legionixd`; live smoke only via
-`systemctl restart legionixd` + `legionix status` (needs approval — sudo).
+exact `systemctl restart legionixd` + `legionix status`. The root standing E2E
+authorization covers that service restart when needed for validation; verify
+the exact unit, status and matching binary before continuing.

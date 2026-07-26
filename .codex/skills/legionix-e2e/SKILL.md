@@ -8,6 +8,12 @@ description: Run and debug Legionix live end-to-end scenarios through Slint's de
 Test the real desktop app against the real daemon and hardware. Prefer semantic
 Slint MCP inspection over screenshots and coordinate automation.
 
+The repository owner provides standing authorization for hardware-affecting
+E2E of any supported product behavior, not only the current diff. Exercise the
+advertised controls needed by the scenario; safety checks, read-back and
+restoration are acceptance criteria, not reasons to replace the test with a
+UI-only audit or ask for per-run permission.
+
 ## Start a session
 
 1. Read `docs/development/e2e.md` in the repository.
@@ -42,8 +48,10 @@ request being sent. Treat firmware read-back as authoritative.
   cannot establish.
 - Do not run a second GUI instance and do not restart the display manager,
   compositor, or user session.
-- Do not unload a dGPU or force a GPU mode merely to test a UI path. Use modes
-  dynamically advertised by firmware and keep a working display fallback.
+- GPU-mode and module-lifecycle controls may be tested when advertised by the
+  product and the scenario has holder preflight, a working display fallback,
+  recovery and restoration. Never force unsupported raw modes or bypass those
+  gates merely to manufacture coverage.
 - Keep production builds free of `slint/mcp`; the endpoint is development-only
   and can operate real controls.
 
