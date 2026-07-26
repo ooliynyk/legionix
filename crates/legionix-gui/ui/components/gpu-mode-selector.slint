@@ -4,6 +4,7 @@
 import { ComboBox } from "std-widgets.slint";
 import { UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
+import { SettingsNotice } from "settings-notice.slint";
 
 export component GpuModeSelector inherits VerticalLayout {
     in property <UiText> t;
@@ -33,16 +34,12 @@ export component GpuModeSelector inherits VerticalLayout {
             }
         }
     }
-    if root.gpu-mode-switching : Text {
+    if root.gpu-mode-switching : SettingsNotice {
         text: root.t.gpu-mode-pending;
-        color: Theme.text-muted;
-        font-size: Theme.font-small;
-        wrap: word-wrap;
+        tone: 0;
     }
-    if root.gpu-mode-detail != "" : Text {
+    if root.gpu-mode-detail != "" : SettingsNotice {
         text: root.gpu-mode-detail;
-        color: root.gpu-mode-detail-error ? Theme.text-error : Theme.text-muted;
-        font-size: Theme.font-small;
-        wrap: word-wrap;
+        tone: root.gpu-mode-detail-error ? 3 : 0;
     }
 }

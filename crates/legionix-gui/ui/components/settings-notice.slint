@@ -1,0 +1,66 @@
+import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
+
+// Compact, wrapping feedback used for asynchronous and capability-dependent
+// settings states. tone: 0 = neutral, 1 = accent, 2 = warning, 3 = error.
+export component SettingsNotice inherits Rectangle {
+    in property <string> text;
+    in property <int> tone: 0;
+
+    accessible-role: region;
+    accessible-label: root.text;
+    min-width: 0px;
+    min-height: notice-content.preferred-height + 16px;
+    border-radius: Theme.card-radius / 2;
+    border-width: Theme.border-width;
+    border-color: root.tone == 3
+        ? Theme.text-error
+        : root.tone == 2
+            ? Theme.text-warn
+            : root.tone == 1
+                ? Theme.accent
+                : Theme.border;
+    background: root.tone == 3
+        ? Theme.settings-error-bg
+        : root.tone == 2
+            ? Theme.settings-warning-bg
+            : root.tone == 1
+                ? Theme.settings-accent-bg
+                : Theme.bg-hover-alt;
+
+    notice-content := HorizontalLayout {
+        x: 10px;
+        y: 8px;
+        width: parent.width - 20px;
+        spacing: 8px;
+        alignment: start;
+
+        Icon {
+            source: root.tone >= 2
+                ? @image-url("../../assets/icons/alert-triangle.svg")
+                : @image-url("../../assets/icons/info-circle.svg");
+            tint: root.tone == 3
+                ? Theme.text-error
+                : root.tone == 2
+                    ? Theme.text-warn
+                    : root.tone == 1
+                        ? Theme.accent
+                        : Theme.text-secondary;
+            size: 16px;
+        }
+        Text {
+            min-width: 0px;
+            horizontal-stretch: 1;
+            text: root.text;
+            color: root.tone == 3
+                ? Theme.text-error
+                : root.tone == 2
+                    ? Theme.text-warn
+                    : root.tone == 1
+                        ? Theme.text-primary
+                        : Theme.text-secondary;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+    }
+}

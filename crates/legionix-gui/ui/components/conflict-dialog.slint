@@ -1,6 +1,6 @@
-import { Button } from "std-widgets.slint";
 import { UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
+import { DialogActionGroup } from "dialog-action-group.slint";
 
 export component ConflictDialog inherits Rectangle {
     in property <UiText> t;
@@ -9,20 +9,27 @@ export component ConflictDialog inherits Rectangle {
     callback overwrite;
     callback rename;
     callback skip;
+    out property <bool> layout-ok:
+        dialog-card.x >= 0px
+        && dialog-card.y >= 0px
+        && dialog-card.x + dialog-card.width <= root.width
+        && dialog-card.y + dialog-card.height <= root.height;
 
     visible: root.shown;
     background: #00000080;
 
-    Rectangle {
-        width: 420px;
-        height: 200px;
+    dialog-card := Rectangle {
+        width: min(600px, parent.width - 48px);
+        height: dialog-content.preferred-height + 40px;
         border-radius: 12px;
         background: Theme.bg-card;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
 
-        VerticalLayout {
-            padding: 20px;
+        dialog-content := VerticalLayout {
+            x: 20px;
+            y: 20px;
+            width: parent.width - 40px;
             spacing: 12px;
 
             Text {
@@ -30,7 +37,7 @@ export component ConflictDialog inherits Rectangle {
                 color: Theme.text-primary;
                 font-size: Theme.font-heading;
                 font-weight: 600;
-                overflow: elide;
+                wrap: word-wrap;
             }
             Text {
                 text: root.message;
@@ -38,23 +45,14 @@ export component ConflictDialog inherits Rectangle {
                 font-size: Theme.font-body;
                 wrap: word-wrap;
             }
-            Rectangle { }
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: end;
-                Button {
-                    text: root.t.preset-skip;
-                    clicked => { root.skip(); }
-                }
-                Button {
-                    text: root.t.preset-rename;
-                    clicked => { root.rename(); }
-                }
-                Button {
-                    text: root.t.preset-overwrite;
-                    primary: true;
-                    clicked => { root.overwrite(); }
-                }
+            Rectangle { height: 8px; }
+            DialogActionGroup {
+                first-text: root.t.preset-skip;
+                second-text: root.t.preset-rename;
+                primary-text: root.t.preset-overwrite;
+                first => { root.skip(); }
+                second => { root.rename(); }
+                primary => { root.overwrite(); }
             }
         }
     }

@@ -20,7 +20,6 @@ import { PresetLeaveDialog } from "components/preset-leave-dialog.slint";
 import { DashboardPage } from "pages/dashboard.slint";
 import { PerformancePage } from "pages/performance.slint";
 import { BatteryPage } from "pages/battery.slint";
-import { SystemPage } from "pages/system.slint";
 import { SettingsPage } from "pages/settings.slint";
 
 export component AppWindow inherits Window {
@@ -52,7 +51,12 @@ export component AppWindow inherits Window {
     out property <bool> dashboard-action-layout-ok: true;
     in-out property <int> settings-active-tab: 0;
     out property <bool> settings-gpu-tab-shows-dgpu:
-        root.page == 4 && root.settings-active-tab == 1 && root.has-dgpu;
+        root.page == 3 && root.settings-active-tab == 1 && root.has-dgpu;
+    out property <bool> settings-tab-layout-ok: false;
+    out property <bool> preset-dialog-layout-ok:
+        conflict-dialog.layout-ok
+        && clamp-dialog.layout-ok
+        && preset-leave-dialog.layout-ok;
     out property <length> settings-scroll-viewport-y: 0px;
     out property <length> settings-scroll-bottom-y: 0px;
     out property <bool> performance-preset-layout-ok: true;
@@ -749,16 +753,10 @@ export component AppWindow inherits Window {
                     clicked => { root.request-page(2); }
                 }
                 NavItem {
-                    icon-source: @image-url("../assets/icons/info.svg");
-                    label: root.t.system;
-                    active: root.page == 3;
-                    clicked => { root.request-page(3); }
-                }
-                NavItem {
                     icon-source: @image-url("../assets/icons/sliders-horizontal.svg");
                     label: root.t.settings;
-                    active: root.page == 4;
-                    clicked => { root.request-page(4); }
+                    active: root.page == 3;
+                    clicked => { root.request-page(3); }
                 }
                 Rectangle { }
                 TouchArea {
@@ -845,7 +843,7 @@ export component AppWindow inherits Window {
                 open-perf-page => { root.request-page(1); }
                 open-gpu-settings => {
                     root.settings-active-tab = 1;
-                    root.request-page(4);
+                    root.request-page(3);
                 }
                 profile: root.profile;
                 profile-index: root.profile-index;
@@ -991,14 +989,12 @@ export component AppWindow inherits Window {
                 set-rapid-charge(v) => { root.set-rapid-charge(v); }
             }
 
-            // System
-            if root.page == 3 : SystemPage {
-                t: root.t;
-                sysinfo: root.sysinfo;
-            }
-
             // Settings
-            if root.page == 4 : SettingsPage {
+            if root.page == 3 : settings-page := SettingsPage {
+                init => { root.settings-tab-layout-ok = self.tab-layout-ok; }
+                changed tab-layout-ok => {
+                    root.settings-tab-layout-ok = self.tab-layout-ok;
+                }
                 changed scroll-viewport-y => {
                     root.settings-scroll-viewport-y = self.scroll-viewport-y;
                 }
@@ -1022,6 +1018,7 @@ export component AppWindow inherits Window {
                 preset-on-battery-index: root.preset-on-battery-index;
                 app-rules: root.app-rules;
                 rule-profile-options: root.choices-display;
+                sysinfo: root.sysinfo;
                 set-language(i) => { root.set-language(i); }
                 set-autostart(v) => { root.set-autostart(v); }
                 set-dashboard-refresh-interval(v) => { root.set-dashboard-refresh-interval(v); }
@@ -1089,7 +1086,7 @@ export component AppWindow inherits Window {
     // declaration-order z-stacking puts them ABOVE the nav rail and page
     // content. Placed before the tooltip overlay so the tooltip still
     // outranks a modal (rare, but correct).
-    ConflictDialog {
+    conflict-dialog := ConflictDialog {
         t: root.t;
         message: root.conflict-message;
         shown: root.conflict-shown;
@@ -1097,7 +1094,7 @@ export component AppWindow inherits Window {
         rename => { root.conflict-rename(); }
         skip => { root.conflict-skip(); }
     }
-    ClampDialog {
+    clamp-dialog := ClampDialog {
         t: root.t;
         shown: root.clamp-shown;
         preset-name: root.clamp-preset-name;
@@ -1123,7 +1120,7 @@ export component AppWindow inherits Window {
             }
         }
     }
-    PresetLeaveDialog {
+    preset-leave-dialog := PresetLeaveDialog {
         t: root.t;
         shown: root.preset-leave-shown;
         need-save: root.preset-leave-save-needed;

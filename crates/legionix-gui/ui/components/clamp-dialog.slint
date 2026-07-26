@@ -1,6 +1,6 @@
-import { Button } from "std-widgets.slint";
 import { UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
+import { DialogActionGroup } from "dialog-action-group.slint";
 
 // Confirmation shown when the user clicks "Apply changes" while at least one
 // slider setpoint lies outside the firmware [min..max]. Explains that those
@@ -13,13 +13,18 @@ export component ClampDialog inherits Rectangle {
     callback apply-only;
     callback apply-save;
     callback cancel;
+    out property <bool> layout-ok:
+        dialog-card.x >= 0px
+        && dialog-card.y >= 0px
+        && dialog-card.x + dialog-card.width <= root.width
+        && dialog-card.y + dialog-card.height <= root.height;
 
     visible: root.shown;
     background: #00000090;
 
-    Rectangle {
-        width: 480px;
-        height: 260px;
+    dialog-card := Rectangle {
+        width: min(620px, parent.width - 48px);
+        height: dialog-content.preferred-height + 40px;
         border-radius: 12px;
         background: Theme.bg-card;
         border-width: 1px;
@@ -29,8 +34,10 @@ export component ClampDialog inherits Rectangle {
         drop-shadow-blur: 20px;
         drop-shadow-color: #000000a0;
 
-        VerticalLayout {
-            padding: 20px;
+        dialog-content := VerticalLayout {
+            x: 20px;
+            y: 20px;
+            width: parent.width - 40px;
             spacing: 12px;
 
             Text {
@@ -46,24 +53,15 @@ export component ClampDialog inherits Rectangle {
                 font-size: Theme.font-body;
                 wrap: word-wrap;
             }
-            Rectangle { }
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: end;
-                Button {
-                    text: root.t.preset-cancel;
-                    clicked => { root.cancel(); }
-                }
-                Button {
-                    text: root.t.clamp-apply-only;
-                    clicked => { root.apply-only(); }
-                }
-                Button {
-                    text: root.t.clamp-apply-save;
-                    primary: true;
-                    enabled: root.preset-name != "";
-                    clicked => { root.apply-save(); }
-                }
+            Rectangle { height: 8px; }
+            DialogActionGroup {
+                first-text: root.t.preset-cancel;
+                second-text: root.t.clamp-apply-only;
+                primary-text: root.t.clamp-apply-save;
+                primary-enabled: root.preset-name != "";
+                first => { root.cancel(); }
+                second => { root.apply-only(); }
+                primary => { root.apply-save(); }
             }
         }
     }

@@ -1,27 +1,69 @@
 import { ScrollView } from "std-widgets.slint";
-import { AppRuleRow, UiText } from "../types.slint";
+import { AppRuleRow, InfoRow, UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
+import { Icon } from "../components/icon.slint";
 import { SettingsGeneral } from "../components/settings-general.slint";
 import { SettingsGpu } from "../components/settings-gpu.slint";
 import { SettingsAppearance } from "../components/settings-appearance.slint";
+import { SettingsSystem } from "../components/settings-system.slint";
 
 component SettingsTab inherits Rectangle {
     in property <string> label;
+    in property <image> icon-source;
     in property <bool> selected;
+    out property <bool> label-fits: tab-label.preferred-width <= tab-label.width;
     callback clicked;
 
-    height: 38px;
-    border-radius: 8px;
-    background: root.selected ? Theme.bg-card : (tab-touch.has-hover ? Theme.bg-hover : transparent);
+    height: 50px;
+    min-width: 0px;
+    border-radius: Theme.card-radius - 4px;
+    border-width: root.selected ? Theme.border-width : 0px;
+    border-color: Theme.border;
+    background: root.selected
+        ? Theme.bg-card
+        : (tab-touch.has-hover ? Theme.bg-hover : transparent);
 
-    Text {
-        text: root.label;
-        color: root.selected ? Theme.text-primary : Theme.text-secondary;
-        font-size: Theme.font-body;
-        font-weight: root.selected ? 700 : 500;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        overflow: elide;
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 4px;
+        spacing: 6px;
+        alignment: center;
+
+        Rectangle {
+            width: 24px;
+            height: 24px;
+            border-radius: 7px;
+            background: root.selected ? Theme.settings-tab-icon-bg : transparent;
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                source: root.icon-source;
+                tint: root.selected ? Theme.accent : Theme.text-secondary;
+                size: 15px;
+            }
+        }
+        tab-label := Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.label;
+            color: root.selected ? Theme.text-primary : Theme.text-secondary;
+            // Keep all four localized labels fully visible at the supported
+            // minimum width. Page content still follows the user's full text
+            // scale; this compact navigation rail is capped independently.
+            font-size: min(Theme.font-body, 15px);
+            font-weight: root.selected ? 700 : 600;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    if root.selected : Rectangle {
+        x: 12px;
+        y: parent.height - 3px;
+        width: parent.width - 24px;
+        height: 3px;
+        border-radius: 2px;
+        background: Theme.accent;
     }
 
     tab-touch := TouchArea {
@@ -50,6 +92,7 @@ export component SettingsPage inherits VerticalLayout {
     in property <int> preset-on-battery-index;
     in property <[AppRuleRow]> app-rules;
     in property <[string]> rule-profile-options;
+    in property <[InfoRow]> sysinfo;
     callback set-language(int);
     callback set-autostart(bool);
     callback set-dashboard-refresh-interval(int);
@@ -109,6 +152,16 @@ export component SettingsPage inherits VerticalLayout {
     callback set-igpu-primary(bool);
     callback set-nvidia-loaded(bool);
     callback set-nvidia-boot-blacklisted(bool);
+    out property <bool> tab-layout-ok:
+        general-tab.label-fits
+        && gpu-tab.label-fits
+        && appearance-tab.label-fits
+        && system-tab.label-fits
+        && general-tab.x >= 0px
+        && general-tab.x + general-tab.width <= gpu-tab.x
+        && gpu-tab.x + gpu-tab.width <= appearance-tab.x
+        && appearance-tab.x + appearance-tab.width <= system-tab.x
+        && system-tab.x + system-tab.width <= tabs-shell.width;
 
     // Export the scroll contract for semantic/headless regression tests.
     out property <length> scroll-viewport-y: settings-scroll.viewport-y;
@@ -124,30 +177,69 @@ export component SettingsPage inherits VerticalLayout {
     padding: Theme.page-padding;
     spacing: Theme.page-spacing;
 
-    Text {
-        text: root.t.settings;
-        color: Theme.text-primary;
-        font-size: Theme.font-heading;
-        font-weight: 700;
-        overflow: elide;
+    HorizontalLayout {
+        height: 42px;
+        spacing: 12px;
+        Rectangle {
+            width: 38px;
+            height: 38px;
+            border-radius: 11px;
+            background: Theme.settings-tab-icon-bg;
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                source: @image-url("../../assets/icons/settings.svg");
+                tint: Theme.accent;
+                size: 20px;
+            }
+        }
+        Text {
+            min-width: 0px;
+            horizontal-stretch: 1;
+            text: root.t.settings;
+            color: Theme.text-primary;
+            font-size: Theme.font-heading;
+            font-weight: 700;
+            vertical-alignment: center;
+            overflow: elide;
+        }
     }
 
-    HorizontalLayout {
-        spacing: 8px;
-        general-tab := SettingsTab {
-            label: root.t.settings-general;
-            selected: root.active-tab == 0;
-            clicked => { root.active-tab = 0; }
-        }
-        gpu-tab := SettingsTab {
-            label: root.t.settings-gpu;
-            selected: root.active-tab == 1;
-            clicked => { root.active-tab = 1; }
-        }
-        appearance-tab := SettingsTab {
-            label: root.t.settings-appearance;
-            selected: root.active-tab == 2;
-            clicked => { root.active-tab = 2; }
+    tabs-shell := Rectangle {
+        height: 64px;
+        min-width: 0px;
+        border-radius: Theme.card-radius;
+        border-width: Theme.border-width;
+        border-color: Theme.border;
+        background: Theme.settings-tabs-bg;
+
+        HorizontalLayout {
+            padding: 6px;
+            spacing: 6px;
+            general-tab := SettingsTab {
+                label: root.t.settings-general;
+                icon-source: @image-url("../../assets/icons/settings.svg");
+                selected: root.active-tab == 0;
+                clicked => { root.active-tab = 0; }
+            }
+            gpu-tab := SettingsTab {
+                label: root.t.settings-gpu;
+                icon-source: @image-url("../../assets/icons/gpu.svg");
+                selected: root.active-tab == 1;
+                clicked => { root.active-tab = 1; }
+            }
+            appearance-tab := SettingsTab {
+                label: root.t.settings-appearance;
+                icon-source: @image-url("../../assets/icons/palette.svg");
+                selected: root.active-tab == 2;
+                clicked => { root.active-tab = 2; }
+            }
+            system-tab := SettingsTab {
+                label: root.t.system;
+                icon-source: @image-url("../../assets/icons/info-circle.svg");
+                selected: root.active-tab == 3;
+                clicked => { root.active-tab = 3; }
+            }
         }
     }
 
@@ -244,6 +336,10 @@ export component SettingsPage inherits VerticalLayout {
                 set-font-scale(i) => { root.set-font-scale(i); }
                 set-theme(i) => { root.set-theme(i); }
                 set-tray-icon-style(i) => { root.set-tray-icon-style(i); }
+            }
+
+            if root.active-tab == 3 : SettingsSystem {
+                sysinfo: root.sysinfo;
             }
         }
     }

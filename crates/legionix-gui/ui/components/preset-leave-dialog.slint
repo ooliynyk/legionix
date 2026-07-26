@@ -1,6 +1,6 @@
-import { Button } from "std-widgets.slint";
 import { UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
+import { DialogActionGroup } from "dialog-action-group.slint";
 
 // Guards navigation and preset switching when the Performance editor owns
 // changes that have not yet been saved and/or applied.
@@ -13,12 +13,18 @@ export component PresetLeaveDialog inherits Rectangle {
     callback primary;
     callback discard;
     callback cancel;
+    out property <bool> layout-ok:
+        dialog-card.x >= 0px
+        && dialog-card.y >= 0px
+        && dialog-card.x + dialog-card.width <= root.width
+        && dialog-card.y + dialog-card.height <= root.height
+        && dialog-content.x + dialog-content.width <= dialog-card.width;
 
     visible: root.shown;
     background: Theme.modal-scrim;
 
-    Rectangle {
-        width: 500px;
+    dialog-card := Rectangle {
+        width: min(620px, parent.width - 48px);
         height: dialog-content.preferred-height + 40px;
         border-radius: Theme.card-radius;
         background: Theme.bg-card;
@@ -53,29 +59,18 @@ export component PresetLeaveDialog inherits Rectangle {
                 wrap: word-wrap;
             }
             Rectangle { height: 8px; }
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: end;
-                Button {
-                    text: root.t.preset-cancel;
-                    enabled: !root.busy;
-                    clicked => { root.cancel(); }
-                }
-                Button {
-                    text: root.t.preset-leave-discard;
-                    enabled: !root.busy;
-                    clicked => { root.discard(); }
-                }
-                Button {
-                    text: root.need-save && root.need-apply
-                        ? root.t.preset-apply-save
-                        : root.need-save
-                            ? root.t.preset-save
-                            : root.t.apply-preset;
-                    primary: true;
-                    enabled: !root.busy;
-                    clicked => { root.primary(); }
-                }
+            DialogActionGroup {
+                first-text: root.t.preset-cancel;
+                second-text: root.t.preset-leave-discard;
+                primary-text: root.need-save && root.need-apply
+                    ? root.t.preset-apply-save
+                    : root.need-save
+                        ? root.t.preset-save
+                        : root.t.apply-preset;
+                actions-enabled: !root.busy;
+                first => { root.cancel(); }
+                second => { root.discard(); }
+                primary => { root.primary(); }
             }
         }
     }

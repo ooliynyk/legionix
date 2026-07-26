@@ -1,0 +1,57 @@
+import { InfoRow } from "../types.slint";
+import { Theme } from "../theme.slint";
+
+// System inventory lives inside Settings so it shares the same navigation,
+// scroll viewport and visual grid as the configurable sections.
+export component SettingsSystem inherits VerticalLayout {
+    in property <[InfoRow]> sysinfo;
+
+    spacing: Theme.control-gap;
+    min-width: 0px;
+
+    for r[i] in root.sysinfo : Rectangle {
+        accessible-role: region;
+        accessible-label: r.key;
+        background: Theme.bg-card;
+        border-radius: Theme.card-radius;
+        border-width: Theme.border-width;
+        border-color: Theme.border;
+        min-height: 62px;
+
+        HorizontalLayout {
+            padding: Theme.card-padding;
+            spacing: Theme.control-gap;
+
+            Rectangle {
+                width: 4px;
+                Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    width: 4px;
+                    height: 30px;
+                    border-radius: 2px;
+                    background: Theme.accent;
+                }
+            }
+            Text {
+                width: 190px;
+                text: r.key;
+                color: Theme.text-secondary;
+                font-size: Theme.font-body;
+                font-weight: 600;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+            Text {
+                min-width: 0px;
+                horizontal-stretch: 1;
+                text: r.value;
+                color: Theme.text-primary;
+                font-size: Theme.font-body;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    Rectangle { }
+}

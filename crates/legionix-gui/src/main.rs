@@ -64,10 +64,11 @@ fn tray_owner_pid() -> Option<u32> {
     .ok()
 }
 
-/// The fresh binary runs this handoff before acquiring the GUI singleton.
-/// A detached supervisor is more reliable than exec'ing a multithreaded
-/// Slint process in place and lets us wait for the exact session tray owner.
-fn finish_restart_handoff(old_gui_pid: u32) {
+/// The fresh binary runs this handoff while taking ownership of the GUI
+/// singleton before stopping the old tray. That ordering closes a restart
+/// race where another GUI could become primary, observe the old tray, and
+/// then lose it when this supervisor continued its stale cleanup.
+fn finish_restart_handoff(old_gui_pid: u32) -> Option<std::os::unix::net::UnixListener> {
     log::info!("restart supervisor: waiting for old GUI pid={old_gui_pid}");
     if !wait_for_process_exit(old_gui_pid, 80) {
         log::warn!("restart supervisor: old GUI did not exit; sending TERM");
@@ -79,12 +80,20 @@ fn finish_restart_handoff(old_gui_pid: u32) {
         }
     }
 
+    let listener = single_instance::acquire();
+    if listener.is_none() {
+        log::info!(
+            "restart supervisor: another GUI became primary; leaving the session tray intact"
+        );
+        return None;
+    }
+
     if let Some(pid) = tray_owner_pid() {
         log::info!("restart supervisor: stopping session tray owner pid={pid}");
         signal_process(pid, "-TERM");
         for _ in 0..50 {
             if tray_owner_pid().is_none() {
-                return;
+                return listener;
             }
             std::thread::sleep(Duration::from_millis(100));
         }
@@ -99,6 +108,7 @@ fn finish_restart_handoff(old_gui_pid: u32) {
             }
         }
     }
+    listener
 }
 
 /// True when legionix-tray owns an SNI icon on the session bus. Requires
@@ -277,11 +287,10 @@ fn main() -> Result<(), slint::PlatformError> {
     // module path so it's easy to find where a message came from.
     init_logging();
 
-    if let Some(pid) = restart_parent_pid() {
-        finish_restart_handoff(pid);
-    }
-
-    let listener = single_instance::acquire();
+    let listener = match restart_parent_pid() {
+        Some(pid) => finish_restart_handoff(pid),
+        None => single_instance::acquire(),
+    };
     if listener.is_none() {
         log::info!("another instance is already running, exiting");
         return Ok(());
@@ -372,17 +381,17 @@ fn main() -> Result<(), slint::PlatformError> {
             // Only pages that render live sensor scalars need polling:
             // Dashboard (0, tight) and Battery (2, relaxed). Others stop
             // the timer — no reason to redraw scalar strings under a
-            // static Performance / System / Settings screen.
+            // static Performance / Settings screen.
             restart(sensor_poll_interval_ms(page, dashboard_interval_ms.get()).unwrap_or(0));
-            if page == 4
+            if page == 3
                 && let Some(app) = weak.upgrade()
             {
                 service::refresh_sensors(&app);
             }
             // Clear the stale "up to date" / update-available banner when
-            // navigating away from Settings (page 4) so it doesn't linger
+            // navigating away from Settings (page 3) so it doesn't linger
             // across tab switches.
-            if page != 4
+            if page != 3
                 && let Some(app) = weak.upgrade()
             {
                 app.set_update_info_text("".into());
@@ -502,7 +511,7 @@ mod layout_tests {
     use legionix_core::i18n::Lang;
     use slint::{ComponentHandle, LogicalPosition, Model, ModelRc, PhysicalSize, VecModel};
 
-    use crate::{AppWindow, AttrRow, FanCurvePoint, GpuEntry, strings};
+    use crate::{AppWindow, AttrRow, FanCurvePoint, GpuEntry, InfoRow, strings};
 
     #[derive(Clone, Copy, Debug)]
     struct LayoutCase {
@@ -548,6 +557,25 @@ mod layout_tests {
         assert!(
             app.get_performance_preset_layout_ok(),
             "performance preset toolbar overflowed for {case:?}"
+        );
+    }
+
+    fn accessible_element(app: &AppWindow, label: &str) -> i_slint_backend_testing::ElementHandle {
+        ElementHandle::find_by_accessible_label(app, label)
+            .next()
+            .unwrap_or_else(|| panic!("missing accessible element {label:?}"))
+    }
+
+    fn assert_element_horizontally_bounded(app: &AppWindow, label: &str, width: f32) {
+        let element = accessible_element(app, label);
+        let position = element.absolute_position();
+        let size = element.size();
+        assert!(
+            position.x >= -0.5
+                && size.width > 0.0
+                && size.height > 0.0
+                && position.x + size.width <= width + 0.5,
+            "{label:?} escaped the logical viewport: position={position:?}, size={size:?}, width={width}"
         );
     }
 
@@ -632,7 +660,7 @@ mod layout_tests {
     }
 
     fn assert_settings_page_scrolls(app: &AppWindow) {
-        app.set_page(4);
+        app.set_page(3);
         app.set_settings_active_tab(0);
         app.window()
             .dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: 1.0 });
@@ -717,6 +745,146 @@ mod layout_tests {
                 .is_none(),
             "application-only restart remained visible when a kernel reboot is required"
         );
+    }
+
+    #[test]
+    fn settings_tabs_notices_and_preset_dialogs_stay_bounded() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = AppWindow::new().expect("create headless AppWindow");
+        app.set_page(3);
+        app.set_t(strings::ui_text(Lang::Uk));
+        app.set_text_scale(1.5);
+        app.set_bridge_available(true);
+        app.set_gpu_mode_options(ModelRc::new(VecModel::from(vec![0, 1, 2, 3])));
+        app.set_gpu_mode_option_labels(ModelRc::new(VecModel::from(vec![
+            "Гібридний".into(),
+            "Тільки iGPU".into(),
+            "Автоматичний".into(),
+            "Тільки dGPU".into(),
+        ])));
+        app.set_has_dgpu(true);
+        app.set_has_nvidia_dgpu(true);
+        app.set_has_igpu(false);
+        app.set_dgpu_runtime_known(true);
+        app.set_dgpu_runtime_active(true);
+        app.set_gpu_mode(1);
+        app.set_gpu_mode_switching(true);
+        app.set_gpu_mode_detail(
+            "Прошивка ще підтверджує перемикання режиму; цей навмисно довгий \
+             допоміжний текст має переноситися всередині картки."
+                .into(),
+        );
+        app.set_gpu_mode_detail_error(true);
+        app.set_igpu_primary(true);
+        app.set_igpu_primary_supported(false);
+        app.set_nvidia_unload_blocked(true);
+        app.set_nvidia_boot_blacklisted(true);
+        app.set_update_available(true);
+        app.set_update_version("v123.456.789-long-prerelease-build".into());
+        app.set_update_published(
+            "Опубліковано у дуже довгому локалізованому форматі дати для перевірки переносу".into(),
+        );
+        app.set_sysinfo(ModelRc::new(VecModel::from(vec![
+            InfoRow {
+                key: "Ядро Linux".into(),
+                value: "6.18.0-legionix-with-a-deliberately-long-build-suffix".into(),
+            },
+            InfoRow {
+                key: "Графічний сеанс".into(),
+                value: "Wayland / KDE Plasma".into(),
+            },
+        ])));
+        app.window().set_size(PhysicalSize::new(780, 600));
+        app.show().expect("show headless AppWindow");
+
+        for tab in 0..=3 {
+            app.set_settings_active_tab(tab);
+            for _ in 0..6 {
+                slint::platform::update_timers_and_animations();
+            }
+            assert!(
+                app.get_settings_tab_layout_ok(),
+                "Settings tabs clipped or overlapped at Ukrainian 150% text, active tab {tab}"
+            );
+        }
+        for label in ["Загальні", "Відеокарта", "Оформлення", "Система"]
+        {
+            assert_element_horizontally_bounded(&app, label, 780.0);
+        }
+        assert_element_horizontally_bounded(&app, "Ядро Linux", 780.0);
+
+        // Keep the minimum width while making every conditional notice part
+        // of the accessible viewport. Vertical overflow is covered separately
+        // by the page scroll contract.
+        app.window().set_size(PhysicalSize::new(780, 1600));
+        app.set_settings_active_tab(0);
+        for _ in 0..6 {
+            slint::platform::update_timers_and_animations();
+        }
+        assert_element_horizontally_bounded(
+            &app,
+            "Доступне оновлення: v123.456.789-long-prerelease-build\nОпубліковано у дуже довгому локалізованому форматі дати для перевірки переносу",
+            780.0,
+        );
+
+        app.set_settings_active_tab(1);
+        for _ in 0..6 {
+            slint::platform::update_timers_and_animations();
+        }
+        for label in [
+            "Прошивка ще підтверджує перемикання режиму; цей навмисно довгий допоміжний текст має переноситися всередині картки.",
+            "Інтегрованої GPU не виявлено. Вимкнення дискретної залишило б систему без відображення — контроли заблоковано.",
+        ] {
+            assert_element_horizontally_bounded(&app, label, 780.0);
+        }
+
+        app.set_conflict_message(
+            "Пресет із дуже довгою локалізованою назвою вже існує; оберіть безпечну дію.".into(),
+        );
+        app.set_conflict_shown(true);
+        app.set_clamp_preset_name("Дуже довга назва користувацького пресета".into());
+        app.set_clamp_shown(true);
+        app.window().set_size(PhysicalSize::new(780, 600));
+        for _ in 0..6 {
+            slint::platform::update_timers_and_animations();
+        }
+        assert!(
+            app.get_preset_dialog_layout_ok(),
+            "preset dialogs escaped the minimum Ukrainian viewport at 150% text"
+        );
+        for label in ["Пропустити", "Перейменувати", "Перезаписати", "Скасувати"]
+        {
+            assert_element_horizontally_bounded(&app, label, 780.0);
+        }
+
+        app.set_conflict_shown(false);
+        app.set_clamp_shown(false);
+        app.set_page(1);
+        app.set_presets(ModelRc::new(VecModel::from(vec![
+            "Поточний пресет".into(),
+            "Інший пресет".into(),
+        ])));
+        app.set_selected_preset_name("Поточний пресет".into());
+        app.set_selected_preset_index(0);
+        app.set_editor_preset_name("Поточний пресет".into());
+        app.set_has_dirty(true);
+        app.set_has_writes(true);
+        app.invoke_request_preset_selection("Інший пресет".into(), 1);
+        for _ in 0..6 {
+            slint::platform::update_timers_and_animations();
+        }
+        assert!(
+            app.get_preset_leave_dialog_visible(),
+            "dirty preset navigation did not open the leave dialog"
+        );
+        assert!(
+            app.get_preset_dialog_layout_ok(),
+            "preset leave dialog escaped the minimum Ukrainian viewport at 150% text"
+        );
+        for label in ["Скасувати", "Відкинути й перейти", "Застосувати й зберегти"]
+        {
+            assert_element_horizontally_bounded(&app, label, 780.0);
+        }
     }
 
     fn set_validated_fan_curve_fixture(app: &AppWindow) {
@@ -841,7 +1009,7 @@ mod layout_tests {
             .expect("Dashboard did not expose the Graphics shortcut");
         gpu_settings.invoke_accessible_default_action();
         slint::platform::update_timers_and_animations();
-        assert_eq!(app.get_page(), 4, "GPU shortcut did not open Settings");
+        assert_eq!(app.get_page(), 3, "GPU shortcut did not open Settings");
         assert_eq!(
             app.get_settings_active_tab(),
             1,
@@ -916,7 +1084,7 @@ mod layout_tests {
         // Settings, and the capability-independent dGPU group remains visible.
         app.set_gpu_mode_options(ModelRc::new(VecModel::default()));
         app.set_gpu_mode_option_labels(ModelRc::new(VecModel::default()));
-        app.set_page(4);
+        app.set_page(3);
         app.set_settings_active_tab(1);
         for _ in 0..4 {
             slint::platform::update_timers_and_animations();
@@ -997,6 +1165,16 @@ mod layout_tests {
                 );
             }
         }
+        let more = accessible_element(&app, "Інші дії з пресетом");
+        let save = accessible_element(&app, "Зберегти зміни: Balanced custom");
+        let reset = accessible_element(&app, "Скинути зміни");
+        let more_x = more.absolute_position().x;
+        let save_x = save.absolute_position().x;
+        let reset_x = reset.absolute_position().x;
+        assert!(
+            more_x < save_x && save_x < reset_x,
+            "preset edit actions lost their stable right-side order: more={more_x}, save={save_x}, reset={reset_x}"
+        );
 
         assert_settings_page_scrolls(&app);
         assert_installer_journal_scrolls(&app);

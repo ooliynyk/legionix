@@ -9,7 +9,18 @@ export component SettingsRow inherits Rectangle {
 
     background: Theme.bg-card;
     border-radius: Theme.card-radius;
+    border-width: Theme.border-width;
+    border-color: Theme.border;
     min-height: 72px;
+
+    Rectangle {
+        x: 0;
+        y: Theme.card-radius;
+        width: 3px;
+        height: parent.height - 2 * Theme.card-radius;
+        border-radius: 2px;
+        background: Theme.settings-row-rail;
+    }
 
     HorizontalLayout {
         padding: Theme.card-padding;

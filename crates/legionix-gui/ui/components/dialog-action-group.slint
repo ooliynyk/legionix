@@ -1,0 +1,69 @@
+import { Button } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+
+// Three-way dialog actions remain horizontal at ordinary text sizes and
+// become full-width stacked controls before localized labels can collide.
+export component DialogActionGroup inherits Rectangle {
+    in property <string> first-text;
+    in property <string> second-text;
+    in property <string> primary-text;
+    in property <bool> actions-enabled: true;
+    in property <bool> primary-enabled: true;
+    in property <bool> stacked: Theme.text-scale >= 1.5 || root.width < 520px;
+    callback first;
+    callback second;
+    callback primary;
+
+    property <length> action-height: max(Theme.control-height, Theme.font-body + 20px);
+    height: root.stacked
+        ? 3 * root.action-height + 16px
+        : root.action-height;
+    min-width: 0px;
+
+    if !root.stacked : HorizontalLayout {
+        spacing: 8px;
+        alignment: end;
+        Button {
+            height: root.action-height;
+            text: root.first-text;
+            enabled: root.actions-enabled;
+            clicked => { root.first(); }
+        }
+        Button {
+            height: root.action-height;
+            text: root.second-text;
+            enabled: root.actions-enabled;
+            clicked => { root.second(); }
+        }
+        Button {
+            height: root.action-height;
+            text: root.primary-text;
+            primary: true;
+            enabled: root.actions-enabled && root.primary-enabled;
+            clicked => { root.primary(); }
+        }
+    }
+
+    if root.stacked : VerticalLayout {
+        spacing: 8px;
+        Button {
+            height: root.action-height;
+            text: root.primary-text;
+            primary: true;
+            enabled: root.actions-enabled && root.primary-enabled;
+            clicked => { root.primary(); }
+        }
+        Button {
+            height: root.action-height;
+            text: root.second-text;
+            enabled: root.actions-enabled;
+            clicked => { root.second(); }
+        }
+        Button {
+            height: root.action-height;
+            text: root.first-text;
+            enabled: root.actions-enabled;
+            clicked => { root.first(); }
+        }
+    }
+}

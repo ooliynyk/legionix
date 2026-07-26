@@ -3,6 +3,7 @@ import { AppRuleRow, UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { ActionButton } from "action-button.slint";
 import { SettingsRow } from "settings-row.slint";
+import { SettingsNotice } from "settings-notice.slint";
 
 export component SettingsGeneral inherits VerticalLayout {
     in property <UiText> t;
@@ -133,6 +134,8 @@ export component SettingsGeneral inherits VerticalLayout {
     Rectangle {
         background: Theme.bg-card;
         border-radius: Theme.card-radius;
+        border-width: Theme.border-width;
+        border-color: Theme.border;
         VerticalLayout {
             padding: 16px;
             spacing: 8px;
@@ -189,12 +192,11 @@ export component SettingsGeneral inherits VerticalLayout {
                     }
                 }
             }
+            new-rule := LineEdit {
+                placeholder-text: root.t.app-rules-placeholder;
+            }
             HorizontalLayout {
                 spacing: 12px;
-                new-rule := LineEdit {
-                    placeholder-text: root.t.app-rules-placeholder;
-                    horizontal-stretch: 1;
-                }
                 new-rule-profile := ComboBox {
                     width: Theme.settings-combo-width;
                     model: root.rule-profile-options;
@@ -206,6 +208,7 @@ export component SettingsGeneral inherits VerticalLayout {
                     width: self.visible ? Theme.settings-combo-width : 0px;
                     model: root.automation-preset-options;
                 }
+                Rectangle { horizontal-stretch: 1; }
                 ActionButton {
                     label: root.t.app-rules-add;
                     enabled: new-rule.text != "";
@@ -229,7 +232,9 @@ export component SettingsGeneral inherits VerticalLayout {
 
     Rectangle {
         background: Theme.bg-card;
-        border-radius: 12px;
+        border-radius: Theme.card-radius;
+        border-width: Theme.border-width;
+        border-color: Theme.border;
         VerticalLayout {
             padding: 18px;
             spacing: 10px;
@@ -294,47 +299,24 @@ export component SettingsGeneral inherits VerticalLayout {
                 }
                 Rectangle { horizontal-stretch: 1; }
             }
-            if !root.update-available && root.update-info-text != "" : Text {
+            if !root.update-available && root.update-info-text != "" : SettingsNotice {
                 text: root.t.update-none;
-                color: Theme.text-muted;
-                font-size: Theme.font-caption;
-                overflow: elide;
+                tone: 0;
             }
-            if root.update-available : HorizontalLayout {
-                spacing: 8px;
-                VerticalLayout {
-                    alignment: center;
-                    horizontal-stretch: 1;
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Text {
-                            text: root.t.update-available-label;
-                            color: Theme.text-secondary;
-                            font-size: Theme.font-body;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        Text {
-                            text: root.update-version;
-                            color: Theme.accent;
-                            font-size: Theme.font-body;
-                            font-weight: 700;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                    }
-                    Text {
-                        text: root.update-published;
-                        color: Theme.text-muted;
-                        font-size: Theme.font-caption;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
+            if root.update-available : VerticalLayout {
+                spacing: 10px;
+                SettingsNotice {
+                    text: root.t.update-available-label + " " + root.update-version
+                        + (root.update-published != "" ? "\n" + root.update-published : "");
+                    tone: 1;
                 }
-                ActionButton {
-                    width: 180px;
-                    label: root.t.apply-update;
-                    clicked => { root.apply-update(); }
+                HorizontalLayout {
+                    Rectangle { horizontal-stretch: 1; }
+                    ActionButton {
+                        width: min(180px, parent.width);
+                        label: root.t.apply-update;
+                        clicked => { root.apply-update(); }
+                    }
                 }
             }
         }

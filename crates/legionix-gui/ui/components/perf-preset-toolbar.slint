@@ -136,6 +136,9 @@ export component PerfPresetToolbar inherits HorizontalLayout {
     out property <bool> layout-ok:
         combo.width >= 160px
         && more-btn.x + more-btn.width <= root.width + 0.5px
+        && edit-actions.x + edit-actions.width <= root.width + 0.5px
+        && (edit-actions.width == 0px
+            || abs(edit-actions.x + edit-actions.width - root.width) <= 0.5px)
         && root.dialog-width <= root.width;
     // Use the available toolbar width. Long localized firmware-profile labels
     // therefore expand the ComboBox instead of being forced into a 300px box.
@@ -148,6 +151,9 @@ export component PerfPresetToolbar inherits HorizontalLayout {
         || (root.preset-live-dirty && root.selected-preset-name == root.active-preset-name);
     property <bool> apply-needed:
         root.has-writes || root.selected-preset-name != root.active-preset-name;
+    property <bool> reset-needed:
+        root.preset-editor-ready
+        && (root.has-dirty || root.baseline-source-pending);
 
     spacing: 8px;
     alignment: start;
@@ -198,33 +204,42 @@ export component PerfPresetToolbar inherits HorizontalLayout {
         clicked => { new-popup.show(); }
     }
 
-    Rectangle { horizontal-stretch: 1; }
-
-    if root.preset-editor-ready
-        && (root.has-dirty || root.baseline-source-pending) : IconButton {
-        source: @image-url("../../assets/icons/undo-2.svg");
-        tint: Theme.text-primary;
-        hint: root.t.reset-changes;
-        enabled: !root.preset-applying;
-        clicked => { root.reset-changes(); }
-    }
-    if root.preset-editor-ready
-        && root.save-needed
-        && root.presets.length > 0 : IconButton {
-        source: @image-url("../../assets/icons/save.svg");
-        tint: Theme.action-attention;
-        hint: root.t.preset-save + ": " + root.selected-preset-name;
-        enabled: !root.preset-applying;
-        attention: true;
-        clicked => { root.save-preset(root.selected-preset-name); }
-    }
-
     more-btn := IconButton {
         source: @image-url("../../assets/icons/menu.svg");
         tint: Theme.text-primary;
         hint: root.t.preset-actions;
         enabled: !root.preset-applying;
         clicked => { more-popup.show(); }
+    }
+
+    Rectangle { horizontal-stretch: 1; }
+
+    // Editor-state actions own a stable, right-aligned group. Save precedes
+    // Reset so the reset control remains in the terminal slot when either
+    // conditional changes; it can never slide into Save's former position.
+    edit-actions := HorizontalLayout {
+        spacing: 8px;
+        alignment: end;
+
+        if root.preset-editor-ready
+            && root.save-needed
+            && root.presets.length > 0 : save-btn := IconButton {
+            source: @image-url("../../assets/icons/save.svg");
+            tint: Theme.action-attention;
+            hint: root.t.preset-save + ": " + root.selected-preset-name;
+            enabled: !root.preset-applying;
+            attention: true;
+            clicked => { root.save-preset(root.selected-preset-name); }
+        }
+
+        if root.reset-needed : reset-btn := IconButton {
+            source: @image-url("../../assets/icons/undo-2.svg");
+            tint: Theme.action-attention;
+            hint: root.t.reset-changes;
+            enabled: !root.preset-applying;
+            attention: true;
+            clicked => { root.reset-changes(); }
+        }
     }
 
     new-popup := PopupWindow {

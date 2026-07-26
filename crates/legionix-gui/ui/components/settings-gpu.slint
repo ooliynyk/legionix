@@ -6,6 +6,7 @@ import { UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { GpuModeSelector } from "gpu-mode-selector.slint";
 import { GraphicsSection, SectionRule } from "settings-graphics-section.slint";
+import { SettingsNotice } from "settings-notice.slint";
 
 export component SettingsGpu inherits VerticalLayout {
     in property <UiText> t;
@@ -83,19 +84,15 @@ export component SettingsGpu inherits VerticalLayout {
                 toggled => { root.set-igpu-primary(self.checked); }
             }
         }
-        if root.igpu-primary : Text {
+        if root.igpu-primary : SettingsNotice {
             text: root.igpu-primary-applied
                 ? root.t.igpu-primary-applied
                 : root.t.igpu-primary-needs-relogin;
-            color: Theme.accent;
-            font-size: Theme.font-small;
-            wrap: word-wrap;
+            tone: 1;
         }
-        if !root.igpu-primary-supported : Text {
+        if !root.igpu-primary-supported : SettingsNotice {
             text: root.t.igpu-primary-unsupported;
-            color: Theme.text-muted;
-            font-size: Theme.font-small;
-            wrap: word-wrap;
+            tone: 0;
         }
     }
 
@@ -277,23 +274,17 @@ export component SettingsGpu inherits VerticalLayout {
             }
         }
 
-        if root.gpu-mode == 1 && root.dgpu-runtime-active : Text {
+        if root.gpu-mode == 1 && root.dgpu-runtime-active : SettingsNotice {
             text: root.t.dgpu-igpu-only-active;
-            color: Theme.text-warn;
-            font-size: Theme.font-small;
-            wrap: word-wrap;
+            tone: 2;
         }
-        if !root.has-igpu : Text {
+        if !root.has-igpu : SettingsNotice {
             text: root.t.dgpu-no-igpu-warning;
-            color: Theme.text-error;
-            font-size: Theme.font-small;
-            wrap: word-wrap;
+            tone: 3;
         }
-        if root.has-igpu && !root.dgpu-runtime-active : Text {
+        if root.has-igpu && !root.dgpu-runtime-active : SettingsNotice {
             text: root.t.dgpu-already-off;
-            color: Theme.text-muted;
-            font-size: Theme.font-small;
-            wrap: word-wrap;
+            tone: 0;
         }
     }
 
@@ -319,11 +310,9 @@ export component SettingsGpu inherits VerticalLayout {
                 clicked => { root.set-nvidia-loaded(!root.nvidia-loaded); }
             }
         }
-        if root.nvidia-loaded && root.nvidia-unload-blocked : Text {
+        if root.nvidia-loaded && root.nvidia-unload-blocked : SettingsNotice {
             text: root.t.dgpu-unload-blocked;
-            color: Theme.text-warn;
-            font-size: Theme.font-small;
-            wrap: word-wrap;
+            tone: 2;
         }
     }
 
@@ -346,11 +335,9 @@ export component SettingsGpu inherits VerticalLayout {
                 }
             }
         }
-        if root.nvidia-boot-blacklisted : Text {
+        if root.nvidia-boot-blacklisted : SettingsNotice {
             text: root.t.dgpu-blacklist-needs-reboot;
-            color: Theme.accent;
-            font-size: Theme.font-small;
-            wrap: word-wrap;
+            tone: 1;
         }
     }
 }
