@@ -26,8 +26,11 @@ if [ "$MODE" = "--local-package" ]; then
 fi
 
 if [ -n "$LOCAL_PACKAGE" ] && [ "$(id -u)" -ne 0 ]; then
-    echo >&2 "local package installation must be launched through pkexec"
-    exit 1
+    # The installed, root-owned path is the exact executable authorized by
+    # dev.legionix.install-local. Keep the caller-prepared package path and
+    # remaining lifecycle flags intact across the privilege boundary.
+    exec pkexec /usr/local/bin/legionix-installer \
+        --local-package "$LOCAL_PACKAGE" "$BUILD_VERSION" "$@"
 fi
 
 # Always re-fetch the remote installer from the gist and delegate to it. Whatever
@@ -343,8 +346,7 @@ if [ "$MODE" = "install" ]; then
     install -m644 "$PKG/dist/legionix-tray.desktop"  /etc/xdg/autostart/
     install -d /usr/share/icons/hicolor/scalable/apps
     install -m644 "$PKG/dist/legionix-mark.svg"      /usr/share/icons/hicolor/scalable/apps/legionix.svg
-    [ -n "$LOCAL_PACKAGE" ] ||
-        install -m755 "$PKG/dist/install.sh" /usr/local/bin/legionix-installer
+    install -m755 "$PKG/dist/install.sh" /usr/local/bin/legionix-installer
 
     step 5 step_daemon
     echo "-> daemon-reload + enable+start legionixd"
@@ -372,8 +374,10 @@ else
     if ! cmp -s "$PKG/dist/legionix-tray.desktop" /etc/xdg/autostart/legionix-tray.desktop 2>/dev/null; then
         install -m644 "$PKG/dist/legionix-tray.desktop"  /etc/xdg/autostart/
     fi
-    [ -n "$LOCAL_PACKAGE" ] ||
-        install -m755 "$PKG/dist/install.sh" /usr/local/bin/legionix-installer
+    # Local packages must update the CLI installer too; otherwise the first
+    # build containing a new local-package contract can never bootstrap it.
+    # Official invocations still self-refresh from the rolling source first.
+    install -m755 "$PKG/dist/install.sh" /usr/local/bin/legionix-installer
     step 5 step_daemon
     echo "-> daemon-reload + restarting legionixd"
     systemctl daemon-reload

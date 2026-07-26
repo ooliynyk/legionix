@@ -341,11 +341,18 @@ default — we explicitly pass `LEGIONIX_INSTALLER_FRESH=1` via `env`.
 `--local-package ABS_PATH CUSTOM_VERSION` is the explicit exception: it uses
 the caller-prepared package without fetching the gist, but keeps the same
 binary/dist/daemon/DKMS lifecycle. The custom version must contain a
-`-local.` prerelease marker. `scripts/install-local-build.sh <label>` builds
+`-local.` prerelease marker. A non-root CLI invocation re-executes the exact
+root-owned `/usr/local/bin/legionix-installer` through the dedicated
+`dev.legionix.install-local` polkit action; active local users need neither an
+external `sudo` nor an external `pkexec` wrapper.
+`scripts/install-local-build.sh <label>` builds
 the workspace with an identity such as
 `0.3.59-local.fan-e2e.gee0c2e0[.dirty]`, packages it, and invokes the installed
-updater through its dedicated polkit action. Official `0.3.59` sorts above
-the same-base local prerelease, so development builds cannot mask releases.
+updater through its dedicated polkit action. The local lifecycle also replaces
+the installed CLI installer, allowing installer-contract changes to bootstrap
+on their first local package; an official invocation still self-refreshes from
+the rolling source before use. Official `0.3.59` sorts above the same-base
+local prerelease, so development builds cannot mask releases.
 
 ### The tarball asset
 

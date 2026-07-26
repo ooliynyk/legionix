@@ -37,10 +37,14 @@
   the workspace, commits, and pushes; `--dry-run` performs only preflight.
 - Local system builds go through `./scripts/install-local-build.sh <label>`;
   they must carry a `-local.` prerelease identity so an official same-base
-  release supersedes them. The updater reuses an installed DKMS bridge only
-  after exact build-input comparison; changed payloads get a composite-hashed
-  registration, verified on-disk replacement, and rollback to the last working
-  registration without ever hot-unloading a resident bridge.
+  release supersedes them. The installed CLI installer auto-elevates
+  direct `--local-package` calls through its dedicated polkit action; external
+  callers do not wrap it in `sudo` or `pkexec`, and the local lifecycle updates
+  the CLI installer itself so contract changes bootstrap in one pass. The
+  updater reuses an installed DKMS bridge only after exact build-input
+  comparison; changed payloads get a composite-hashed registration, verified
+  on-disk replacement, and rollback to the last working registration without
+  ever hot-unloading a resident bridge.
 - GitHub Actions build, audit, and publish jobs are release-checkpoint work:
   they run only when `[workspace.package].version` changed (or by explicit
   manual dispatch), not for intermediate main/PR commits.
