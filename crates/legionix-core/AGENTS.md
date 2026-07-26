@@ -46,7 +46,8 @@ Sysfs/firmware access layer + shared state. No UI, no D-Bus service code
 - **Fan identity survives telemetry**: preserve the selected hwmon source,
   channel, driver `fanN_label` and known firmware capability ID. Keep the
   legacy RPM array for wire compatibility, but never derive CPU/GPU from its
-  position; only an explicit driver role may assign it.
+  position. Prefer an explicit driver role; the compatibility bridge may use
+  only exact capability-backed IDs `0x04030001/02` for CPU/GPU.
 - **Learned capabilities persist**: verified stable write-support verdicts
   belong in `GuiConfig.learned_capabilities`; transient transport/daemon
   failures must not become permanent unsupported flags.

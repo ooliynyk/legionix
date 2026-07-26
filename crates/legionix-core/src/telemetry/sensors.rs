@@ -231,8 +231,8 @@ pub struct FanTableSnapshot {
     pub temps_c: Vec<u32>,
 }
 
-/// Semantic role declared by a sensor driver. Absence means the source only
-/// exposed a channel/technical label and Legionix must not guess its role.
+/// Semantic role established by a driver label or an exact capability-backed
+/// firmware ID. Absence means Legionix has no authoritative role evidence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FanRole {
@@ -867,6 +867,14 @@ fn fan_role_from_driver_label(label: &str) -> Option<FanRole> {
     }
 }
 
+fn fan_role_from_firmware_id(id: u32) -> Option<FanRole> {
+    match id {
+        0x0403_0001 => Some(FanRole::Cpu),
+        0x0403_0002 => Some(FanRole::Gpu),
+        _ => None,
+    }
+}
+
 fn assign_auxiliary_roles(readings: &mut [FanReading]) {
     let has_cpu = readings.iter().any(|fan| fan.role == Some(FanRole::Cpu));
     let has_gpu = readings.iter().any(|fan| fan.role == Some(FanRole::Gpu));
@@ -888,8 +896,11 @@ fn read_fans(h: &Hwmon) -> Vec<FanReading> {
             let fallback_name = format!("fan{channel}");
             let sensor_name = sensor.name();
             let driver_label = (sensor_name != fallback_name).then_some(sensor_name);
-            let role = driver_label.as_deref().and_then(fan_role_from_driver_label);
             let firmware_id = (h.name() == "legionix").then_some(0x0403_0000 | u32::from(channel));
+            let role = driver_label
+                .as_deref()
+                .and_then(fan_role_from_driver_label)
+                .or_else(|| firmware_id.and_then(fan_role_from_firmware_id));
             Some(FanReading {
                 rpm,
                 role,
@@ -1327,11 +1338,14 @@ mod tray_cache_tests {
     }
 
     #[test]
-    fn fan_roles_require_explicit_driver_semantics() {
+    fn fan_roles_use_driver_semantics_or_exact_firmware_capability() {
         assert_eq!(fan_role_from_driver_label("CPU"), Some(FanRole::Cpu));
         assert_eq!(fan_role_from_driver_label("gpu fan"), Some(FanRole::Gpu));
         assert_eq!(fan_role_from_driver_label("Firmware fan 0x04030001"), None);
         assert_eq!(fan_role_from_driver_label("fan1"), None);
+        assert_eq!(fan_role_from_firmware_id(0x0403_0001), Some(FanRole::Cpu));
+        assert_eq!(fan_role_from_firmware_id(0x0403_0002), Some(FanRole::Gpu));
+        assert_eq!(fan_role_from_firmware_id(0x0403_0003), None);
     }
 
     #[test]
