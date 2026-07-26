@@ -1,5 +1,15 @@
 # GPU-Mode Switching on Linux — Legion Slim 5 14APH8
 
+> **Historical snapshot, superseded.** This note describes one VFIO-bound
+> Switchable boot observed on 2026-07-20. Its NO-GO verdict, missing-interface
+> inventory and claim that the internal panel was never connected to NVIDIA
+> are not current capability conclusions. Official MACN38WW IFR plus a
+> Windows/Vantage dGPU-only roundtrip later proved the exact next-boot BIOS
+> `Graphics Device` route and an NVIDIA-owned eDP topology. Use
+> [KB 10 — GPU display routing on 82Y5/MACN38WW](../knowledge/10-gpu-display-routing-82y5.md)
+> as the current evidence and safety contract. The body below is retained to
+> preserve the state-specific investigation history.
+
 **Date:** 2026-07-20  
 **Hardware:** Legion Slim 5 14APH8 — Ryzen 7 7840HS + AMD Radeon 780M (iGPU, `06:00.0`) + NVIDIA RTX 4060 Max-Q (`01:00.0`)  
 **OS:** CachyOS, kernel 6.1+

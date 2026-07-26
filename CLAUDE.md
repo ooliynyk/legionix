@@ -81,7 +81,10 @@ For an ordinary patch release from a clean synchronized `main`, use
 `./scripts/release-patch.sh`; it bumps, validates, commits, and pushes.
 Local system builds use `./scripts/install-local-build.sh <label>` and always
 carry a `-local.` prerelease identity. DKMS updates preserve the last working
-registration and never hot-unload an already resident bridge.
+registration. A stale resident bridge may be replaced only by the tested,
+never-forced unload/load lifecycle with loaded-versus-disk verification; a
+busy, failed, or unverifiable reload leaves the old module intact where
+possible and requires reboot.
 For installed-GUI work, agents must use the script's normal restart flow.
 `--skip-gui-restart` is allowed only when the running GUI itself owns the
 post-install restart dialog or when the user explicitly requests it; avoiding

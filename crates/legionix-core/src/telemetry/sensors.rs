@@ -374,9 +374,10 @@ pub struct Snapshot {
     /// Always-on USB charging (ideapad `usb_charging`); `None` when absent.
     #[serde(default)]
     pub usb_charging: Option<bool>,
-    /// Current firmware GPU working mode (0=Hybrid, 1=iGPU-only, 2=Auto,
-    /// 3=dGPU-only). `None` when the bridge is absent or firmware does not
-    /// implement this protocol.
+    /// Configured firmware GPU working mode (0=Hybrid, 1=iGPU-only, 2=Auto,
+    /// 3=dGPU-only). A BIOS display-route change may require reboot before
+    /// live DRM topology matches this value. `None` means the bridge or
+    /// protocol is unavailable.
     #[serde(default)]
     pub gpu_mode: Option<u32>,
     /// Firmware-advertised GPU working modes for this exact machine and boot.
@@ -385,7 +386,8 @@ pub struct Snapshot {
     pub gpu_modes: Vec<u32>,
     /// Legacy firmware status bit, retained solely for diagnostics. It is
     /// not a reliable cross-model indication that a mode write succeeded;
-    /// consumers must use `gpu_mode` read-back as the source of truth.
+    /// consumers must use `gpu_mode` read-back as the configured-state source
+    /// of truth, and live DRM topology for the currently booted route.
     #[serde(default)]
     pub gpu_mode_applied: Option<bool>,
     /// The bridge exposed its independently capability-gated, write-only

@@ -36,6 +36,28 @@ pub enum GpuMode {
     DGpuOnly = 3,
 }
 
+/// Next-boot display routing selected by the BIOS Setup variable.
+///
+/// This is deliberately separate from Lenovo's WMI iGPU policy. Some
+/// firmware exposes Hybrid/iGPU-only/Auto through WMI while selecting
+/// Switchable versus Discrete display routing through an independent UEFI
+/// variable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BiosGraphicsMode {
+    Switchable = 0,
+    Discrete = 1,
+}
+
+impl BiosGraphicsMode {
+    fn from_raw(v: u32) -> Option<Self> {
+        match v {
+            0 => Some(Self::Switchable),
+            1 => Some(Self::Discrete),
+            _ => None,
+        }
+    }
+}
+
 impl GpuMode {
     pub fn from_raw(v: u32) -> Option<Self> {
         match v {
@@ -74,13 +96,48 @@ fn read_u32(name: &str) -> Result<u32> {
     })
 }
 
-/// Returns exactly the working modes accepted by this boot's firmware.
+/// Returns exactly the WMI working modes accepted by this boot's firmware.
 /// An absent `gpu_working_modes` file means an older bridge; it is treated as
 /// unsupported instead of guessing a model-specific list.
-pub fn supported_gpu_modes() -> Result<Vec<GpuMode>> {
+fn supported_wmi_gpu_modes() -> Result<Vec<GpuMode>> {
     let p = path("gpu_working_modes");
     let raw = read_trimmed(&p)?;
     parse_supported_gpu_modes(&p, &raw)
+}
+
+/// Returns exactly the composed working modes accepted by this boot's
+/// providers. A complete WMI route is authoritative; the independent BIOS
+/// route is only a fallback when WMI exposes the three policy-only modes.
+pub fn supported_gpu_modes() -> Result<Vec<GpuMode>> {
+    let wmi_modes = supported_wmi_gpu_modes()?;
+    let bios_provider_present = path("bios_graphics_mode").is_file();
+    let bios_modes = bios_provider_present
+        .then(supported_bios_graphics_modes)
+        .transpose()
+        .ok()
+        .flatten();
+    Ok(compose_supported_gpu_modes(
+        wmi_modes,
+        bios_provider_present,
+        bios_modes.as_deref(),
+    ))
+}
+
+fn compose_supported_gpu_modes(
+    mut modes: Vec<GpuMode>,
+    bios_provider_present: bool,
+    bios_modes: Option<&[BiosGraphicsMode]>,
+) -> Vec<GpuMode> {
+    if !modes.contains(&GpuMode::DGpuOnly)
+        && bios_provider_present
+        && bios_modes.is_some_and(|bios_modes| {
+            bios_modes.contains(&BiosGraphicsMode::Switchable)
+                && bios_modes.contains(&BiosGraphicsMode::Discrete)
+        })
+    {
+        modes.push(GpuMode::DGpuOnly);
+    }
+    modes
 }
 
 fn parse_supported_gpu_modes(p: &Path, raw: &str) -> Result<Vec<GpuMode>> {
@@ -98,7 +155,7 @@ fn parse_supported_gpu_modes(p: &Path, raw: &str) -> Result<Vec<GpuMode>> {
         .collect()
 }
 
-pub fn get_gpu_mode() -> Result<GpuMode> {
+fn get_wmi_gpu_mode() -> Result<GpuMode> {
     let p = path("gpu_working_mode");
     let v = read_u32("gpu_working_mode")?;
     GpuMode::from_raw(v).ok_or(Error::Parse {
@@ -107,25 +164,113 @@ pub fn get_gpu_mode() -> Result<GpuMode> {
     })
 }
 
-pub fn set_gpu_mode(mode: GpuMode) -> Result<()> {
-    let supported = supported_gpu_modes()?;
+fn parse_supported_bios_graphics_modes(p: &Path, raw: &str) -> Result<Vec<BiosGraphicsMode>> {
+    raw.split_ascii_whitespace()
+        .map(|part| {
+            let value = part.parse::<u32>().map_err(|_| Error::Parse {
+                path: p.to_path_buf(),
+                value: part.to_owned(),
+            })?;
+            BiosGraphicsMode::from_raw(value).ok_or_else(|| Error::Parse {
+                path: p.to_path_buf(),
+                value: value.to_string(),
+            })
+        })
+        .collect()
+}
+
+/// Writable BIOS display routes advertised by the kernel transaction
+/// provider. This file is absent while the provider is read-only.
+pub fn supported_bios_graphics_modes() -> Result<Vec<BiosGraphicsMode>> {
+    let p = path("bios_graphics_modes");
+    let raw = read_trimmed(&p)?;
+    parse_supported_bios_graphics_modes(&p, &raw)
+}
+
+pub fn get_bios_graphics_mode() -> Result<BiosGraphicsMode> {
+    let p = path("bios_graphics_mode");
+    let value = read_u32("bios_graphics_mode")?;
+    BiosGraphicsMode::from_raw(value).ok_or(Error::Parse {
+        path: p,
+        value: value.to_string(),
+    })
+}
+
+fn set_bios_graphics_mode(mode: BiosGraphicsMode) -> Result<()> {
+    let supported = supported_bios_graphics_modes()?;
     if !supported.contains(&mode) {
         return Err(Error::NotSupported(format!(
-            "GPU working mode {mode:?} is not advertised by this firmware; supported={supported:?}"
+            "BIOS graphics mode {mode:?} is not advertised writable; supported={supported:?}"
         )));
     }
-    let before = get_gpu_mode();
-    if before.as_ref().is_ok_and(|current| *current == mode) {
-        log::info!("legionix-wmi-bridge: GPU working-mode request={mode:?}; already applied");
+    let before = get_bios_graphics_mode()?;
+    if before == mode {
         return Ok(());
     }
-    crate::gpu::preflight_gpu_mode_transition(mode).map_err(|error| {
-        Error::NotSupported(format!("GPU working-mode safety preflight failed: {error}"))
+    crate::gpu::preflight_bios_graphics_mode_transition(mode).map_err(|error| {
+        Error::NotSupported(format!(
+            "BIOS graphics-route safety preflight failed: {error}"
+        ))
     })?;
+    write_str(&path("bios_graphics_mode"), &(mode as u32).to_string())?;
+    let after = get_bios_graphics_mode()?;
+    if after != mode {
+        return Err(Error::NotApplied(format!(
+            "BIOS graphics route requested={mode:?}; read_back={after:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Composed firmware configuration. A complete WMI provider is authoritative.
+/// The audited BIOS selector is consulted only on policy-only firmware where
+/// no coherent WMI display-route provider was advertised.
+pub fn get_gpu_mode() -> Result<GpuMode> {
+    if supported_wmi_gpu_modes()?.contains(&GpuMode::DGpuOnly) {
+        return get_wmi_gpu_mode();
+    }
+    let bios_path = path("bios_graphics_mode");
+    if bios_path.is_file() {
+        match get_bios_graphics_mode()? {
+            BiosGraphicsMode::Discrete => return Ok(GpuMode::DGpuOnly),
+            BiosGraphicsMode::Switchable => {}
+        }
+    }
+    get_wmi_gpu_mode()
+}
+
+fn set_wmi_gpu_mode(mode: GpuMode) -> Result<()> {
+    let supported = supported_wmi_gpu_modes()?;
+    if !supported.contains(&mode) {
+        return Err(Error::NotSupported(format!(
+            "WMI GPU policy {mode:?} is not advertised; supported={supported:?}"
+        )));
+    }
+    let before = get_wmi_gpu_mode();
+    if before.as_ref().is_ok_and(|current| *current == mode) {
+        log::info!("legionix-wmi-bridge: WMI GPU-policy request={mode:?}; already applied");
+        return Ok(());
+    }
     log::info!(
-        "legionix-wmi-bridge: GPU working-mode request={mode:?}; before={before:?}; supported={supported:?}"
+        "legionix-wmi-bridge: WMI GPU-policy request={mode:?}; before={before:?}; supported={supported:?}"
     );
     write_str(&path("gpu_working_mode"), &(mode as u32).to_string())?;
+
+    // GameZone method 42 queues a next-boot display-route command. Its paired
+    // method 41 reports the settled state of this boot, not pending intent, so
+    // crossing the dGPU-only boundary cannot be synchronously read back. The
+    // bridge still verifies method-65 policy changes independently and returns
+    // success only after every required setter was accepted.
+    if before
+        .as_ref()
+        .is_ok_and(|current| *current == GpuMode::DGpuOnly)
+        || mode == GpuMode::DGpuOnly
+    {
+        log::info!(
+            "legionix-wmi-bridge: GPU display-route request accepted for next boot; requested={mode:?}; current_boot={before:?}"
+        );
+        return Ok(());
+    }
 
     // Some firmware accepts the WMI write synchronously but updates the
     // readable working-mode field a little later. A single immediate read
@@ -134,11 +279,11 @@ pub fn set_gpu_mode(mode: GpuMode) -> Result<()> {
     // claim success merely because the write itself returned OK.
     const READBACK_ATTEMPTS: u8 = 8;
     const READBACK_DELAY: Duration = Duration::from_millis(125);
-    let mut after = get_gpu_mode();
+    let mut after = get_wmi_gpu_mode();
     for attempt in 1..=READBACK_ATTEMPTS {
         if after.as_ref().is_ok_and(|got| *got == mode) {
             log::info!(
-                "legionix-wmi-bridge: gpu_mode read-back confirmed={mode:?}; attempt={attempt}/{READBACK_ATTEMPTS}"
+                "legionix-wmi-bridge: WMI GPU-policy read-back confirmed={mode:?}; attempt={attempt}/{READBACK_ATTEMPTS}"
             );
             return Ok(());
         }
@@ -147,7 +292,7 @@ pub fn set_gpu_mode(mode: GpuMode) -> Result<()> {
                 "legionix-wmi-bridge: GPU mode read-back pending; requested={mode:?}; attempt={attempt}/{READBACK_ATTEMPTS}; observed={after:?}"
             );
             thread::sleep(READBACK_DELAY);
-            after = get_gpu_mode();
+            after = get_wmi_gpu_mode();
         }
     }
     // `gpu_mode_status` is not a portable completion signal: on some
@@ -166,6 +311,80 @@ pub fn set_gpu_mode(mode: GpuMode) -> Result<()> {
         "legionix-wmi-bridge: GPU working-mode write did not read back as requested; {detail}; firmware queue or a driver/display holder may block it. Legionix will not restart the compositor or kill session processes."
     );
     Err(Error::NotApplied(detail))
+}
+
+pub fn set_gpu_mode(mode: GpuMode) -> Result<()> {
+    let supported = supported_gpu_modes()?;
+    if !supported.contains(&mode) {
+        return Err(Error::NotSupported(format!(
+            "GPU working mode {mode:?} is not advertised by this firmware; supported={supported:?}"
+        )));
+    }
+    let before = get_gpu_mode()?;
+    if before == mode {
+        log::info!("legionix-wmi-bridge: GPU working-mode request={mode:?}; already applied");
+        return Ok(());
+    }
+    crate::gpu::preflight_gpu_mode_transition(mode).map_err(|error| {
+        Error::NotSupported(format!("GPU working-mode safety preflight failed: {error}"))
+    })?;
+    log::info!(
+        "legionix-wmi-bridge: composed GPU working-mode request={mode:?}; before={before:?}; supported={supported:?}"
+    );
+
+    if supported_wmi_gpu_modes()?.contains(&GpuMode::DGpuOnly) {
+        return set_wmi_gpu_mode(mode);
+    }
+
+    match mode {
+        GpuMode::DGpuOnly => {
+            if !path("bios_graphics_mode").is_file() {
+                set_wmi_gpu_mode(GpuMode::DGpuOnly)?;
+                return Ok(());
+            }
+            let prior_policy = get_wmi_gpu_mode()?;
+            if prior_policy != GpuMode::Hybrid {
+                set_wmi_gpu_mode(GpuMode::Hybrid)?;
+            }
+            if let Err(error) = set_bios_graphics_mode(BiosGraphicsMode::Discrete) {
+                if prior_policy != GpuMode::Hybrid
+                    && let Err(rollback) = set_wmi_gpu_mode(prior_policy)
+                {
+                    return Err(Error::NotApplied(format!(
+                        "BIOS route failed ({error}); WMI policy rollback to {prior_policy:?} also failed ({rollback})"
+                    )));
+                }
+                return Err(error);
+            }
+        }
+        target_policy => {
+            let prior_bios = path("bios_graphics_mode")
+                .is_file()
+                .then(get_bios_graphics_mode)
+                .transpose()?;
+            if prior_bios == Some(BiosGraphicsMode::Discrete) {
+                set_bios_graphics_mode(BiosGraphicsMode::Switchable)?;
+            }
+            if let Err(error) = set_wmi_gpu_mode(target_policy) {
+                if prior_bios == Some(BiosGraphicsMode::Discrete)
+                    && let Err(rollback) = set_bios_graphics_mode(BiosGraphicsMode::Discrete)
+                {
+                    return Err(Error::NotApplied(format!(
+                        "WMI policy failed ({error}); BIOS route rollback to Discrete also failed ({rollback})"
+                    )));
+                }
+                return Err(error);
+            }
+        }
+    }
+
+    let after = get_gpu_mode()?;
+    if after != mode {
+        return Err(Error::NotApplied(format!(
+            "composed GPU mode requested={mode:?}; read_back={after:?}"
+        )));
+    }
+    Ok(())
 }
 
 /// Raw legacy status bit exported by some firmware. It is diagnostic only:
@@ -245,6 +464,53 @@ mod tests {
             ]
         );
         assert!(parse_supported_gpu_modes(path, "0 1 2 4\n").is_err());
+
+        let bios_path = Path::new("bios_graphics_modes");
+        assert_eq!(
+            parse_supported_bios_graphics_modes(bios_path, "0 1\n").unwrap(),
+            vec![BiosGraphicsMode::Switchable, BiosGraphicsMode::Discrete]
+        );
+        assert!(parse_supported_bios_graphics_modes(bios_path, "0 2\n").is_err());
+
+        let wmi = vec![
+            GpuMode::Hybrid,
+            GpuMode::IGpuOnly,
+            GpuMode::Auto,
+            GpuMode::DGpuOnly,
+        ];
+        assert_eq!(
+            compose_supported_gpu_modes(wmi.clone(), false, None),
+            wmi,
+            "machines without the BIOS provider retain their proven WMI route"
+        );
+        assert_eq!(
+            compose_supported_gpu_modes(wmi.clone(), true, None),
+            wmi,
+            "a read-only BIOS diagnostic must not suppress a complete WMI route"
+        );
+        assert_eq!(
+            compose_supported_gpu_modes(
+                wmi.clone(),
+                true,
+                Some(&[BiosGraphicsMode::Switchable, BiosGraphicsMode::Discrete])
+            ),
+            wmi,
+            "a complete WMI route remains authoritative over the BIOS fallback"
+        );
+        assert_eq!(
+            compose_supported_gpu_modes(
+                vec![GpuMode::Hybrid, GpuMode::IGpuOnly, GpuMode::Auto],
+                true,
+                Some(&[BiosGraphicsMode::Switchable, BiosGraphicsMode::Discrete])
+            ),
+            vec![
+                GpuMode::Hybrid,
+                GpuMode::IGpuOnly,
+                GpuMode::Auto,
+                GpuMode::DGpuOnly
+            ],
+            "a writable BIOS provider can supplement a policy-only WMI route"
+        );
     }
 
     #[test]

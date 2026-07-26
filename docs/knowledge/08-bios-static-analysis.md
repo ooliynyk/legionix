@@ -28,12 +28,34 @@ modern Other/Fan/Capdata GUIDs used at runtime. Therefore:
 - AML selectors and EC method names observed on this model are not portable
   offsets or method contracts.
 
+For MACN38WW, decoded official IFR also provides a narrower exact contract
+that was confirmed by a Windows/Vantage roundtrip:
+
+| Field | IFR evidence |
+|---|---|
+| VarStore | `SystemConfig`, EFI variable `Setup` |
+| GUID and size | `A04A27F4-DF00-4D42-B552-39511302113D`, `0x2bc` bytes |
+| Question | `Graphics Device`, VarOffset `0x258` |
+| Choices | raw `4=Switchable Graphics` (default), `1=Discrete Graphics` |
+
+The pre/post `Setup` images differed only at that payload offset, `4→1`, and
+the next Linux boot made NVIDIA `boot_vga=1` and owner of eDP plus HDMI. The
+legacy WMI policy stayed `0` and GameZone support method 40 returned zero.
+This proves an exact next-boot BIOS route for the audited 82Y5/MACN38WW; it
+does not turn arbitrary HII offsets into portable write APIs. See
+[10-gpu-display-routing-82y5.md](10-gpu-display-routing-82y5.md) for the full
+variable hashes, topology and rollback contract.
+
 ## Capability-first rule
 
-Gate every endpoint independently from exact runtime GUID/capdata evidence.
-DMI/product name and BIOS version are provenance and staleness keys only, never
-feature-enablement keys. Unknown object length, instance ambiguity, enum,
-unit, getter or side effect keeps an interface diagnostics-only.
+Gate every endpoint independently from exact runtime evidence. For WMI
+features, this means GUID/capdata discovery rather than DMI enablement. For a
+statically audited, model-specific EFI variable, exact DMI product and BIOS
+version may be necessary allowlist gates, but they are never sufficient:
+variable GUID, size, attributes, raw enum domain, write capability, full-image
+read-back and rollback must all pass independently. Unknown object length,
+instance ambiguity, enum, unit, getter or side effect keeps an interface
+diagnostics-only.
 
 Known fan methods 5/6 are allowed: the obsolete rule against all fan WMI
 writes has been removed. The remaining rule is narrower—never guess a method

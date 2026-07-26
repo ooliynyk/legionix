@@ -22,6 +22,8 @@ struct fake_firmware {
 	int second_fail_operation;
 	bool mutate_before_failure;
 	bool ignore_successful_write;
+	bool mutate_first_success_to_wrong_value;
+	bool queue_gsync_writes;
 };
 
 static void record(struct fake_firmware *fake, enum operation operation)
@@ -53,8 +55,14 @@ static int fake_set_igpu(void *context, u32 value)
 			fake->pair.igpu = value;
 		return -EIO;
 	}
-	if (!fake->ignore_successful_write)
-		fake->pair.igpu = value;
+	if (!fake->ignore_successful_write) {
+		if (fake->mutate_first_success_to_wrong_value) {
+			fake->pair.igpu = value == 0 ? 2 : 0;
+			fake->mutate_first_success_to_wrong_value = false;
+		} else {
+			fake->pair.igpu = value;
+		}
+	}
 	return 0;
 }
 
@@ -70,7 +78,7 @@ static int fake_set_gsync(void *context, u8 value)
 			fake->pair.gsync = value;
 		return -EIO;
 	}
-	if (!fake->ignore_successful_write)
+	if (!fake->ignore_successful_write && !fake->queue_gsync_writes)
 		fake->pair.gsync = value;
 	return 0;
 }
@@ -278,7 +286,6 @@ static void test_rollback_failure_is_reported(void)
 		.pair = { .igpu = 1, .gsync = 0 },
 		.fail_operation = 4,
 		.second_fail_operation = 7,
-		.mutate_before_failure = true,
 	};
 	struct legionix_gpu_transaction_io io = io_for(&fake);
 	int err = legionix_gpu_apply_mode(&io, 3, &result);
@@ -286,6 +293,31 @@ static void test_rollback_failure_is_reported(void)
 	expect(err == -EREMOTEIO, "rollback failure is elevated");
 	expect(result.setter_error == -EIO && result.rollback_error == -EIO,
 	       "both setter and rollback errors are retained");
+	expect(result.rollback_setter_error == -EIO &&
+		       result.rollback_verify_error == -EUCLEAN,
+	       "rollback setter and verification failures remain distinguishable");
+}
+
+static void test_consumed_rollback_setter_error_is_verified(void)
+{
+	struct legionix_gpu_transaction_result result;
+	struct fake_firmware fake = {
+		.pair = { .igpu = 1, .gsync = 0 },
+		.fail_operation = 4,
+		.second_fail_operation = 7,
+		.mutate_before_failure = true,
+	};
+	struct legionix_gpu_transaction_io io = io_for(&fake);
+	int err = legionix_gpu_apply_mode(&io, 3, &result);
+
+	expect(err == -EIO, "original setter error is preserved");
+	expect(result.rollback_attempted && !result.rollback_error,
+	       "consumed rollback setter error is accepted after exact read-back");
+	expect(result.rollback_setter_error == -EIO &&
+		       !result.rollback_verify_error,
+	       "consumed rollback setter error remains diagnostic");
+	expect(fake.pair.igpu == 1 && fake.pair.gsync == 0,
+	       "verified rollback restores the exact snapshot");
 }
 
 static void test_delayed_mismatch_does_not_rollback(void)
@@ -301,6 +333,94 @@ static void test_delayed_mismatch_does_not_rollback(void)
 	expect(err == -EUCLEAN, "successful setter mismatch reports EUCLEAN");
 	expect(setter_count(&fake) == 1,
 	       "successful delayed mismatch does not trigger rollback setters");
+}
+
+static void test_synchronous_mismatch_restores_snapshot(void)
+{
+	struct legionix_gpu_transaction_result result;
+	struct fake_firmware fake = {
+		.pair = { .igpu = 1, .gsync = 0 },
+		.mutate_first_success_to_wrong_value = true,
+	};
+	struct legionix_gpu_transaction_io io = io_for(&fake);
+	int err;
+
+	io.rollback_on_readback_failure = true;
+	err = legionix_gpu_apply_mode(&io, 3, &result);
+	expect(err == -EUCLEAN,
+	       "synchronous successful setter mismatch reports EUCLEAN");
+	expect(result.verify_error == -EUCLEAN && !result.rollback_error,
+	       "verification error and successful rollback are retained");
+	expect(result.failed_observed.igpu == 2 &&
+		       result.failed_observed.gsync == 0,
+	       "failed read-back is preserved separately from restored state");
+	expect(fake.pair.igpu == 1 && fake.pair.gsync == 0,
+	       "synchronous mismatch restores the exact snapshot");
+	expect(setter_count(&fake) == 2,
+	       "synchronous mismatch invokes one restoring setter");
+}
+
+static void test_queued_gsync_boundary(void)
+{
+	struct legionix_gpu_transaction_result result;
+	struct fake_firmware fake = {
+		.pair = { .igpu = 0, .gsync = 1 },
+		.queue_gsync_writes = true,
+	};
+	struct legionix_gpu_transaction_io io = io_for(&fake);
+	int err;
+
+	io.gsync_set_is_queued = true;
+	io.rollback_on_readback_failure = true;
+	err = legionix_gpu_apply_mode(&io, 0, &result);
+	expect(!err && result.reboot_pending,
+	       "leaving dGPU-only is accepted as a next-boot request");
+	expect(fake.pair.igpu == 0 && fake.pair.gsync == 1,
+	       "queued route keeps the current-boot getter unchanged");
+	expect(setter_count(&fake) == 1 &&
+		       fake.operations[1] == OP_SET_GSYNC_0,
+	       "queued Hybrid transition sends no cancelling rollback");
+
+	memset(&fake, 0, sizeof(fake));
+	fake.pair = (struct legionix_gpu_pair) { .igpu = 0, .gsync = 0 };
+	fake.queue_gsync_writes = true;
+	io = io_for(&fake);
+	io.gsync_set_is_queued = true;
+	err = legionix_gpu_apply_mode(&io, 3, &result);
+	expect(!err && result.reboot_pending,
+	       "entering dGPU-only is accepted as a next-boot request");
+	expect(fake.pair.igpu == 0 && fake.pair.gsync == 0,
+	       "queued dGPU-only route does not invent immediate read-back");
+	expect(setter_count(&fake) == 1 &&
+		       fake.operations[1] == OP_SET_GSYNC_1,
+	       "queued dGPU-only transition sends the mailbox command once");
+
+	memset(&fake, 0, sizeof(fake));
+	fake.pair = (struct legionix_gpu_pair) { .igpu = 1, .gsync = 0 };
+	fake.queue_gsync_writes = true;
+	io = io_for(&fake);
+	io.gsync_set_is_queued = true;
+	err = legionix_gpu_apply_mode(&io, 3, &result);
+	expect(!err && result.reboot_pending,
+	       "dGPU-only normalizes policy before queueing its route");
+	expect(fake.pair.igpu == 0 && fake.pair.gsync == 0,
+	       "policy read-back is verified independently of queued route");
+	expect(setter_count(&fake) == 2 &&
+		       fake.operations[1] == OP_SET_IGPU_0 &&
+		       fake.operations[3] == OP_SET_GSYNC_1,
+	       "dGPU-only keeps the safe policy-then-route sequence");
+
+	memset(&fake, 0, sizeof(fake));
+	fake.pair = (struct legionix_gpu_pair) { .igpu = 0, .gsync = 1 };
+	fake.queue_gsync_writes = true;
+	fake.fail_operation = 3;
+	io = io_for(&fake);
+	io.gsync_set_is_queued = true;
+	err = legionix_gpu_apply_mode(&io, 2, &result);
+	expect(err == -EIO && result.reboot_pending,
+	       "policy failure after queued route reports partial pending state");
+	expect(!result.rollback_attempted && setter_count(&fake) == 2,
+	       "partial queued request is not cancelled by a guessed rollback");
 }
 
 static void test_noncanonical_snapshot_is_not_normalized(void)
@@ -324,7 +444,10 @@ int main(void)
 	test_exact_sequences_and_noop();
 	test_setter_failure_and_rollback();
 	test_rollback_failure_is_reported();
+	test_consumed_rollback_setter_error_is_verified();
 	test_delayed_mismatch_does_not_rollback();
+	test_synchronous_mismatch_restores_snapshot();
+	test_queued_gsync_boundary();
 	test_noncanonical_snapshot_is_not_normalized();
 	puts("gpu-mode-transaction tests: PASS");
 	return 0;

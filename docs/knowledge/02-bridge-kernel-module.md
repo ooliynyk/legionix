@@ -7,8 +7,10 @@ must be checked per endpoint and per boot. The bridge supplies only firmware
 capabilities that are actually declared or validated on the current machine:
 
 1. Fan RPM and capability-gated V3 controller temperatures through `hwmon`.
-2. GPU policy read/write (Hybrid / iGPU-only / Auto), plus dGPU-only only
-   when dynamic display routing is independently advertised.
+2. GPU policy read/write (Hybrid / iGPU-only / Auto), plus capability-shaped
+   display routing. On the audited 82Y5/MACN38WW, GameZone 40–42 and 63–65
+   provide all four modes; BIOS `Graphics Device` is a read-only coherence
+   check and recovery reference.
 3. Fan curve read/write (Fan_Get_Table / Fan_Set_Table).
 4. Read-only `LENOVO_FAN_TABLE_DATA` inventory and RPM ceiling.
 5. Deactivate-dGPU trigger (a specific WMI method).
@@ -33,13 +35,13 @@ platform_profile) — the bridge is only the WMI-touching subset.
 - Every build exports its source-hashed DKMS identity through
   `MODULE_VERSION`; legacy builds fall back to kernel `srcversion`.
   Reusing an on-disk payload also requires positive loaded-vs-disk provenance.
-- When the resident bridge is stale, the updater performs a normal, never
-  forced `modprobe -r`/`modprobe` transaction. Synchronous sysfs removal drains
-  in-flight callbacks, platform unregister removes the devm hwmon child, and
-  the bridge has no worker/timer/notifier lifetime to outlive module exit.
-  The loaded identity is read back afterward. A busy or failed reload leaves
-  reboot as the explicit fallback instead of silently claiming the disk
-  module is live.
+- When the resident bridge is stale, the updater attempts the tested normal,
+  never-forced `modprobe -r`/`modprobe` lifecycle. Synchronous sysfs removal
+  drains in-flight callbacks, platform unregister removes the devm hwmon
+  child, and the bridge has no worker, timer or notifier lifetime to outlive
+  module exit. Loaded-versus-disk identity is verified afterward. A busy,
+  failed or unverifiable reload keeps the recoverable state and emits an
+  explicit `kernel_bridge` reboot requirement.
 
 Machines without `dkms` or without kernel headers get a graceful skip
 with a message pointing at the two packages to install. Everything else
@@ -53,8 +55,10 @@ All under `/sys/devices/platform/legionix-wmi-bridge/`:
 |----------|------|---------|
 | `gpu_mode` | RO | Raw iGPU policy value for diagnostics. Writes use the capability-shaped `gpu_working_mode` transaction. |
 | `gpu_mode_status` | RO | Legacy diagnostic bit only. It can remain false after a confirmed mode read-back, so it is never the apply verdict. |
-| `gpu_working_modes` | RO | `0 1 2` when either complete CapData proves OtherMethod GPU policy writable or GameZone 63/64/65 proves its exact policy family, but no coherent writable display route exists. `0 1 2 3` requires that policy plus a coherent OtherMethod dynamic-display or GameZone 40/41/42 route. Partial discovery, ambiguous instances, zero/error support, invalid status, or cross-provider disagreement fail closed. |
-| `gpu_working_mode` | RW | Raw-policy-only machines transact on the selected policy provider; GameZone 63/64/65 is preferred and continuously cross-checked against a complete OtherMethod provider. Full combined machines transact on the canonical `(IGPUMode,GSync)` pair. Every non-no-op step gets exact bounded read-back. Explicit setter errors trigger exact snapshot restoration; a successful setter with delayed mismatch returns `EUCLEAN` without blind rollback. |
+| `gpu_working_modes` | RO | WMI-provider inventory: `0 1 2` when either complete CapData proves OtherMethod GPU policy writable or GameZone 63/64/65 proves its exact policy family, but no coherent writable WMI display route exists. `0 1 2 3` requires that policy plus a coherent OtherMethod dynamic-display or GameZone 40/41/42 route. The HAL may compose the separately advertised BIOS route; this node alone does not describe that composition. |
+| `gpu_working_mode` | RW | WMI-provider transaction endpoint. Raw-policy-only machines use the selected policy provider; GameZone 63/64/65 is preferred and continuously cross-checked against a complete OtherMethod provider. WMI-combined machines use the canonical `(IGPUMode,GSync)` model. GameZone method-65 policy steps get method-64 read-back. Method 42 is a next-boot mailbox command whose method-41 getter remains current-boot state, so crossing dGPU-only returns accepted/reboot-pending without a cancelling rollback. |
+| `bios_graphics_modes` | RO | Advertises `0 1` (Switchable/Discrete) only while the exact audited BIOS route is writable and the experimental module parameter is enabled. Its absence keeps dGPU-only out of the composed user-facing modes. |
+| `bios_graphics_mode` | RO by default; RW only experimentally | Next-boot BIOS route: `0=Switchable`, `1=Discrete`. Read exposure requires exact 82Y5/MACN38WW DMI, EFI provider, GUID, `0x2bc` payload, attributes and raw-value validation. It describes configured firmware state, not live DRM routing. |
 | `deactivate_dgpu` | WO | Write exactly `1` to send the known dGPU notification feature. It remains unavailable without an authoritative readable dynamic route and dGPU-notify capability; HAL additionally requires a positively identified iGPU. |
 | `fan_curve` | RW | 10-byte u8 vector, validated as non-decreasing levels 1..10 for ten firmware stages. The stages are not labelled as CPU-package temperatures. Read: method 5. Write: method 6 with byte-offset packing, read-back, and rollback to the verified prior curve on failure. |
 | `fan_max_rpm` | RO | One global ceiling: maximum validated speed across every `LENOVO_FAN_TABLE_DATA` WMI instance. It is not duplicated into fictional per-channel maxima. |
@@ -85,12 +89,40 @@ the target or the bounded timeout is reached, then require full RPM recovery
 before another causal scenario.
 
 All bridge WMI evaluations are serialized by one kernel mutex. A raw-policy
-transition snapshots one value; a full working-mode transition snapshots the
-canonical pair. Non-dGPU targets disable GSync before changing iGPU policy;
-dGPU-only selects iGPU default before enabling GSync. No-op setters are
-skipped. Explicit setter errors are reread and restored in the corresponding
-dependency-safe order. A delayed read-back mismatch after setter success is
-reported without rollback because firmware may have queued a valid transition.
+transition snapshots one value; a WMI combined-mode transition snapshots the
+toolkit's canonical pair. Non-dGPU targets queue the Switchable/GSync-off
+route before changing iGPU policy; the WMI dGPU-only abstraction verifies
+iGPU Default before queueing GSync-on. This pair is a provider abstraction,
+not universal evidence of the physical route. No-op setters are skipped.
+
+The rollback contract is lifecycle-shaped. Method 65 is paired with current
+policy getter 64 and retains exact bounded read-back/rollback. MACN38WW method
+42 instead sends EC mailbox command `0xCA` with selector `0x25/0x26`, while
+method 41 reads the settled current-boot `MSMF` bit. An accepted method-42
+command is therefore reported as reboot-pending; stable method-41/Setup values
+must not trigger the opposite command, because that “rollback” cancels pending
+intent. Setter/verification failure before a queued route still uses strict
+rollback where exact state is observable. An unverified strict rollback
+returns `EREMOTEIO`, removes writable inventory and locks the endpoint
+read-only for the module lifetime.
+
+The audited BIOS route uses a different transaction. The bridge reads the
+entire `Setup` image and EFI attributes under the EFI-variable lock, changes
+only payload byte `0x258`, writes the full image, then requires an exact
+full-image and attribute read-back. Any failed or mismatched result restores
+the complete snapshot and verifies it; failed rollback permanently locks out
+further writes for that module instance. It never writes the correlated but
+unresolved `AMD_PBS_SETUP` byte.
+
+Direct BIOS-route mutation is not the preferred path.
+`bios_graphics_mode` remains read-only whenever a coherent GameZone route is
+present, even if `experimental_bios_graphics_write=1` was set before module
+load. The bridge requires GameZone mode 3 ↔ BIOS Discrete and modes 0/1/2 ↔
+BIOS Switchable at module discovery after POST; mismatch suppresses both
+display-route writers while keeping the three policy-only modes. Method 42 is
+restart-required: method 41 and Setup both describe the settled current boot,
+not pending acknowledgement. BIOS Setup → **Graphics Device** →
+**Switchable Graphics** is the recovery path.
 
 Fan writes have the stricter opposite rule: the prior curve is read before
 mutation, the requested curve is accepted only if it is non-decreasing, and
@@ -173,18 +205,19 @@ delivered; Legionix must not claim firmware refusal became `-EBUSY`.
   `/etc/modules-load.d/legionix-wmi-bridge.conf`
   with a single line `legionix-wmi-bridge`.
 - On update: DKMS registers and verifies the changed version, and its implicit
-  `depmod -a` makes the new module authoritative. The installer compares
-  `MODULE_VERSION`/`srcversion`, normally reloads a stale resident module, and
-  confirms the loaded identity. It emits `kernel_bridge` reboot-required only
-  when a non-forced unload, load, or provenance read-back fails.
+  `depmod -a` makes the new on-disk module authoritative. The installer
+  compares `MODULE_VERSION`/`srcversion`, performs only a normal non-forced
+  reload when needed, and verifies the new loaded identity. If reload or
+  provenance verification fails, it emits `kernel_bridge` reboot-required
+  instead of claiming the new kernel behavior is live.
 
 For firmware-response experiments, do not hot-reload the bridge merely to
 start a test. Install the DKMS build and use a planned reboot so daemon,
 hwmon, and sysfs consumers start against one coherent module instance. Record
 the pre-reboot curve/profile first; a module reload is not a rollback
 mechanism for persistent firmware state. This experimental rule does not ban
-the installer's bounded provenance reload: module discovery is read-only and
-the lifecycle helper neither invokes a firmware mutation nor forces removal.
+the installer's bounded provenance reload: it is never forced, makes no
+firmware mutation by itself and falls back to reboot.
 
 ## Why NOT extend upstream `lenovo-legion-hwmon` or `lenovo-wmi-other`?
 

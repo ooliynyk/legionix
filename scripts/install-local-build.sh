@@ -36,6 +36,21 @@ cd "$repo_root"
     exit 1
 }
 
+# A local build is often prepared while another Codex session is editing the
+# same worktree.  Cargo correctly rebuilds files that changed before its
+# dependency scan, but a later edit can otherwise leave us packaging an older
+# target/release binary beside newer dist/DKMS sources.  Hash every tracked or
+# relevant untracked build input before and after the build; a mixed snapshot
+# is never safe to install under one version identity.
+workspace_input_digest() {
+    git ls-files --cached --others --exclude-standard -z -- \
+        Cargo.toml Cargo.lock crates dist |
+        sort -z |
+        xargs -0 sha256sum |
+        sha256sum |
+        cut -d' ' -f1
+}
+
 base_version=$(
     sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml |
         head -n1
@@ -46,7 +61,14 @@ dirty=""
 build_version="${base_version}-local.${label}.g${sha}${dirty}"
 
 echo "Building Legionix ${build_version}"
+source_digest_before=$(workspace_input_digest)
 LEGIONIX_BUILD_VERSION="$build_version" cargo build --release --workspace
+source_digest_after=$(workspace_input_digest)
+[[ "$source_digest_before" = "$source_digest_after" ]] || {
+    echo "source/dist inputs changed while the local build was running; refusing to package stale artifacts" >&2
+    echo "rerun the command after the active edits finish" >&2
+    exit 1
+}
 
 staging=$(mktemp -d)
 trap 'rm -rf -- "$staging"' EXIT

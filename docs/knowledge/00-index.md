@@ -30,6 +30,7 @@ constraints and do not repeat unsafe experiments.
 | 07 | [no-runtime-heuristics.md](07-no-runtime-heuristics.md) | Hard rule: never guess with `if value < threshold: transform` magic; decode by documented firmware convention. Audit patterns + acceptable fallbacks. |
 | 08 | [bios-static-analysis.md](08-bios-static-analysis.md) | BIOS image provenance, limits of static `_WDG` analysis, runtime CapData authority, and portable firmware capability boundaries |
 | 09 | [gamezone-wmi-interface.md](09-gamezone-wmi-interface.md) | Complete published GameZone WMI method/data/event schema, native Linux 7.1 vs 7.2 coverage, live 14APH8 inventory and the endpoint-by-endpoint DKMS replacement matrix |
+| 10 | [gpu-display-routing-82y5.md](10-gpu-display-routing-82y5.md) | Exhaustive 82Y5/MACN38WW GPU-route evidence: Windows/EFI diff, BIOS `Graphics Device`, live DRM topology, KDE recovery, experimental kernel transaction, 7.2 and updater provenance |
 | — | [models/](models/) | Per-model compatibility test reports (one page per tested chassis): firmware identity, capability matrix, divergences and their fixes. First entry: [16aph8-82y9.md](models/16aph8-82y9.md) |
 
 ## Golden hard rules

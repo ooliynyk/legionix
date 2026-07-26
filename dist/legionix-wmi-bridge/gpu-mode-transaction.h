@@ -43,12 +43,20 @@ struct legionix_gpu_transaction_io {
 	int (*set_gsync)(void *context, u8 value);
 	void (*delay)(void *context);
 	unsigned int readback_attempts;
+	bool rollback_on_readback_failure;
+	bool gsync_set_is_queued;
 };
 
 struct legionix_gpu_transaction_result {
 	bool setter_succeeded;
 	int setter_error;
+	int verify_error;
+	bool rollback_attempted;
+	int rollback_setter_error;
+	int rollback_verify_error;
 	int rollback_error;
+	bool reboot_pending;
+	struct legionix_gpu_pair failed_observed;
 	struct legionix_gpu_pair observed;
 };
 
@@ -205,12 +213,16 @@ static inline int legionix_gpu_wait_gsync(
 static inline int legionix_gpu_restore_pair(
 	const struct legionix_gpu_transaction_io *io,
 	const struct legionix_gpu_pair *snapshot,
-	struct legionix_gpu_pair *observed)
+	struct legionix_gpu_pair *observed,
+	int *setter_error,
+	int *verify_error)
 {
 	struct legionix_gpu_pair active;
 	bool active_known;
-	int err;
+	int err, set_err;
 
+	*setter_error = 0;
+	*verify_error = 0;
 	err = legionix_gpu_read_pair(io, &active);
 	active_known = !err;
 	if (!active_known)
@@ -218,52 +230,80 @@ static inline int legionix_gpu_restore_pair(
 
 	if (!snapshot->gsync) {
 		if (!active_known || active.gsync) {
-			err = io->set_gsync(io->context, 0);
-			if (err)
-				return err;
+			set_err = io->set_gsync(io->context, 0);
+			if (set_err && !*setter_error)
+				*setter_error = set_err;
 			active.gsync = 0;
 			err = active_known ?
 				legionix_gpu_wait_pair(io, &active, observed) :
 				legionix_gpu_wait_gsync(io, 0, observed);
-			if (err)
-				return err;
+			if (err) {
+				*verify_error = err;
+				return set_err ? set_err : err;
+			}
 			active = *observed;
 			active_known = true;
 		}
 		if (!active_known || active.igpu != snapshot->igpu) {
-			err = io->set_igpu(io->context, snapshot->igpu);
-			if (err)
-				return err;
+			set_err = io->set_igpu(io->context, snapshot->igpu);
+			if (set_err && !*setter_error)
+				*setter_error = set_err;
 			active.igpu = snapshot->igpu;
 			err = legionix_gpu_wait_pair(io, &active, observed);
-			if (err)
-				return err;
+			if (err) {
+				*verify_error = err;
+				return set_err ? set_err : err;
+			}
+			active = *observed;
+			active_known = true;
 		}
 	} else {
 		if (!active_known || active.igpu != 0) {
-			err = io->set_igpu(io->context, 0);
-			if (err)
-				return err;
+			set_err = io->set_igpu(io->context, 0);
+			if (set_err && !*setter_error)
+				*setter_error = set_err;
 			active.igpu = 0;
 			err = active_known ?
 				legionix_gpu_wait_pair(io, &active, observed) :
 				legionix_gpu_wait_igpu(io, 0, observed);
-			if (err)
-				return err;
+			if (err) {
+				*verify_error = err;
+				return set_err ? set_err : err;
+			}
 			active = *observed;
 			active_known = true;
 		}
 		if (!active_known || !active.gsync) {
-			err = io->set_gsync(io->context, 1);
-			if (err)
-				return err;
+			set_err = io->set_gsync(io->context, 1);
+			if (set_err && !*setter_error)
+				*setter_error = set_err;
 			active.gsync = 1;
 			err = legionix_gpu_wait_pair(io, &active, observed);
-			if (err)
-				return err;
+			if (err) {
+				*verify_error = err;
+				return set_err ? set_err : err;
+			}
+			active = *observed;
+			active_known = true;
 		}
 	}
-	return legionix_gpu_wait_pair(io, snapshot, observed);
+	err = legionix_gpu_wait_pair(io, snapshot, observed);
+	if (err)
+		*verify_error = err;
+	return err;
+}
+
+static inline int legionix_gpu_rollback(
+	const struct legionix_gpu_transaction_io *io,
+	const struct legionix_gpu_pair *snapshot,
+	struct legionix_gpu_transaction_result *result)
+{
+	result->rollback_attempted = true;
+	result->rollback_error = legionix_gpu_restore_pair(
+		io, snapshot, &result->observed,
+		&result->rollback_setter_error,
+		&result->rollback_verify_error);
+	return result->rollback_error;
 }
 
 static inline int legionix_gpu_handle_setter_error(
@@ -278,9 +318,22 @@ static inline int legionix_gpu_handle_setter_error(
 	read_err = legionix_gpu_read_pair(io, &result->observed);
 	if (!read_err && legionix_gpu_pair_equal(&result->observed, snapshot))
 		return setter_error;
-	result->rollback_error = legionix_gpu_restore_pair(
-		io, snapshot, &result->observed);
+	legionix_gpu_rollback(io, snapshot, result);
 	return result->rollback_error ? -EREMOTEIO : setter_error;
+}
+
+static inline int legionix_gpu_handle_readback_error(
+	const struct legionix_gpu_transaction_io *io,
+	const struct legionix_gpu_pair *snapshot,
+	int verify_error,
+	struct legionix_gpu_transaction_result *result)
+{
+	result->verify_error = verify_error;
+	result->failed_observed = result->observed;
+	if (!io->rollback_on_readback_failure)
+		return verify_error;
+	legionix_gpu_rollback(io, snapshot, result);
+	return result->rollback_error ? -EREMOTEIO : verify_error;
 }
 
 static inline int legionix_gpu_apply_mode(
@@ -306,6 +359,66 @@ static inline int legionix_gpu_apply_mode(
 	if (legionix_gpu_pair_equal(&snapshot, &target))
 		return 0;
 
+	/*
+	 * GameZone method 42 is a next-boot mailbox command. Method 41 reads
+	 * the settled state of the current boot, so it is not a completion
+	 * read-back for 42. Never "roll back" an accepted method-42 command
+	 * merely because method 41 correctly remains unchanged: the opposite
+	 * command would cancel the requested next-boot route.
+	 *
+	 * Policy method 65 still has its own method-64 read-back. Keep that
+	 * independently verified. Entering dGPU-only first normalizes policy
+	 * to Default, then queues the route. Leaving dGPU-only queues the safe
+	 * Switchable route first, then applies the requested 0/1/2 policy.
+	 */
+	if (io->gsync_set_is_queued && snapshot.gsync != target.gsync) {
+		if (target.gsync) {
+			if (snapshot.igpu != 0) {
+				err = io->set_igpu(io->context, 0);
+				if (err)
+					return legionix_gpu_handle_setter_error(
+						io, &snapshot, err, result);
+				result->setter_succeeded = true;
+				err = legionix_gpu_wait_igpu(
+					io, 0, &result->observed);
+				if (err)
+					return legionix_gpu_handle_readback_error(
+						io, &snapshot, err, result);
+			}
+			err = io->set_gsync(io->context, 1);
+			if (err)
+				return legionix_gpu_handle_setter_error(
+					io, &snapshot, err, result);
+			result->setter_succeeded = true;
+			result->reboot_pending = true;
+			return 0;
+		}
+
+		err = io->set_gsync(io->context, 0);
+		if (err) {
+			result->setter_error = err;
+			return err;
+		}
+		result->setter_succeeded = true;
+		result->reboot_pending = true;
+		if (snapshot.igpu == target.igpu)
+			return 0;
+
+		err = io->set_igpu(io->context, target.igpu);
+		if (err) {
+			result->setter_error = err;
+			return err;
+		}
+		err = legionix_gpu_wait_igpu(
+			io, target.igpu, &result->observed);
+		if (err) {
+			result->verify_error = err;
+			result->failed_observed = result->observed;
+			return err;
+		}
+		return 0;
+	}
+
 	step = snapshot;
 	if (mode != 3) {
 		if (step.gsync) {
@@ -318,7 +431,8 @@ static inline int legionix_gpu_apply_mode(
 			err = legionix_gpu_wait_pair(io, &step,
 						    &result->observed);
 			if (err)
-				return err;
+				return legionix_gpu_handle_readback_error(
+					io, &snapshot, err, result);
 		}
 		if (step.igpu != target.igpu) {
 			err = io->set_igpu(io->context, target.igpu);
@@ -330,7 +444,8 @@ static inline int legionix_gpu_apply_mode(
 			err = legionix_gpu_wait_pair(io, &step,
 						    &result->observed);
 			if (err)
-				return err;
+				return legionix_gpu_handle_readback_error(
+					io, &snapshot, err, result);
 		}
 	} else {
 		if (step.igpu != 0) {
@@ -343,7 +458,8 @@ static inline int legionix_gpu_apply_mode(
 			err = legionix_gpu_wait_pair(io, &step,
 						    &result->observed);
 			if (err)
-				return err;
+				return legionix_gpu_handle_readback_error(
+					io, &snapshot, err, result);
 		}
 		if (!step.gsync) {
 			err = io->set_gsync(io->context, 1);
@@ -355,7 +471,8 @@ static inline int legionix_gpu_apply_mode(
 			err = legionix_gpu_wait_pair(io, &step,
 						    &result->observed);
 			if (err)
-				return err;
+				return legionix_gpu_handle_readback_error(
+					io, &snapshot, err, result);
 		}
 	}
 	return legionix_gpu_pair_equal(&result->observed, &target) ?

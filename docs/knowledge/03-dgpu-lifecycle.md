@@ -9,9 +9,9 @@ compositor, and userspace consumers.
 
 ```
 +-----------------------------------------------------------+
-| firmware GPU mode (LENOVO_OTHER_METHOD → GPU_MODE)         |
-|   0=Hybrid  1=iGPU-only  2=Auto                            |
-|   IGPU_ONLY = firmware physically gates PCIe rail off      |
+| firmware policy + independently discovered display route   |
+|   WMI policy: 0=Hybrid  1=iGPU-only  2=Auto                |
+|   82Y5/MACN38WW BIOS route: Switchable / Discrete          |
 +-----------------------------------------------------------+
 | /etc/modprobe.d/legionix-nvidia-blacklist.conf             |
 |   "Disable on boot" — persistent, works even under Mutter  |
@@ -45,8 +45,11 @@ just a full-power card).
 
 ## Firmware GPU mode
 
-Read diagnostically from bridge sysfs `gpu_mode`; mutation goes through
-`gpu_working_mode`. Values:
+The bridge composes independent firmware providers. Raw WMI policy is read
+diagnostically from `gpu_mode`; the exact BIOS next-boot route, where
+supported, is read from `bios_graphics_mode`. User-facing mutation goes
+through HAL's composed GPU-mode transaction rather than assuming one sysfs
+node represents every provider. Values:
 
 - **0 = Hybrid** (default from factory). Both GPUs exposed. Nvidia
   driver can bind. This is normal daily-driver mode.
@@ -54,19 +57,24 @@ Read diagnostically from bridge sysfs `gpu_mode`; mutation goes through
   boot. Card sits at `D3cold` — physically powered off.
 - **2 = Auto.** Firmware decides. Unclear semantics on our machine; we
   don't recommend it in the UI.
-- **3 = dGPU-only / Lenovo Hybrid Off.** This is not GameZone iGPU-policy
-  value `3`. It is the canonical pair `(IGPUMode=0,GSync=1)` and is exposed
-  only when a writable policy provider plus a writable coherent display
-  route are proven. GameZone policy methods 63/64/65 cover only values
-  `0/1/2`; GameZone 40/41/42 or capability-declared OtherMethod dynamic
-  display supplies the independent G-Sync bit. GUID presence alone is not
-  capability evidence, and disagreeing usable providers fail closed.
+- **3 = dGPU-only / Lenovo Hybrid Off.** This is never GameZone iGPU-policy
+  value `3`. Some toolkit/provider abstractions represent it as the canonical
+  WMI pair `(IGPUMode=0,GSync=1)`, but that pair is not universal physical
+  route proof. On the audited 82Y5/MACN38WW, Windows/Vantage instead changed
+  BIOS `Setup` → `Graphics Device` at payload offset `0x258` from raw `4`
+  (Switchable) to raw `1` (Discrete), while WMI policy stayed `0` and
+  GameZone support methods 40 and 63 returned zero. The bridge therefore
+  composes mode 3 from the separately gated BIOS route on this machine.
 
-**Applied vs pending.** The requested `gpu_working_mode` must read back before
-Legionix reports success. `gpu_mode_status` is a legacy diagnostic bit and can
-remain false after a valid transition; it is never the apply verdict.
-This read-back is configured firmware state, not proof that live DRM routing
-changed. The GUI always reports that a reboot is required after confirmation.
+**Applied vs pending.** Every provider changed by the composed transaction
+must read back before Legionix reports success. `gpu_mode_status` is a legacy
+diagnostic bit and can remain false after a valid transition; it is never the
+apply verdict. Provider read-back is configured firmware state, not proof that
+live DRM routing changed. The GUI always reports that a reboot is required
+after confirmation.
+In the observed Discrete boot, NVIDIA became `boot_vga=1` and owned eDP plus
+HDMI; AMD remained bound but had no connected output. The unresolved
+`AMD_PBS_SETUP` payload offset 5 changed too, but must never be written.
 
 ## Runtime Nvidia driver unload
 

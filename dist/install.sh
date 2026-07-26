@@ -111,6 +111,7 @@ else
         dist/install.sh \
         dist/99-legionix-gpu-guard \
         dist/legionix-wmi-bridge/legionix-wmi-bridge.c \
+        dist/legionix-wmi-bridge/bios-graphics-transaction.h \
         dist/legionix-wmi-bridge/gpu-mode-transaction.h \
         dist/legionix-wmi-bridge/install-lifecycle.sh \
         dist/legionix-wmi-bridge/Makefile \
@@ -201,7 +202,8 @@ install_dkms_module() {
 
     bridge_hash=$(
         for input in \
-            legionix-wmi-bridge.c gpu-mode-transaction.h \
+            legionix-wmi-bridge.c bios-graphics-transaction.h \
+            gpu-mode-transaction.h \
             install-lifecycle.sh Makefile dkms.conf; do
             sha256sum "$bridge_dir/$input" | cut -d' ' -f1
         done |
@@ -247,12 +249,15 @@ install_dkms_module() {
         version=$1
         registered="/usr/src/${DKMS_MODULE}-${version}"
         [ -f "$registered/legionix-wmi-bridge.c" ] &&
+            [ -f "$registered/bios-graphics-transaction.h" ] &&
             [ -f "$registered/gpu-mode-transaction.h" ] &&
             [ -f "$registered/install-lifecycle.sh" ] &&
             [ -f "$registered/Makefile" ] &&
             [ -f "$registered/dkms.conf" ] || return 1
         cmp -s "$bridge_dir/legionix-wmi-bridge.c" \
             "$registered/legionix-wmi-bridge.c" &&
+            cmp -s "$bridge_dir/bios-graphics-transaction.h" \
+                "$registered/bios-graphics-transaction.h" &&
             cmp -s "$bridge_dir/gpu-mode-transaction.h" \
                 "$registered/gpu-mode-transaction.h" &&
             cmp -s "$bridge_dir/install-lifecycle.sh" \
@@ -299,6 +304,7 @@ install_dkms_module() {
     echo "-> staging DKMS source tree at $src"
     install -d "$src"
     install -m644 "$bridge_dir/legionix-wmi-bridge.c" "$src/"
+    install -m644 "$bridge_dir/bios-graphics-transaction.h" "$src/"
     install -m644 "$bridge_dir/gpu-mode-transaction.h" "$src/"
     install -m644 "$bridge_dir/install-lifecycle.sh" "$src/"
     install -m644 "$bridge_dir/Makefile" "$src/"

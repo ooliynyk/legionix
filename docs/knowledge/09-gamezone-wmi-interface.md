@@ -111,9 +111,29 @@ Legionix use:
 - methods 40/41/42 form one dynamic-display route. Method 40 must return
   non-zero, method 41 must return exactly `0` or `1`, and mutation accepts
   only `0` or `1`;
-- the reference firmware consumes exactly one byte for method 42 even though
-  the MOF describes a `u32`. The bridge therefore sends one `u8`; it never
-  sends the Other-Method two-word structure;
+- methods 40/41 have no payload, but Linux `wmi_evaluate_method()` still
+  requires a non-NULL descriptor for an empty input buffer. A NULL descriptor
+  fails before the firmware AML runs;
+- method 42 has two API layers: Windows MOF/LLT exposes integer `Data`, while
+  Linux's raw `wmi_evaluate_method()` transport uses the one-byte buffer
+  documented and implemented by LenovoLegionLinux. MACN38WW AML converts
+  `Arg2` with `ToInteger()` and accepts `0/1`. A four-byte Linux buffer
+  returned ACPI success but did not change method-41 state on the reference
+  firmware; the bridge therefore uses the proven raw `u8` shape and never
+  sends the OtherMethod two-word structure;
+- method 41 is **not** method 42's completion read-back on MACN38WW. Method 41
+  reads the settled current-boot EC field `MSMF`; method 42 sends mailbox
+  selector `0x25`/`0x26` through command `0xCA` for the next boot. Three
+  controlled Linux probes (four-byte/one-byte payloads and a twelve-second
+  observation window) all left method 41 at the current boot value. The old
+  transaction then sent the opposite method-42 value as a “rollback,” thereby
+  cancelling the valid pending request;
+- LLT confirms the lifecycle boundary: `GSyncFeature.SetStateAsync()` invokes
+  the setter without getter verification, and the Hybrid-mode UI requires a
+  restart when entering or leaving dGPU-only. Legionix therefore treats a
+  successful method-42 transport result as accepted/reboot-pending. It never
+  invents immediate method-41 or Setup confirmation and never sends an
+  opposite rollback merely because those current-boot values remain stable;
 - methods 43/44/45 are owned by the in-tree GameZone driver. Legionix uses
   the resulting standard `platform_profile` interface, not raw WMI calls;
 - Lenovo Legion Toolkit commit
@@ -131,8 +151,9 @@ If capability-declared OtherMethod `0x00010000` is complete too, both reads
 must agree at discovery and on every transaction read. A mismatch suppresses
 all working-mode mutation. The selected dynamic-display provider remains an
 independent capability: GameZone 40/41/42 plus policy 63/64/65 exposes the
-four-mode LLT model; policy 63/64/65 without G-Sync exposes only its native
-three modes.
+four-mode LLT abstraction; policy 63/64/65 without G-Sync exposes only its
+native three modes. That canonical pair is a toolkit/provider model, not
+universal proof of a machine's physical display route.
 
 ## Thermal modes and public Linux profile API
 
@@ -270,13 +291,53 @@ The installed kernel has much of the upstream 7.2 Other-driver series
 backported despite its 7.1 version number. Runtime capability, not
 `uname -r`, is therefore authoritative.
 
-Observed read-only inventory:
+The first bridge build reported this inventory incorrectly because it passed
+NULL instead of an explicit empty ACPI input descriptor:
 
 - one GameZone method instance;
-- GameZone iGPU-policy support method 63 returns zero, so methods 64/65 are
-  not called or exposed on this firmware;
-- GameZone G-Sync support method 40 also returns zero, so the exact firmware
-  inventory remains `0 1 2`;
+- false support `0` for methods 40 and 63;
+- false inventory `0 1 2`;
+- a failed direct EFI Runtime write was then mistakenly explored as the main
+  route.
+
+After the empty-descriptor fix, live read-back on the same boot is:
+
+- method 40 support `2`; method 41 status `1`; methods 40/41/42 usable;
+- method 63 support `3`; method 64 policy `0`; methods 63/64/65 usable;
+- combined mode `3` and advertised modes `0 1 2 3`;
+- `gpu_route=gamezone`, with OtherMethod and GameZone policy reads coherent;
+- BIOS `Setup` → `Graphics Device` independently reads Discrete
+  (`SystemConfig`, GUID `A04A27F4-DF00-4D42-B552-39511302113D`, size
+  `0x2bc`, offset `0x258`, raw `1`).
+
+Official MACN38WW DSDT explains those values exactly: method 40 returns `2`;
+41 reads EC field `MSMF`; 42 sends EC mailbox command `0xCA` with selector
+`0x25` or `0x26`; method 63 returns `3`; 64 reads the iGPU policy; and 65
+writes it then invokes the firmware transition helper. This is the same
+four-state composition used by LLT:
+`(GSync off, policy 0/1/2)` and `(GSync on, policy 0)`.
+
+The different AML data sources are semantically important. A mailbox call
+returning ACPI success proves delivery, not that `MSMF` or EFI `Setup` must
+change in the running boot. Immediate method-41 mismatch is expected across a
+dGPU-only boundary. Only a reboot followed by fresh method-41, method-64,
+Setup and DRM topology evidence can verify the new physical route.
+
+The Windows/Vantage roundtrip remains independent evidence:
+
+- a Windows-native before/after WMI capture returned GameZone
+  `(support40,status41,support63,policy64)=(2,0,3,0)` in Hybrid and
+  `(2,1,3,0)` after dGPU-only, directly confirming the canonical pair
+  transition `(0,0)→(1,0)`;
+- the same capture enumerated all 23 Capability Data 00 rows:
+  OtherMethod `GPU_MODE 0x00010000` is `VALID+GET+SET`, while
+  `DYNAMIC_DISPLAY 0x00040000` is explicitly unsupported. This independently
+  supports using OtherMethod only as the cross-checked policy provider and
+  GameZone as the display-route provider. The normalized table, raw artifact
+  hashes and PowerShell-capture limitations are recorded in
+  [gpu-display-routing-82y5.md](10-gpu-display-routing-82y5.md#windows-native-wmi-capture);
+- after the Discrete reboot NVIDIA was `boot_vga=1` and owned eDP plus HDMI,
+  while AMD was bound with no connected display;
 - native profiles: `low-power balanced performance max-power custom`;
 - current profile: `custom`;
 - `max-power` proves the driver's method-43 support result was at least
@@ -316,6 +377,7 @@ Not yet for the full current feature set.
 | live V3 controller CPU/GPU temperatures | none | thermal limits are not sensors | yes |
 | GPU working modes 0/1/2/3 | none | 7.2 `gpu_mode` means power-limit mode; raw GameZone 63/64/65 is not exported | yes |
 | GameZone dynamic-display 40/41/42 | none | not exposed | yes |
+| BIOS Setup `Graphics Device` route | none | no equivalent stable display-route UAPI in v7.2-rc4 | yes on audited 82Y5/MACN38WW |
 | dGPU deactivate/notify | none | not exposed | yes |
 | standard-profile CapData01 editing | no stable native UAPI | active Custom attributes only; debugfs is read-only diagnostic | yes |
 
@@ -342,11 +404,17 @@ complete matrix.
   `Implemented`; known bad calls can hard-freeze Lenovo firmware.
 - Never invoke an action method until its capability/read method, value
   domain, input buffer width and restoration path are established.
-- Do not conflate GameZone `GSync` with variable-refresh-rate policy; on
-  these systems it participates in internal display routing/dGPU-only state.
+- Do not conflate GameZone `GSync` with variable-refresh-rate policy. On the
+  audited 82Y5/MACN38WW, AML, live support/get read-back and BIOS-route
+  coherence prove that it participates in display routing.
 - Do not treat GameZone iGPU policy value `3` as dGPU-only. The documented
   policy domain ends at `2`; dGPU-only is the canonical pair
-  `(IGPUMode=0,GSync=1)`.
+  `(IGPUMode=0,GSync=1)` only where both method families are proven.
+- Do not use a current-state getter as rollback authority for a next-boot
+  mailbox setter. First prove that setter and getter represent the same
+  lifecycle phase; method 42 versus method 41 is the counterexample.
+- Do not infer or write the correlated `AMD_PBS_SETUP` payload offset 5; its
+  meaning remains unresolved.
 - Do not conflate 7.2 `gpu_mode` with GPU working mode.
 - Do not treat a thermal-limit attribute as live temperature.
 - Prefer exact runtime providers and capabilities over DMI or kernel-version

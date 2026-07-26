@@ -1237,7 +1237,9 @@ impl AppState {
                         app.set_gpu_mode_switching(false);
                         match result {
                             Ok(()) => {
-                                log::info!("UI SetGpuMode result: raw={mode}; read-back confirmed");
+                                log::info!(
+                                    "UI SetGpuMode result: raw={mode}; firmware request accepted"
+                                );
                                 let label = match mode {
                                     0 => t!("system.gpu_mode_hybrid").into_owned(),
                                     1 => t!("system.gpu_mode_igpu_only").into_owned(),

@@ -356,6 +356,54 @@ on their first local package; an official invocation still self-refreshes from
 the rolling source before use. Official `0.3.59` sorts above the same-base
 local prerelease, so development builds cannot mask releases.
 
+The local builder hashes every tracked and relevant untracked input under
+`Cargo.toml`, `Cargo.lock`, `crates/`, and `dist/` before and after Cargo
+finishes. If another session edits the shared worktree during the build, the
+script aborts before packaging. This is a provenance boundary, not an
+optimization: without it, an older `target/release/legionixd` can be copied
+beside newer service and DKMS sources and all of them can receive one misleading
+local version label.
+
+Test fixtures must not use only `process::id()` plus a wall-clock nanosecond as
+their directory identity. Rust tests in one binary share a PID, and the
+platform clock can return the same timestamp to parallel tests. This produced
+false “ambiguous firmware-attributes instances” when two fixtures merged.
+Use a process-local atomic sequence (or a real temporary-directory primitive)
+and retain the normal parallel test run; `--test-threads=1` is only a
+diagnostic proof, not the fix.
+
+### `ExecStartPre` and mixed-build failure signature
+
+`legionixd --gpu-guard-boot` is a bounded one-shot command. It runs the boot
+guard, logs the result, and must return before startup inventory, D-Bus name
+acquisition, telemetry, or the daemon's pending loop. The system unit wraps it
+in a 12-second `timeout` with a one-second forced-kill grace and ignores a
+failed/timed-out recovery; the whole service start is capped at 15 seconds.
+Recovery must never trap the display manager behind a daemon restart loop. A
+pre-start process that logs the full diagnostic inventory or announces that it
+is serving `dev.legionix` is not a slow guard but the wrong binary/control flow.
+
+One local update exposed this exact sequence:
+
+1. Cargo produced `target/release/legionixd`.
+2. Another session added the one-shot argument branch after that artifact's
+   timestamp but before package staging.
+3. The package combined the old daemon with the new
+   `ExecStartPre=/usr/local/bin/legionixd --gpu-guard-boot` unit.
+4. The old binary ignored the argument, entered the normal daemon loop, and
+   systemd killed it at `TimeoutStartSec=15s`.
+5. Because the installer restarts the daemon before its DKMS phase, the update
+   stopped with new userspace files on disk and the previous bridge still both
+   installed and loaded.
+
+Diagnose this as a mixed-source partial update. Compare source and artifact
+timestamps/hashes, inspect strings or behavior in the prepared and installed
+daemon, and compare disk/live bridge identities independently. Do not increase
+`TimeoutStartSec`: that only hides the wrong control flow. The external timeout
+is defense in depth for a stuck `modprobe`/`udevadm`, not a substitute for the
+one-shot dispatch. Re-run a stable source build; the input-digest gate now
+prevents recurrence.
+
 ### The tarball asset
 
 `legionix-latest-x86_64.tar.zst.b64` in the gist. Base64-encoded because

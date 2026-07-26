@@ -21,8 +21,11 @@ test:
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -O2 \
 		-o gpu-mode-transaction-test gpu-mode-transaction-test.c
 	./gpu-mode-transaction-test
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -O2 \
+		-o bios-graphics-transaction-test bios-graphics-transaction-test.c
+	./bios-graphics-transaction-test
 	./tests/install-lifecycle-test.sh
 
 clean:
 	$(MAKE) -C $(KDIR) M=$(CURDIR) clean
-	$(RM) gpu-mode-transaction-test
+	$(RM) gpu-mode-transaction-test bios-graphics-transaction-test

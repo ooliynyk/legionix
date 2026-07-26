@@ -14,6 +14,8 @@
  *   /sys/devices/platform/legionix-wmi-bridge/gpu_mode_status  (0/1 read)
  *   /sys/devices/platform/legionix-wmi-bridge/gpu_working_modes (0..2 raw policy, +3 with dynamic route)
  *   /sys/devices/platform/legionix-wmi-bridge/gpu_working_mode  (capability-gated r/w transaction)
+ *   /sys/devices/platform/legionix-wmi-bridge/bios_graphics_modes (0=Switchable, 1=Discrete)
+ *   /sys/devices/platform/legionix-wmi-bridge/bios_graphics_mode  (exact DMI/BIOS/EFI-gated)
  *   /sys/devices/platform/legionix-wmi-bridge/fan_curve        (10 r/w)
  *   /sys/devices/platform/legionix-wmi-bridge/fan_max_rpm      (RPM, read)
  *
@@ -35,13 +37,18 @@
 
 #include <linux/acpi.h>
 #include <linux/delay.h>
+#include <linux/dmi.h>
+#include <linux/efi.h>
 #include <linux/hwmon.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/platform_device.h>
+#include <linux/slab.h>
 #include <linux/unaligned.h>
+#include <linux/version.h>
 #include <linux/wmi.h>
 
+#include "bios-graphics-transaction.h"
 #include "gpu-mode-transaction.h"
 
 #define LEGIONIX_OTHER_GUID "DC2A8805-3A8C-41BA-A6F7-092E0089CD3B"
@@ -92,6 +99,18 @@
 #define LEGIONIX_GPU_WORKING_AUTO        2u
 #define LEGIONIX_GPU_WORKING_DGPU_ONLY   3u
 
+#define LEGIONIX_BIOS_SETUP_SIZE 0x2bcu
+#define LEGIONIX_BIOS_GRAPHICS_OFFSET 0x258u
+#define LEGIONIX_BIOS_SETUP_ATTRIBUTES \
+	(EFI_VARIABLE_NON_VOLATILE | EFI_VARIABLE_BOOTSERVICE_ACCESS | \
+	 EFI_VARIABLE_RUNTIME_ACCESS)
+
+static bool experimental_bios_graphics_write;
+module_param_named(experimental_bios_graphics_write,
+		   experimental_bios_graphics_write, bool, 0400);
+MODULE_PARM_DESC(experimental_bios_graphics_write,
+		 "Enable experimental exact-image writes to the audited BIOS Graphics Device Setup variable");
+
 static inline u32 legionix_attr_id(u8 dev, u8 feature, u8 mode, u8 type)
 {
 	return ((u32)dev << 24) | ((u32)feature << 16) | ((u32)mode << 8) | type;
@@ -135,12 +154,16 @@ struct legionix_capabilities {
 	bool dynamic_display_set;
 	bool dynamic_display_unsupported;
 	u32 gamezone_gsync_support;
+	bool gamezone_gsync_probe_readable;
+	u32 gamezone_gsync_probe_status;
 	bool gamezone_gsync_get;
 	bool gamezone_gsync_set;
 	u32 gamezone_igpu_support;
 	bool gamezone_igpu_get;
 	bool gamezone_igpu_set;
 	bool gpu_policy_conflict;
+	bool bios_graphics_route_conflict;
+	bool gpu_write_lockout;
 	enum legionix_gpu_route gpu_route;
 	bool dgpu_notify_set;
 	bool cpu_temperature_get;
@@ -154,6 +177,40 @@ static struct legionix_capabilities legionix_caps = {
 	.other_instance = -1,
 	.gamezone_instance = -1,
 	.fan_method_instance = -1,
+};
+
+struct legionix_bios_graphics_capabilities {
+	bool dmi_bios_match;
+	bool readable;
+	bool firmware_writable;
+	bool write_enabled;
+	bool write_lockout;
+};
+
+static struct legionix_bios_graphics_capabilities legionix_bios_graphics_caps;
+
+#if IS_ENABLED(CONFIG_EFI)
+static efi_char16_t legionix_bios_setup_name[] = {
+	'S', 'e', 't', 'u', 'p', 0
+};
+
+static efi_guid_t legionix_bios_setup_guid =
+	EFI_GUID(0xa04a27f4, 0xdf00, 0x4d42,
+		 0xb5, 0x52, 0x39, 0x51, 0x13, 0x02, 0x11, 0x3d);
+#endif
+
+static const struct dmi_system_id legionix_bios_graphics_dmi_table[] = {
+	{
+		.ident = "Lenovo Legion Slim 5 14APH8 82Y5 MACN38WW",
+		.matches = {
+			DMI_EXACT_MATCH(DMI_SYS_VENDOR, "LENOVO"),
+			DMI_EXACT_MATCH(DMI_PRODUCT_NAME, "82Y5"),
+			DMI_EXACT_MATCH(DMI_PRODUCT_VERSION,
+					"Legion Slim 5 14APH8"),
+			DMI_EXACT_MATCH(DMI_BIOS_VERSION, "MACN38WW"),
+		},
+	},
+	{ }
 };
 
 /*
@@ -376,11 +433,20 @@ static int legionix_wmi_evaluate_u32(const char *guid, u8 instance,
 				      u32 *value)
 {
 	struct acpi_buffer output = { ACPI_ALLOCATE_BUFFER, NULL };
+	struct acpi_buffer empty_input = { 0, NULL };
 	union acpi_object *obj;
 	acpi_status status;
 	int ret = 0;
 
-	status = wmi_evaluate_method(guid, instance, method, input, &output);
+	/*
+	 * The WMI-ACPI method dispatcher requires an input descriptor even
+	 * for methods without parameters. Passing a NULL descriptor makes
+	 * GameZone's otherwise valid no-argument methods fail before AML is
+	 * evaluated. This matches the in-tree Lenovo WMI helper and LLT's
+	 * empty parameter collection.
+	 */
+	status = wmi_evaluate_method(guid, instance, method,
+				     input ? input : &empty_input, &output);
 	if (ACPI_FAILURE(status))
 		return -EIO;
 
@@ -459,8 +525,12 @@ static int legionix_wmi_gamezone_set_gsync(u8 value)
 		return -EINVAL;
 	if (legionix_caps.gamezone_instance < 0)
 		return -ENODEV;
-	/* GameZone method 42 consumes exactly one u8. It is not the eight-byte
-	 * OtherMethod SetFeature ABI.
+	/*
+	 * Windows' MOF surface exposes an integer Data property, but the raw
+	 * ACPI WMI transport contract is one u8 buffer. LenovoLegionLinux
+	 * documents and sends that exact shape, and MACN38WW AML converts
+	 * Arg2 with ToInteger(). A four-byte Linux buffer returned success
+	 * without changing method-41 state on this firmware.
 	 */
 	static_assert(sizeof(value) == 1);
 	status = wmi_evaluate_method(LEGIONIX_GAMEZONE_GUID,
@@ -841,7 +911,299 @@ static const struct hwmon_chip_info legionix_hwmon_chip_info = {
 	.info = legionix_hwmon_info,
 };
 
+/* ─── audited BIOS Graphics Device EFI provider ────────────────────── */
+
+#if IS_ENABLED(CONFIG_EFI)
+static int legionix_bios_setup_read_locked(void *context, u32 *attributes,
+					   u8 *payload)
+{
+	unsigned long size = LEGIONIX_BIOS_SETUP_SIZE;
+	efi_status_t status;
+
+	(void)context;
+	status = efivar_get_variable(legionix_bios_setup_name,
+				     &legionix_bios_setup_guid,
+				     attributes, &size, payload);
+	if (status != EFI_SUCCESS) {
+		if (status == EFI_BUFFER_TOO_SMALL ||
+		    size != LEGIONIX_BIOS_SETUP_SIZE)
+			return -EPROTO;
+		return efi_status_to_err(status);
+	}
+	if (size != LEGIONIX_BIOS_SETUP_SIZE ||
+	    *attributes != LEGIONIX_BIOS_SETUP_ATTRIBUTES)
+		return -EPROTO;
+	return 0;
+}
+
+static int legionix_bios_setup_write_locked(void *context, u32 attributes,
+					    const u8 *payload)
+{
+	efi_status_t status;
+
+	(void)context;
+	if (attributes != LEGIONIX_BIOS_SETUP_ATTRIBUTES)
+		return -EPROTO;
+	status = efivar_set_variable_locked(
+		legionix_bios_setup_name, &legionix_bios_setup_guid,
+		attributes, LEGIONIX_BIOS_SETUP_SIZE, (void *)payload, false);
+	return status == EFI_SUCCESS ? 0 : efi_status_to_err(status);
+}
+
+static int legionix_bios_graphics_read_mode_locked(u32 *mode)
+{
+	u8 payload[LEGIONIX_BIOS_SETUP_SIZE];
+	u32 attributes = 0;
+	int err;
+
+	err = legionix_bios_setup_read_locked(NULL, &attributes, payload);
+	if (err)
+		return err;
+	return legionix_bios_graphics_decode_mode(
+		payload[LEGIONIX_BIOS_GRAPHICS_OFFSET], mode);
+}
+
+static int legionix_bios_graphics_read_mode(u32 *mode)
+{
+	int err;
+
+	mutex_lock(&legionix_wmi_lock);
+	if (!legionix_bios_graphics_caps.readable) {
+		err = -EOPNOTSUPP;
+		goto out_unlock;
+	}
+	if (!efivar_is_available()) {
+		err = -ENODEV;
+		goto out_unlock;
+	}
+	err = efivar_lock();
+	if (err)
+		goto out_unlock;
+	err = legionix_bios_graphics_read_mode_locked(mode);
+	efivar_unlock();
+out_unlock:
+	mutex_unlock(&legionix_wmi_lock);
+	return err;
+}
+
+/* Caller already holds legionix_wmi_lock (or module init is single-threaded). */
+static int legionix_bios_graphics_read_mode_for_wmi(u32 *mode)
+{
+	int err;
+
+	if (!legionix_bios_graphics_caps.readable)
+		return -EOPNOTSUPP;
+	if (!efivar_is_available())
+		return -ENODEV;
+	err = efivar_lock();
+	if (err)
+		return err;
+	err = legionix_bios_graphics_read_mode_locked(mode);
+	efivar_unlock();
+	return err;
+}
+
+static void legionix_discover_bios_graphics(void)
+{
+	u32 mode;
+	bool firmware_writable;
+	int err;
+
+	legionix_bios_graphics_caps.dmi_bios_match =
+		dmi_check_system(legionix_bios_graphics_dmi_table) > 0;
+	if (!legionix_bios_graphics_caps.dmi_bios_match ||
+	    !efivar_is_available())
+		return;
+
+	err = efivar_lock();
+	if (err)
+		return;
+	err = legionix_bios_graphics_read_mode_locked(&mode);
+	firmware_writable = efivar_supports_writes();
+	efivar_unlock();
+	if (err) {
+		pr_warn("legionix-wmi-bridge: audited BIOS Graphics Device variable failed exact read validation (%d)\n",
+			err);
+		return;
+	}
+
+	legionix_bios_graphics_caps.readable = true;
+	legionix_bios_graphics_caps.firmware_writable = firmware_writable;
+	legionix_bios_graphics_caps.write_enabled =
+		experimental_bios_graphics_write &&
+		legionix_bios_graphics_caps.firmware_writable;
+	pr_info("legionix-wmi-bridge: audited BIOS Graphics Device mode=%u read=1 write=%u (experimental=%u)\n",
+		mode, legionix_bios_graphics_caps.write_enabled,
+		experimental_bios_graphics_write);
+}
+
 /* ─── sysfs on platform_device ──────────────────────────────────────── */
+
+static ssize_t bios_graphics_modes_show(struct device *dev,
+					struct device_attribute *attr,
+					char *buf)
+{
+	u32 mode;
+	int err;
+
+	err = legionix_bios_graphics_read_mode(&mode);
+	if (err)
+		return err;
+	return sysfs_emit(buf, "%u %u\n",
+			  LEGIONIX_BIOS_GRAPHICS_SWITCHABLE,
+			  LEGIONIX_BIOS_GRAPHICS_DISCRETE);
+}
+
+static DEVICE_ATTR_RO(bios_graphics_modes);
+
+static ssize_t bios_graphics_mode_show(struct device *dev,
+				       struct device_attribute *attr,
+				       char *buf)
+{
+	u32 mode;
+	int err;
+
+	err = legionix_bios_graphics_read_mode(&mode);
+	if (err)
+		return err;
+	return sysfs_emit(buf, "%u\n", mode);
+}
+
+struct legionix_bios_graphics_workspace {
+	u8 snapshot[LEGIONIX_BIOS_SETUP_SIZE];
+	u8 requested[LEGIONIX_BIOS_SETUP_SIZE];
+	u8 observed[LEGIONIX_BIOS_SETUP_SIZE];
+};
+
+static ssize_t bios_graphics_mode_store(struct device *dev,
+					struct device_attribute *attr,
+					const char *buf, size_t count)
+{
+	struct legionix_bios_graphics_transaction_result result;
+	struct legionix_bios_graphics_transaction_io io;
+	struct legionix_bios_graphics_workspace *workspace;
+	u32 target;
+	bool lockout = false;
+	int chmod_err, err;
+
+	err = kstrtou32(buf, 10, &target);
+	if (err)
+		return err;
+	if (target > LEGIONIX_BIOS_GRAPHICS_DISCRETE)
+		return -EINVAL;
+	workspace = kmalloc(sizeof(*workspace), GFP_KERNEL);
+	if (!workspace)
+		return -ENOMEM;
+	io = (struct legionix_bios_graphics_transaction_io) {
+		.read = legionix_bios_setup_read_locked,
+		.write = legionix_bios_setup_write_locked,
+		.expected_attributes = LEGIONIX_BIOS_SETUP_ATTRIBUTES,
+		.payload_size = LEGIONIX_BIOS_SETUP_SIZE,
+		.mode_offset = LEGIONIX_BIOS_GRAPHICS_OFFSET,
+		.snapshot = workspace->snapshot,
+		.requested = workspace->requested,
+		.observed = workspace->observed,
+	};
+
+	mutex_lock(&legionix_wmi_lock);
+	if (legionix_bios_graphics_caps.write_lockout) {
+		err = -EREMOTEIO;
+		goto out_unlock;
+	}
+	if (!legionix_bios_graphics_caps.readable ||
+	    !legionix_bios_graphics_caps.write_enabled) {
+		err = -EOPNOTSUPP;
+		goto out_unlock;
+	}
+	if (!efivar_is_available()) {
+		err = -EROFS;
+		goto out_unlock;
+	}
+	err = efivar_lock();
+	if (err)
+		goto out_unlock;
+	if (!efivar_supports_writes()) {
+		efivar_unlock();
+		err = -EROFS;
+		goto out_unlock;
+	}
+	err = legionix_bios_graphics_apply_mode(&io, target, &result);
+	efivar_unlock();
+	if (result.rollback_failed) {
+		WRITE_ONCE(legionix_bios_graphics_caps.write_lockout, true);
+		WRITE_ONCE(legionix_bios_graphics_caps.write_enabled, false);
+		lockout = true;
+		dev_err(dev,
+			"BIOS Graphics Device rollback failed (set=%d verify=%d rollback_set=%d rollback_verify=%d); firmware state is unverified and writes are locked for this module lifetime; do not reload to bypass the lockout\n",
+			result.setter_error, result.verify_error,
+			result.rollback_setter_error,
+			result.rollback_verify_error);
+	} else if (err && result.setter_attempted) {
+		dev_warn(dev,
+			 "BIOS Graphics Device transaction failed (%d), exact prior Setup image restored (set=%d verify=%d rollback_set=%d)\n",
+			 err, result.setter_error, result.verify_error,
+			 result.rollback_setter_error);
+	} else if (err) {
+		dev_warn(dev,
+			 "BIOS Graphics Device transaction rejected before mutation (%d)\n",
+			 err);
+	}
+out_unlock:
+	mutex_unlock(&legionix_wmi_lock);
+	kfree(workspace);
+	if (lockout) {
+		/*
+		 * Do not update the containing group from this active store
+		 * callback: replacing the current kernfs node can deadlock on
+		 * its active reference. Remove only the separate modes marker
+		 * and downgrade this already-active node in place.
+		 */
+		sysfs_remove_file(&dev->kobj,
+				  &dev_attr_bios_graphics_modes.attr);
+		chmod_err = sysfs_chmod_file(&dev->kobj, &attr->attr, 0444);
+		if (chmod_err)
+			dev_err(dev,
+				"BIOS Graphics Device writes are internally locked, but sysfs permission downgrade failed (%d)\n",
+				chmod_err);
+	}
+	if (err)
+		return err;
+	dev_info(dev, "BIOS Graphics Device verified=%u\n", target);
+	return count;
+}
+#else
+static void legionix_discover_bios_graphics(void)
+{
+}
+
+static int legionix_bios_graphics_read_mode_for_wmi(u32 *mode)
+{
+	return -EOPNOTSUPP;
+}
+
+static ssize_t bios_graphics_modes_show(struct device *dev,
+					struct device_attribute *attr,
+					char *buf)
+{
+	return -EOPNOTSUPP;
+}
+
+static DEVICE_ATTR_RO(bios_graphics_modes);
+
+static ssize_t bios_graphics_mode_show(struct device *dev,
+				       struct device_attribute *attr,
+				       char *buf)
+{
+	return -EOPNOTSUPP;
+}
+
+static ssize_t bios_graphics_mode_store(struct device *dev,
+					struct device_attribute *attr,
+					const char *buf, size_t count)
+{
+	return -EOPNOTSUPP;
+}
+#endif
 
 static ssize_t gpu_mode_show(struct device *dev, struct device_attribute *attr,
 			     char *buf)
@@ -970,6 +1332,27 @@ static int legionix_read_gpu_pair(enum legionix_gpu_route route,
 		}
 	}
 	return legionix_gpu_pair_domain_valid(pair) ? 0 : -EPROTO;
+}
+
+static int legionix_gamezone_bios_route_coherent(
+	struct legionix_gpu_pair *pair)
+{
+	u32 bios_mode, mode;
+	int err;
+
+	err = legionix_read_gpu_pair(LEGIONIX_GPU_ROUTE_GAMEZONE, pair);
+	if (err)
+		return err;
+	err = legionix_gpu_mode_from_pair(pair, &mode);
+	if (err)
+		return err;
+	err = legionix_bios_graphics_read_mode_for_wmi(&bios_mode);
+	if (err)
+		return err;
+	return bios_mode ==
+		(mode == LEGIONIX_GPU_WORKING_DGPU_ONLY ?
+		 LEGIONIX_BIOS_GRAPHICS_DISCRETE :
+		 LEGIONIX_BIOS_GRAPHICS_SWITCHABLE) ? 0 : -EUCLEAN;
 }
 
 static int legionix_get_gpu_working_mode(u32 *mode)
@@ -1154,6 +1537,9 @@ out_unlock:
 	return err;
 }
 
+static struct device_attribute dev_attr_gpu_working_modes;
+static struct device_attribute dev_attr_deactivate_dgpu;
+
 static ssize_t gpu_working_mode_store(struct device *dev,
 				      struct device_attribute *attr,
 				      const char *buf, size_t count)
@@ -1167,11 +1553,30 @@ static ssize_t gpu_working_mode_store(struct device *dev,
 		.set_igpu = legionix_transaction_set_igpu,
 		.set_gsync = legionix_transaction_set_gsync,
 		.delay = legionix_transaction_delay,
-		.readback_attempts = 8,
+		/*
+		 * LLT documents that Hybrid/GPU Working Mode transitions are
+		 * not instantaneous and may need up to ten seconds while the
+		 * EC reconnects the dGPU. Give the synchronous GameZone route
+		 * a bounded twelve-second window before verified rollback.
+		 */
+		.readback_attempts =
+			context.route == LEGIONIX_GPU_ROUTE_GAMEZONE ? 96 : 8,
+		/*
+		 * Method 65 policy changes are paired with method 64 and remain
+		 * read-back verified. Method 42 is different: MACN38WW AML sends
+		 * a next-boot EC mailbox command (0x25/0x26), while method 41
+		 * reads the settled current-boot MSMF bit. LLT likewise accepts
+		 * method 42 without immediate read-back and requires a restart.
+		 */
+		.rollback_on_readback_failure =
+			context.route == LEGIONIX_GPU_ROUTE_GAMEZONE,
+		.gsync_set_is_queued =
+			context.route == LEGIONIX_GPU_ROUTE_GAMEZONE,
 	};
 	struct legionix_gpu_transaction_result result;
+	bool lockout = false;
 	u32 target;
-	int err;
+	int chmod_err, err;
 
 	err = kstrtou32(buf, 10, &target);
 	if (err)
@@ -1188,19 +1593,45 @@ static ssize_t gpu_working_mode_store(struct device *dev,
 		return -EOPNOTSUPP;
 
 	mutex_lock(&legionix_wmi_lock);
+	if (legionix_caps.gpu_write_lockout) {
+		err = -EREMOTEIO;
+		goto out_unlock;
+	}
 	err = legionix_gpu_apply_mode(&io, target, &result);
+	if (!err && result.reboot_pending)
+		dev_info(dev,
+			 "GPU transition route=%s accepted as next-boot request; requested=%u current_boot=(%u,%u); reboot required for display-route read-back\n",
+			 legionix_gpu_route_name(context.route), target,
+			 result.observed.igpu, result.observed.gsync);
 	if (err) {
-		if (result.rollback_error)
+		if (result.rollback_error) {
+			WRITE_ONCE(legionix_caps.gpu_write_lockout, true);
+			lockout = true;
 			dev_err(dev,
-				"GPU transition route=%s setter failed (%d), exact rollback also failed (%d); observed=(%u,%u)\n",
+				"GPU transition route=%s failed (setter=%d verify=%d failed_observed=(%u,%u)), exact rollback also failed (setter=%d verify=%d result=%d); observed=(%u,%u); writes locked for this module lifetime\n",
 				legionix_gpu_route_name(context.route),
-				result.setter_error, result.rollback_error,
+				result.setter_error, result.verify_error,
+				result.failed_observed.igpu,
+				result.failed_observed.gsync,
+				result.rollback_setter_error,
+				result.rollback_verify_error,
+				result.rollback_error,
 				result.observed.igpu, result.observed.gsync);
-		else if (result.setter_error)
+		} else if (result.setter_error)
 			dev_warn(dev,
 				 "GPU transition route=%s setter failed (%d), exact prior pair restored; observed=(%u,%u)\n",
 				 legionix_gpu_route_name(context.route),
 				 result.setter_error, result.observed.igpu,
+				 result.observed.gsync);
+		else if (result.verify_error &&
+			 context.route == LEGIONIX_GPU_ROUTE_GAMEZONE)
+			dev_warn(dev,
+				 "GPU transition route=%s read-back failed (%d), failed_observed=(%u,%u), exact prior pair restored=(%u,%u)\n",
+				 legionix_gpu_route_name(context.route),
+				 result.verify_error,
+				 result.failed_observed.igpu,
+				 result.failed_observed.gsync,
+				 result.observed.igpu,
 				 result.observed.gsync);
 		else if (result.setter_succeeded)
 			dev_warn(dev,
@@ -1213,7 +1644,18 @@ static ssize_t gpu_working_mode_store(struct device *dev,
 				 legionix_gpu_route_name(context.route), err,
 				 result.observed.igpu, result.observed.gsync);
 	}
+out_unlock:
 	mutex_unlock(&legionix_wmi_lock);
+	if (lockout) {
+		sysfs_remove_file(&dev->kobj,
+				  &dev_attr_gpu_working_modes.attr);
+		sysfs_remove_file(&dev->kobj, &dev_attr_deactivate_dgpu.attr);
+		chmod_err = sysfs_chmod_file(&dev->kobj, &attr->attr, 0444);
+		if (chmod_err)
+			dev_err(dev,
+				"GPU writes are internally locked, but sysfs permission downgrade failed (%d)\n",
+				chmod_err);
+	}
 	return err ? err : count;
 }
 
@@ -1681,7 +2123,7 @@ static ssize_t capabilities_show(struct device *dev,
 				 struct device_attribute *attr, char *buf)
 {
 	return sysfs_emit(buf,
-		"other_instance=%d gamezone_instance=%d fan_method_instance=%d capdata00=%u capdata00_complete=%u capdata01=%u capdata01_complete=%u profile_tunables=%u fan_mask=0x%02x fan_identity_mask=0x%02x gpu_mode_get=%u gpu_mode_set=%u gpu_policy=%s gpu_policy_conflict=%u gpu_route=%s gpu_raw_policy_rw=%u gpu_combined_rw=%u gpu_status_get=%u dynamic_display_get=%u dynamic_display_set=%u dynamic_display_unsupported=%u gamezone_gsync_support=0x%x gamezone_gsync_get=%u gamezone_gsync_set=%u gamezone_igpu_support=0x%x gamezone_igpu_get=%u gamezone_igpu_set=%u dgpu_notify_set=%u cpu_temperature_get=%u gpu_temperature_get=%u fan_curve_get=%u fan_curve_set=%u fan_table_data=%u\n",
+		"other_instance=%d gamezone_instance=%d fan_method_instance=%d capdata00=%u capdata00_complete=%u capdata01=%u capdata01_complete=%u profile_tunables=%u fan_mask=0x%02x fan_identity_mask=0x%02x gpu_mode_get=%u gpu_mode_set=%u gpu_policy=%s gpu_policy_conflict=%u bios_graphics_route_conflict=%u gpu_route=%s gpu_raw_policy_rw=%u gpu_combined_rw=%u gpu_write_lockout=%u gpu_status_get=%u dynamic_display_get=%u dynamic_display_set=%u dynamic_display_unsupported=%u gamezone_gsync_support=0x%x gamezone_gsync_probe_readable=%u gamezone_gsync_probe_status=%u gamezone_gsync_get=%u gamezone_gsync_set=%u gamezone_igpu_support=0x%x gamezone_igpu_get=%u gamezone_igpu_set=%u bios_graphics_dmi_bios=%u bios_graphics_read=%u bios_graphics_firmware_write=%u bios_graphics_write=%u bios_graphics_write_lockout=%u dgpu_notify_set=%u cpu_temperature_get=%u gpu_temperature_get=%u fan_curve_get=%u fan_curve_set=%u fan_table_data=%u\n",
 		legionix_caps.other_instance,
 		legionix_caps.gamezone_instance,
 		legionix_caps.fan_method_instance,
@@ -1696,19 +2138,28 @@ static ssize_t capabilities_show(struct device *dev,
 		legionix_caps.gpu_mode_set,
 		legionix_gpu_policy_name(),
 		legionix_caps.gpu_policy_conflict,
+		legionix_caps.bios_graphics_route_conflict,
 		legionix_gpu_route_name(legionix_caps.gpu_route),
 		legionix_gpu_raw_policy_rw(),
 		legionix_gpu_combined_rw(),
+		READ_ONCE(legionix_caps.gpu_write_lockout),
 		legionix_caps.gpu_status_get,
 		legionix_caps.dynamic_display_get,
 		legionix_caps.dynamic_display_set,
 		legionix_caps.dynamic_display_unsupported,
 		legionix_caps.gamezone_gsync_support,
+		legionix_caps.gamezone_gsync_probe_readable,
+		legionix_caps.gamezone_gsync_probe_status,
 		legionix_caps.gamezone_gsync_get,
 		legionix_caps.gamezone_gsync_set,
 		legionix_caps.gamezone_igpu_support,
 		legionix_caps.gamezone_igpu_get,
 		legionix_caps.gamezone_igpu_set,
+		legionix_bios_graphics_caps.dmi_bios_match,
+		legionix_bios_graphics_caps.readable,
+		legionix_bios_graphics_caps.firmware_writable,
+		READ_ONCE(legionix_bios_graphics_caps.write_enabled),
+		READ_ONCE(legionix_bios_graphics_caps.write_lockout),
 		legionix_caps.dgpu_notify_set,
 		legionix_caps.cpu_temperature_get,
 		legionix_caps.gpu_temperature_get,
@@ -1717,6 +2168,7 @@ static ssize_t capabilities_show(struct device *dev,
 		legionix_caps.fan_table_data);
 }
 
+static DEVICE_ATTR_RW(bios_graphics_mode);
 static DEVICE_ATTR_RO(gpu_mode);
 static DEVICE_ATTR_RO(gpu_mode_status);
 static DEVICE_ATTR_RO(gpu_working_modes);
@@ -1732,6 +2184,8 @@ static DEVICE_ATTR_RW(profile_tunables);
 static DEVICE_ATTR_RO(capabilities);
 
 static struct attribute *legionix_sysfs_attrs[] = {
+	&dev_attr_bios_graphics_modes.attr,
+	&dev_attr_bios_graphics_mode.attr,
 	&dev_attr_gpu_mode.attr,
 	&dev_attr_gpu_mode_status.attr,
 	&dev_attr_gpu_working_modes.attr,
@@ -1753,6 +2207,17 @@ static umode_t legionix_sysfs_is_visible(struct kobject *kobj,
 {
 	if (attr == &dev_attr_capabilities.attr)
 		return 0444;
+	if (attr == &dev_attr_bios_graphics_modes.attr)
+		return READ_ONCE(legionix_bios_graphics_caps.write_enabled) &&
+		       !READ_ONCE(legionix_bios_graphics_caps.write_lockout) ?
+		       0444 : 0;
+	if (attr == &dev_attr_bios_graphics_mode.attr) {
+		if (!legionix_bios_graphics_caps.readable)
+			return 0;
+		return READ_ONCE(legionix_bios_graphics_caps.write_enabled) &&
+		       !READ_ONCE(legionix_bios_graphics_caps.write_lockout) ?
+		       0644 : 0444;
+	}
 	if (attr == &dev_attr_capdata00.attr)
 		return legionix_caps.capdata00_present ? 0444 : 0;
 	if (attr == &dev_attr_capdata01.attr)
@@ -1764,16 +2229,19 @@ static umode_t legionix_sysfs_is_visible(struct kobject *kobj,
 	if (attr == &dev_attr_gpu_mode_status.attr)
 		return legionix_caps.gpu_status_get ? 0444 : 0;
 	if (attr == &dev_attr_gpu_working_modes.attr)
-		return legionix_gpu_raw_policy_rw() ||
-		       legionix_gpu_combined_rw() ? 0444 : 0;
+		return !READ_ONCE(legionix_caps.gpu_write_lockout) &&
+		       (legionix_gpu_raw_policy_rw() ||
+			legionix_gpu_combined_rw()) ? 0444 : 0;
 	if (attr == &dev_attr_gpu_working_mode.attr) {
 		if (legionix_gpu_raw_policy_rw() ||
 		    legionix_gpu_combined_rw())
-			return 0644;
+			return READ_ONCE(legionix_caps.gpu_write_lockout) ?
+				0444 : 0644;
 		return 0;
 	}
 	if (attr == &dev_attr_deactivate_dgpu.attr)
-		return legionix_caps.dgpu_notify_set &&
+		return !READ_ONCE(legionix_caps.gpu_write_lockout) &&
+		       legionix_caps.dgpu_notify_set &&
 		       legionix_gpu_combined_rw() ? 0200 : 0;
 	if (attr == &dev_attr_fan_curve.attr) {
 		if (legionix_caps.fan_curve_set)
@@ -1975,10 +2443,21 @@ static void legionix_discover_capabilities(void)
 		if (!gamezone_gsync_support_err) {
 			legionix_caps.gamezone_gsync_support =
 				gamezone_gsync_support;
-			if (gamezone_gsync_support > 0)
-				gamezone_gsync_status_err =
-					legionix_wmi_gamezone_get_gsync(
-						&gamezone_gsync_status);
+		}
+		/*
+		 * Probe the documented read-only method even when method 40
+		 * reports zero. Lenovo Legion Toolkit defines methods 40/41/42
+		 * as one support/get/set family, but some firmware may hide the
+		 * support bit in Discrete mode. A valid method-41 response is
+		 * diagnostic evidence only: the normal capability gate below
+		 * still requires support > 0 before enabling method 42.
+		 */
+		gamezone_gsync_status_err =
+			legionix_wmi_gamezone_get_gsync(&gamezone_gsync_status);
+		if (!gamezone_gsync_status_err) {
+			legionix_caps.gamezone_gsync_probe_readable = true;
+			legionix_caps.gamezone_gsync_probe_status =
+				gamezone_gsync_status;
 		}
 
 		gamezone_igpu_support_err =
@@ -2087,16 +2566,41 @@ static void legionix_discover_capabilities(void)
 
 static int __init legionix_init(void)
 {
+	struct legionix_gpu_pair pair;
 	struct device *hwmon;
 	int err;
 
+	legionix_discover_bios_graphics();
 	legionix_discover_capabilities();
+	if (legionix_caps.gpu_route == LEGIONIX_GPU_ROUTE_GAMEZONE &&
+	    legionix_bios_graphics_caps.readable) {
+		/*
+		 * Require the boot's settled GameZone state to agree with Setup.
+		 * Method 42 itself is restart-required and Setup may retain the
+		 * current-boot choice until POST, so transaction read-back uses
+		 * methods 41/64 rather than requiring an immediate Setup change.
+		 * Keep Setup read-only; do not advertise a second writer whose
+		 * EFI Runtime path may be security-rejected and whose side
+		 * effects are incomplete.
+		 */
+		WRITE_ONCE(legionix_bios_graphics_caps.write_enabled, false);
+		err = legionix_gamezone_bios_route_coherent(&pair);
+		if (err) {
+			legionix_caps.bios_graphics_route_conflict = true;
+			legionix_caps.gpu_route = LEGIONIX_GPU_ROUTE_RAW;
+			pr_warn("legionix-wmi-bridge: GameZone and audited BIOS Graphics Device routes are not coherent (%d); display-route writes suppressed, policy-only modes retained\n",
+				err);
+		} else {
+			pr_info("legionix-wmi-bridge: coherent GameZone/BIOS GPU route confirmed; BIOS Graphics Device provider kept read-only\n");
+		}
+	}
 	if (legionix_caps.other_instance < 0 &&
 	    legionix_caps.gamezone_instance < 0 &&
 	    legionix_caps.fan_method_instance < 0 &&
 	    !legionix_caps.capdata00_present &&
 	    !legionix_caps.capdata01_present &&
-	    !legionix_caps.fan_table_data)
+	    !legionix_caps.fan_table_data &&
+	    !legionix_bios_graphics_caps.readable)
 		return -ENODEV;
 
 	legionix_pdev = platform_device_register_simple("legionix-wmi-bridge",
@@ -2143,3 +2647,10 @@ MODULE_AUTHOR("Oleksandr Oliinyk");
 MODULE_DESCRIPTION("Capability-gated Lenovo Legion WMI bridge and diagnostics");
 MODULE_VERSION(LEGIONIX_WMI_BRIDGE_VERSION);
 MODULE_LICENSE("GPL");
+#if IS_ENABLED(CONFIG_EFI)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)
+MODULE_IMPORT_NS("EFIVAR");
+#else
+MODULE_IMPORT_NS(EFIVAR);
+#endif
+#endif

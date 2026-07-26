@@ -391,13 +391,23 @@ pub fn log_startup_inventory(process: &str) {
         );
         let _ = writeln!(
             out,
-            "wmi_bridge.gpu_working_modes={:?}",
+            "wmi_bridge.composed_gpu_working_modes={:?}",
             wmi_bridge::supported_gpu_modes()
         );
         let _ = writeln!(
             out,
-            "wmi_bridge.gpu_working_mode={:?}",
+            "wmi_bridge.composed_configured_gpu_mode={:?}",
             wmi_bridge::get_gpu_mode()
+        );
+        let _ = writeln!(
+            out,
+            "wmi_bridge.bios_graphics_modes={:?}",
+            wmi_bridge::supported_bios_graphics_modes()
+        );
+        let _ = writeln!(
+            out,
+            "wmi_bridge.bios_graphics_mode={:?}",
+            wmi_bridge::get_bios_graphics_mode()
         );
         let _ = writeln!(
             out,

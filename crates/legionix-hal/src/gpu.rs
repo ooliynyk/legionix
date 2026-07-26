@@ -140,6 +140,14 @@ fn nvidia_display_function(class: u32, vendor: u32) -> bool {
     vendor == 0x10de && matches!(class & 0xffff00, 0x030000 | 0x030200)
 }
 
+fn switchable_display_function(class: u32, vendor: u32, driver: &str) -> bool {
+    matches!(class & 0xffff00, 0x030000 | 0x030200)
+        && matches!(
+            (vendor, driver),
+            (0x1002, "amdgpu" | "radeon") | (0x8086, "i915" | "xe")
+        )
+}
+
 fn parse_sysfs_hex(path: &Path) -> std::io::Result<u32> {
     let raw = std::fs::read_to_string(path)?;
     u32::from_str_radix(raw.trim().trim_start_matches("0x"), 16).map_err(|error| {
@@ -165,7 +173,25 @@ fn bound_nvidia_display_function() -> std::io::Result<Option<String>> {
     Ok(None)
 }
 
-fn nvidia_boot_blocked_checked() -> std::io::Result<bool> {
+fn bound_switchable_display_function() -> std::io::Result<Option<(String, String)>> {
+    let entries: Vec<_> = std::fs::read_dir("/sys/bus/pci/devices")?.collect::<Result<_, _>>()?;
+    for entry in entries {
+        let vendor = parse_sysfs_hex(&entry.path().join("vendor"))?;
+        let class = parse_sysfs_hex(&entry.path().join("class"))?;
+        let Some(driver) = driver_of(&entry.path()) else {
+            continue;
+        };
+        if switchable_display_function(class, vendor, &driver) {
+            return Ok(Some((
+                entry.file_name().to_string_lossy().into_owned(),
+                driver,
+            )));
+        }
+    }
+    Ok(None)
+}
+
+fn modules_boot_blocked_checked(modules: &[&str]) -> std::io::Result<bool> {
     let cmdline = std::fs::read_to_string("/proc/cmdline")?;
     if cmdline.split_ascii_whitespace().any(|argument| {
         [
@@ -175,10 +201,7 @@ fn nvidia_boot_blocked_checked() -> std::io::Result<bool> {
         ]
         .iter()
         .find_map(|prefix| argument.strip_prefix(prefix))
-        .is_some_and(|list| {
-            list.split(',')
-                .any(|module| module == "nvidia" || module.starts_with("nvidia_"))
-        })
+        .is_some_and(|list| list.split(',').any(|module| modules.contains(&module)))
     }) {
         return Ok(true);
     }
@@ -201,14 +224,71 @@ fn nvidia_boot_blocked_checked() -> std::io::Result<bool> {
         fields.next() == Some("blacklist")
             && fields
                 .next()
-                .is_some_and(|module| module == "nvidia" || module.starts_with("nvidia_"))
+                .is_some_and(|module| modules.contains(&module))
     }))
+}
+
+fn nvidia_boot_blocked_checked() -> std::io::Result<bool> {
+    modules_boot_blocked_checked(&["nvidia", "nvidia_drm", "nvidia_modeset", "nvidia_uvm"])
+}
+
+fn switchable_driver_boot_blocked_checked(driver: &str) -> std::io::Result<bool> {
+    modules_boot_blocked_checked(&[driver])
 }
 
 fn required_nvidia_modules_loaded(modules: &[String]) -> bool {
     ["nvidia", "nvidia_modeset", "nvidia_drm"]
         .iter()
         .all(|required| modules.iter().any(|module| module == required))
+}
+
+/// Fresh topology and boot-readiness evidence for the BIOS display-route
+/// selector. This route is applied by firmware at POST, so an already-active
+/// internal panel is not required for Switchable; the fallback GPU must still
+/// enumerate and be bound to its normal driver now.
+pub fn preflight_bios_graphics_mode_transition(
+    mode: crate::wmi_bridge::BiosGraphicsMode,
+) -> std::io::Result<()> {
+    match mode {
+        crate::wmi_bridge::BiosGraphicsMode::Discrete => {
+            let pci = bound_nvidia_display_function()?.ok_or_else(|| {
+                std::io::Error::other(
+                    "refusing Discrete BIOS graphics mode because no NVIDIA display function is bound to nvidia",
+                )
+            })?;
+            let modules = nvidia_loaded_modules_checked()?;
+            if !required_nvidia_modules_loaded(&modules) {
+                return Err(std::io::Error::other(format!(
+                    "refusing Discrete BIOS graphics mode because required NVIDIA modules are unavailable; loaded=[{}]",
+                    modules.join(", ")
+                )));
+            }
+            if nvidia_boot_blocked_checked()? {
+                return Err(std::io::Error::other(
+                    "refusing Discrete BIOS graphics mode while NVIDIA is blacklisted for the next boot",
+                ));
+            }
+            log::info!(
+                "Discrete BIOS graphics preflight passed: pci={pci}; modules=[{}]",
+                modules.join(", ")
+            );
+            Ok(())
+        }
+        crate::wmi_bridge::BiosGraphicsMode::Switchable => {
+            let (pci, driver) = bound_switchable_display_function()?.ok_or_else(|| {
+                std::io::Error::other(
+                    "refusing Switchable BIOS graphics mode because no AMD/Intel display function is bound to its normal driver",
+                )
+            })?;
+            if switchable_driver_boot_blocked_checked(&driver)? {
+                return Err(std::io::Error::other(format!(
+                    "refusing Switchable BIOS graphics mode while {driver} is blacklisted for the next boot"
+                )));
+            }
+            log::info!("Switchable BIOS graphics preflight passed: pci={pci}; driver={driver}");
+            Ok(())
+        }
+    }
 }
 
 /// Fresh fail-closed safety evidence for firmware GPU working-mode mutation.
@@ -1662,7 +1742,7 @@ fn driver_of(dev: &Path) -> Option<String> {
 mod safety_tests {
     use super::{
         fallback_topology_is_safe, is_system_dgpu_holder, nvidia_display_function,
-        required_nvidia_modules_loaded,
+        required_nvidia_modules_loaded, switchable_display_function,
     };
 
     #[test]
@@ -1698,5 +1778,10 @@ mod safety_tests {
         ];
         assert!(required_nvidia_modules_loaded(&complete));
         assert!(!required_nvidia_modules_loaded(&complete[..2]));
+
+        assert!(switchable_display_function(0x030000, 0x1002, "amdgpu"));
+        assert!(switchable_display_function(0x030200, 0x8086, "xe"));
+        assert!(!switchable_display_function(0x040300, 0x1002, "amdgpu"));
+        assert!(!switchable_display_function(0x030000, 0x1002, "vfio-pci"));
     }
 }

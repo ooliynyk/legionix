@@ -10,3 +10,4 @@
 Module.symvers
 modules.order
 gpu-mode-transaction-test
+bios-graphics-transaction-test

@@ -4,7 +4,8 @@
 
 - **Model:** Lenovo Legion Slim 5 14APH8
 - **CPU:** AMD Ryzen 7 7840HS (Phoenix, `family=25 model=116`)
-- **iGPU:** AMD Radeon 780M (`06:00.0`, `amdgpu`, `boot_vga=1`)
+- **iGPU:** AMD Radeon 780M (`06:00.0`, `amdgpu`; `boot_vga=1` in
+  Switchable mode)
 - **dGPU:** NVIDIA RTX 4060 Max-Q (`01:00.0`, vendor `0x10de`)
 - **BIOS/EC:** BIOS `MACN38WW`, EC `1.31` (fetched from
   `/sys/class/dmi/id/bios_version` and vendored EC via WMI capability
@@ -32,7 +33,7 @@ refuses ambiguous counts; data blocks are decoded per instance.
 | Class name                | GUID (upper-case)                        | Purpose |
 |---------------------------|------------------------------------------|---------|
 | `LENOVO_OTHER_METHOD`     | `DC2A8805-3A8C-41BA-A6F7-092E0089CD3B`   | Feature reads/writes (attributes). Methods **17 = Get_Feature**, **18 = Set_Feature**. |
-| `LENOVO_GAMEZONE_DATA`    | `887B54E3-DDDC-4B2C-8B88-68A26A8835D0`   | Alternate dynamic-display route. Methods **40 = IsSupportGSync**, **41 = GetGSyncStatus**, **42 = SetGSyncStatus**. |
+| `LENOVO_GAMEZONE_DATA`    | `887B54E3-DDDC-4B2C-8B88-68A26A8835D0`   | Firmware-defined dynamic-display/G-Sync method family. Methods **40 = IsSupportGSync**, **41 = GetGSyncStatus**, **42 = SetGSyncStatus**. This is not the dGPU-only route on every model. |
 | `LENOVO_FAN_METHOD`       | `92549549-4BDE-4F06-AC04-CE8BF898DBAA`   | Fan control. Legionix uses **5 = Get_Table** and **6 = Set_Table** with fixed validated layouts. Method 3 is not used. |
 | `LENOVO_GPU_METHOD`       | Not currently used from Linux — GPU mode reads through `LENOVO_OTHER_METHOD` feature attributes. |
 | `CAPABILITY_DATA_00`      | `362A3AFE-3D96-4665-8530-96DAD5BB300E`   | Firmware capability discovery (which features/attributes exist). Mainline's capability-driven WMI work uses this rather than a DMI model list. |
@@ -77,10 +78,54 @@ Return object type on Linux is `union acpi_object`:
 buffer — the module handles both.
 
 GameZone is a separate ABI, not an alternate spelling of OtherMethod.
-Methods 40/41 take no input; their Integer or four-byte Buffer result is
-domain-checked. Method 40 must return `>0`, method 41 exactly `0` or `1`, and
-method 42 accepts exactly one `u8` byte in `{0,1}`. Never pass the eight-byte
-OtherMethod structure to method 42.
+Methods 40/41 take no payload, but Linux WMI still requires an explicit empty
+`acpi_buffer { length=0, pointer=NULL }` descriptor. Passing a NULL descriptor
+makes the dispatcher fail before AML is evaluated. Their Integer or four-byte
+Buffer result is domain-checked. Method 40 must return `>0`, method 41 exactly
+`0` or `1`. Windows MOF/LLT exposes method 42 as integer `Data`, but Linux's
+raw ACPI WMI transport uses a one-byte buffer in `{0,1}`, as documented and
+implemented by LenovoLegionLinux. MACN38WW AML accepts it through
+`ToInteger(Arg2)`. Never substitute the Windows property width or the
+eight-byte OtherMethod structure for the proven Linux raw buffer.
+
+Method 42 is also a lifecycle trap: it sends EC mailbox command `0xCA`
+(`0→0x25`, `1→0x26`) for the next boot, while method 41 reads current-boot
+`MSMF`. A successful setter followed by unchanged method 41 is not a failed
+write and must not be “rolled back” with the opposite selector. LLT likewise
+does not verify this setter through the getter and asks for a restart across
+the dGPU-only boundary. Verify it after reboot with method 41 + method 64 +
+Setup + actual DRM ownership.
+
+## Audited BIOS `Graphics Device` route on 82Y5/MACN38WW
+
+The official `MACN38WW` IFR defines `SystemConfig` in EFI variable
+`Setup-a04a27f4-df00-4d42-b552-39511302113d`, payload size `0x2bc`.
+Its `Graphics Device` question is at payload offset `0x258`:
+
+| Raw byte | IFR choice | Legionix BIOS-route value |
+|---:|---|---:|
+| `4` | Switchable Graphics (default) | `0` |
+| `1` | Discrete Graphics | `1` |
+
+A controlled Windows/Vantage transition to dGPU-only changed that Setup byte
+from `4` to `1`. No other byte in `Setup` changed. After reboot, NVIDIA was
+`boot_vga=1` and owned both eDP and HDMI; AMD remained bound but had no
+connected display. The first Linux probe incorrectly reported GameZone
+support methods 40 and 63 as zero because the bridge passed a NULL input
+descriptor for no-payload methods. After fixing that ABI bug, the same
+firmware reports support `2` for 40, support `3` for 63 and the complete
+four-mode GameZone route. `Setup` remains an independent coherence read-back,
+not the preferred writer.
+
+`AMD_PBS_SETUP` payload offset `5` also changed from `1` to `2`, but its
+meaning and ownership are unresolved. Legionix must never write or infer a
+route from that byte.
+
+The bridge may read this Setup route only after exact product `82Y5`, BIOS
+`MACN38WW`, variable GUID, size, attributes and raw-domain validation. Writing
+remains experimental and is suppressed whenever the coherent GameZone route
+is available. The recovery path for the live roundtrip is BIOS Setup →
+**Graphics Device** → **Switchable Graphics**.
 
 ### Fan/sensor controller generations
 
@@ -428,13 +473,17 @@ CapData is unavailable. When both policy providers are complete, Legionix
 prefers GameZone for mutation but requires both reads to agree before and
 during every transaction.
 
-A coherent display-route provider supplements either policy provider and
-exposes mode 3. OtherMethod dynamic display remains primary when complete
-CapData declares it VALID+GET+SET. Otherwise a single GameZone instance may
-use 40/41/42 after support `>0` and a domain-valid `0/1` read. Two usable
-display routes must agree or working-mode mutation is hidden as a capability
-conflict. A failed or partial CapData query is unknown OtherMethod capability,
-never evidence that dynamic display is absent. There is
+A coherent WMI display-route provider can supplement either policy provider
+and expose the toolkit-style mode 3 abstraction. OtherMethod dynamic display
+remains primary when complete CapData declares it VALID+GET+SET. Otherwise a
+single GameZone instance may use 40/41/42 after support `>0` and a domain-valid
+`0/1` read. Two usable WMI display routes must agree or WMI combined-mode
+mutation is hidden as a capability conflict. This abstraction is not universal
+proof of the machine's physical display route. On the audited 82Y5/MACN38WW,
+official AML, live support/get results and agreement with the independent BIOS
+`Graphics Device` value jointly prove the GameZone route. A failed or partial
+CapData query is unknown OtherMethod capability, never evidence that dynamic
+display is absent. There is
 deliberately no WMI-Get probe fallback for `DYNAMIC_DISPLAY`: firmware
 answers Get on unimplemented attributes with the CapData default (observed
 `1` on 16APH8), which once produced a phantom read-only `DGpuOnly` on a
@@ -452,14 +501,17 @@ There is no model allow-list. Probe these endpoints on the current boot:
 | `0x00010000` iGPU mode | OtherMethod default / iGPU-only / auto policy | Accepted only from complete GET+SET CapData; cross-checked when GameZone policy also exists. |
 | GameZone methods 63/64/65 | GameZone default / iGPU-only / auto policy | Independent exact provider for `0/1/2`; preferred over a coherent OtherMethod provider. |
 | `0x00040000` dynamic display switching | Primary route for the internal-display bit | GET is required for any combined read; GET+SET is required for any combined mutation. Missing/failed evidence is never treated as `off`. |
-| GameZone methods 40/41/42 | Independent route for the same bit | Accepted only with one instance, support `>0`, and status in `0/1`; used when no complete OtherMethod display route supersedes it. |
+| GameZone methods 40/41/42 | Firmware-defined dynamic-display/G-Sync bit | Accepted only with one instance, support `>0`, and status in `0/1`; on 82Y5 it is also cross-checked against BIOS Setup. |
+| BIOS `Setup` → `Graphics Device` | Exact next-boot Switchable/Discrete display route on 82Y5/MACN38WW | Read-only coherence evidence after exact platform/variable validation; GameZone remains the preferred writer. |
 
-The combined state is: Hybrid = iGPU default + dynamic display off;
+For the WMI combined-route abstraction, the state is: Hybrid = iGPU default + dynamic display off;
 iGPU-only = iGPU-only + off; Auto = auto + off; dGPU-only = iGPU default
 + dynamic display on. The bridge snapshots and transacts the canonical
 `(IGPUMode,GSync)` pair through one selected route; non-canonical pairs are
-diagnosed, never normalized implicitly. A display route requires reboot; do
-not restart a live compositor or kill session processes to try to force it.
+diagnosed, never normalized implicitly. BIOS Setup is an independent
+configured-state read-back; neither it nor a successful GameZone write claims
+the live DRM topology changed. Display-route changes require reboot; do not
+restart a live compositor or kill session processes to try to force them.
 
 ## Do NOT run these commands on the reference laptop
 
