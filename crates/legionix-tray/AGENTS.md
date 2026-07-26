@@ -65,9 +65,10 @@ Standalone SNI tray process. No Slint — ksni + tiny-skia, a few MB resident.
   before committing.
 - Unknown `tray_icon_style` values fall back to digits — never panic on
   hand-edited config.
-- The preset submenu header includes the exact active preset as
-  `Preset [name]` when one is known; its child selection marker remains the
-  authoritative applied-choice indicator.
+- The Custom profile item includes the exact active preset as
+  `Custom [name]` when one is known; the preset submenu keeps its generic
+  label, and its child selection marker remains the authoritative
+  applied-choice indicator.
 - The tooltip prefers an explicitly identified CPU fan. If none exists it
   uses the first readable channel with a neutral/driver-provided label; it
   never calls channel one CPU by position. An identified CPU fan is rendered

@@ -150,15 +150,7 @@ impl ksni::Tray for LegionixTray {
 
         for choice in &self.choices {
             let c = choice.clone();
-            let display = {
-                let key = format!("profile.{choice}");
-                let translated = t!(&key, locale = self.lang.code());
-                if translated == key {
-                    choice.clone()
-                } else {
-                    translated.into_owned()
-                }
-            };
+            let display = tray_profile_menu_label(choice, &self.active_preset, self.lang.code());
             let label = if *choice == self.profile {
                 format!("● {display}")
             } else {
@@ -207,10 +199,7 @@ impl ksni::Tray for LegionixTray {
                     .collect();
                 items.push(
                     SubMenu {
-                        label: format!(
-                            "   {}",
-                            tray_preset_menu_label(&self.active_preset, self.lang.code())
-                        ),
+                        label: format!("   {}", tray_preset_menu_label(self.lang.code())),
                         submenu,
                         ..Default::default()
                     }
@@ -791,13 +780,23 @@ fn effective_lang(config: &GuiConfig) -> Lang {
     lang
 }
 
-fn tray_preset_menu_label(active_preset: &str, locale: &str) -> String {
-    let label = t!("tray.preset", locale = locale);
-    if active_preset.is_empty() {
-        label.into_owned()
+fn tray_profile_menu_label(choice: &str, active_preset: &str, locale: &str) -> String {
+    let key = format!("profile.{choice}");
+    let translated = t!(&key, locale = locale);
+    let display = if translated == key {
+        choice.to_owned()
     } else {
-        format!("{label} [{active_preset}]")
+        translated.into_owned()
+    };
+    if choice == "custom" && !active_preset.is_empty() {
+        format!("{display} [{active_preset}]")
+    } else {
+        display
     }
+}
+
+fn tray_preset_menu_label(locale: &str) -> String {
+    t!("tray.preset", locale = locale).into_owned()
 }
 
 fn tray_fan_display_label(
@@ -1275,7 +1274,7 @@ mod tests {
     use super::{
         GuiConfig, PowerAutomation, ProfileTarget, active_custom_target_from,
         available_preset_attrs, profile_state_outcome, tray_fan_display_label,
-        tray_open_menu_label, tray_preset_menu_label, tray_stats_line,
+        tray_open_menu_label, tray_preset_menu_label, tray_profile_menu_label, tray_stats_line,
     };
     use crate::automation::SwitchOutcome;
     use legionix_core::attributes::Attribute;
@@ -1343,9 +1342,22 @@ mod tests {
     }
 
     #[test]
-    fn tray_preset_submenu_shows_active_name() {
-        assert_eq!(tray_preset_menu_label("Gaming", "uk"), "Пресет [Gaming]");
-        assert_eq!(tray_preset_menu_label("", "en"), "Preset");
+    fn tray_custom_profile_shows_active_preset() {
+        assert_eq!(
+            tray_profile_menu_label("custom", "Gaming", "uk"),
+            "Користувацький [Gaming]"
+        );
+        assert_eq!(tray_profile_menu_label("custom", "", "en"), "Custom");
+        assert_eq!(
+            tray_profile_menu_label("balanced", "Gaming", "uk"),
+            "Збалансований"
+        );
+    }
+
+    #[test]
+    fn tray_preset_submenu_keeps_generic_label() {
+        assert_eq!(tray_preset_menu_label("uk"), "Пресет");
+        assert_eq!(tray_preset_menu_label("en"), "Preset");
     }
 
     #[test]
