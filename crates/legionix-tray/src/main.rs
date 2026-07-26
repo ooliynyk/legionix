@@ -215,7 +215,10 @@ impl ksni::Tray for LegionixTray {
                     .collect();
                 items.push(
                     SubMenu {
-                        label: format!("   {}", t!("tray.preset", locale = self.lang.code())),
+                        label: format!(
+                            "   {}",
+                            tray_preset_menu_label(&self.active_preset, self.lang.code())
+                        ),
                         submenu,
                         ..Default::default()
                     }
@@ -783,6 +786,15 @@ fn effective_lang(config: &GuiConfig) -> Lang {
     lang
 }
 
+fn tray_preset_menu_label(active_preset: &str, locale: &str) -> String {
+    let label = t!("tray.preset", locale = locale);
+    if active_preset.is_empty() {
+        label.into_owned()
+    } else {
+        format!("{label} [{active_preset}]")
+    }
+}
+
 fn tray_fan_display_label(
     fan: Option<&sensors::FanReading>,
     all_fans: &[sensors::FanReading],
@@ -1238,6 +1250,7 @@ mod tests {
     use super::{
         GuiConfig, PowerAutomation, ProfileTarget, active_custom_target_from,
         available_preset_attrs, profile_state_outcome, tray_fan_display_label,
+        tray_preset_menu_label,
     };
     use crate::automation::SwitchOutcome;
     use legionix_core::attributes::Attribute;
@@ -1280,6 +1293,12 @@ mod tests {
             tray_fan_display_label(Some(&fans[1]), &fans, "uk"),
             "Додатковий кулер 1 · 0x04030003"
         );
+    }
+
+    #[test]
+    fn tray_preset_submenu_shows_active_name() {
+        assert_eq!(tray_preset_menu_label("Gaming", "uk"), "Пресет [Gaming]");
+        assert_eq!(tray_preset_menu_label("", "en"), "Preset");
     }
 
     #[test]
