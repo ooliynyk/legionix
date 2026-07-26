@@ -219,23 +219,25 @@ pending until success, a newer AC edge, or explicit manual intent.
 
 ## Fan curve editor (Performance page)
 
-The validated V3 chart merges the sorted unique active thresholds from the
-three complete Custom records `(fan 1,sensor 1)`, `(fan 1,sensor 4)` and
-`(fan 2,sensor 5)`. The sensor-1 `127` disabled tail is excluded, yielding
-`40,45,50,53,56,59,63,67,68,72,74,76,80,83,88,92`. Its Y axis is the sorted
-union of every source RPM target. This merged ordering is a presentation
-surface, not a claim that the independent controller inputs are one physical
+The validated V3 chart has exactly ten draggable points for the writable
+firmware stages L1..L10. Its temperature ruler merges the sorted unique active
+thresholds from the three complete Custom records `(fan 1,sensor 1)`,
+`(fan 1,sensor 4)` and `(fan 2,sensor 5)`. The sensor-1 `127` disabled tail is
+excluded, yielding `40,45,50,53,56,59,63,67,68,72,74,76,80,83,88,92`; only a
+sparse subset is labelled. This merged ordering is a presentation surface,
+not a claim that the independent controller inputs are one physical
 CPU-package temperature.
 
-Each visible temperature point keeps every contributing raw
-instance/fan/sensor/stage record. Repeated thresholds such as `53`, `67` and
-`74` retain all their records in a semi-transparent point tooltip; the highest
-contributing stage is the effective draggable point because the writable curve
-is non-decreasing. Points that share a firmware stage update synchronously.
-The pressed point owns pointer capture and remains the tooltip anchor for the
-whole drag, avoiding hover retargeting, lagging animation and flicker. Any
-extra, missing or malformed record falls back to ten L1..L10 stage positions
-while preserving every complete raw table identity.
+Each stage tooltip contains exactly the meaningful CPU `(fan 1,sensor 4)` and
+GPU `(fan 2,sensor 5)` threshold/RPM rows. The low `(fan 1,sensor 1)` record
+still contributes active thresholds to the ruler but never appears as a third
+tooltip row, and disabled `127` sentinels are never rendered. The pressed point
+owns pointer capture and remains the tooltip anchor for the whole drag,
+avoiding hover retargeting, lagging animation and flicker. Equal-temperature
+stages remain separate hit targets, and non-decreasing curve normalization
+keeps stage edits synchronized. Any extra, missing or malformed record falls
+back to ten L1..L10 stage positions while preserving every active raw table
+identity.
 
 Dragging edits only the local preview. Firmware writes happen after an
 explicit Apply action. A custom curve is valid only in the exact `custom`

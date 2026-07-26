@@ -312,7 +312,8 @@ export component AppWindow inherits Window {
     in property <bool> gpu-mode-detail-error: false;
     in property <[int]> fan-curve: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
     // Ten editable firmware stages plus the merged controller-threshold scale.
-    // Each point retains the raw row from every source table.
+    // Validated points expose the CPU and GPU rows; the merged ruler still
+    // derives from every active controller threshold.
     in property <[FanCurvePoint]> fan-curve-points: [];
     in property <[FanCurveSourcePoint]> fan-curve-sources: [];
     in property <[int]> fan-curve-table-rpms: [];

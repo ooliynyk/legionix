@@ -45,9 +45,11 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
   V3 layout, merge the sorted unique active thresholds from
   `(fan 1,sensor 1)`, `(fan 1,sensor 4)` and `(fan 2,sensor 5)` into scale
   context; exclude `127` disabled tails from that scale. Never promote every
-  threshold or RPM target into a handle/axis label. Each stage tooltip retains
-  all three raw table rows, including disabled entries as `—`. Unknown layouts
-  keep ten stage positions and every complete raw table identity.
+  threshold or RPM target into a handle/axis label. Each validated stage
+  tooltip contains exactly the CPU `(fan 1,sensor 4)` and GPU
+  `(fan 2,sensor 5)` rows; the low `(fan 1,sensor 1)` record and disabled
+  `127` sentinels never appear there. Unknown layouts keep ten stage positions
+  and every active raw table identity.
 - **No DE branches** in look (root rule); capability checks (tray host
   presence) may branch on the environment, styling may not.
 - **Bounded telemetry polling**: Dashboard samples at the persisted Settings

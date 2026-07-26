@@ -380,7 +380,8 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
     app.set_fan_curve_supported(snap.fan_curve.is_some());
     // The editable values remain exactly ten shared transport stages. The
     // validated V3 presentation uses the merged active thresholds as compact
-    // scale context while every handle retains all three raw stage rows.
+    // scale context while every handle exposes only the meaningful CPU/GPU
+    // controller rows.
     // Unknown layouts keep the honest ten-stage fallback without a temp scale.
     if !app.get_fan_curve_editing() && !app.get_fan_curve_dirty() {
         let presentation = fan_curve_presentation(&snap.fan_tables);
@@ -881,10 +882,11 @@ fn fan_curve_presentation(tables: &[sensors::FanTableSnapshot]) -> FanCurvePrese
         // The transport has exactly ten independently editable stages. The
         // merged threshold union is scale context, not sixteen extra handles.
         // Place each stage at its earliest active controller threshold and
-        // retain every raw table row (including disabled 127 tails) in the
-        // stage tooltip.
+        // retain only the semantic CPU/GPU controller rows in the tooltip.
+        // The low F1/S1 record contributes to the merged ruler, but is not a
+        // third user-facing thermal source.
         let mut points = Vec::with_capacity(10);
-        let mut sources = Vec::with_capacity(30);
+        let mut sources = Vec::with_capacity(20);
         for stage in 0..10 {
             let temperature = tables
                 .iter()
@@ -895,18 +897,19 @@ fn fan_curve_presentation(tables: &[sensors::FanTableSnapshot]) -> FanCurvePrese
             points.push(FanCurveDisplayPoint {
                 temperature,
                 stage,
-                source_count: tables.len(),
+                source_count: 2,
             });
+            // Presentation table order is Raw, GPU, CPU. Show CPU first.
             sources.extend(
-                tables
-                    .iter()
+                [2usize, 1]
+                    .into_iter()
                     .enumerate()
-                    .map(|(table_index, table)| FanCurveSource {
+                    .map(|(slot, table_index)| FanCurveSource {
                         point_index: stage,
-                        slot: table_index,
+                        slot,
                         table_index,
                         stage,
-                        temperature: table.temps_c[stage],
+                        temperature: tables[table_index].temps_c[stage],
                     }),
             );
         }
@@ -935,7 +938,10 @@ fn fan_curve_presentation(tables: &[sensors::FanTableSnapshot]) -> FanCurvePrese
         .map(|stage| FanCurveDisplayPoint {
             temperature: stage as u32 + 1,
             stage,
-            source_count: tables.len(),
+            source_count: tables
+                .iter()
+                .filter(|table| table.temps_c[stage] != 127)
+                .count(),
         })
         .collect::<Vec<_>>();
     let sources = (0..10)
@@ -943,9 +949,11 @@ fn fan_curve_presentation(tables: &[sensors::FanTableSnapshot]) -> FanCurvePrese
             tables
                 .iter()
                 .enumerate()
-                .map(move |(table_index, table)| FanCurveSource {
+                .filter(move |(_, table)| table.temps_c[stage] != 127)
+                .enumerate()
+                .map(move |(slot, (table_index, table))| FanCurveSource {
                     point_index: stage,
-                    slot: table_index,
+                    slot,
                     table_index,
                     stage,
                     temperature: table.temps_c[stage],
@@ -1607,14 +1615,18 @@ mod tests {
                 .collect::<Vec<_>>(),
             (0..10).collect::<Vec<_>>()
         );
-        assert_eq!(presentation.sources.len(), 30);
-        assert_eq!(
+        assert!(
+            presentation
+                .points
+                .iter()
+                .all(|point| point.source_count == 2)
+        );
+        assert_eq!(presentation.sources.len(), 20);
+        assert!(
             presentation
                 .sources
                 .iter()
-                .filter(|source| source.temperature == 127)
-                .count(),
-            7
+                .all(|source| source.temperature != 127)
         );
         assert_eq!(
             presentation
@@ -1623,7 +1635,7 @@ mod tests {
                 .filter(|source| source.point_index == 3)
                 .map(|source| (source.table_index, source.stage, source.slot))
                 .collect::<Vec<_>>(),
-            vec![(0, 3, 0), (1, 3, 1), (2, 3, 2)]
+            vec![(2, 3, 0), (1, 3, 1)]
         );
         assert_eq!(
             presentation.axis_temperatures,

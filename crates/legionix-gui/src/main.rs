@@ -683,33 +683,30 @@ mod layout_tests {
                 .map(|(stage, temperature)| FanCurvePoint {
                     temperature,
                     stage: stage as i32 + 1,
-                    source_count: 3,
+                    source_count: 2,
                 })
                 .collect::<Vec<_>>(),
         )));
         let source_tables = [
             (
-                "#10 · F1/S1",
+                "#9 · CPU · F1/S4",
+                2,
                 0,
-                [40, 45, 50, 127, 127, 127, 127, 127, 127, 127],
+                [67, 67, 67, 67, 72, 76, 80, 83, 88, 92],
             ),
             (
                 "#11 · GPU · F2/S5",
                 1,
+                1,
                 [53, 53, 53, 53, 56, 59, 63, 68, 74, 74],
-            ),
-            (
-                "#9 · CPU · F1/S4",
-                2,
-                [67, 67, 67, 67, 72, 76, 80, 83, 88, 92],
             ),
         ];
         let mut source_points = Vec::new();
-        for (label, table_index, temperatures) in source_tables {
+        for (label, table_index, slot, temperatures) in source_tables {
             for (stage, temperature) in temperatures.into_iter().enumerate() {
                 source_points.push(FanCurveSourcePoint {
                     point_index: stage as i32,
-                    slot: table_index,
+                    slot,
                     table_index,
                     stage: stage as i32 + 1,
                     temperature,

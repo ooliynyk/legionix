@@ -345,10 +345,7 @@ export component FanCurveChart inherits Rectangle {
                     x: parent.width * 0.43;
                     width: parent.width * 0.57;
                     height: parent.height;
-                    text: (source.temperature == 127
-                            ? "—"
-                            : source.temperature + "°C")
-                        + " · #" + source.stage
+                    text: source.temperature + "°C · #" + source.stage
                         + "/L" + root.fan-curve[source.stage - 1]
                         + " → "
                         + chart.rpm-at(
