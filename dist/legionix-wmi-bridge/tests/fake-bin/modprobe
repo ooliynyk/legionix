@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+
+module_root=${LEGIONIX_SYS_MODULE_ROOT:?}
+sys_name=${FAKE_SYS_MODULE_NAME:-legionix_wmi_bridge}
+module_dir="$module_root/$sys_name"
+
+if [ "${1:-}" = "-r" ]; then
+    [ "${FAKE_UNLOAD_FAIL:-0}" != "1" ] || exit 1
+    rm -f "$module_dir/version" "$module_dir/srcversion"
+    rmdir "$module_dir"
+    exit 0
+fi
+
+[ "${FAKE_LOAD_FAIL:-0}" != "1" ] || exit 1
+mkdir -p "$module_dir"
+printf '%s\n' "${FAKE_LOAD_VERSION-${FAKE_DISK_VERSION:-}}" > "$module_dir/version"
+printf '%s\n' "${FAKE_LOAD_SRCVERSION-${FAKE_DISK_SRCVERSION:-}}" > "$module_dir/srcversion"

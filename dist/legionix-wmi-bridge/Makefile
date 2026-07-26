@@ -2,6 +2,9 @@ obj-m := legionix-wmi-bridge.o
 
 KDIR ?= /lib/modules/$(shell uname -r)/build
 HOSTCC ?= cc
+LEGIONIX_WMI_BRIDGE_VERSION ?= dev
+
+ccflags-y += -DLEGIONIX_WMI_BRIDGE_VERSION=\"$(LEGIONIX_WMI_BRIDGE_VERSION)\"
 
 # DKMS normally invokes the host default compiler. CachyOS and other kernels
 # built with clang reject GCC-only builds because their generated flags are
@@ -18,6 +21,7 @@ test:
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -O2 \
 		-o gpu-mode-transaction-test gpu-mode-transaction-test.c
 	./gpu-mode-transaction-test
+	./tests/install-lifecycle-test.sh
 
 clean:
 	$(MAKE) -C $(KDIR) M=$(CURDIR) clean

@@ -81,6 +81,8 @@ jobs:
           sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev
       - name: rustfmt
         run: cargo fmt --all --check
+      - name: Validate bridge transactions and installer lifecycle
+        run: make -C dist/legionix-wmi-bridge test
       - name: Extract workspace version
         id: version
         run: |

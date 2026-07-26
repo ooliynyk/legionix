@@ -369,10 +369,10 @@ See `02-bridge-kernel-module.md` for details. Installer emits progress step 6
 whether it does or skips DKMS. It reuses an exactly matching installed
 payload, otherwise stages a composite-hashed version beside the working
 registration and performs a verified on-disk replacement with rollback. It
-does not hot-reload an already resident bridge. When a new payload replaces
-the on-disk module while the old bridge is resident, the installer emits
-`##REBOOT_REQUIRED:kernel_bridge`; the new module cannot be claimed live until
-the system reboots.
+then compares the resident bridge's source-hashed `MODULE_VERSION` (or legacy
+`srcversion`) with the resolved on-disk module. A mismatch triggers a normal,
+never forced unload/load plus identity read-back. Only a busy unload, failed
+load, or mismatched read-back emits `##REBOOT_REQUIRED:kernel_bridge`.
 
 ### Step markers for GUI live progress
 
@@ -384,7 +384,7 @@ the system reboots.
 ##STEP:3/8:step_binaries
 ##STEP:4/8:step_dist       # only on install/update
 ##STEP:5/8:step_daemon
-##STEP:6/8:step_dkms       # or step_dkms_skip if kernel ≥7.2 / no dkms
+##STEP:6/8:step_dkms       # or step_dkms_skip without dkms/kernel headers
 ##STEP:7/8:step_caches
 ##STEP:8/8:step_done
 ```
@@ -395,9 +395,10 @@ line-by-line, matches the pattern, and translates the key via
 log. Optional degraded outcomes additionally emit `##WARN:<kind>`; GUI keeps
 restart available but renders an amber “installed with warnings” verdict
 instead of full success. A changed-payload DKMS build/install/read-back
-failure remains a non-zero, partial-update failure. Successful replacement of
-a resident bridge emits `##REBOOT_REQUIRED:<reason>`, which is parsed
-separately from warnings and hidden from the human log.
+failure remains a non-zero, partial-update failure. A resident bridge that
+could not be safely reloaded emits `##REBOOT_REQUIRED:<reason>`, which is
+parsed separately from warnings and hidden from the human log. A successful
+verified reload does not require reboot.
 
 ### GUI installer dialog
 

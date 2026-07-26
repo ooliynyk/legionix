@@ -1,0 +1,24 @@
+#!/bin/sh
+set -eu
+
+field=""
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -F)
+            field=$2
+            shift 2
+            ;;
+        -k)
+            shift 2
+            ;;
+        *)
+            shift
+            ;;
+    esac
+done
+
+case "$field" in
+    version) printf '%s\n' "${FAKE_DISK_VERSION:-}" ;;
+    srcversion) printf '%s\n' "${FAKE_DISK_SRCVERSION:-}" ;;
+    *) exit 1 ;;
+esac

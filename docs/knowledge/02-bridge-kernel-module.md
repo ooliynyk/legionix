@@ -20,19 +20,26 @@ platform_profile) — the bridge is only the WMI-touching subset.
 
 - Source lives at `dist/legionix-wmi-bridge/` in the repo.
 - `install.sh` hashes the bridge C source, shared GPU transaction header,
-  Makefile, and normalized DKMS
-  configuration, then copies a changed payload to
+  installer lifecycle helper, Makefile, and normalized DKMS configuration,
+  then copies a changed payload to
   `/usr/src/legionix-wmi-bridge-${VERSION}+${PAYLOAD_HASH}/`.
-- An already-installed payload is reused only when those four build inputs,
+- An already-installed payload is reused only when those five build inputs,
   exact DKMS status, active-version link, built artifact, and kernel resolver
   all agree. A release-only version change does not rewrite an identical
   module.
 - A changed payload is completely built before `dkms install --force`
   replaces the on-disk module for the next boot. The prior registration stays
   available and is explicitly restored if install or read-back fails.
-- An already-loaded bridge is never hot-unloaded by the updater under live
-  GUI/daemon readers. The newly installed module activates on reboot; a first
-  install may load it immediately when no bridge is resident.
+- Every build exports its source-hashed DKMS identity through
+  `MODULE_VERSION`; legacy builds fall back to kernel `srcversion`.
+  Reusing an on-disk payload also requires positive loaded-vs-disk provenance.
+- When the resident bridge is stale, the updater performs a normal, never
+  forced `modprobe -r`/`modprobe` transaction. Synchronous sysfs removal drains
+  in-flight callbacks, platform unregister removes the devm hwmon child, and
+  the bridge has no worker/timer/notifier lifetime to outlive module exit.
+  The loaded identity is read back afterward. A busy or failed reload leaves
+  reboot as the explicit fallback instead of silently claiming the disk
+  module is live.
 
 Machines without `dkms` or without kernel headers get a graceful skip
 with a message pointing at the two packages to install. Everything else
@@ -166,15 +173,18 @@ delivered; Legionix must not claim firmware refusal became `-EBUSY`.
   `/etc/modules-load.d/legionix-wmi-bridge.conf`
   with a single line `legionix-wmi-bridge`.
 - On update: DKMS registers and verifies the changed version, and its implicit
-  `depmod -a` makes the new module authoritative for the next boot. The
-  installer never unloads a resident bridge; a first install may `modprobe`
-  only when no bridge is loaded yet.
+  `depmod -a` makes the new module authoritative. The installer compares
+  `MODULE_VERSION`/`srcversion`, normally reloads a stale resident module, and
+  confirms the loaded identity. It emits `kernel_bridge` reboot-required only
+  when a non-forced unload, load, or provenance read-back fails.
 
 For firmware-response experiments, do not hot-reload the bridge merely to
 start a test. Install the DKMS build and use a planned reboot so daemon,
 hwmon, and sysfs consumers start against one coherent module instance. Record
 the pre-reboot curve/profile first; a module reload is not a rollback
-mechanism for persistent firmware state.
+mechanism for persistent firmware state. This experimental rule does not ban
+the installer's bounded provenance reload: module discovery is read-only and
+the lifecycle helper neither invokes a firmware mutation nor forces removal.
 
 ## Why NOT extend upstream `lenovo-legion-hwmon` or `lenovo-wmi-other`?
 

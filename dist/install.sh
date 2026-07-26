@@ -110,7 +110,10 @@ else
         bin/legionix bin/legionixd bin/legionix-gui bin/legionix-tray \
         dist/install.sh \
         dist/legionix-wmi-bridge/legionix-wmi-bridge.c \
-        dist/legionix-wmi-bridge/gpu-mode-transaction.h; do
+        dist/legionix-wmi-bridge/gpu-mode-transaction.h \
+        dist/legionix-wmi-bridge/install-lifecycle.sh \
+        dist/legionix-wmi-bridge/Makefile \
+        dist/legionix-wmi-bridge/dkms.conf; do
         [ -f "$LOCAL_PACKAGE/$relative" ] && [ ! -L "$LOCAL_PACKAGE/$relative" ] || {
             echo >&2 "local package file is missing or is a symlink: $relative"
             exit 2
@@ -143,12 +146,62 @@ install_dkms_module() {
         warn dkms
         return 0
     fi
-    require awk cmp find grep head modinfo readlink sed
+    require awk cmp find grep head modinfo modprobe readlink sed
     step 6 step_dkms
 
     bridge_dir="$PKG/dist/legionix-wmi-bridge"
+    bridge_lifecycle="$bridge_dir/install-lifecycle.sh"
+    [ -f "$bridge_lifecycle" ] || {
+        echo >&2 "-> bridge lifecycle helper is missing"
+        return 1
+    }
+    # shellcheck source=legionix-wmi-bridge/install-lifecycle.sh
+    . "$bridge_lifecycle"
+    KMOD_MODULE="legionix_wmi_bridge"
+
+    activate_installed_bridge() {
+        if bridge_loaded "$KMOD_MODULE" &&
+            bridge_loaded_matches_disk "$DKMS_MODULE" "$KVER" "$KMOD_MODULE"; then
+            echo "-> running bridge matches the installed module"
+            return 0
+        fi
+
+        if bridge_loaded "$KMOD_MODULE"; then
+            echo "-> running bridge differs from the installed module: $(bridge_identity_summary "$DKMS_MODULE" "$KVER" "$KMOD_MODULE")"
+        else
+            echo "-> bridge is not loaded; activating the installed module"
+        fi
+
+        if bridge_reload_from_disk "$DKMS_MODULE" "$KVER" "$KMOD_MODULE"; then
+            echo "-> bridge activated and verified: $(bridge_identity_summary "$DKMS_MODULE" "$KVER" "$KMOD_MODULE")"
+            return 0
+        fi
+
+        case "$BRIDGE_RELOAD_STATE" in
+            unload_failed)
+                echo "-> bridge is busy; the running copy remains intact and the installed copy will activate after reboot"
+                ;;
+            load_failed)
+                echo >&2 "-> bridge unloaded but the installed copy could not be loaded"
+                warn dkms
+                ;;
+            verify_failed)
+                echo >&2 "-> bridge reloaded but loaded-vs-disk provenance did not verify"
+                warn dkms
+                ;;
+            *)
+                echo >&2 "-> bridge activation failed with an unknown lifecycle state"
+                warn dkms
+                ;;
+        esac
+        echo "##REBOOT_REQUIRED:kernel_bridge"
+        return 0
+    }
+
     bridge_hash=$(
-        for input in legionix-wmi-bridge.c gpu-mode-transaction.h Makefile dkms.conf; do
+        for input in \
+            legionix-wmi-bridge.c gpu-mode-transaction.h \
+            install-lifecycle.sh Makefile dkms.conf; do
             sha256sum "$bridge_dir/$input" | cut -d' ' -f1
         done |
             sha256sum |
@@ -194,12 +247,15 @@ install_dkms_module() {
         registered="/usr/src/${DKMS_MODULE}-${version}"
         [ -f "$registered/legionix-wmi-bridge.c" ] &&
             [ -f "$registered/gpu-mode-transaction.h" ] &&
+            [ -f "$registered/install-lifecycle.sh" ] &&
             [ -f "$registered/Makefile" ] &&
             [ -f "$registered/dkms.conf" ] || return 1
         cmp -s "$bridge_dir/legionix-wmi-bridge.c" \
             "$registered/legionix-wmi-bridge.c" &&
             cmp -s "$bridge_dir/gpu-mode-transaction.h" \
                 "$registered/gpu-mode-transaction.h" &&
+            cmp -s "$bridge_dir/install-lifecycle.sh" \
+                "$registered/install-lifecycle.sh" &&
             cmp -s "$bridge_dir/Makefile" "$registered/Makefile" &&
             sed 's/^PACKAGE_VERSION=.*/PACKAGE_VERSION="@PACKAGE_VERSION@"/' \
                 "$registered/dkms.conf" |
@@ -227,6 +283,7 @@ install_dkms_module() {
             dkms_version_ready "$installed_version" &&
             resident_bridge_intact; then
             echo "-> kernel bridge payload unchanged; keeping installed DKMS ${installed_version}"
+            activate_installed_bridge
             return 0
         fi
     done
@@ -242,6 +299,7 @@ install_dkms_module() {
     install -d "$src"
     install -m644 "$bridge_dir/legionix-wmi-bridge.c" "$src/"
     install -m644 "$bridge_dir/gpu-mode-transaction.h" "$src/"
+    install -m644 "$bridge_dir/install-lifecycle.sh" "$src/"
     install -m644 "$bridge_dir/Makefile" "$src/"
     # dkms.conf ships with a @PACKAGE_VERSION@ placeholder so a single
     # source file drives every stamped version consistently.
@@ -281,20 +339,11 @@ install_dkms_module() {
         install -d /etc/modules-load.d
         install -m644 "$PKG/dist/legionix-wmi-bridge/modules-load.conf" \
             /etc/modules-load.d/legionix-wmi-bridge.conf
-        # Never hot-unload a live firmware bridge under GUI/daemon readers.
-        # The freshly installed module is selected automatically next boot.
-        # When no bridge is loaded yet, loading is safe and gives immediate
-        # functionality on a first install.
-        if grep -q '^legionix_wmi_bridge ' /proc/modules; then
-            echo "-> bridge already loaded; new module will activate after reboot"
-            echo "##REBOOT_REQUIRED:kernel_bridge"
-        elif modprobe legionix-wmi-bridge; then
-            echo "-> bridge loaded for the first time"
-        else
-            echo "-> bridge installed but could not be loaded; reboot or inspect kernel logs"
-            echo "##REBOOT_REQUIRED:kernel_bridge"
-            warn dkms
-        fi
+        # sysfs removal synchronizes with in-flight readers and the bridge has
+        # no background work. A normal (never forced) modprobe reload therefore
+        # activates the new module immediately when kernel reference tracking
+        # permits it. Reboot is only the fallback for a busy/failed reload.
+        activate_installed_bridge
     else
         echo >&2 "-> DKMS install/read-back failed"
         if [ -n "$previous_installed" ]; then

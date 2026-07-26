@@ -1954,4 +1954,5 @@ module_exit(legionix_exit);
 
 MODULE_AUTHOR("Oleksandr Oliinyk");
 MODULE_DESCRIPTION("Capability-gated Lenovo Legion WMI bridge and diagnostics");
+MODULE_VERSION(LEGIONIX_WMI_BRIDGE_VERSION);
 MODULE_LICENSE("GPL");

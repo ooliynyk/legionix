@@ -102,6 +102,7 @@ cargo metadata --no-deps --format-version 1 >/dev/null
 cargo fmt --all --check
 cargo check --workspace
 sh -n dist/install.sh
+make -C dist/legionix-wmi-bridge test
 git diff --check
 
 changed_files=$(git diff --name-only)
