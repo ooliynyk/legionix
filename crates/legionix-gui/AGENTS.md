@@ -50,9 +50,9 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
   RPM arrays, or a separate temperature-axis model. X geometry uses the
   ordinal so all ten draggable points are evenly spaced, while its labels show
   the real CPU thresholds. Y geometry and labels use real CPU RPM. The tooltip
-  renders exactly CPU first and GPU second, with temperature and current-level
-  RPM in each row; disabled `127` sentinels never cross the presentation
-  boundary.
+  renders exactly CPU first and GPU second; each row keeps the fan label
+  adjacent to its temperature and places current-level RPM in the same row.
+  Disabled `127` sentinels never cross the presentation boundary.
 - **No DE branches** in look (root rule); capability checks (tray host
   presence) may branch on the environment, styling may not.
 - **Bounded telemetry polling**: Dashboard samples at the persisted Settings
@@ -64,9 +64,15 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
   temperature-derived distance, but X labels are the real CPU thresholds.
   CPU thresholds are the active `(fan 1,sensor 1)` prefix followed by
   `(fan 1,sensor 4)` after `127`; GPU thresholds come from
-  `(fan 2,sensor 5)`. Y maps the writable firmware level through the validated
-  CPU RPM table and displays real RPM values. GPU temperature/RPM remain the
-  second tooltip row and do not affect point geometry.
+  `(fan 2,sensor 5)`. Y is the categorical writable firmware level with equal
+  spacing; its ten labels are the exact allowed CPU RPM values from the
+  validated table. GPU temperature/RPM remain the second tooltip row and do
+  not affect point geometry; the same selected level automatically resolves
+  the GPU RPM. Firmware writes remain discrete levels `1..10`; never invent
+  intermediate RPM writes from the read-only table. During pointer drag, pin
+  the captured hit-area geometry and keep a small midpoint hysteresis so the
+  moving rendered point cannot make the input coordinate system bounce
+  between adjacent levels.
 - **Fan telemetry names**: show localized CPU/GPU names only from the
   structured driver role, preserve arbitrary driver labels, and number
   auxiliary fans separately with their firmware capability ID when known.

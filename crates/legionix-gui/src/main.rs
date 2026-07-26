@@ -995,6 +995,21 @@ mod layout_tests {
         let point_8 = ElementHandle::find_by_accessible_label(&app, "Curve point #8")
             .next()
             .expect("point 8 slider");
+        let point_1 = ElementHandle::find_by_accessible_label(&app, "Curve point #1")
+            .next()
+            .expect("point 1 slider");
+        let point_2 = ElementHandle::find_by_accessible_label(&app, "Curve point #2")
+            .next()
+            .expect("point 2 slider");
+        let point_3 = ElementHandle::find_by_accessible_label(&app, "Curve point #3")
+            .next()
+            .expect("point 3 slider");
+        let point_6 = ElementHandle::find_by_accessible_label(&app, "Curve point #6")
+            .next()
+            .expect("point 6 slider");
+        let point_7 = ElementHandle::find_by_accessible_label(&app, "Curve point #7")
+            .next()
+            .expect("point 7 slider");
         let center = |element: &ElementHandle| {
             let position = element.absolute_position();
             let size = element.size();
@@ -1003,6 +1018,21 @@ mod layout_tests {
                 position.y + size.height / 2.0,
             )
         };
+        let level_spacings = [
+            (center(&point_1).y - center(&point_2).y) / 2.0,
+            center(&point_2).y - center(&point_3).y,
+            center(&point_3).y - center(&point_4).y,
+            center(&point_4).y - center(&point_6).y,
+            (center(&point_6).y - center(&point_7).y) / 2.0,
+            (center(&point_7).y - center(&point_8).y) / 2.0,
+        ];
+        let expected_level_spacing = level_spacings[0];
+        assert!(
+            level_spacings
+                .iter()
+                .all(|spacing| (*spacing - expected_level_spacing).abs() < 0.25),
+            "firmware RPM levels are not equally spaced: {level_spacings:?}"
+        );
         let start = center(&point_4);
         app.window()
             .dispatch_event(WindowEvent::PointerMoved { position: start });
@@ -1018,6 +1048,18 @@ mod layout_tests {
         app.window().dispatch_event(WindowEvent::PointerMoved {
             position: over_other_point,
         });
+        let captured_center = center(&point_4);
+        assert!(
+            (captured_center.y - start.y).abs() < 0.25,
+            "captured fan-curve hit area moved with the rendered point: start={start:?}, captured={captured_center:?}"
+        );
+        // Replaying the same captured pointer coordinate must not bounce the
+        // point across a level boundary as its rendered dot moves.
+        for _ in 0..3 {
+            app.window().dispatch_event(WindowEvent::PointerMoved {
+                position: over_other_point,
+            });
+        }
         assert!(
             app.get_fan_curve_tooltip_visible(),
             "tooltip disappeared during pointer capture"
@@ -1039,6 +1081,10 @@ mod layout_tests {
             button: PointerEventButton::Left,
         });
         assert!(!app.get_fan_curve_editing());
+        assert!(
+            center(&point_4).y < start.y,
+            "released hit area did not settle onto the edited point"
+        );
         app.window().dispatch_event(WindowEvent::PointerMoved {
             position: LogicalPosition::new(0.0, 0.0),
         });
