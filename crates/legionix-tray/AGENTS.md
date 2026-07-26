@@ -10,6 +10,9 @@ Standalone SNI tray process. No Slint — ksni + tiny-skia, a few MB resident.
 - `collection.rs` — eight original instrument styles: Brasswork, Wasteland
   Terminal, Zone Detector, Nixie Bank, Reactor Hex, Cyberdeck, Blueprint and
   Industrial Stencil. Each owns a distinct silhouette and fan vocabulary.
+- `artifacts.rs` — five object-shaped styles: Clockwork Chronometer, Cassette
+  Core, Crystal Shard, Orbital Relay and Mecha Crest. Their fan signal must
+  animate object-native parts rather than falling back to a ring or underline.
 - `segdigits.rs` — shared glyph drawing (7-segment + integer pixel font).
 - `automation.rs` — process-triggered rules (`app_profile_rules`), evaluated
   every tick. `main.rs` owns AC-transition state and the shared executor. The

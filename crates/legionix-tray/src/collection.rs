@@ -89,7 +89,13 @@ pub(crate) fn render_pixmap_with_custom(
         IconStyle::Cyberdeck => cyberdeck(state),
         IconStyle::Blueprint => blueprint(state),
         IconStyle::IndustrialStencil => industrial_stencil(state),
-        IconStyle::Digits | IconStyle::Dial => {
+        IconStyle::Digits
+        | IconStyle::Dial
+        | IconStyle::ClockworkChronometer
+        | IconStyle::CassetteCore
+        | IconStyle::CrystalShard
+        | IconStyle::OrbitalRelay
+        | IconStyle::MechaCrest => {
             unreachable!("legacy styles are rendered by their owning modules")
         }
     }

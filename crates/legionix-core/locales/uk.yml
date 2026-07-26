@@ -248,6 +248,11 @@ tray:
   icon_style_cyberdeck: Кібердека
   icon_style_blueprint: Креслення
   icon_style_industrial_stencil: Промисловий трафарет
+  icon_style_clockwork_chronometer: Механічний хронометр
+  icon_style_cassette_core: Касетне ядро
+  icon_style_crystal_shard: Кристалічний уламок
+  icon_style_orbital_relay: Орбітальний ретранслятор
+  icon_style_mecha_crest: Емблема меха
   no_host_gnome: 'Системний трей не виявлено. Встановіть розширення GNOME «AppIndicator and KStatusNotifierItem Support», щоб бачити іконку в треї.'
   no_host_generic: Системний трей не виявлено — іконка трею недоступна у цьому середовищі.
   install_extension: Встановити розширення

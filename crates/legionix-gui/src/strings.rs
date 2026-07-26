@@ -170,6 +170,11 @@ pub fn ui_text(lang: Lang) -> UiText {
         tray_icon_cyberdeck: s("tray.icon_style_cyberdeck", lang),
         tray_icon_blueprint: s("tray.icon_style_blueprint", lang),
         tray_icon_industrial_stencil: s("tray.icon_style_industrial_stencil", lang),
+        tray_icon_clockwork_chronometer: s("tray.icon_style_clockwork_chronometer", lang),
+        tray_icon_cassette_core: s("tray.icon_style_cassette_core", lang),
+        tray_icon_crystal_shard: s("tray.icon_style_crystal_shard", lang),
+        tray_icon_orbital_relay: s("tray.icon_style_orbital_relay", lang),
+        tray_icon_mecha_crest: s("tray.icon_style_mecha_crest", lang),
         auto_profile_desc: s("settings.auto_profile_desc", lang),
         auto_profile_ac: s("settings.auto_profile_ac", lang),
         auto_profile_battery: s("settings.auto_profile_battery", lang),
@@ -340,6 +345,11 @@ mod tests {
                 text.tray_icon_cyberdeck.to_string(),
                 text.tray_icon_blueprint.to_string(),
                 text.tray_icon_industrial_stencil.to_string(),
+                text.tray_icon_clockwork_chronometer.to_string(),
+                text.tray_icon_cassette_core.to_string(),
+                text.tray_icon_crystal_shard.to_string(),
+                text.tray_icon_orbital_relay.to_string(),
+                text.tray_icon_mecha_crest.to_string(),
             ];
             assert_eq!(
                 labels.len(),

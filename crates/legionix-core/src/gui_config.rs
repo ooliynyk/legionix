@@ -160,7 +160,7 @@ fn default_tray_icon_style() -> String {
 ///
 /// Append-only: changing an existing string would silently rewrite a user's
 /// chosen artwork into another style.
-pub const TRAY_ICON_STYLE_VALUES: [&str; 10] = [
+pub const TRAY_ICON_STYLE_VALUES: [&str; 15] = [
     "digits",
     "dial",
     "brasswork",
@@ -171,6 +171,11 @@ pub const TRAY_ICON_STYLE_VALUES: [&str; 10] = [
     "cyberdeck",
     "blueprint",
     "industrial-stencil",
+    "clockwork-chronometer",
+    "cassette-core",
+    "crystal-shard",
+    "orbital-relay",
+    "mecha-crest",
 ];
 
 /// Resolve a persisted value for UI selection. Hand-edited unknown strings

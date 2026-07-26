@@ -34,10 +34,15 @@ pub enum IconStyle {
     Cyberdeck,
     Blueprint,
     IndustrialStencil,
+    ClockworkChronometer,
+    CassetteCore,
+    CrystalShard,
+    OrbitalRelay,
+    MechaCrest,
 }
 
 impl IconStyle {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 15] = [
         Self::Digits,
         Self::Dial,
         Self::Brasswork,
@@ -48,6 +53,11 @@ impl IconStyle {
         Self::Cyberdeck,
         Self::Blueprint,
         Self::IndustrialStencil,
+        Self::ClockworkChronometer,
+        Self::CassetteCore,
+        Self::CrystalShard,
+        Self::OrbitalRelay,
+        Self::MechaCrest,
     ];
 
     pub fn from_config(value: &str) -> Self {
@@ -61,6 +71,11 @@ impl IconStyle {
             "cyberdeck" => Self::Cyberdeck,
             "blueprint" => Self::Blueprint,
             "industrial-stencil" => Self::IndustrialStencil,
+            "clockwork-chronometer" => Self::ClockworkChronometer,
+            "cassette-core" => Self::CassetteCore,
+            "crystal-shard" => Self::CrystalShard,
+            "orbital-relay" => Self::OrbitalRelay,
+            "mecha-crest" => Self::MechaCrest,
             _ => Self::Digits,
         }
     }
@@ -77,6 +92,11 @@ impl IconStyle {
             Self::Cyberdeck => "cyberdeck",
             Self::Blueprint => "blueprint",
             Self::IndustrialStencil => "industrial-stencil",
+            Self::ClockworkChronometer => "clockwork-chronometer",
+            Self::CassetteCore => "cassette-core",
+            Self::CrystalShard => "crystal-shard",
+            Self::OrbitalRelay => "orbital-relay",
+            Self::MechaCrest => "mecha-crest",
         }
     }
 
@@ -92,6 +112,11 @@ impl IconStyle {
             Self::Cyberdeck => "tray.icon_style_cyberdeck",
             Self::Blueprint => "tray.icon_style_blueprint",
             Self::IndustrialStencil => "tray.icon_style_industrial_stencil",
+            Self::ClockworkChronometer => "tray.icon_style_clockwork_chronometer",
+            Self::CassetteCore => "tray.icon_style_cassette_core",
+            Self::CrystalShard => "tray.icon_style_crystal_shard",
+            Self::OrbitalRelay => "tray.icon_style_orbital_relay",
+            Self::MechaCrest => "tray.icon_style_mecha_crest",
         }
     }
 }
@@ -359,6 +384,19 @@ pub fn render_icon_with_custom(
             render_pixmap_with_custom(size, temp, fan_frac, profile, light_scheme, custom_color)
         }
         IconStyle::Dial => crate::dial::render_pixmap_with_custom(
+            size,
+            temp,
+            fan_frac,
+            profile,
+            light_scheme,
+            custom_color,
+        ),
+        IconStyle::ClockworkChronometer
+        | IconStyle::CassetteCore
+        | IconStyle::CrystalShard
+        | IconStyle::OrbitalRelay
+        | IconStyle::MechaCrest => crate::artifacts::render_pixmap_with_custom(
+            style,
             size,
             temp,
             fan_frac,
@@ -770,6 +808,19 @@ mod tests {
                     IconStyle::Dial => {
                         crate::dial::render_pixmap(size, temp, 0.72, "performance", light_scheme)
                     }
+                    IconStyle::ClockworkChronometer
+                    | IconStyle::CassetteCore
+                    | IconStyle::CrystalShard
+                    | IconStyle::OrbitalRelay
+                    | IconStyle::MechaCrest => crate::artifacts::render_pixmap_with_custom(
+                        style,
+                        size,
+                        temp,
+                        0.72,
+                        "performance",
+                        light_scheme,
+                        None,
+                    ),
                     style => crate::collection::render_pixmap_with_custom(
                         style,
                         size,
