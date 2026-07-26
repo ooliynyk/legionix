@@ -25,7 +25,9 @@ Sysfs/firmware access layer + shared state. No UI, no D-Bus service code
   Custom automation targets may carry an exact named preset; non-Custom
   targets discard preset names, and legacy profile-only entries remain valid.
   A named preset's validated fan table travels only through the complete
-  Custom profile transaction.
+  Custom profile transaction. Startup profile intent is populated only by a
+  confirmed manual GUI/tray action; passive read-back never becomes intent.
+  Its boot marker makes restoration one-shot rather than continuous.
 - **Preset store**: loading an empty store must seed and persist an active
   `Default`. Prefer the current tunable snapshot; if inventory is unavailable,
   use an empty neutral payload rather than guessed firmware defaults.

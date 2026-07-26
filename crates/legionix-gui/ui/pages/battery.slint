@@ -40,6 +40,7 @@ export component BatteryPage inherits VerticalLayout {
     in property <string> ac-state;
     in property <string> bat-status;
     in property <string> bat-power;
+    in property <bool> has-bat-power: false;
     in property <string> system-power;
     in property <bool> has-system-power: false;
     in property <string> bat-voltage;
@@ -142,7 +143,7 @@ export component BatteryPage inherits VerticalLayout {
                         HorizontalLayout {
                             spacing: 16px;
                             alignment: start;
-                            Text {
+                            if root.has-bat-power : Text {
                                 text: root.t.bat-rate + ": " + root.bat-power;
                                 color: Theme.text-secondary;
                                 font-size: Theme.font-caption;

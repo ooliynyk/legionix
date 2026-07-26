@@ -138,11 +138,6 @@ settings:
   app_rules_remove: Remove rule
   camera_privacy: Camera Privacy
   camera_privacy_desc: "Disable the built-in camera at the hardware level."
-  igpu_primary: Start desktop session on iGPU
-  igpu_primary_desc: "Prefer the integrated GPU on next login so the discrete GPU can reach D3cold when idle. Stores a stable PCI intent; the login guard resolves the current display owner. GNOME uses Mutter's udev policy."
-  igpu_primary_needs_relogin: "Enabled — log out and back in to apply."
-  igpu_primary_applied: Applied to the current desktop session.
-  igpu_primary_unsupported: "This compositor has no known safe primary-GPU routing interface. Legionix leaves its native GPU probing enabled."
   camera_privacy_unsupported: "The firmware doesn't accept software camera-power control on this laptop. Likely reasons: a hardware shutter/switch, a BIOS setting, or Legion generation limits. Try the physical control if the laptop has one."
   updates: Updates
   updates_desc: Check for new versions on GitHub.
@@ -192,14 +187,15 @@ system:
   dgpu_deactivate_plain: Send firmware request
   dgpu_deactivate_kill: Close apps + send request
   dgpu_deactivate_restart: Restart on iGPU + send request
-  dgpu_deactivate_permanent: "Enable iGPU-primary session (needs re-login)"
-  dgpu_power: NVIDIA kernel modules
-  dgpu_power_desc: "Runtime action with no reboot. Unloading removes /dev/nvidia* and lets PCIe enter D3, but is blocked while NVIDIA drives a display or is held by the compositor."
+  dgpu_driver: NVIDIA driver
+  dgpu_driver_desc: "Control the NVIDIA driver for the current session and future boots."
+  dgpu_power: Current session
+  dgpu_power_desc: "Unload the driver temporarily without rebooting. This removes /dev/nvidia* and lets PCIe enter D3, but is blocked while NVIDIA drives a display or is held by the compositor."
   dgpu_load_modules: Load NVIDIA kernel modules
   dgpu_unload_modules: Unload NVIDIA kernel modules
   dgpu_unload_blocked: "Unload is blocked: NVIDIA drives a connected display or is held by an application, compositor, or nvidia-powerd."
-  dgpu_blacklist: Block NVIDIA modules at startup
-  dgpu_blacklist_desc: "Persistent setting: writes a blacklist in /etc/modprobe.d. It takes effect after a reboot; turning this switch off permits loading on the next startup."
+  dgpu_blacklist: Future boots
+  dgpu_blacklist_desc: "Keep the NVIDIA driver unloaded after future boots. This writes a blacklist in /etc/modprobe.d; turning the switch off permits loading again on the next boot."
   dgpu_blacklist_needs_reboot: "Enabled — reboot to take effect."
   dgpu_no_igpu_warning: "No integrated GPU detected. Disabling the discrete GPU would leave no display device — controls are locked."
   dgpu_already_off: "Discrete GPU is already off — nothing to deactivate."

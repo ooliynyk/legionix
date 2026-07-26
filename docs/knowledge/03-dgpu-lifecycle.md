@@ -277,19 +277,20 @@ DRM card, `boot_vga=1`, and an enabled connected eDP/LVDS/DSI panel owned by
 that card. Raw policy transitions 0/1/2 additionally require authoritative
 CapData GET+SET support. Deactivation requires a readable combined route that
 is not dGPU-only; the bridge refuses deactivation in dGPU-only/unknown state.
-Immediately before iGPU-only, HAL repeats the DRM and holder scans, rejects an
-active NVIDIA display or critical holder, and requires that same internal
-panel fallback. Immediately before dGPU-only, it requires an NVIDIA VGA/3D
-PCI function bound to `nvidia`, the base/modeset/DRM modules, and no kernel or
-modprobe boot blacklist. These preflights never unload modules, kill holders,
-or change services.
+Immediately before iGPU-only, HAL repeats the DRM scan, rejects an active
+connected NVIDIA display, and requires that same internal-panel fallback.
+KWin/Xwayland or another current-session holder does not block the firmware
+policy request: it only keeps the dGPU active until logout, and still blocks
+runtime module unload. Immediately before dGPU-only, HAL requires an NVIDIA
+VGA/3D PCI function bound to `nvidia`, the base/modeset/DRM modules, and no
+kernel or modprobe boot blacklist. These preflights never unload modules, kill
+holders, or change services.
 Recovery actions (load modules, remove blacklist) remain allowed. When
 `snap.has_igpu` is false:
 
 - GPU-mode ComboBox is disabled.
-- iGPU-primary Switch is disabled.
 - "Deactivate ▾" button is disabled.
-- "Nvidia driver" Switch is disabled.
+- destructive NVIDIA driver actions are disabled.
 - "Disable on boot" Switch is disabled.
 - A `Theme.text-error` hint explains "no integrated GPU detected —
   controls locked".

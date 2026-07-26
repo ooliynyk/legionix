@@ -67,6 +67,20 @@ pub struct GuiConfig {
     /// full `exe` basename first, argv[0] fallback, plus `comm` as an alias.
     #[serde(default)]
     pub app_profile_rules: Vec<AppProfileRule>,
+    /// Last profile explicitly selected through the Legionix GUI or tray and
+    /// confirmed by daemon read-back. Passive firmware observations never
+    /// populate this intent.
+    #[serde(default)]
+    pub last_manual_profile: String,
+    /// Exact Custom preset confirmed with `last_manual_profile`. Non-Custom
+    /// targets always normalize this to empty.
+    #[serde(default)]
+    pub last_manual_preset: String,
+    /// Linux boot in which the persisted manual target was last confirmed or
+    /// its one-shot restore was attempted. This prevents tray restarts and
+    /// external Fn+Q changes from becoming a continuous enforcement loop.
+    #[serde(default)]
+    pub last_profile_restore_boot_id: String,
 }
 
 /// One "when this app runs, use this profile" automation rule.
@@ -200,6 +214,9 @@ impl Default for GuiConfig {
             profile_on_battery: String::new(),
             preset_on_battery: String::new(),
             app_profile_rules: Vec::new(),
+            last_manual_profile: String::new(),
+            last_manual_preset: String::new(),
+            last_profile_restore_boot_id: String::new(),
         }
     }
 }
@@ -233,6 +250,32 @@ impl GuiConfig {
             self.profile_on_battery.clone(),
             self.preset_on_battery.clone(),
         )
+    }
+
+    pub fn last_manual_profile_target(&self) -> ProfileTarget {
+        ProfileTarget::new(
+            self.last_manual_profile.clone(),
+            self.last_manual_preset.clone(),
+        )
+    }
+
+    /// Persist only a caller-confirmed Legionix action. Marking the current
+    /// boot at the same time means a later tray restart in this session does
+    /// not reinterpret an external profile change as startup drift.
+    pub fn remember_manual_profile_target(&mut self, target: &ProfileTarget, boot_id: &str) {
+        let target = ProfileTarget::new(target.profile.clone(), target.preset.clone());
+        self.last_manual_profile = target.profile;
+        self.last_manual_preset = target.preset;
+        self.last_profile_restore_boot_id = boot_id.to_owned();
+    }
+
+    pub fn mark_profile_restore_attempted(&mut self, boot_id: &str) {
+        self.last_profile_restore_boot_id = boot_id.to_owned();
+    }
+
+    pub fn profile_restore_target_for_boot(&self, boot_id: &str) -> Option<ProfileTarget> {
+        let target = self.last_manual_profile_target();
+        (target.is_enabled() && self.last_profile_restore_boot_id != boot_id).then_some(target)
     }
 
     /// A valid 10-point firmware fan curve, if the user explicitly applied
@@ -350,6 +393,24 @@ impl GuiConfig {
         config.save_unlocked(&p)?;
         Ok(config)
     }
+}
+
+pub fn persist_manual_profile_target(target: &ProfileTarget) -> Result<(), String> {
+    let boot_id = current_boot_id().unwrap_or_default();
+    GuiConfig::update(|config| config.remember_manual_profile_target(target, &boot_id)).map(|_| ())
+}
+
+pub fn persist_profile_restore_attempt(boot_id: &str) -> Result<(), String> {
+    GuiConfig::update(|config| config.mark_profile_restore_attempted(boot_id)).map(|_| ())
+}
+
+/// Stable identity of the running Linux boot. Callers treat absence as
+/// "process-local once" and never use it as permission for repeated writes.
+pub fn current_boot_id() -> Option<String> {
+    std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
 }
 
 /// Validate the one portable writable fan-curve transport shared by config,
@@ -473,5 +534,39 @@ mod tests {
             ProfileTarget::new("balanced", "")
         );
         assert_eq!(ProfileTarget::new("custom", "Gaming").preset, "Gaming");
+    }
+
+    #[test]
+    fn confirmed_manual_profile_intent_is_boot_scoped_and_normalized() {
+        let mut config = GuiConfig::default();
+        config.remember_manual_profile_target(
+            &ProfileTarget::new("balanced", "must-be-discarded"),
+            "boot-a",
+        );
+
+        assert_eq!(
+            config.last_manual_profile_target(),
+            ProfileTarget::new("balanced", "")
+        );
+        assert!(config.profile_restore_target_for_boot("boot-a").is_none());
+        assert_eq!(
+            config.profile_restore_target_for_boot("boot-b"),
+            Some(ProfileTarget::new("balanced", ""))
+        );
+
+        config.remember_manual_profile_target(&ProfileTarget::new("custom", "Gaming"), "boot-b");
+        assert_eq!(
+            config.profile_restore_target_for_boot("boot-c"),
+            Some(ProfileTarget::new("custom", "Gaming"))
+        );
+        config.mark_profile_restore_attempted("boot-c");
+        assert!(config.profile_restore_target_for_boot("boot-c").is_none());
+    }
+
+    #[test]
+    fn legacy_config_has_no_inferred_profile_restore_intent() {
+        let config: GuiConfig = serde_json::from_str(r#"{"profile_on_ac":"performance"}"#).unwrap();
+        assert!(!config.last_manual_profile_target().is_enabled());
+        assert!(config.profile_restore_target_for_boot("boot-a").is_none());
     }
 }

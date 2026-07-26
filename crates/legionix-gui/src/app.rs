@@ -285,6 +285,9 @@ fn do_apply_preset(
         let result = service::apply_preset_state(&attrs, verified_curve).and_then(|message| {
             legionix_core::preset::Store::mark_applied_persisted(&name)
                 .map_err(|error| error.to_string())?;
+            legionix_core::gui_config::persist_manual_profile_target(
+                &legionix_core::gui_config::ProfileTarget::new("custom", name.clone()),
+            )?;
             Ok(message)
         });
         let _ = weak_after.upgrade_in_event_loop(move |app| {
@@ -604,9 +607,6 @@ impl AppState {
         app.set_font_scale_index(font_scale_to_index(cfg.font_scale));
         app.set_text_scale(cfg.font_scale);
         app.set_auto_update(cfg.auto_update_check);
-        app.set_igpu_primary(legionix_core::compositor::igpu_primary_enabled());
-        app.set_igpu_primary_applied(legionix_core::compositor::igpu_primary_applied());
-        app.set_igpu_primary_supported(legionix_core::compositor::igpu_primary_supported());
         let camera_privacy_enabled = cfg.learned_capability("camera_power_write") != Some(false);
         app.set_camera_privacy_enabled(camera_privacy_enabled);
         if !camera_privacy_enabled {
@@ -677,6 +677,27 @@ impl AppState {
                         .ok()
                         .filter(|_| !matches!(restore_result.as_ref(), Some(Err(_))))
                         .and_then(|_| service::snapshot().fan_curve);
+                    if result.is_ok()
+                        && preset_restore_warning.is_none()
+                        && !matches!(restore_result.as_ref(), Some(Err(_)))
+                        && (!custom_profile || !selected_preset.is_empty())
+                    {
+                        let preset = custom_profile
+                            .then_some(selected_preset.clone())
+                            .unwrap_or_default();
+                        if let Err(error) =
+                            legionix_core::gui_config::persist_manual_profile_target(
+                                &legionix_core::gui_config::ProfileTarget::new(
+                                    profile.clone(),
+                                    preset,
+                                ),
+                            )
+                        {
+                            log::warn!(
+                                "profile switch applied but manual intent persistence failed: {error}"
+                            );
+                        }
+                    }
                     let _ = weak.upgrade_in_event_loop(move |app| {
                         match result {
                             Ok(()) => {
@@ -2484,32 +2505,6 @@ impl AppState {
                         service::refresh_sensors(&app);
                     });
                 });
-            });
-        }
-        {
-            let weak = self.weak.clone();
-            app.on_set_igpu_primary(move |enabled| {
-                log::info!("UI SetIgpuPrimary request: enabled={enabled}");
-                // Session side — store role + PCI intent in the user config.
-                // The login generator resolves current DRM nodes.
-                if let Err(e) = legionix_core::compositor::set_igpu_primary(enabled) {
-                    log::warn!("set_igpu_primary user env ({enabled}) failed: {e}");
-                }
-                // System side — Xorg materialization and Mutter/GDM udev
-                // policy need root, so they go through the daemon.
-                if let Some(proxy) = client::connect()
-                    && let Err(e) = proxy.set_xorg_igpu_primary(enabled)
-                {
-                    log::warn!("set_xorg_igpu_primary({enabled}) via daemon failed: {e}");
-                }
-                if let Some(app) = weak.upgrade() {
-                    let applied = legionix_core::compositor::igpu_primary_enabled();
-                    log::info!("UI SetIgpuPrimary result: requested={enabled}; user_config_applied={applied}");
-                    app.set_igpu_primary(applied);
-                    app.set_igpu_primary_applied(
-                        legionix_core::compositor::igpu_primary_applied(),
-                    );
-                }
             });
         }
         {

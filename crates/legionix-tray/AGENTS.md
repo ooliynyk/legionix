@@ -32,6 +32,10 @@ Standalone SNI tray process. No Slint — ksni + tiny-skia, a few MB resident.
   seeded `Default`, never to an arbitrary first user preset. The daemon
   applies profile + tunables + curve under one mutation
   lock, rejects incomplete outcome sets, and rolls back best-effort. The
+  last confirmed manual GUI/tray target is restored at most once per Linux
+  boot through that same complete transaction. A failed startup restore marks
+  the boot attempted and takes the daemon's verified rollback path; it is
+  never a periodic enforcement loop. The
   `/proc` scan is UID-filtered and starttime-revalidated against PID reuse;
   names are exe basenames (argv0 fallback) with `comm` kept as an alias.
 - Icon style persists as `tray_icon_style` in core's `GuiConfig`; the tray

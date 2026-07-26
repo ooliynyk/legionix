@@ -1,6 +1,6 @@
-//! Session-level compositor tuning — currently just the "force iGPU as
-//! primary" toggle. Lives here (not in `legionix-core`) so both the GUI
-//! and any future headless CLI can drive it.
+//! Session-level compositor GPU routing. The pre-session guard automatically
+//! prefers a viable iGPU while keeping every connected display owner
+//! available; the legacy explicit intent API remains for compatibility.
 //!
 //! Persistent state records only the desired integrated-GPU role and stable
 //! PCI identity. A late systemd user-environment generator resolves that
@@ -42,7 +42,7 @@ pub enum CompositorKind {
 }
 
 impl CompositorKind {
-    /// False means the toggle would be misleading, so the UI should warn.
+    /// False means an explicit primary-GPU request has no known safe ABI.
     fn supports_gpu_primary_policy(self) -> bool {
         matches!(
             self,
@@ -51,7 +51,7 @@ impl CompositorKind {
     }
 }
 
-/// True when the iGPU-primary toggle has a safe routing ABI for this session.
+/// True when an explicit iGPU-primary request has a safe routing ABI.
 /// X11 is handled globally by Xorg. Mutter uses udev tags rather than the
 /// explicit device variables used by KWin, wlroots and Aquamarine.
 pub fn igpu_primary_supported() -> bool {
@@ -122,7 +122,7 @@ pub fn igpu_drm_path() -> Option<PathBuf> {
     Some(std::fs::canonicalize(&by_path).unwrap_or(by_path))
 }
 
-/// True when the env file currently exists — the toggle's ON state.
+/// True when a legacy explicit iGPU-primary intent currently exists.
 /// Cheap enough to call every sensor refresh.
 pub fn igpu_primary_enabled() -> bool {
     intent_file_path().is_some_and(|path| path.is_file())
@@ -173,22 +173,13 @@ pub fn igpu_primary_applied() -> bool {
         .is_some_and(|session_started| pin_was_loaded_for_session(file_modified, session_started))
 }
 
-/// Body of the Xorg `OutputClass` config that tells Xorg to ignore the
-/// discrete GPU entirely (no probe, no fd held), and to prefer any
-/// AMD/Intel iGPU as primary. Matches by kernel driver name so we
-/// stay model-agnostic.
+/// Body of the Xorg `OutputClass` config that prefers any AMD/Intel iGPU as
+/// primary without hiding the discrete GPU. Matches by kernel driver name so
+/// PRIME offload and dGPU-connected outputs remain available.
 pub fn xorg_conf_body() -> String {
-    "# legionix — X11 side of the iGPU-primary toggle.\n\
-     # Tells Xorg to skip Nvidia entirely so it never opens /dev/nvidia*,\n\
-     # letting the kernel PM sink the card into D3cold. iGPU (amdgpu /\n\
-     # i915 / xe / radeon / nouveau) is picked as primary automatically.\n\
-     # Delete this file (or flip the toggle off in Settings) to revert.\n\
-     Section \"OutputClass\"\n\
-     \tIdentifier \"legionix-dgpu-ignore\"\n\
-     \tMatchDriver \"nvidia-drm\"\n\
-     \tOption \"IgnoreDevice\" \"true\"\n\
-     EndSection\n\
-     \n\
+    "# legionix — X11 automatic iGPU-primary policy.\n\
+     # Keep the discrete GPU visible for PRIME and dGPU-connected outputs;\n\
+     # only select a viable AMD/Intel integrated GPU as Xorg's primary.\n\
      Section \"OutputClass\"\n\
      \tIdentifier \"legionix-igpu-primary\"\n\
      \tMatchDriver \"amdgpu|i915|xe|radeon\"\n\
@@ -354,7 +345,7 @@ pub fn set_igpu_primary(enabled: bool) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::pin_was_loaded_for_session;
+    use super::{pin_was_loaded_for_session, xorg_conf_body};
     use std::time::{Duration, SystemTime};
 
     #[test]
@@ -368,5 +359,13 @@ mod tests {
             SystemTime::UNIX_EPOCH + Duration::from_secs(101),
             session
         ));
+    }
+
+    #[test]
+    fn xorg_prefers_igpu_without_hiding_nvidia() {
+        let config = xorg_conf_body();
+        assert!(config.contains("Option \"PrimaryGPU\" \"true\""));
+        assert!(!config.contains("IgnoreDevice"));
+        assert!(!config.contains("legionix-dgpu-ignore"));
     }
 }

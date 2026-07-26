@@ -301,19 +301,11 @@ pub fn preflight_gpu_mode_transition(mode: crate::wmi_bridge::GpuMode) -> std::i
                     "refusing iGPU-only mode while NVIDIA owns an enabled connected display",
                 ));
             }
-            let mut critical_holders = dgpu_consumers_checked()?
-                .into_iter()
-                .filter(|consumer| is_system_dgpu_holder(&consumer.name))
-                .map(|consumer| consumer.name)
-                .collect::<Vec<_>>();
-            critical_holders.sort();
-            critical_holders.dedup();
-            if !critical_holders.is_empty() {
-                return Err(std::io::Error::other(format!(
-                    "refusing iGPU-only mode while critical NVIDIA holders are active: {}",
-                    critical_holders.join(", ")
-                )));
-            }
+            // A compositor may keep an idle NVIDIA DRM fd until logout. That
+            // prevents runtime module unload, but it does not make the
+            // firmware policy request unsafe once the iGPU owns a connected
+            // panel and NVIDIA owns no enabled connected display. The dGPU
+            // simply remains active until those current-session holders exit.
             Ok(())
         }
         crate::wmi_bridge::GpuMode::DGpuOnly => {

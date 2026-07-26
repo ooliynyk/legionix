@@ -792,8 +792,6 @@ mod layout_tests {
                 .into(),
         );
         app.set_gpu_mode_detail_error(true);
-        app.set_igpu_primary(true);
-        app.set_igpu_primary_supported(false);
         app.set_nvidia_unload_blocked(true);
         app.set_nvidia_boot_blacklisted(true);
         app.set_update_available(true);
@@ -967,7 +965,6 @@ mod layout_tests {
         app.set_dgpu_runtime_active(true);
         app.set_dgpu_runtime_known(true);
         app.set_dgpu_deactivation_supported(true);
-        app.set_igpu_primary_supported(true);
         app.set_has_dgpu_consumers(true);
         app.set_dgpu_consumers_many(true);
         app.set_has_system_dgpu_consumers(true);

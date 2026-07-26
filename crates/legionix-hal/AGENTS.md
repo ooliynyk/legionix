@@ -11,17 +11,20 @@ compositor primary-GPU pinning.
 - Standard-profile tuning consumes only the bridge's `profile_tunables`
   inventory; never promote the truncated diagnostic `capdata01` page into
   write authority.
-- Compositor tuning writes `systemd --user` environment.d files only; it
-  never restarts the compositor, display manager or session (the user
-  re-logs on their own terms).
-- iGPU-primary desired state (env file exists) and applied state (the current
-  login session started after that file was written) are separate facts.
+- Pre-session routing prefers a viable iGPU as primary but keeps every
+  connected display owner in the compositor device list. It must never hide
+  NVIDIA merely to avoid a session holder, and it never restarts a
+  compositor, display manager or session.
+- Legacy explicit iGPU-primary intent and applied state remain separate facts;
+  the automatic login policy does not require that intent to exist.
 - GPU discovery is read-only; keep it robust to iGPU-only machines (e.g.
   Legion Slim AMD variants have no dGPU at all).
 - Firmware GPU-mode mutation repeats fail-closed topology evidence immediately
   before writing: iGPU-only requires an iGPU-owned boot panel plus no active
-  NVIDIA display/critical holder; dGPU-only requires a bound NVIDIA display
-  function, its boot-capable modules, and no NVIDIA boot blacklist.
+  NVIDIA display. Current-session compositor holders may delay runtime power
+  off until logout, but do not block the firmware policy request; dGPU-only
+  requires a bound NVIDIA display function, its boot-capable modules, and no
+  NVIDIA boot blacklist.
 
 ## Verification
 

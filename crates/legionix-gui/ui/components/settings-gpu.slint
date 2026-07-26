@@ -30,9 +30,6 @@ export component SettingsGpu inherits VerticalLayout {
     in property <bool> dgpu-runtime-active: false;
     in property <bool> dgpu-runtime-known: false;
     in property <bool> has-nvidia-dgpu: false;
-    in property <bool> igpu-primary: false;
-    in property <bool> igpu-primary-applied: false;
-    in property <bool> igpu-primary-supported: false;
     in property <bool> nvidia-loaded: true;
     in property <bool> nvidia-switching: false;
     in property <bool> nvidia-unload-blocked: false;
@@ -42,7 +39,6 @@ export component SettingsGpu inherits VerticalLayout {
     callback set-gpu-mode(int);
     callback deactivate-dgpu();
     callback request-dgpu-action(int);
-    callback set-igpu-primary(bool);
     callback set-nvidia-loaded(bool);
     callback set-nvidia-boot-blacklisted(bool);
 
@@ -65,34 +61,6 @@ export component SettingsGpu inherits VerticalLayout {
             set-gpu-mode(mode) => {
                 root.set-gpu-mode(mode);
             }
-        }
-    }
-
-    // Keep an already-enabled pin removable even if this compositor no
-    // longer advertises support for creating one.
-    if root.igpu-primary-supported || root.igpu-primary : GraphicsSection {
-        title: root.t.igpu-primary;
-        description: root.t.igpu-primary-desc;
-
-        HorizontalLayout {
-            alignment: end;
-            Switch {
-                accessible-label: root.t.igpu-primary;
-                checked: root.igpu-primary;
-                enabled: root.igpu-primary
-                    || (root.igpu-primary-supported && root.has-igpu);
-                toggled => { root.set-igpu-primary(self.checked); }
-            }
-        }
-        if root.igpu-primary : SettingsNotice {
-            text: root.igpu-primary-applied
-                ? root.t.igpu-primary-applied
-                : root.t.igpu-primary-needs-relogin;
-            tone: 1;
-        }
-        if !root.igpu-primary-supported : SettingsNotice {
-            text: root.t.igpu-primary-unsupported;
-            tone: 0;
         }
     }
 
@@ -289,49 +257,78 @@ export component SettingsGpu inherits VerticalLayout {
     }
 
     if root.has-nvidia-dgpu : GraphicsSection {
-        title: root.t.dgpu-power;
-        description: root.t.dgpu-power-desc;
+        title: root.t.dgpu-driver;
+        description: root.t.dgpu-driver-desc;
 
-        HorizontalLayout {
-            alignment: end;
-            Button {
-                max-width: parent.width;
-                text: root.nvidia-loaded
-                    ? root.t.dgpu-unload-modules
-                    : root.t.dgpu-load-modules;
-                accessible-label: self.text;
-                enabled: !root.gpu-mode-switching
-                    && !root.nvidia-switching
-                    && (!root.nvidia-loaded
-                        || (root.gpu-mode-applied
-                            && root.has-igpu
-                            && root.gpu-mode != 3
-                            && !root.nvidia-unload-blocked));
-                clicked => { root.set-nvidia-loaded(!root.nvidia-loaded); }
+        VerticalLayout {
+            spacing: Theme.control-gap / 2;
+            Text {
+                text: root.t.dgpu-power;
+                color: Theme.text-secondary;
+                font-size: Theme.font-small;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: root.t.dgpu-power-desc;
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: end;
+                Button {
+                    max-width: parent.width;
+                    text: root.nvidia-loaded
+                        ? root.t.dgpu-unload-modules
+                        : root.t.dgpu-load-modules;
+                    accessible-label: self.text;
+                    enabled: !root.gpu-mode-switching
+                        && !root.nvidia-switching
+                        && (!root.nvidia-loaded
+                            || (root.gpu-mode-applied
+                                && root.has-igpu
+                                && root.gpu-mode != 3
+                                && !root.nvidia-unload-blocked));
+                    clicked => { root.set-nvidia-loaded(!root.nvidia-loaded); }
+                }
             }
         }
         if root.nvidia-loaded && root.nvidia-unload-blocked : SettingsNotice {
             text: root.t.dgpu-unload-blocked;
             tone: 2;
         }
-    }
 
-    if root.has-nvidia-dgpu : GraphicsSection {
-        title: root.t.dgpu-blacklist;
-        description: root.t.dgpu-blacklist-desc;
+        SectionRule { }
 
-        HorizontalLayout {
-            alignment: end;
-            Switch {
-                accessible-label: root.t.dgpu-blacklist;
-                checked: root.nvidia-boot-blacklisted;
-                enabled: !root.gpu-mode-switching
-                    && (root.nvidia-boot-blacklisted
-                        || (root.gpu-mode-applied
-                            && root.has-igpu
-                            && root.gpu-mode != 3));
-                toggled => {
-                    root.set-nvidia-boot-blacklisted(self.checked);
+        VerticalLayout {
+            spacing: Theme.control-gap / 2;
+            Text {
+                text: root.t.dgpu-blacklist;
+                color: Theme.text-secondary;
+                font-size: Theme.font-small;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: root.t.dgpu-blacklist-desc;
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: end;
+                Switch {
+                    accessible-label: root.t.dgpu-blacklist;
+                    checked: root.nvidia-boot-blacklisted;
+                    enabled: !root.gpu-mode-switching
+                        && (root.nvidia-boot-blacklisted
+                            || (root.gpu-mode-applied
+                                && root.has-igpu
+                                && root.gpu-mode != 3));
+                    toggled => {
+                        root.set-nvidia-boot-blacklisted(self.checked);
+                    }
                 }
             }
         }

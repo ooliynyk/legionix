@@ -97,6 +97,7 @@ export component AppWindow inherits Window {
     in property <string> battery: "—";
     in property <string> bat-status: "—";
     in property <string> bat-power: "—";
+    in property <bool> has-bat-power: false;
     in property <string> system-power: "—";
     in property <bool> has-system-power: false;
     in property <string> bat-voltage: "—";
@@ -397,13 +398,6 @@ export component AppWindow inherits Window {
     in property <bool> auto-update: true;
     in property <int> update-check-interval-min: 1440;
     in property <int> dashboard-refresh-interval-ms: 2000;
-    in property <bool> igpu-primary: false;
-    in property <bool> igpu-primary-applied: false;
-    /// True when the running compositor actually reads KWIN_ / WLR_
-    /// DRM_DEVICES — GNOME (Mutter) doesn't, so on that stack the
-    /// toggle is disabled with an explanatory warning.
-    in property <bool> igpu-primary-supported: false;
-    callback set-igpu-primary(bool);
     /// True when the Nvidia kernel modules are loaded (dGPU present).
     /// User can flip the Switch off to rmmod the driver.
     in property <bool> nvidia-loaded: true;
@@ -977,6 +971,7 @@ export component AppWindow inherits Window {
                 ac-state: root.ac-state;
                 bat-status: root.bat-status;
                 bat-power: root.bat-power;
+                has-bat-power: root.has-bat-power;
                 system-power: root.system-power;
                 has-system-power: root.has-system-power;
                 bat-voltage: root.bat-voltage;
@@ -1054,9 +1049,6 @@ export component AppWindow inherits Window {
                 system-dgpu-consumers-many: root.system-dgpu-consumers-many;
                 system-dgpu-consumers-text: root.system-dgpu-consumers-text;
                 has-system-dgpu-consumers: root.has-system-dgpu-consumers;
-                igpu-primary: root.igpu-primary;
-                igpu-primary-applied: root.igpu-primary-applied;
-                igpu-primary-supported: root.igpu-primary-supported;
                 has-dgpu: root.has-dgpu;
                 dgpu-runtime-active: root.dgpu-runtime-active;
                 dgpu-runtime-known: root.dgpu-runtime-known;
@@ -1070,7 +1062,6 @@ export component AppWindow inherits Window {
                 set-gpu-mode(v) => { root.set-gpu-mode(v); }
                 deactivate-dgpu => { root.deactivate-dgpu(); }
                 request-dgpu-action(action) => { root.request-dgpu-action(action); }
-                set-igpu-primary(v) => { root.set-igpu-primary(v); }
                 set-nvidia-loaded(v) => { root.set-nvidia-loaded(v); }
                 set-nvidia-boot-blacklisted(v) => { root.set-nvidia-boot-blacklisted(v); }
                 update-available: root.update-available;

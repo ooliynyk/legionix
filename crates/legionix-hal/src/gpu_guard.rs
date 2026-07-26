@@ -172,9 +172,16 @@ impl DrmTopology {
 
     pub fn safe_device_order(&self, preferred_pci: Option<&str>) -> Vec<PathBuf> {
         let mut viable = self.viable_cards();
+        let preferred_identity_exists = preferred_pci.is_some_and(|pci| {
+            viable
+                .iter()
+                .any(|card| card.role == CardRole::Integrated && card.pci == pci)
+        });
         viable.sort_by_key(|card| {
-            let preferred = preferred_pci.is_some_and(|pci| card.pci == pci)
-                || (preferred_pci.is_none() && card.role == CardRole::Integrated);
+            let preferred = card.role == CardRole::Integrated
+                && preferred_pci
+                    .map(|pci| !preferred_identity_exists || card.pci == pci)
+                    .unwrap_or(true);
             (
                 !preferred,
                 !card.internal_panel_connected,
@@ -296,14 +303,6 @@ pub fn environment_plan(
     let unsafe_override = overrides
         .iter()
         .any(|(_, value)| override_is_unsafe(topology, *value));
-    if intent.is_none() && !unsafe_override {
-        return EnvironmentPlan {
-            assignments: Vec::new(),
-            repaired: false,
-            detail: "no Legionix intent or unsafe compositor override".into(),
-        };
-    }
-
     let order = topology.safe_device_order(intent.and_then(|intent| intent.pci.as_deref()));
     let value = order
         .iter()
@@ -319,10 +318,13 @@ pub fn environment_plan(
                     .into(),
         };
     }
-    let detail = if intent.is_some() && !unsafe_override {
-        format!("resolved integrated-GPU intent to {value}")
-    } else {
-        format!("replaced unsafe compositor device filter with {value}")
+    let detail = match (intent.is_some(), unsafe_override) {
+        (true, false) => format!("resolved integrated-GPU intent to {value}"),
+        (true, true) => {
+            format!("resolved integrated-GPU intent and replaced unsafe device order with {value}")
+        }
+        (false, true) => format!("replaced unsafe compositor device order with {value}"),
+        (false, false) => format!("selected current display-owner order {value}"),
     };
     EnvironmentPlan {
         assignments: DRM_DEVICE_ENV_VARS
@@ -518,10 +520,19 @@ pub fn reconcile_system_xorg_intent(
             None
         }
     };
-    let Some(intent) = intent else {
-        return;
-    };
-    if topology.integrated_display_available(intent.pci.as_deref()) {
+    let preferred_pci = intent
+        .as_ref()
+        .and_then(|intent| {
+            intent.pci.as_ref().and_then(|pci| {
+                topology
+                    .cards
+                    .iter()
+                    .any(|card| card.role == CardRole::Integrated && card.pci == *pci)
+                    .then(|| pci.clone())
+            })
+        })
+        .or_else(|| topology.preferred_integrated_pci());
+    if topology.integrated_display_available(preferred_pci.as_deref()) {
         if !dry_run {
             match atomic_write(xorg_path, crate::compositor::xorg_conf_body().as_bytes()) {
                 Ok(()) => report.actions.push(format!(
@@ -658,18 +669,25 @@ pub fn reconcile_mutter_policy(
 
 fn mutter_recovery_rules(topology: &DrmTopology, intent: Option<&GpuPrimaryIntent>) -> Vec<String> {
     let viable = topology.viable_cards();
-    let preferred = intent.and_then(|intent| {
-        topology.cards.iter().find(|card| {
-            if !card.display_capable() {
-                return false;
-            }
-            intent
-                .pci
-                .as_deref()
-                .map(|pci| card.pci == pci)
-                .unwrap_or(card.role == CardRole::Integrated)
+    let preferred = intent
+        .and_then(|intent| {
+            topology.cards.iter().find(|card| {
+                if !card.display_capable() || card.role != CardRole::Integrated {
+                    return false;
+                }
+                intent
+                    .pci
+                    .as_deref()
+                    .map(|pci| card.pci == pci)
+                    .unwrap_or(card.role == CardRole::Integrated)
+            })
         })
-    });
+        .or_else(|| {
+            topology
+                .cards
+                .iter()
+                .find(|card| card.display_capable() && card.role == CardRole::Integrated)
+        });
     let mut rules = Vec::new();
     for card in &topology.cards {
         let is_viable = viable.iter().any(|candidate| candidate.card == card.card);
@@ -847,10 +865,15 @@ fn override_is_unsafe(topology: &DrmTopology, value: Option<&str>) -> bool {
         return true;
     }
     let viable = topology.viable_cards();
-    viable.is_empty()
-        || !selected
+    let Some(expected_primary) = topology.safe_device_order(None).first().cloned() else {
+        return true;
+    };
+    selected
+        .first()
+        .is_none_or(|card| card.dev_node != expected_primary)
+        || viable
             .iter()
-            .any(|selected| viable.iter().any(|viable| viable.card == selected.card))
+            .any(|viable| !selected.iter().any(|selected| selected.card == viable.card))
 }
 
 fn repair_user_gpu_overrides(
@@ -1413,7 +1436,7 @@ mod tests {
     }
 
     #[test]
-    fn valid_foreign_override_is_left_untouched_without_intent() {
+    fn automatic_plan_uses_the_only_display_owner_in_discrete_mode() {
         let topology = discrete_topology();
         let plan = environment_plan(
             &topology,
@@ -1424,8 +1447,89 @@ mod tests {
                 ("AQ_DRM_DEVICES", Some("/dev/dri/card1")),
             ],
         );
-        assert!(plan.assignments.is_empty());
+        assert_eq!(
+            plan.assignments,
+            vec![
+                ("KWIN_DRM_DEVICES".into(), "/dev/dri/card1".into()),
+                ("WLR_DRM_DEVICES".into(), "/dev/dri/card1".into()),
+                ("AQ_DRM_DEVICES".into(), "/dev/dri/card1".into()),
+            ]
+        );
         assert!(!plan.repaired);
+    }
+
+    #[test]
+    fn automatic_plan_prefers_igpu_without_hiding_connected_dgpu() {
+        let topology = DrmTopology {
+            cards: vec![
+                card(
+                    "card1",
+                    "0000:01:00.0",
+                    "nvidia",
+                    CardRole::Discrete,
+                    &["card1-HDMI-A-1"],
+                    false,
+                ),
+                card(
+                    "card2",
+                    "0000:06:00.0",
+                    "amdgpu",
+                    CardRole::Integrated,
+                    &["card2-eDP-1"],
+                    true,
+                ),
+            ],
+        };
+        let plan = environment_plan(&topology, None, &[]);
+        assert_eq!(
+            plan.assignments,
+            vec![
+                (
+                    "KWIN_DRM_DEVICES".into(),
+                    "/dev/dri/card2:/dev/dri/card1".into()
+                ),
+                (
+                    "WLR_DRM_DEVICES".into(),
+                    "/dev/dri/card2:/dev/dri/card1".into()
+                ),
+                (
+                    "AQ_DRM_DEVICES".into(),
+                    "/dev/dri/card2:/dev/dri/card1".into()
+                ),
+            ]
+        );
+        assert!(!plan.repaired);
+    }
+
+    #[test]
+    fn dgpu_first_override_is_repaired_when_igpu_can_drive_a_display() {
+        let topology = DrmTopology {
+            cards: vec![
+                card(
+                    "card1",
+                    "0000:01:00.0",
+                    "nvidia",
+                    CardRole::Discrete,
+                    &["card1-HDMI-A-1"],
+                    false,
+                ),
+                card(
+                    "card2",
+                    "0000:06:00.0",
+                    "amdgpu",
+                    CardRole::Integrated,
+                    &["card2-eDP-1"],
+                    true,
+                ),
+            ],
+        };
+        let plan = environment_plan(
+            &topology,
+            None,
+            &[("KWIN_DRM_DEVICES", Some("/dev/dri/card1:/dev/dri/card2"))],
+        );
+        assert!(plan.repaired);
+        assert_eq!(plan.assignments[0].1, "/dev/dri/card2:/dev/dri/card1");
     }
 
     #[test]
@@ -1523,6 +1627,13 @@ mod tests {
         assert!(rules.iter().any(|rule| {
             rule == "SUBSYSTEM==\"drm\", KERNEL==\"card0\", TAG+=\"mutter-device-preferred-primary\""
         }));
+        assert!(
+            mutter_recovery_rules(&switchable, None)
+                .iter()
+                .any(|rule| rule
+                    == "SUBSYSTEM==\"drm\", KERNEL==\"card0\", TAG+=\"mutter-device-preferred-primary\""),
+            "GNOME/Mutter must receive the same automatic iGPU-primary policy"
+        );
     }
 
     #[test]

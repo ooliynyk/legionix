@@ -20,9 +20,11 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
 - Settings owns one page-level `ScrollView` with a `VerticalLayout` viewport;
   tab components must not be direct conditional children of the scroll view,
   and switching tabs resets the document offset to the top.
-- Graphics is a vertical list of separate policy/runtime cards: firmware mode,
-  session routing, dGPU status/consumers, runtime power and boot policy. Do not
-  collapse these concerns back into one nested card or fixed-width table.
+- Graphics is a vertical list of policy/runtime cards: firmware mode,
+  dGPU status/consumers, and NVIDIA driver lifecycle. Runtime module control
+  and the next-boot blacklist share one driver card with explicit
+  current-session/future-boots labels. Manual iGPU session pinning is not
+  exposed; the login guard owns display-owner repair.
 - The installer journal declares its viewport height from wrapped log content.
   Manual review suspends bottom-follow until the reader scrolls back down.
 - `theme.slint` — ALL design tokens: colors, radii, spacing, typography.
@@ -83,9 +85,9 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
   structured driver role, preserve arbitrary driver labels, and number
   auxiliary fans separately with their firmware capability ID when known.
   Never infer a role from display order.
-- **Session state wording**: iGPU-primary shows a relogin warning only while
-  the pin file is newer than the current login session; otherwise report it
-  as applied.
+- **Session routing**: no manual iGPU-primary control is exposed. The
+  pre-session guard owns automatic GPU ordering and the GUI must not imply
+  that a live compositor was rerouted.
 - **Installer verdicts**: an exit-zero installer may still emit a structured
   degraded-result warning (for example, optional DKMS was skipped). Keep the
   restart action available, but never render that outcome as full success.

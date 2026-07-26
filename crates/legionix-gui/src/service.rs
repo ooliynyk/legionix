@@ -412,11 +412,15 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
         _ => "battery.status_unknown",
     };
     app.set_bat_status(t!(status_key, locale = lang.code()).as_ref().into());
-    app.set_bat_power(match snap.battery_power_w {
-        Some(w) if w.abs() < 0.05 => "0 W".into(),
-        Some(w) => format!("{:+.1} W", w).into(),
-        None => "—".into(),
-    });
+    let battery_power_active =
+        battery_power_is_active(snap.battery_status.as_deref(), snap.battery_power_w);
+    app.set_has_bat_power(battery_power_active);
+    app.set_bat_power(
+        match snap.battery_power_w.filter(|_| battery_power_active) {
+            Some(w) => format!("{:+.1} W", w).into(),
+            None => "—".into(),
+        },
+    );
     app.set_system_power(match snap.system_power_w {
         Some(w) => format!("{w:.1} W").into(),
         None => "—".into(),
@@ -714,6 +718,11 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
         app.set_choices(ModelRc::new(VecModel::from(choices)));
         app.set_choices_display(ModelRc::new(VecModel::from(choices_display)));
     }
+}
+
+fn battery_power_is_active(status: Option<&str>, power_w: Option<f32>) -> bool {
+    matches!(status, Some("Charging" | "Discharging"))
+        && power_w.is_some_and(|watts| watts.abs() >= 0.05)
 }
 
 fn camera_privacy_state(camera_power: Option<bool>, write_enabled: bool) -> bool {
@@ -1429,9 +1438,19 @@ mod tests {
     use legionix_core::sensors::{FanReading, FanRole, FanTableSnapshot, GpuSnapshot};
 
     use super::{
-        GpuRuntimeState, camera_privacy_state, fan_curve_presentation, fan_display_label,
-        gpu_runtime_state, reconcile_preset_selection, validate_profile_state_response,
+        GpuRuntimeState, battery_power_is_active, camera_privacy_state, fan_curve_presentation,
+        fan_display_label, gpu_runtime_state, reconcile_preset_selection,
+        validate_profile_state_response,
     };
+
+    #[test]
+    fn battery_power_is_hidden_while_idle_or_full() {
+        assert!(battery_power_is_active(Some("Charging"), Some(12.0)));
+        assert!(battery_power_is_active(Some("Discharging"), Some(-18.0)));
+        assert!(!battery_power_is_active(Some("Not charging"), Some(0.0)));
+        assert!(!battery_power_is_active(Some("Full"), Some(1.0)));
+        assert!(!battery_power_is_active(Some("Discharging"), Some(0.01)));
+    }
 
     fn table(
         instance: u8,

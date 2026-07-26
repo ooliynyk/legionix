@@ -138,11 +138,6 @@ settings:
   app_rules_remove: Видалити правило
   camera_privacy: Конфіденційність камери
   camera_privacy_desc: "Вимкнути вбудовану камеру на апаратному рівні."
-  igpu_primary: Запускати сесію на iGPU
-  igpu_primary_desc: "При наступному вході віддати перевагу інтегрованій GPU, щоб дискретна могла заснути в D3cold. Зберігається стабільний PCI-намір, а login guard знаходить актуального власника дисплея. GNOME використовує udev-політику Mutter."
-  igpu_primary_needs_relogin: "Увімкнено — вийди та зайди назад щоб застосувати."
-  igpu_primary_applied: Застосовано до поточної сесії робочого столу.
-  igpu_primary_unsupported: "Для цього композитора немає відомого безпечного інтерфейсу вибору primary GPU. Legionix залишає його штатне автовиявлення GPU."
   camera_privacy_unsupported: "Прошивка не приймає програмне керування живленням камери на цьому ноутбуці. Ймовірні причини: наявність фізичної шторки/перемикача, BIOS-налаштування, обмеження генерації Legion. Спробуй фізичний перемикач якщо є."
   updates: Оновлення
   updates_desc: Перевірка нових версій на GitHub.
@@ -193,14 +188,15 @@ system:
   dgpu_deactivate_plain: Надіслати запит firmware
   dgpu_deactivate_kill: Закрити додатки й надіслати запит
   dgpu_deactivate_restart: Перезапустити на iGPU й надіслати запит
-  dgpu_deactivate_permanent: "Увімкнути сесію на iGPU (потрібен re-login)"
-  dgpu_power: Модулі ядра NVIDIA
-  dgpu_power_desc: "Runtime-дія без перезапуску. Вивантаження прибирає /dev/nvidia* і дозволяє PCIe перейти в D3, але блокується, якщо NVIDIA тримає дисплей або compositor."
+  dgpu_driver: Драйвер NVIDIA
+  dgpu_driver_desc: "Керування драйвером NVIDIA у поточній сесії та під час наступних завантажень."
+  dgpu_power: Поточна сесія
+  dgpu_power_desc: "Тимчасово вивантажити драйвер без перезавантаження. Це прибирає /dev/nvidia* і дозволяє PCIe перейти в D3, але блокується, якщо NVIDIA веде дисплей або її утримує compositor."
   dgpu_load_modules: Завантажити модулі ядра NVIDIA
   dgpu_unload_modules: Вивантажити модулі ядра NVIDIA
   dgpu_unload_blocked: "Вивантаження заблоковано: NVIDIA веде підключений дисплей або її утримує програма, compositor чи nvidia-powerd."
-  dgpu_blacklist: Не завантажувати модулі NVIDIA під час старту
-  dgpu_blacklist_desc: "Постійна настройка: створює blacklist у /etc/modprobe.d. Набуде чинності після перезапуску; вимкнення перемикача дозволить завантаження на наступному старті."
+  dgpu_blacklist: Наступні завантаження
+  dgpu_blacklist_desc: "Не завантажувати драйвер NVIDIA після наступних перезапусків. Створює blacklist у /etc/modprobe.d; вимкнення перемикача знову дозволить завантаження драйвера під час наступного старту."
   dgpu_blacklist_needs_reboot: "Увімкнено — перезавантажся щоб застосувати."
   dgpu_no_igpu_warning: "Інтегрованої GPU не виявлено. Вимкнення дискретної залишило б систему без відображення — контроли заблоковано."
   dgpu_already_off: "Дискретна GPU вже вимкнена — нічого деактивовувати."

@@ -217,6 +217,13 @@ operation incomplete; the daemon attempts rollback and the tray retries or
 reverts instead of declaring the rule active. Failed AC transitions remain
 pending until success, a newer AC edge, or explicit manual intent.
 
+Confirmed manual GUI/tray choices are also the only source for the persisted
+startup target. The tray compares that target with fresh read-back once per
+Linux boot. A stock-profile match needs no write; Custom is satisfied only by
+the exact effective preset. Drift is restored through the same complete daemon
+transaction. Failure leaves the prior snapshot in place and records the
+attempt for this boot instead of issuing another write every refresh tick.
+
 ## Fan curve editor (Performance page)
 
 Rust collapses the validated V3 firmware records into one ten-element
@@ -502,14 +509,14 @@ one source of truth.
 
 ## Overview GPU capability layout
 
-The Overview GPU section is visible when any independent GPU feature is
-present: firmware working-mode choices, compositor iGPU-primary policy, or a
-detected dGPU. Do not gate the whole section on `gpu_working_modes`: a bridge
-may safely expose GPU telemetry and dGPU consumers while withholding a mode
-transition endpoint. The mode selector is conditional on its own advertised
-list. Destructive directions (module unload and enabling the startup
-blacklist) require trustworthy firmware/display evidence; recovery directions
-(module load and removing the blacklist) remain available.
+The Overview GPU section is visible when firmware working-mode choices or a
+detected dGPU are present. Do not gate the whole section on
+`gpu_working_modes`: a bridge may safely expose GPU telemetry and dGPU
+consumers while withholding a mode transition endpoint. The mode selector is
+conditional on its own advertised list. Destructive directions (module unload
+and enabling the startup blacklist) require trustworthy firmware/display
+evidence; recovery directions (module load and removing the blacklist) remain
+available.
 
 Firmware policy and current runtime state use separate labels. `iGPU-only`
 must not imply the NVIDIA device is already unbound or in D3; when it remains
@@ -524,13 +531,12 @@ separate row. GPU action rows put their title/control on one line and wrap the
 description below it; long localized descriptions must not compete
 horizontally with fixed-width ComboBoxes or switches.
 
-Use action names that match the underlying layer:
-
-- **Unload/Load NVIDIA kernel modules** for the reversible runtime action;
-- **Block NVIDIA modules at startup** for the persistent modprobe blacklist;
-- **Start desktop session on iGPU** for compositor/session pinning;
-- **Ask firmware to power off dGPU** only when the independently gated
-  firmware endpoint exists.
+The Graphics page groups NVIDIA driver lifecycle controls in one section:
+**Current session** owns reversible module load/unload, while **Future boots**
+owns the persistent modprobe blacklist. Manual compositor/iGPU session pinning
+is not exposed: the login guard derives the viable display owner and still
+heals legacy or foreign overrides. Firmware dGPU power-off remains a separate
+capability-gated action.
 
 ## Uncommitted UI patterns (what to reuse vs avoid)
 

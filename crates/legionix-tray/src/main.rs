@@ -367,6 +367,7 @@ struct SwitchRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RequestKind {
     Manual,
+    Startup,
     Process,
     Power,
 }
@@ -374,6 +375,7 @@ enum RequestKind {
 struct SwitchResult {
     request_id: u64,
     kind: RequestKind,
+    profile: String,
     preset: Option<String>,
     outcome: automation::SwitchOutcome,
 }
@@ -852,6 +854,18 @@ fn persist_active_preset(name: &str) -> Result<(), String> {
         .map_err(|error| format!("cannot save active preset: {error}"))
 }
 
+fn startup_target_satisfied(
+    target: &ProfileTarget,
+    current_profile: &str,
+    effective_preset: &str,
+    preset_readback_confirmed: bool,
+) -> bool {
+    target.profile == current_profile
+        && (target.profile != "custom"
+            || target.preset.is_empty()
+            || (preset_readback_confirmed && target.preset == effective_preset))
+}
+
 /// Tray actions can mutate profiles and presets even while the main GUI is
 /// closed. Keep their outcomes in a separate user-readable file rather than
 /// mixing multiple processes into the GUI log (which makes rotation unsafe).
@@ -948,6 +962,7 @@ fn main() {
                 let _ = confirm_tx.send(SwitchResult {
                     request_id: req.request_id,
                     kind: req.kind,
+                    profile: req.profile,
                     preset: req.preset,
                     outcome,
                 });
@@ -987,6 +1002,9 @@ fn main() {
         let mut power_auto = PowerAutomation::default();
         let mut process_restore: Option<ProfileState> = None;
         let mut seen_manual_epoch = 0;
+        let boot_id = legionix_core::gui_config::current_boot_id();
+        let mut startup_restore_checked = false;
+        let mut startup_restore_pending: Option<u64> = None;
         loop {
             // Outcomes of finished automation switches land BEFORE the
             // profile snapshot below is taken (the executor sends its
@@ -1002,17 +1020,73 @@ fn main() {
                         }
                     }
                     RequestKind::Power => power_auto.confirm(result.request_id, result.outcome),
+                    RequestKind::Startup => {
+                        if startup_restore_pending == Some(result.request_id) {
+                            startup_restore_pending = None;
+                            startup_restore_checked = true;
+                            if let Some(boot_id) = boot_id.as_deref()
+                                && let Err(error) =
+                                    legionix_core::gui_config::persist_profile_restore_attempt(
+                                        boot_id,
+                                    )
+                            {
+                                log::warn!(
+                                    "startup profile restore boot marker persistence failed: {error}"
+                                );
+                            }
+                            match result.outcome {
+                                automation::SwitchOutcome::Applied => log::info!(
+                                    "startup profile restore applied: profile={}; preset={:?}",
+                                    result.profile,
+                                    result.preset
+                                ),
+                                automation::SwitchOutcome::Failed => log::warn!(
+                                    "startup profile restore was not applied; the daemon rollback path was used: target={}; preset={:?}",
+                                    result.profile,
+                                    result.preset
+                                ),
+                                automation::SwitchOutcome::ProfileOnly => log::warn!(
+                                    "startup profile restore was incomplete: target={}; preset={:?}",
+                                    result.profile,
+                                    result.preset
+                                ),
+                                automation::SwitchOutcome::Cancelled => log::info!(
+                                    "startup profile restore was cancelled: target={}; preset={:?}",
+                                    result.profile,
+                                    result.preset
+                                ),
+                            }
+                        }
+                    }
                     RequestKind::Manual => {
-                        if result.outcome == automation::SwitchOutcome::Applied
-                            && let Some(name) = result.preset
-                        {
-                            match persist_active_preset(&name) {
-                                Ok(()) => active_preset = name,
-                                Err(error) => {
-                                    log::warn!(
-                                        "tray: applied preset but could not persist it as active: {error}"
-                                    );
-                                }
+                        if result.outcome == automation::SwitchOutcome::Applied {
+                            let preset_persisted = match result.preset.as_deref() {
+                                Some(name) => match persist_active_preset(name) {
+                                    Ok(()) => {
+                                        active_preset = name.to_owned();
+                                        true
+                                    }
+                                    Err(error) => {
+                                        log::warn!(
+                                            "tray: applied preset but could not persist it as active: {error}"
+                                        );
+                                        false
+                                    }
+                                },
+                                None => true,
+                            };
+                            if preset_persisted
+                                && let Err(error) =
+                                    legionix_core::gui_config::persist_manual_profile_target(
+                                        &ProfileTarget::new(
+                                            result.profile,
+                                            result.preset.unwrap_or_default(),
+                                        ),
+                                    )
+                            {
+                                log::warn!(
+                                    "tray: applied profile but could not persist manual intent: {error}"
+                                );
                             }
                         }
                     }
@@ -1039,9 +1113,10 @@ fn main() {
             // apply a fallback preset's hardware limits instead of the
             // actually active ones.
             let mut preset_store = preset::Store::load().ok();
+            let mut preset_readback_confirmed = false;
             if !legionix_core::profile::allows_attribute_writes(&profile) {
                 active_preset.clear();
-            } else if slow_tick == 0 {
+            } else if slow_tick == 0 || !startup_restore_checked {
                 let live = attributes::list().unwrap_or_default();
                 let fan_curve = legionix_core::wmi_bridge::get_fan_curve().ok();
                 match preset::Store::reconcile_effective_persisted(
@@ -1050,6 +1125,7 @@ fn main() {
                     fan_curve.as_ref().map(|curve| curve.as_slice()),
                 ) {
                     Ok(store) => {
+                        preset_readback_confirmed = true;
                         active_preset = store
                             .active()
                             .map(|preset| preset.name.clone())
@@ -1068,10 +1144,94 @@ fn main() {
             }
             slow_tick = (slow_tick + 1) % 10;
 
+            // Restore only an explicitly confirmed Legionix target, once per
+            // Linux boot. Custom uses the exact stored preset and verified
+            // curve through the same all-or-rollback daemon transaction as
+            // every other tray switch. A failed attempt is not retried in a
+            // loop; the daemon restores the pre-attempt snapshot.
+            if !startup_restore_checked && startup_restore_pending.is_none() && profile != "?" {
+                let target = match boot_id.as_deref() {
+                    Some(boot_id) => config.profile_restore_target_for_boot(boot_id),
+                    None => {
+                        let target = config.last_manual_profile_target();
+                        target.is_enabled().then_some(target)
+                    }
+                };
+                match target {
+                    None => startup_restore_checked = true,
+                    Some(target) if !choices.contains(&target.profile) => {
+                        log::warn!(
+                            "startup profile restore skipped: target {:?} is not advertised; choices={choices:?}",
+                            target.profile
+                        );
+                        startup_restore_checked = true;
+                    }
+                    Some(target)
+                        if startup_target_satisfied(
+                            &target,
+                            &profile,
+                            &active_preset,
+                            preset_readback_confirmed,
+                        ) =>
+                    {
+                        log::info!(
+                            "startup profile restore already satisfied: profile={}; preset={:?}",
+                            target.profile,
+                            target.preset
+                        );
+                        startup_restore_checked = true;
+                    }
+                    Some(target) => match target_profile_state(&target, &profile, &config) {
+                        Ok(target_state) => {
+                            let request_id = next_request_id(&request_seq);
+                            log::info!(
+                                "startup profile restore: current={profile}; target={}; preset={:?}",
+                                target.profile,
+                                target.preset
+                            );
+                            if switch_tx
+                                .send(SwitchRequest {
+                                    request_id,
+                                    profile: target_state.profile,
+                                    preset: (!target.preset.is_empty())
+                                        .then_some(target.preset.clone()),
+                                    attrs: target_state.attrs,
+                                    fan_curve: target_state.fan_curve,
+                                    kind: RequestKind::Startup,
+                                    manual_epoch: tick_epoch,
+                                })
+                                .is_ok()
+                            {
+                                startup_restore_pending = Some(request_id);
+                            } else {
+                                log::warn!(
+                                    "startup profile restore: executor stopped before request"
+                                );
+                                startup_restore_checked = true;
+                            }
+                        }
+                        Err(error) => {
+                            log::warn!(
+                                "startup profile restore skipped without hardware mutation: {error}"
+                            );
+                            startup_restore_checked = true;
+                        }
+                    },
+                }
+                if startup_restore_checked
+                    && let Some(boot_id) = boot_id.as_deref()
+                    && let Err(error) =
+                        legionix_core::gui_config::persist_profile_restore_attempt(boot_id)
+                {
+                    log::warn!("startup profile restore boot marker persistence failed: {error}");
+                }
+            }
+            let automation_ready = startup_restore_checked && startup_restore_pending.is_none();
+
             // App-triggered automation: /proc is scanned only when rules
             // exist; an emptied rule list still reverts through the same
             // state machine instead of abandoning the forced profile.
-            if profile != "?" {
+            if automation_ready && profile != "?" {
                 let running = if config.app_profile_rules.is_empty() {
                     Vec::new()
                 } else {
@@ -1154,7 +1314,7 @@ fn main() {
             // until the next transition, and an unset ("") side disables it.
             // An engaged app rule outranks it: the AC target then becomes
             // the rule's revert profile instead of an immediate switch.
-            if let Some(ac) = snap.ac_online {
+            if automation_ready && let Some(ac) = snap.ac_online {
                 power_auto.observe(ac, &config, &choices);
                 if process_auto.engaged() {
                     if let Some(target) = power_auto.take_pending() {
@@ -1277,8 +1437,9 @@ mod tests {
 
     use super::{
         GuiConfig, PowerAutomation, ProfileTarget, active_custom_target_from,
-        available_preset_attrs, profile_state_outcome, tray_fan_display_label,
-        tray_open_menu_label, tray_preset_menu_label, tray_profile_menu_label, tray_stats_line,
+        available_preset_attrs, profile_state_outcome, startup_target_satisfied,
+        tray_fan_display_label, tray_open_menu_label, tray_preset_menu_label,
+        tray_profile_menu_label, tray_stats_line,
     };
     use crate::automation::SwitchOutcome;
     use legionix_core::attributes::Attribute;
@@ -1362,6 +1523,40 @@ mod tests {
     fn tray_preset_submenu_keeps_generic_label() {
         assert_eq!(tray_preset_menu_label("uk"), "Пресет");
         assert_eq!(tray_preset_menu_label("en"), "Preset");
+    }
+
+    #[test]
+    fn startup_restore_requires_exact_custom_readback_but_not_for_stock_profiles() {
+        assert!(startup_target_satisfied(
+            &ProfileTarget::new("performance", ""),
+            "performance",
+            "",
+            false,
+        ));
+        assert!(!startup_target_satisfied(
+            &ProfileTarget::new("performance", ""),
+            "balanced",
+            "",
+            true,
+        ));
+        assert!(startup_target_satisfied(
+            &ProfileTarget::new("custom", "Gaming"),
+            "custom",
+            "Gaming",
+            true,
+        ));
+        assert!(!startup_target_satisfied(
+            &ProfileTarget::new("custom", "Gaming"),
+            "custom",
+            "Gaming",
+            false,
+        ));
+        assert!(!startup_target_satisfied(
+            &ProfileTarget::new("custom", "Gaming"),
+            "custom",
+            "Quiet",
+            true,
+        ));
     }
 
     #[test]

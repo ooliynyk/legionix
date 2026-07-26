@@ -139,9 +139,6 @@ export component SettingsPage inherits VerticalLayout {
     in property <bool> dgpu-runtime-active: false;
     in property <bool> dgpu-runtime-known: false;
     in property <bool> has-nvidia-dgpu: false;
-    in property <bool> igpu-primary: false;
-    in property <bool> igpu-primary-applied: false;
-    in property <bool> igpu-primary-supported: false;
     in property <bool> nvidia-loaded: true;
     in property <bool> nvidia-switching: false;
     in property <bool> nvidia-unload-blocked: false;
@@ -151,7 +148,6 @@ export component SettingsPage inherits VerticalLayout {
     callback set-gpu-mode(int);
     callback deactivate-dgpu();
     callback request-dgpu-action(int);
-    callback set-igpu-primary(bool);
     callback set-nvidia-loaded(bool);
     callback set-nvidia-boot-blacklisted(bool);
     out property <bool> tab-layout-ok:
@@ -310,9 +306,6 @@ export component SettingsPage inherits VerticalLayout {
                 dgpu-runtime-active: root.dgpu-runtime-active;
                 dgpu-runtime-known: root.dgpu-runtime-known;
                 has-nvidia-dgpu: root.has-nvidia-dgpu;
-                igpu-primary: root.igpu-primary;
-                igpu-primary-applied: root.igpu-primary-applied;
-                igpu-primary-supported: root.igpu-primary-supported;
                 nvidia-loaded: root.nvidia-loaded;
                 nvidia-switching: root.nvidia-switching;
                 nvidia-unload-blocked: root.nvidia-unload-blocked;
@@ -322,7 +315,6 @@ export component SettingsPage inherits VerticalLayout {
                 set-gpu-mode(v) => { root.set-gpu-mode(v); }
                 deactivate-dgpu => { root.deactivate-dgpu(); }
                 request-dgpu-action(action) => { root.request-dgpu-action(action); }
-                set-igpu-primary(v) => { root.set-igpu-primary(v); }
                 set-nvidia-loaded(v) => { root.set-nvidia-loaded(v); }
                 set-nvidia-boot-blacklisted(v) => { root.set-nvidia-boot-blacklisted(v); }
             }
