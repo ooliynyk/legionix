@@ -1,5 +1,5 @@
 import { ScrollView } from "std-widgets.slint";
-import { AttrRow, UiText } from "../types.slint";
+import { AttrRow, UiText, FanCurvePoint, FanCurveSourcePoint } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { AttrCard } from "../components/attr-card.slint";
 import { PerfPresetToolbar } from "../components/perf-preset-toolbar.slint";
@@ -50,9 +50,10 @@ export component PerformancePage inherits VerticalLayout {
     // curve; all thresholds and RPM values come from that runtime table.
     in property <bool> bridge-available: false;
     in-out property <[int]> fan-curve: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-    in property <[string]> fan-curve-table-labels: [];
-    in property <[int]> fan-curve-table-temps: [];
+    in property <[FanCurvePoint]> fan-curve-points: [];
+    in property <[FanCurveSourcePoint]> fan-curve-sources: [];
     in property <[int]> fan-curve-table-rpms: [];
+    in property <[int]> fan-curve-axis-rpms: [];
     in property <bool> fan-curve-real-axes: false;
     in-out property <bool> fan-curve-editing: false;
     in-out property <bool> fan-curve-dirty: false;
@@ -61,6 +62,8 @@ export component PerformancePage inherits VerticalLayout {
     in property <bool> custom-profile-available: false;
     callback edit-fan-curve-point(int, int);
     callback set-fan-curve([int]);
+    out property <bool> fan-curve-tooltip-visible: false;
+    out property <int> fan-curve-tooltip-point-index: -1;
 
     padding: Theme.page-padding;
     spacing: Theme.page-spacing;
@@ -115,12 +118,13 @@ export component PerformancePage inherits VerticalLayout {
     ScrollView {
         VerticalLayout {
             spacing: 10px;
-            FanCurveEditor {
+            fan-curve-editor := FanCurveEditor {
                 t: root.t;
                 fan-curve <=> root.fan-curve;
-                fan-curve-table-labels: root.fan-curve-table-labels;
-                fan-curve-table-temps: root.fan-curve-table-temps;
+                fan-curve-points: root.fan-curve-points;
+                fan-curve-sources: root.fan-curve-sources;
                 fan-curve-table-rpms: root.fan-curve-table-rpms;
+                fan-curve-axis-rpms: root.fan-curve-axis-rpms;
                 fan-curve-real-axes: root.fan-curve-real-axes;
                 fan-curve-editing <=> root.fan-curve-editing;
                 fan-curve-dirty <=> root.fan-curve-dirty;
@@ -128,6 +132,12 @@ export component PerformancePage inherits VerticalLayout {
                 fan-curve-supported: root.fan-curve-supported;
                 custom-profile-active: root.profile == "custom";
                 custom-profile-available: root.custom-profile-available;
+                changed tooltip-visible => {
+                    root.fan-curve-tooltip-visible = self.tooltip-visible;
+                }
+                changed tooltip-point-index => {
+                    root.fan-curve-tooltip-point-index = self.tooltip-point-index;
+                }
                 edit-fan-curve-point(i, level) => { root.edit-fan-curve-point(i, level); }
                 set-fan-curve(c) => { root.set-fan-curve(c); }
             }

@@ -39,6 +39,27 @@ export struct TempEntry {
     fraction: float, // 0..1 relative to 100°C for the bar
 }
 
+// One visible fan-curve point. `stage` is the shared writable firmware
+// stage (1..10); `rpm-table` selects the source table used for its Y value.
+export struct FanCurvePoint {
+    temperature: int,
+    stage: int,
+    rpm-table: int,
+    source-count: int,
+}
+
+// One raw firmware record contributing to a visible point. Several records
+// can share a temperature; keeping them separate preserves table and stage
+// provenance in the hover/drag readout.
+export struct FanCurveSourcePoint {
+    point-index: int,
+    slot: int,
+    table-index: int,
+    stage: int,
+    temperature: int,
+    label: string,
+}
+
 export struct GpuEntry {
     subtitle: string,   // e.g. "AMD Radeon 780M" or vendor+id fallback
     status: string,     // Runtime state; firmware policy is kept distinct.

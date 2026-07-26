@@ -41,12 +41,13 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
 - **Component size**: a page/component approaching ~400 lines gets split
   along visual-section boundaries into `components/`.
 - **Fan curve evidence**: render the editable L1..L10 transport as one
-  connected curve. On the validated V3 layout, compose `(fan 1,sensor 1)` low
-  thresholds followed by `(fan 1,sensor 4)` high thresholds into CPU and show
-  `(fan 2,sensor 5)` as GPU, so every point has exactly CPU and GPU
-  temperature/RPM readouts. Require matching fan-1 RPM tables and the
-  sensor-1 `127` disabled tail; otherwise preserve every complete table with
-  raw identity instead of guessing.
+  connected curve. On the validated V3 layout, merge the sorted unique active
+  thresholds from `(fan 1,sensor 1)`, `(fan 1,sensor 4)` and
+  `(fan 2,sensor 5)`; exclude the sensor-1 `127` disabled tail. Every visible
+  point retains all contributing raw table/stage records in its hover/drag
+  tooltip. Repeated thresholds use their highest stage as the effective
+  draggable point because the writable curve is non-decreasing. Unknown
+  layouts keep ten stage positions and every complete raw table identity.
 - **No DE branches** in look (root rule); capability checks (tray host
   presence) may branch on the environment, styling may not.
 - **Bounded telemetry polling**: Dashboard samples at the persisted Settings
@@ -54,9 +55,12 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
   pages stop polling, and hidden windows skip timer samples. Periodic samples
   use scan-free `Telemetry`; entering Settings and explicit actions may request
   full `Status` inventory. Do not restore a global full-status loop.
-- **Fan chart authority**: only the validated V3 CPU/GPU composition gets
-  real, non-uniform CPU-temperature and target-RPM axes. Unknown layouts keep
-  L1..L10/raw identity. UI dragging still emits only safe firmware levels.
+- **Fan chart authority**: only the validated V3 tuple gets real non-uniform
+  axes: X is the union of active controller thresholds and Y is the union of
+  source RPM targets. The merged X ordering is presentation, not a claim that
+  independent controller sensors are one CPU-package temperature. Unknown
+  layouts keep L1..L10/raw identity. UI dragging still emits only safe
+  firmware levels, and every point sharing a stage moves from the same value.
 - **Session state wording**: iGPU-primary shows a relogin warning only while
   the pin file is newer than the current login session; otherwise report it
   as applied.

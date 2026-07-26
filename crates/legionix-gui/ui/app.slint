@@ -1,5 +1,8 @@
 import { Slider, ComboBox, Switch, ScrollView, Palette } from "std-widgets.slint";
-import { AppRuleRow, AttrRow, InfoRow, UiText, FanEntry, TempEntry, GpuEntry } from "types.slint";
+import {
+    AppRuleRow, AttrRow, InfoRow, UiText, FanEntry, TempEntry, GpuEntry,
+    FanCurvePoint, FanCurveSourcePoint,
+} from "types.slint";
 import { Theme } from "theme.slint";
 import { Tooltip } from "tooltip.slint";
 import { Icon } from "components/icon.slint";
@@ -55,14 +58,20 @@ export component AppWindow inherits Window {
     out property <bool> performance-preset-apply-enabled:
         root.presets.length > 0 && root.preset-editor-ready && !root.preset-applying;
     out property <bool> fan-curve-readout-valid:
-        root.fan-curve-table-temps.length == root.fan-curve-table-labels.length * 10
-        && root.fan-curve-table-rpms.length == root.fan-curve-table-labels.length * 10;
+        root.fan-curve-points.length > 0
+        && Math.mod(root.fan-curve-table-rpms.length, 10) == 0
+        && root.fan-curve-sources.length > 0;
     out property <bool> fan-curve-real-axis-valid:
         !root.fan-curve-real-axes
-        || (root.fan-curve-table-temps.length >= 10
-            && root.fan-curve-table-rpms.length >= 10
-            && root.fan-curve-table-temps[0] < root.fan-curve-table-temps[9]
-            && root.fan-curve-table-rpms[0] < root.fan-curve-table-rpms[9]);
+        || (root.fan-curve-points.length > 1
+            && root.fan-curve-axis-rpms.length > 1
+            && root.fan-curve-points[0].temperature
+                < root.fan-curve-points[root.fan-curve-points.length - 1].temperature
+            && root.fan-curve-axis-rpms[0]
+                < root.fan-curve-axis-rpms[root.fan-curve-axis-rpms.length - 1]);
+    out property <int> fan-curve-visible-point-count: root.fan-curve-points.length;
+    out property <bool> fan-curve-tooltip-visible: false;
+    out property <int> fan-curve-tooltip-point-index: -1;
     out property <bool> firmware-profile-editor-visible:
         root.page == 1 && root.firmware-profile-attrs.length > 0;
     // Installer journal state exported for semantic headless tests.
@@ -302,11 +311,12 @@ export component AppWindow inherits Window {
     in property <string> gpu-mode-detail: "";
     in property <bool> gpu-mode-detail-error: false;
     in property <[int]> fan-curve: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-    // The firmware's own temperature/RPM table. Empty means this machine
-    // exposes editable levels but not a trustworthy physical scale.
-    in property <[string]> fan-curve-table-labels: [];
-    in property <[int]> fan-curve-table-temps: [];
+    // Runtime presentation of the firmware's threshold/RPM records. Visible
+    // points retain their raw contributing table and stage entries.
+    in property <[FanCurvePoint]> fan-curve-points: [];
+    in property <[FanCurveSourcePoint]> fan-curve-sources: [];
     in property <[int]> fan-curve-table-rpms: [];
+    in property <[int]> fan-curve-axis-rpms: [];
     in property <bool> fan-curve-real-axes: false;
     in-out property <bool> fan-curve-editing: false;
     in-out property <bool> fan-curve-dirty: false;
@@ -782,15 +792,22 @@ export component AppWindow inherits Window {
                 import-llt => { root.import-llt(); }
                 bridge-available: root.bridge-available;
                 fan-curve: root.fan-curve;
-                fan-curve-table-labels: root.fan-curve-table-labels;
-                fan-curve-table-temps: root.fan-curve-table-temps;
+                fan-curve-points: root.fan-curve-points;
+                fan-curve-sources: root.fan-curve-sources;
                 fan-curve-table-rpms: root.fan-curve-table-rpms;
+                fan-curve-axis-rpms: root.fan-curve-axis-rpms;
                 fan-curve-real-axes: root.fan-curve-real-axes;
-                fan-curve-editing: root.fan-curve-editing;
-                fan-curve-dirty: root.fan-curve-dirty;
+                fan-curve-editing <=> root.fan-curve-editing;
+                fan-curve-dirty <=> root.fan-curve-dirty;
                 fan-curve-applying: root.fan-curve-applying;
                 fan-curve-supported: root.fan-curve-supported;
                 custom-profile-available: root.custom-profile-available;
+                changed fan-curve-tooltip-visible => {
+                    root.fan-curve-tooltip-visible = self.fan-curve-tooltip-visible;
+                }
+                changed fan-curve-tooltip-point-index => {
+                    root.fan-curve-tooltip-point-index = self.fan-curve-tooltip-point-index;
+                }
                 edit-fan-curve-point(i, level) => { root.edit-fan-curve-point(i, level); }
                 set-fan-curve(c) => { root.set-fan-curve(c); }
             }

@@ -52,7 +52,7 @@ perf:
   firmware_profiles_apply: Apply firmware profile changes
   firmware_profiles_invalid: Invalid firmware profile attribute identifier.
   fan_curve: Fan curve
-  fan_curve_desc: "The validated chart uses real CPU temperature thresholds and target RPM while still writing only safe firmware levels L1–L10. Select a point for exact CPU/GPU values; unknown layouts keep raw levels and table identity."
+  fan_curve_desc: "The chart merges every active firmware threshold and target RPM while preserving each source table and stage in the point tooltip. Dragging still writes only safe firmware levels L1–L10."
   fan_curve_temperature: Curve point
   fan_curve_unsupported: "Fan curve is not supported: the Legionix firmware bridge is unavailable."
   fan_curve_apply: Apply fan curve

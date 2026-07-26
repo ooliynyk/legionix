@@ -219,19 +219,23 @@ pending until success, a newer AC edge, or explicit manual intent.
 
 ## Fan curve editor (Performance page)
 
-Chart-style, 10 draggable dots on one `TouchArea` overlay, joined by a real
-path with a restrained fill. Each dot remains a safe firmware level 1..10.
-For the validated V3 layout, points use the non-uniform composed CPU
-temperature thresholds on X and that table's target RPM values on Y; dragging
-selects the nearest RPM-backed firmware level. For the documented V3 layout,
-the point readout composes
-the `(fan 1,sensor 1)` low thresholds followed by the `(fan 1,sensor 4)` high
-thresholds into one CPU row and shows `(fan 2,sensor 5)` as GPU. Thus each
-point has exactly two temperature/RPM readouts. This composition requires
-exactly those three complete Custom records, identical fan-1 RPM tables, and
-the sensor-1 `127` disabled tail. Any extra, missing, malformed, or disagreeing
-record falls back to every complete table with raw instance/fan/sensor identity
-and L1..L10/point-number axes instead of guessing.
+The validated V3 chart merges the sorted unique active thresholds from the
+three complete Custom records `(fan 1,sensor 1)`, `(fan 1,sensor 4)` and
+`(fan 2,sensor 5)`. The sensor-1 `127` disabled tail is excluded, yielding
+`40,45,50,53,56,59,63,67,68,72,74,76,80,83,88,92`. Its Y axis is the sorted
+union of every source RPM target. This merged ordering is a presentation
+surface, not a claim that the independent controller inputs are one physical
+CPU-package temperature.
+
+Each visible temperature point keeps every contributing raw
+instance/fan/sensor/stage record. Repeated thresholds such as `53`, `67` and
+`74` retain all their records in a semi-transparent point tooltip; the highest
+contributing stage is the effective draggable point because the writable curve
+is non-decreasing. Points that share a firmware stage update synchronously.
+The pressed point owns pointer capture and remains the tooltip anchor for the
+whole drag, avoiding hover retargeting, lagging animation and flicker. Any
+extra, missing or malformed record falls back to ten L1..L10 stage positions
+while preserving every complete raw table identity.
 
 Dragging edits only the local preview. Firmware writes happen after an
 explicit Apply action. A custom curve is valid only in the exact `custom`

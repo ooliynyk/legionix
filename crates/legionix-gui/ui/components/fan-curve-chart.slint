@@ -1,0 +1,383 @@
+// Interactive fan-curve plot. The Rust presentation model supplies one
+// visible point per merged temperature and every raw source entry behind it.
+import { UiText, FanCurvePoint, FanCurveSourcePoint } from "../types.slint";
+import { Theme } from "../theme.slint";
+
+export component FanCurveChart inherits Rectangle {
+    in property <UiText> t;
+    in property <[int]> fan-curve;
+    in property <[FanCurvePoint]> points;
+    in property <[FanCurveSourcePoint]> sources;
+    in property <[int]> table-rpms;
+    in property <[int]> axis-rpms;
+    in property <bool> real-axes: false;
+    in-out property <bool> editing: false;
+    in-out property <bool> dirty: false;
+    callback edit-stage(int, int);
+
+    out property <bool> tooltip-visible: chart.tooltip-index >= 0;
+    out property <int> tooltip-point-index: chart.tooltip-index;
+
+    background: Theme.bg-card;
+    border-radius: Theme.card-radius;
+    min-height: Theme.fan-curve-chart-height;
+    max-height: Theme.fan-curve-chart-height;
+
+    chart := Rectangle {
+        property <length> margin-left: Theme.fan-curve-axis-width;
+        property <length> margin-right: Theme.card-padding;
+        property <length> margin-top: Theme.card-padding;
+        property <length> margin-bottom: Theme.fan-curve-axis-height;
+        property <length> point-inset: Theme.fan-curve-hit-size / 2;
+        property <length> plot-w: self.width - self.margin-left - self.margin-right;
+        property <length> plot-h: self.height - self.margin-top - self.margin-bottom;
+        property <int> hover-index: -1;
+        property <int> active-index: -1;
+        property <int> tooltip-index:
+            self.active-index >= 0 ? self.active-index : self.hover-index;
+        property <int> axis-temp-min:
+            root.real-axes && root.points.length > 0 ? root.points[0].temperature : 0;
+        property <int> axis-temp-max:
+            root.real-axes && root.points.length > 0
+                ? root.points[root.points.length - 1].temperature
+                : max(1, root.points.length - 1);
+        property <int> axis-rpm-min:
+            root.real-axes && root.axis-rpms.length > 0 ? root.axis-rpms[0] : 0;
+        property <int> axis-rpm-max:
+            root.real-axes && root.axis-rpms.length > 0
+                ? root.axis-rpms[root.axis-rpms.length - 1]
+                : 10;
+
+        pure function rpm-at(table: int, level: int) -> int {
+            root.table-rpms[table * 10 + level - 1]
+        }
+
+        pure function axis-x-value(i: int) -> float {
+            root.real-axes ? root.points[i].temperature - self.axis-temp-min : i
+        }
+
+        pure function axis-y-value(i: int) -> float {
+            root.real-axes
+                ? self.axis-rpm-max
+                    - self.rpm-at(
+                        root.points[i].rpm-table,
+                        root.fan-curve[root.points[i].stage - 1],
+                    )
+                : 10 - root.fan-curve[root.points[i].stage - 1]
+        }
+
+        pure function point-x(i: int) -> length {
+            self.margin-left + self.point-inset
+                + (self.plot-w - 2 * self.point-inset)
+                    * self.axis-x-value(i)
+                    / max(1, self.axis-temp-max - self.axis-temp-min)
+        }
+
+        pure function rpm-y(rpm: int) -> length {
+            self.margin-top + self.point-inset
+                + (self.plot-h - 2 * self.point-inset)
+                    * (self.axis-rpm-max - rpm)
+                    / max(1, self.axis-rpm-max - self.axis-rpm-min)
+        }
+
+        pure function level-y(level: int, table: int) -> length {
+            root.real-axes
+                ? self.rpm-y(self.rpm-at(table, level))
+                : self.margin-top + self.point-inset
+                    + (self.plot-h - 2 * self.point-inset) * (10 - level) / 10
+        }
+
+        pure function point-y(i: int) -> length {
+            self.level-y(
+                root.fan-curve[root.points[i].stage - 1],
+                root.points[i].rpm-table,
+            )
+        }
+
+        pure function level-at(y: length, table: int) -> int {
+            y < (self.level-y(10, table) + self.level-y(9, table)) / 2 ? 10
+                : y < (self.level-y(9, table) + self.level-y(8, table)) / 2 ? 9
+                : y < (self.level-y(8, table) + self.level-y(7, table)) / 2 ? 8
+                : y < (self.level-y(7, table) + self.level-y(6, table)) / 2 ? 7
+                : y < (self.level-y(6, table) + self.level-y(5, table)) / 2 ? 6
+                : y < (self.level-y(5, table) + self.level-y(4, table)) / 2 ? 5
+                : y < (self.level-y(4, table) + self.level-y(3, table)) / 2 ? 4
+                : y < (self.level-y(3, table) + self.level-y(2, table)) / 2 ? 3
+                : y < (self.level-y(2, table) + self.level-y(1, table)) / 2 ? 2
+                : 1
+        }
+
+        // Every firmware RPM value remains present on the Y axis. Alternating
+        // columns prevent close targets such as 2100/2200 from colliding.
+        for rpm[j] in root.axis-rpms : Rectangle {
+            visible: root.real-axes;
+            background: Theme.border;
+            opacity: 0.48;
+            height: Theme.border-width;
+            x: chart.margin-left;
+            y: chart.rpm-y(rpm);
+            width: chart.plot-w;
+        }
+        for rpm[j] in root.axis-rpms : Text {
+            visible: root.real-axes;
+            text: rpm;
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+            width: chart.margin-left / 2 - Theme.control-gap / 4;
+            horizontal-alignment: right;
+            x: Math.mod(j, 2) == 0 ? 0px : chart.margin-left / 2;
+            y: chart.rpm-y(rpm) - self.preferred-height / 2;
+        }
+
+        for level[j] in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] : Rectangle {
+            visible: !root.real-axes;
+            background: Theme.border;
+            opacity: 0.48;
+            height: Theme.border-width;
+            x: chart.margin-left;
+            y: chart.level-y(level, 0);
+            width: chart.plot-w;
+        }
+        for level[j] in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] : Text {
+            visible: !root.real-axes;
+            text: "L" + level;
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+            width: chart.margin-left - Theme.control-gap;
+            horizontal-alignment: right;
+            y: chart.level-y(level, 0) - self.preferred-height / 2;
+        }
+
+        for point[i] in root.points : Rectangle {
+            width: Theme.border-width;
+            background: Theme.border;
+            opacity: 0.38;
+            x: chart.point-x(i);
+            y: chart.margin-top;
+            height: chart.plot-h;
+        }
+
+        // A repeater keeps the path data-driven: no hard-coded ten-command
+        // string, and each segment reacts to its source stage independently.
+        for point[i] in root.points : Path {
+            x: chart.margin-left + chart.point-inset;
+            y: chart.margin-top + chart.point-inset;
+            width: chart.plot-w - 2 * chart.point-inset;
+            height: chart.plot-h - 2 * chart.point-inset;
+            viewbox-width: max(1, chart.axis-temp-max - chart.axis-temp-min);
+            viewbox-height: max(1, chart.axis-rpm-max - chart.axis-rpm-min);
+            fit: fill;
+            commands: i == 0
+                ? "M " + chart.axis-x-value(0) + " " + chart.axis-y-value(0)
+                : "M " + chart.axis-x-value(i - 1) + " " + chart.axis-y-value(i - 1)
+                    + " L " + chart.axis-x-value(i) + " " + chart.axis-y-value(i);
+            fill: transparent;
+            stroke: Theme.accent;
+            stroke-width: Theme.fan-curve-line-width;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+        }
+
+        for point[i] in root.points : Text {
+            text: root.real-axes ? point.temperature + "°" : "#" + point.stage;
+            color: chart.tooltip-index == i ? Theme.text-primary : Theme.text-muted;
+            font-size: Theme.font-small;
+            font-weight: chart.tooltip-index == i ? 700 : 400;
+            horizontal-alignment: center;
+                width: Theme.fan-curve-tick-width;
+                x: chart.point-x(i) - self.width / 2;
+                y: chart.height - chart.margin-bottom
+                + (Math.mod(i, 2) == 0
+                    ? Theme.control-gap / 4
+                    : Theme.fan-curve-axis-tier);
+        }
+
+        for point[i] in root.points : Rectangle {
+            width: Theme.fan-curve-point-size;
+            height: Theme.fan-curve-point-size;
+            border-radius: self.width / 2;
+            background: Theme.accent;
+            x: chart.point-x(i) - self.width / 2;
+            y: chart.point-y(i) - self.height / 2;
+            border-width: chart.tooltip-index == i
+                ? Theme.fan-curve-selected-border
+                : Theme.border-width;
+            border-color: chart.tooltip-index == i ? Theme.text-primary : Theme.bg-card;
+        }
+
+        // Each point owns pointer capture for the whole drag. The active
+        // index is frozen on press, so a moving dot cannot switch hover
+        // targets or make the tooltip flicker.
+        for point[i] in root.points : point-touch := TouchArea {
+            accessible-role: slider;
+            accessible-label: root.t.fan-curve-temperature + " "
+                + (root.real-axes ? point.temperature + "°C" : "#" + point.stage);
+            accessible-value: root.fan-curve[point.stage - 1];
+            accessible-value-minimum: 1;
+            accessible-value-maximum: 10;
+            accessible-value-step: 1;
+            width: Theme.fan-curve-hit-size;
+            height: Theme.fan-curve-hit-size;
+            x: chart.point-x(i) - self.width / 2;
+            y: chart.point-y(i) - self.height / 2;
+
+            changed has-hover => {
+                if (self.has-hover) {
+                    chart.hover-index = i;
+                } else if (chart.hover-index == i && chart.active-index < 0) {
+                    chart.hover-index = -1;
+                }
+            }
+            changed pressed => {
+                // A backend may cancel pointer capture without delivering a
+                // normal up event. Never leave telemetry refresh suspended or
+                // a stale tooltip pinned after that cancellation.
+                if (!self.pressed && chart.active-index == i) {
+                    chart.active-index = -1;
+                    root.editing = false;
+                    if (!self.has-hover && chart.hover-index == i) {
+                        chart.hover-index = -1;
+                    }
+                }
+            }
+            pointer-event(ev) => {
+                if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) {
+                    chart.active-index = i;
+                    chart.hover-index = i;
+                    root.editing = true;
+                } else if (ev.kind == PointerEventKind.up && chart.active-index == i) {
+                    chart.active-index = -1;
+                    root.editing = false;
+                    if (!self.has-hover && chart.hover-index == i) {
+                        chart.hover-index = -1;
+                    }
+                }
+            }
+            moved => {
+                if (self.pressed && chart.active-index == i) {
+                    let level = chart.level-at(
+                        self.mouse-y + self.y,
+                        point.rpm-table,
+                    );
+                    if (level != root.fan-curve[point.stage - 1]) {
+                        root.edit-stage(point.stage - 1, level);
+                        root.dirty = true;
+                    }
+                }
+            }
+            accessible-action-set-value(v) => {
+                if (v.is-float()) {
+                    let level = max(1, min(10, Math.round(v.to-float())));
+                    root.edit-stage(point.stage - 1, level);
+                    root.dirty = true;
+                }
+            }
+            accessible-action-increment => {
+                let level = root.fan-curve[point.stage - 1];
+                if (level < 10) {
+                    root.edit-stage(point.stage - 1, level + 1);
+                    root.dirty = true;
+                }
+            }
+            accessible-action-decrement => {
+                let level = root.fan-curve[point.stage - 1];
+                if (level > 1) {
+                    root.edit-stage(point.stage - 1, level - 1);
+                    root.dirty = true;
+                }
+            }
+        }
+
+        tooltip := Rectangle {
+            visible: chart.tooltip-index >= 0;
+            width: Theme.fan-curve-tooltip-width;
+            height: Theme.fan-curve-tooltip-padding * 2
+                + Theme.fan-curve-tooltip-header-height
+                + (chart.tooltip-index >= 0
+                    ? root.points[chart.tooltip-index].source-count
+                        * Theme.fan-curve-tooltip-row-height
+                    : 0px);
+            x: chart.tooltip-index < 0 ? 0px : max(
+                chart.margin-left,
+                min(
+                    chart.width - chart.margin-right - self.width,
+                    chart.point-x(chart.tooltip-index) - self.width / 2,
+                ),
+            );
+            y: chart.tooltip-index < 0 ? 0px
+                : chart.point-y(chart.tooltip-index)
+                    > chart.margin-top + self.height + Theme.control-gap
+                ? chart.point-y(chart.tooltip-index) - self.height - Theme.control-gap
+                : chart.point-y(chart.tooltip-index) + Theme.control-gap;
+
+            Rectangle {
+                width: parent.width;
+                height: parent.height;
+                background: Theme.bg-card;
+                opacity: Theme.fan-curve-tooltip-opacity;
+                border-radius: Theme.card-radius;
+                border-width: Theme.border-width;
+                border-color: Theme.accent;
+            }
+            Text {
+                x: Theme.fan-curve-tooltip-padding;
+                y: Theme.fan-curve-tooltip-padding;
+                width: parent.width - 2 * Theme.fan-curve-tooltip-padding;
+                height: Theme.fan-curve-tooltip-header-height;
+                text: chart.tooltip-index < 0 ? ""
+                    : root.t.fan-curve-temperature + " "
+                        + (root.real-axes
+                            ? root.points[chart.tooltip-index].temperature + "°C"
+                            : "#" + root.points[chart.tooltip-index].stage)
+                        + " · L"
+                        + root.fan-curve[root.points[chart.tooltip-index].stage - 1];
+                color: Theme.text-primary;
+                font-size: Theme.font-body;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            for source in root.sources : Rectangle {
+                visible: chart.tooltip-index == source.point-index;
+                x: Theme.fan-curve-tooltip-padding;
+                y: Theme.fan-curve-tooltip-padding
+                    + Theme.fan-curve-tooltip-header-height
+                    + source.slot * Theme.fan-curve-tooltip-row-height;
+                width: parent.width - 2 * Theme.fan-curve-tooltip-padding;
+                height: Theme.fan-curve-tooltip-row-height;
+                Text {
+                    width: parent.width * 0.43;
+                    height: parent.height;
+                    text: source.label;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-small;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Text {
+                    x: parent.width * 0.43;
+                    width: parent.width * 0.57;
+                    height: parent.height;
+                    text: (source.temperature == 127
+                            ? "—"
+                            : source.temperature + "°C")
+                        + " · #" + source.stage
+                        + "/L" + root.fan-curve[source.stage - 1]
+                        + " → "
+                        + chart.rpm-at(
+                            source.table-index,
+                            root.fan-curve[source.stage - 1],
+                        )
+                        + " RPM";
+                    color: Theme.text-primary;
+                    font-size: Theme.font-small;
+                    font-weight: 600;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}
