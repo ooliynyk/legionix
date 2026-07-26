@@ -57,7 +57,7 @@ perf:
   firmware_profiles_apply: Apply firmware profile changes
   firmware_profiles_invalid: Invalid firmware profile attribute identifier.
   fan_curve: Fan curve
-  fan_curve_desc: "Ten points edit firmware levels L1–L10. The temperature ruler merges the controller’s active thresholds; hover a point to see the CPU and GPU thresholds and target RPM."
+  fan_curve_desc: "Ten evenly spaced points edit firmware levels L1–L10. Hover a point to see its CPU and GPU temperature thresholds."
   fan_curve_temperature: Curve point
   fan_curve_unsupported: "Fan curve is not supported: the Legionix firmware bridge is unavailable."
   fan_curve_apply: Apply fan curve

@@ -1,5 +1,5 @@
 import { ScrollView } from "std-widgets.slint";
-import { AttrRow, UiText, FanCurvePoint, FanCurveSourcePoint } from "../types.slint";
+import { AttrRow, UiText, FanCurvePoint } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { AttrCard } from "../components/attr-card.slint";
 import { PerfPresetToolbar } from "../components/perf-preset-toolbar.slint";
@@ -46,22 +46,17 @@ export component PerformancePage inherits VerticalLayout {
     out property <bool> preset-toolbar-layout-ok: preset-toolbar.layout-ok;
     out property <bool> preset-apply-enabled: preset-toolbar.apply-enabled;
 
-    // Fan curve is rendered only when firmware exposes a complete editable
-    // curve; all thresholds and RPM values come from that runtime table.
+    // Rust collapses firmware records into this one ten-point UI model.
     in property <bool> bridge-available: false;
-    in-out property <[int]> fan-curve: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
     in property <[FanCurvePoint]> fan-curve-points: [];
-    in property <[FanCurveSourcePoint]> fan-curve-sources: [];
-    in property <[int]> fan-curve-table-rpms: [];
-    in property <[int]> fan-curve-axis-temperatures: [];
-    in property <bool> fan-curve-has-threshold-scale: false;
     in-out property <bool> fan-curve-editing: false;
     in-out property <bool> fan-curve-dirty: false;
     in-out property <bool> fan-curve-applying: false;
     in property <bool> fan-curve-supported: false;
     in property <bool> custom-profile-available: false;
     callback edit-fan-curve-point(int, int);
-    callback set-fan-curve([int]);
+    callback set-fan-curve();
+    callback reset-fan-curve();
     out property <bool> fan-curve-tooltip-visible: false;
     out property <int> fan-curve-tooltip-point-index: -1;
 
@@ -120,12 +115,7 @@ export component PerformancePage inherits VerticalLayout {
             spacing: 10px;
             fan-curve-editor := FanCurveEditor {
                 t: root.t;
-                fan-curve <=> root.fan-curve;
                 fan-curve-points: root.fan-curve-points;
-                fan-curve-sources: root.fan-curve-sources;
-                fan-curve-table-rpms: root.fan-curve-table-rpms;
-                fan-curve-axis-temperatures: root.fan-curve-axis-temperatures;
-                fan-curve-has-threshold-scale: root.fan-curve-has-threshold-scale;
                 fan-curve-editing <=> root.fan-curve-editing;
                 fan-curve-dirty <=> root.fan-curve-dirty;
                 fan-curve-applying <=> root.fan-curve-applying;
@@ -139,7 +129,8 @@ export component PerformancePage inherits VerticalLayout {
                     root.fan-curve-tooltip-point-index = self.tooltip-point-index;
                 }
                 edit-fan-curve-point(i, level) => { root.edit-fan-curve-point(i, level); }
-                set-fan-curve(c) => { root.set-fan-curve(c); }
+                set-fan-curve => { root.set-fan-curve(); }
+                reset-fan-curve => { root.reset-fan-curve(); }
             }
 
             if root.firmware-profile-attrs.length > 0 : Rectangle { height: 6px; }

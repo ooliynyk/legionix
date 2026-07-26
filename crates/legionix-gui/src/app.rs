@@ -127,6 +127,28 @@ fn normalized_fan_curve_edit(current: &[i32], index: usize, level: i32) -> Optio
     Some(curve)
 }
 
+fn fan_curve_levels(app: &AppWindow) -> Vec<i32> {
+    app.get_fan_curve_points()
+        .iter()
+        .map(|point| point.level)
+        .collect()
+}
+
+fn set_fan_curve_levels(app: &AppWindow, levels: &[i32]) -> bool {
+    let points = app.get_fan_curve_points();
+    if levels.len() != 10 || points.row_count() != levels.len() {
+        return false;
+    }
+    for (index, level) in levels.iter().copied().enumerate() {
+        let Some(mut point) = points.row_data(index) else {
+            return false;
+        };
+        point.level = level.clamp(1, 10);
+        points.set_row_data(index, point);
+    }
+    true
+}
+
 // ── Import session ────────────────────────────────────────────────────────────
 
 struct ImportSession {
@@ -1330,31 +1352,48 @@ impl AppState {
             let weak = self.weak.clone();
             app.on_edit_fan_curve_point(move |index, level| {
                 let Some(app) = weak.upgrade() else { return };
-                let current = app.get_fan_curve().iter().collect::<Vec<_>>();
+                let current = fan_curve_levels(&app);
                 let Some(curve) = normalized_fan_curve_edit(&current, index as usize, level) else {
                     log::warn!(
                         "fan curve: ignored invalid point edit index={index}; curve={current:?}"
                     );
                     return;
                 };
-                app.set_fan_curve(slint::ModelRc::new(slint::VecModel::from(curve)));
+                if !set_fan_curve_levels(&app, &curve) {
+                    log::warn!("fan curve: failed to update ten-point presentation model");
+                    return;
+                }
                 app.set_fan_curve_dirty(true);
             });
         }
         {
             let weak = self.weak.clone();
-            app.on_set_fan_curve(move |levels| {
+            app.on_reset_fan_curve(move || {
+                let Some(app) = weak.upgrade() else { return };
+                let levels = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+                if set_fan_curve_levels(&app, &levels) {
+                    app.set_fan_curve_dirty(true);
+                }
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_set_fan_curve(move || {
                 use legionix_core::t;
                 let weak = weak.clone();
-                let levels_vec: Vec<u8> = levels.iter().map(|v| v as u8).collect();
-                let (current_profile, custom_available, active_preset) =
+                let (levels_vec, current_profile, custom_available, active_preset) =
                     if let Some(app) = weak.upgrade() {
+                    let levels_vec = fan_curve_levels(&app)
+                        .into_iter()
+                        .map(|value| value as u8)
+                        .collect::<Vec<_>>();
                     // A verified WMI write may take a moment. Lock this one
                     // action until read-back/refresh completes so repeated
                     // clicks cannot submit duplicate firmware writes.
                     app.set_fan_curve_applying(true);
                     log::info!("UI SetFanCurve request: levels={levels_vec:?}");
                     (
+                        levels_vec,
                         app.get_profile().to_string(),
                         app.get_custom_profile_available(),
                         app.get_active_preset_name().to_string(),

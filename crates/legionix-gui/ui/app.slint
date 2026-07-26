@@ -1,7 +1,7 @@
 import { Slider, ComboBox, Switch, ScrollView, Palette } from "std-widgets.slint";
 import {
     AppRuleRow, AttrRow, InfoRow, UiText, FanEntry, TempEntry, GpuEntry,
-    FanCurvePoint, FanCurveSourcePoint,
+    FanCurvePoint,
 } from "types.slint";
 import { Theme } from "theme.slint";
 import { Tooltip } from "tooltip.slint";
@@ -58,17 +58,9 @@ export component AppWindow inherits Window {
     out property <bool> performance-preset-apply-enabled:
         root.presets.length > 0 && root.preset-editor-ready && !root.preset-applying;
     out property <bool> fan-curve-readout-valid:
-        root.fan-curve-points.length > 0
-        && Math.mod(root.fan-curve-table-rpms.length, 10) == 0
-        && root.fan-curve-sources.length > 0;
-    out property <bool> fan-curve-threshold-scale-valid:
-        !root.fan-curve-has-threshold-scale
-        || (root.fan-curve-points.length == 10
-            && root.fan-curve-axis-temperatures.length > 1
-            && root.fan-curve-axis-temperatures[0]
-                < root.fan-curve-axis-temperatures[
-                    root.fan-curve-axis-temperatures.length - 1
-                ]);
+        root.fan-curve-points.length == 10
+        && root.fan-curve-points[0].index == 1
+        && root.fan-curve-points[9].index == 10;
     out property <int> fan-curve-visible-point-count: root.fan-curve-points.length;
     out property <bool> fan-curve-tooltip-visible: false;
     out property <int> fan-curve-tooltip-point-index: -1;
@@ -310,15 +302,8 @@ export component AppWindow inherits Window {
     in property <bool> gpu-mode-switching: false;
     in property <string> gpu-mode-detail: "";
     in property <bool> gpu-mode-detail-error: false;
-    in property <[int]> fan-curve: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-    // Ten editable firmware stages plus the merged controller-threshold scale.
-    // Validated points expose the CPU and GPU rows; the merged ruler still
-    // derives from every active controller threshold.
+    // The sole Slint-facing curve model: ordinal, level and CPU/GPU temps.
     in property <[FanCurvePoint]> fan-curve-points: [];
-    in property <[FanCurveSourcePoint]> fan-curve-sources: [];
-    in property <[int]> fan-curve-table-rpms: [];
-    in property <[int]> fan-curve-axis-temperatures: [];
-    in property <bool> fan-curve-has-threshold-scale: false;
     in-out property <bool> fan-curve-editing: false;
     in-out property <bool> fan-curve-dirty: false;
     in-out property <bool> fan-curve-applying: false;
@@ -343,7 +328,8 @@ export component AppWindow inherits Window {
     callback request-dgpu-action(int);
     callback confirm-dgpu-action();
     callback cancel-dgpu-action();
-    callback set-fan-curve([int]);
+    callback set-fan-curve();
+    callback reset-fan-curve();
     callback edit-fan-curve-point(int, int);
 
     // Mirror the global Tooltip.pending-text into a local property so the
@@ -792,12 +778,7 @@ export component AppWindow inherits Window {
                 import-file => { root.import-file(); }
                 import-llt => { root.import-llt(); }
                 bridge-available: root.bridge-available;
-                fan-curve: root.fan-curve;
                 fan-curve-points: root.fan-curve-points;
-                fan-curve-sources: root.fan-curve-sources;
-                fan-curve-table-rpms: root.fan-curve-table-rpms;
-                fan-curve-axis-temperatures: root.fan-curve-axis-temperatures;
-                fan-curve-has-threshold-scale: root.fan-curve-has-threshold-scale;
                 fan-curve-editing <=> root.fan-curve-editing;
                 fan-curve-dirty <=> root.fan-curve-dirty;
                 fan-curve-applying: root.fan-curve-applying;
@@ -810,7 +791,8 @@ export component AppWindow inherits Window {
                     root.fan-curve-tooltip-point-index = self.fan-curve-tooltip-point-index;
                 }
                 edit-fan-curve-point(i, level) => { root.edit-fan-curve-point(i, level); }
-                set-fan-curve(c) => { root.set-fan-curve(c); }
+                set-fan-curve => { root.set-fan-curve(); }
+                reset-fan-curve => { root.reset-fan-curve(); }
             }
 
             // Battery

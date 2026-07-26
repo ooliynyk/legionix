@@ -501,7 +501,7 @@ mod layout_tests {
     use legionix_core::i18n::Lang;
     use slint::{ComponentHandle, LogicalPosition, Model, ModelRc, PhysicalSize, VecModel};
 
-    use crate::{AppWindow, AttrRow, FanCurvePoint, FanCurveSourcePoint, GpuEntry, strings};
+    use crate::{AppWindow, AttrRow, FanCurvePoint, GpuEntry, strings};
 
     #[derive(Clone, Copy, Debug)]
     struct LayoutCase {
@@ -676,54 +676,20 @@ mod layout_tests {
     fn set_validated_fan_curve_fixture(app: &AppWindow) {
         app.set_fan_curve_supported(true);
         let point_temperatures = [40, 45, 50, 67, 72, 76, 80, 83, 88, 92];
+        let gpu_temperatures = [53, 53, 53, 53, 56, 59, 63, 68, 74, 74];
+        let levels = [1, 3, 4, 5, 5, 6, 8, 10, 10, 10];
         app.set_fan_curve_points(ModelRc::new(VecModel::from(
             point_temperatures
                 .into_iter()
                 .enumerate()
-                .map(|(stage, temperature)| FanCurvePoint {
-                    temperature,
-                    stage: stage as i32 + 1,
-                    source_count: 2,
+                .map(|(stage, cpu_temperature)| FanCurvePoint {
+                    index: stage as i32 + 1,
+                    level: levels[stage],
+                    cpu_temperature,
+                    gpu_temperature: gpu_temperatures[stage],
                 })
                 .collect::<Vec<_>>(),
         )));
-        let source_tables = [
-            (
-                "#9 · CPU · F1/S4",
-                2,
-                0,
-                [67, 67, 67, 67, 72, 76, 80, 83, 88, 92],
-            ),
-            (
-                "#11 · GPU · F2/S5",
-                1,
-                1,
-                [53, 53, 53, 53, 56, 59, 63, 68, 74, 74],
-            ),
-        ];
-        let mut source_points = Vec::new();
-        for (label, table_index, slot, temperatures) in source_tables {
-            for (stage, temperature) in temperatures.into_iter().enumerate() {
-                source_points.push(FanCurveSourcePoint {
-                    point_index: stage as i32,
-                    slot,
-                    table_index,
-                    stage: stage as i32 + 1,
-                    temperature,
-                    label: label.into(),
-                });
-            }
-        }
-        app.set_fan_curve_sources(ModelRc::new(VecModel::from(source_points)));
-        app.set_fan_curve_table_rpms(ModelRc::new(VecModel::from(vec![
-            2100, 2400, 2500, 2900, 3300, 3500, 4200, 4600, 5800, 6400, 2200, 2500, 2700, 3000,
-            3300, 3700, 4500, 4800, 6000, 6400, 2100, 2400, 2500, 2900, 3300, 3500, 4200, 4600,
-            5800, 6400,
-        ])));
-        app.set_fan_curve_axis_temperatures(ModelRc::new(VecModel::from(vec![
-            40, 45, 50, 53, 56, 59, 63, 67, 68, 72, 74, 76, 80, 83, 88, 92,
-        ])));
-        app.set_fan_curve_has_threshold_scale(true);
     }
 
     #[test]
@@ -784,10 +750,6 @@ mod layout_tests {
         assert!(
             app.get_fan_curve_readout_valid(),
             "merged fan points must retain source and RPM provenance"
-        );
-        assert!(
-            app.get_fan_curve_threshold_scale_valid(),
-            "validated V3 fan presentation must provide an increasing merged threshold scale"
         );
         assert_eq!(app.get_fan_curve_visible_point_count(), 10);
         app.set_dgpu_consumers_text("browser compositor IDE compute-worker video-encoder".into());
@@ -985,7 +947,8 @@ mod layout_tests {
         let weak = app.as_weak();
         app.on_edit_fan_curve_point(move |index, level| {
             let Some(app) = weak.upgrade() else { return };
-            let mut curve = app.get_fan_curve().iter().collect::<Vec<_>>();
+            let points = app.get_fan_curve_points();
+            let mut curve = points.iter().map(|point| point.level).collect::<Vec<_>>();
             let index = index as usize;
             curve[index] = level;
             for earlier in &mut curve[..index] {
@@ -994,17 +957,40 @@ mod layout_tests {
             for later in &mut curve[index + 1..] {
                 *later = (*later).max(level);
             }
-            app.set_fan_curve(ModelRc::new(VecModel::from(curve)));
+            for (index, level) in curve.into_iter().enumerate() {
+                let mut point = points.row_data(index).expect("curve point");
+                point.level = level;
+                points.set_row_data(index, point);
+            }
         });
         app.window().set_size(PhysicalSize::new(980, 800));
         slint::platform::update_timers_and_animations();
 
-        let point_67 = ElementHandle::find_by_accessible_label(&app, "Curve point #4 · 67°C")
+        let point_centers = (1..=10)
+            .map(|index| {
+                let label = format!("Curve point #{index}");
+                let point = ElementHandle::find_by_accessible_label(&app, &label)
+                    .next()
+                    .unwrap_or_else(|| panic!("missing {label}"));
+                let position = point.absolute_position();
+                let size = point.size();
+                position.x + size.width / 2.0
+            })
+            .collect::<Vec<_>>();
+        let expected_spacing = point_centers[1] - point_centers[0];
+        assert!(
+            point_centers
+                .windows(2)
+                .all(|pair| ((pair[1] - pair[0]) - expected_spacing).abs() < 0.25),
+            "fan curve X intervals are not equal: {point_centers:?}"
+        );
+
+        let point_4 = ElementHandle::find_by_accessible_label(&app, "Curve point #4")
             .next()
-            .expect("67°C slider");
-        let point_83 = ElementHandle::find_by_accessible_label(&app, "Curve point #8 · 83°C")
+            .expect("point 4 slider");
+        let point_8 = ElementHandle::find_by_accessible_label(&app, "Curve point #8")
             .next()
-            .expect("83°C slider");
+            .expect("point 8 slider");
         let center = |element: &ElementHandle| {
             let position = element.absolute_position();
             let size = element.size();
@@ -1013,7 +999,7 @@ mod layout_tests {
                 position.y + size.height / 2.0,
             )
         };
-        let start = center(&point_67);
+        let start = center(&point_4);
         app.window()
             .dispatch_event(WindowEvent::PointerMoved { position: start });
         assert!(app.get_fan_curve_tooltip_visible());
@@ -1024,7 +1010,7 @@ mod layout_tests {
             button: PointerEventButton::Left,
         });
         assert!(app.get_fan_curve_editing());
-        let over_other_point = LogicalPosition::new(center(&point_83).x, 1.0);
+        let over_other_point = LogicalPosition::new(center(&point_8).x, 1.0);
         app.window().dispatch_event(WindowEvent::PointerMoved {
             position: over_other_point,
         });
@@ -1037,9 +1023,9 @@ mod layout_tests {
             3,
             "drag retargeted the tooltip to another point"
         );
-        assert_eq!(point_67.accessible_value().as_deref(), Some("10"));
+        assert_eq!(point_4.accessible_value().as_deref(), Some("10"));
         assert_eq!(
-            point_83.accessible_value().as_deref(),
+            point_8.accessible_value().as_deref(),
             Some("10"),
             "later stages did not follow the edited stage"
         );

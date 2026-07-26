@@ -40,16 +40,13 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
   remaining in Custom is a new notification state.
 - **Component size**: a page/component approaching ~400 lines gets split
   along visual-section boundaries into `components/`.
-- **Fan curve evidence**: render the editable L1..L10 transport as one
-  connected curve with exactly ten draggable stage points. On the validated
-  V3 layout, merge the sorted unique active thresholds from
-  `(fan 1,sensor 1)`, `(fan 1,sensor 4)` and `(fan 2,sensor 5)` into scale
-  context; exclude `127` disabled tails from that scale. Never promote every
-  threshold or RPM target into a handle/axis label. Each validated stage
-  tooltip contains exactly the CPU `(fan 1,sensor 4)` and GPU
-  `(fan 2,sensor 5)` rows; the low `(fan 1,sensor 1)` record and disabled
-  `127` sentinels never appear there. Unknown layouts keep ten stage positions
-  and every active raw table identity.
+- **Fan curve evidence**: collapse validated firmware records in Rust into one
+  ten-element Slint model. Every row contains only ordinal `1..10`, editable
+  level, CPU threshold and GPU threshold. Slint must never receive raw tables,
+  source rows, RPM arrays or a separate temperature axis. X uses the ordinal,
+  so all ten draggable points are evenly spaced. The tooltip renders exactly
+  CPU first and GPU second from that same row; disabled `127` sentinels never
+  cross the presentation boundary.
 - **No DE branches** in look (root rule); capability checks (tray host
   presence) may branch on the environment, styling may not.
 - **Bounded telemetry polling**: Dashboard samples at the persisted Settings
@@ -57,14 +54,11 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
   pages stop polling, and hidden windows skip timer samples. Periodic samples
   use scan-free `Telemetry`; entering Settings and explicit actions may request
   full `Status` inventory. Do not restore a global full-status loop.
-- **Fan chart authority**: the merged threshold union is a sparse temperature
-  ruler, not sixteen editable curve points. Validated V3 point positions follow
-  the CPU curve: use the three active `(fan 1,sensor 1)` thresholds, then
-  continue with `(fan 1,sensor 4)` after the `127` sentinel, yielding
-  `40,45,50,67,72,76,80,83,88,92`. Y is always the writable L1..L10 transport;
-  GPU thresholds and per-table RPM targets belong in the tooltip. The ruler is
-  presentation, not a claim that independent controller sensors are one
-  CPU-package temperature.
+- **Fan chart authority**: X is the point ordinal, never a temperature-derived
+  distance. CPU thresholds are the active `(fan 1,sensor 1)` prefix followed
+  by `(fan 1,sensor 4)` after `127`; GPU thresholds come from
+  `(fan 2,sensor 5)`. Y is the writable firmware level. Temperature values are
+  tooltip metadata and do not affect point geometry.
 - **Fan telemetry names**: show localized CPU/GPU names only from the
   structured driver role, preserve arbitrary driver labels, and number
   auxiliary fans separately with their firmware capability ID when known.

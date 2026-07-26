@@ -1,16 +1,11 @@
-// Interactive fan-curve plot. The Rust presentation model supplies exactly
-// one handle per writable stage and every raw source row behind that stage.
-import { UiText, FanCurvePoint, FanCurveSourcePoint } from "../types.slint";
+// Interactive fan-curve plot. Rust supplies one complete ten-point model;
+// firmware tables and merge mechanics never cross the Slint boundary.
+import { UiText, FanCurvePoint } from "../types.slint";
 import { Theme } from "../theme.slint";
 
 export component FanCurveChart inherits Rectangle {
     in property <UiText> t;
-    in property <[int]> fan-curve;
     in property <[FanCurvePoint]> points;
-    in property <[FanCurveSourcePoint]> sources;
-    in property <[int]> table-rpms;
-    in property <[int]> axis-temperatures;
-    in property <bool> has-threshold-scale: false;
     in-out property <bool> editing: false;
     in-out property <bool> dirty: false;
     callback edit-stage(int, int);
@@ -35,53 +30,19 @@ export component FanCurveChart inherits Rectangle {
         property <int> active-index: -1;
         property <int> tooltip-index:
             self.active-index >= 0 ? self.active-index : self.hover-index;
-        property <int> axis-temp-min:
-            root.has-threshold-scale && root.axis-temperatures.length > 0
-                ? root.axis-temperatures[0]
-                : 0;
-        property <int> axis-temp-max:
-            root.has-threshold-scale && root.axis-temperatures.length > 0
-                ? root.axis-temperatures[root.axis-temperatures.length - 1]
-                : max(1, root.points.length - 1);
-
-        pure function rpm-at(table: int, level: int) -> int {
-            root.table-rpms[table * 10 + level - 1]
-        }
-
         pure function axis-x-value(i: int) -> float {
-            root.has-threshold-scale
-                ? root.points[i].temperature - self.axis-temp-min
-                    + self.duplicate-offset(i)
-                        / max(1px, self.plot-w - 2 * self.point-inset)
-                        * (self.axis-temp-max - self.axis-temp-min)
-                : i
+            root.points[i].index - 1
         }
 
         pure function axis-y-value(i: int) -> float {
-            10 - root.fan-curve[root.points[i].stage - 1]
-        }
-
-        pure function duplicate-offset(i: int) -> length {
-            i > 0 && root.points[i - 1].temperature == root.points[i].temperature
-                ? Theme.fan-curve-hit-size / 2
-                : i + 1 < root.points.length
-                    && root.points[i + 1].temperature == root.points[i].temperature
-                ? -Theme.fan-curve-hit-size / 2
-                : 0px
+            10 - root.points[i].level
         }
 
         pure function point-x(i: int) -> length {
             self.margin-left + self.point-inset
                 + (self.plot-w - 2 * self.point-inset)
                     * self.axis-x-value(i)
-                    / max(1, self.axis-temp-max - self.axis-temp-min)
-        }
-
-        pure function threshold-x(temperature: int) -> length {
-            self.margin-left + self.point-inset
-                + (self.plot-w - 2 * self.point-inset)
-                    * (temperature - self.axis-temp-min)
-                    / max(1, self.axis-temp-max - self.axis-temp-min)
+                    / max(1, root.points.length - 1)
         }
 
         pure function level-y(level: int) -> length {
@@ -90,7 +51,7 @@ export component FanCurveChart inherits Rectangle {
         }
 
         pure function point-y(i: int) -> length {
-            self.level-y(root.fan-curve[root.points[i].stage - 1])
+            self.level-y(root.points[i].level)
         }
 
         pure function level-at(y: length) -> int {
@@ -125,27 +86,13 @@ export component FanCurveChart inherits Rectangle {
             y: chart.level-y(level) - self.preferred-height / 2;
         }
 
-        // Every merged threshold remains a tick, but only a sparse subset is
-        // labelled. Raw per-table values stay available in the point tooltip.
-        for threshold[j] in root.axis-temperatures : Rectangle {
-            visible: root.has-threshold-scale;
-            background: Theme.border;
-            opacity: 0.72;
-            width: Theme.border-width;
-            height: Theme.control-gap / 2;
-            x: chart.threshold-x(threshold);
-            y: chart.height - chart.margin-bottom;
-        }
-        for threshold[j] in root.axis-temperatures : Text {
-            visible: root.has-threshold-scale
-                && (j == 0 || j == root.axis-temperatures.length - 1
-                    || Math.mod(j, 3) == 0);
-            text: threshold + "°";
+        for point[i] in root.points : Text {
+            text: point.index;
             color: Theme.text-muted;
             font-size: Theme.font-small;
             width: Theme.fan-curve-tick-width;
             horizontal-alignment: center;
-            x: chart.threshold-x(threshold) - self.width / 2;
+            x: chart.point-x(i) - self.width / 2;
             y: chart.height - chart.margin-bottom + Theme.control-gap / 2;
         }
 
@@ -165,7 +112,7 @@ export component FanCurveChart inherits Rectangle {
             y: chart.margin-top + chart.point-inset;
             width: chart.plot-w - 2 * chart.point-inset;
             height: chart.plot-h - 2 * chart.point-inset;
-            viewbox-width: max(1, chart.axis-temp-max - chart.axis-temp-min);
+            viewbox-width: max(1, root.points.length - 1);
             viewbox-height: 9;
             fit: fill;
             commands: i == 0
@@ -197,9 +144,8 @@ export component FanCurveChart inherits Rectangle {
         // targets or make the tooltip flicker.
         for point[i] in root.points : point-touch := TouchArea {
             accessible-role: slider;
-            accessible-label: root.t.fan-curve-temperature + " #" + point.stage
-                + (root.has-threshold-scale ? " · " + point.temperature + "°C" : "");
-            accessible-value: root.fan-curve[point.stage - 1];
+            accessible-label: root.t.fan-curve-temperature + " #" + point.index;
+            accessible-value: point.level;
             accessible-value-minimum: 1;
             accessible-value-maximum: 10;
             accessible-value-step: 1;
@@ -243,8 +189,8 @@ export component FanCurveChart inherits Rectangle {
             moved => {
                 if (self.pressed && chart.active-index == i) {
                     let level = chart.level-at(self.mouse-y + self.y);
-                    if (level != root.fan-curve[point.stage - 1]) {
-                        root.edit-stage(point.stage - 1, level);
+                    if (level != point.level) {
+                        root.edit-stage(point.index - 1, level);
                         root.dirty = true;
                     }
                 }
@@ -252,21 +198,21 @@ export component FanCurveChart inherits Rectangle {
             accessible-action-set-value(v) => {
                 if (v.is-float()) {
                     let level = max(1, min(10, Math.round(v.to-float())));
-                    root.edit-stage(point.stage - 1, level);
+                    root.edit-stage(point.index - 1, level);
                     root.dirty = true;
                 }
             }
             accessible-action-increment => {
-                let level = root.fan-curve[point.stage - 1];
+                let level = point.level;
                 if (level < 10) {
-                    root.edit-stage(point.stage - 1, level + 1);
+                    root.edit-stage(point.index - 1, level + 1);
                     root.dirty = true;
                 }
             }
             accessible-action-decrement => {
-                let level = root.fan-curve[point.stage - 1];
+                let level = point.level;
                 if (level > 1) {
-                    root.edit-stage(point.stage - 1, level - 1);
+                    root.edit-stage(point.index - 1, level - 1);
                     root.dirty = true;
                 }
             }
@@ -277,10 +223,7 @@ export component FanCurveChart inherits Rectangle {
             width: Theme.fan-curve-tooltip-width;
             height: Theme.fan-curve-tooltip-padding * 2
                 + Theme.fan-curve-tooltip-header-height
-                + (chart.tooltip-index >= 0
-                    ? root.points[chart.tooltip-index].source-count
-                        * Theme.fan-curve-tooltip-row-height
-                    : 0px);
+                + 2 * Theme.fan-curve-tooltip-row-height;
             x: chart.tooltip-index < 0 ? 0px : max(
                 chart.margin-left,
                 min(
@@ -310,31 +253,26 @@ export component FanCurveChart inherits Rectangle {
                 height: Theme.fan-curve-tooltip-header-height;
                 text: chart.tooltip-index < 0 ? ""
                     : root.t.fan-curve-temperature + " #"
-                        + root.points[chart.tooltip-index].stage
-                        + (root.has-threshold-scale
-                            ? " · "
-                                + root.points[chart.tooltip-index].temperature + "°C"
-                            : "")
+                        + root.points[chart.tooltip-index].index
                         + " · L"
-                        + root.fan-curve[root.points[chart.tooltip-index].stage - 1];
+                        + root.points[chart.tooltip-index].level;
                 color: Theme.text-primary;
                 font-size: Theme.font-body;
                 font-weight: 700;
                 vertical-alignment: center;
                 overflow: elide;
             }
-            for source in root.sources : Rectangle {
-                visible: chart.tooltip-index == source.point-index;
+            for row in [0, 1] : Rectangle {
                 x: Theme.fan-curve-tooltip-padding;
                 y: Theme.fan-curve-tooltip-padding
                     + Theme.fan-curve-tooltip-header-height
-                    + source.slot * Theme.fan-curve-tooltip-row-height;
+                    + row * Theme.fan-curve-tooltip-row-height;
                 width: parent.width - 2 * Theme.fan-curve-tooltip-padding;
                 height: Theme.fan-curve-tooltip-row-height;
                 Text {
                     width: parent.width * 0.43;
                     height: parent.height;
-                    text: source.label;
+                    text: row == 0 ? root.t.cpu : root.t.gpu;
                     color: Theme.text-secondary;
                     font-size: Theme.font-small;
                     font-weight: 600;
@@ -345,14 +283,11 @@ export component FanCurveChart inherits Rectangle {
                     x: parent.width * 0.43;
                     width: parent.width * 0.57;
                     height: parent.height;
-                    text: source.temperature + "°C · #" + source.stage
-                        + "/L" + root.fan-curve[source.stage - 1]
-                        + " → "
-                        + chart.rpm-at(
-                            source.table-index,
-                            root.fan-curve[source.stage - 1],
-                        )
-                        + " RPM";
+                    property <int> temperature: chart.tooltip-index < 0 ? 0
+                        : row == 0
+                        ? root.points[chart.tooltip-index].cpu-temperature
+                        : root.points[chart.tooltip-index].gpu-temperature;
+                    text: self.temperature > 0 ? self.temperature + "°C" : "—";
                     color: Theme.text-primary;
                     font-size: Theme.font-small;
                     font-weight: 600;

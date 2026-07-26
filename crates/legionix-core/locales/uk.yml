@@ -57,7 +57,7 @@ perf:
   firmware_profiles_apply: Застосувати зміни профілів прошивки
   firmware_profiles_invalid: Некоректний ідентифікатор параметра профілю прошивки.
   fan_curve: Крива кулерів
-  fan_curve_desc: "Десять точок редагують firmware-рівні L1–L10. Температурна шкала об’єднує активні пороги контролера; наведіть на точку, щоб побачити пороги й цільові RPM для CPU та GPU."
+  fan_curve_desc: "Десять рівновіддалених точок редагують firmware-рівні L1–L10. Наведіть на точку, щоб побачити її температурні пороги CPU та GPU."
   fan_curve_temperature: Точка кривої
   fan_curve_unsupported: "Крива кулерів не підтримується: firmware bridge Legionix недоступний."
   fan_curve_apply: Застосувати криву

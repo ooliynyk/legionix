@@ -39,23 +39,13 @@ export struct TempEntry {
     fraction: float, // 0..1 relative to 100°C for the bar
 }
 
-// One visible fan-curve point for a shared writable firmware stage (1..10).
-// `temperature` is that stage's CPU-curve threshold: the active F1/S1 prefix
-// followed by F1/S4 after the 127 sentinel. GPU context remains in `sources`.
+// The complete presentation contract for one of the ten curve points.
+// Slint renders and edits only this model; firmware tables stay in Rust.
 export struct FanCurvePoint {
-    temperature: int,
-    stage: int,
-    source-count: int,
-}
-
-// One raw firmware table row for a visible stage point.
-export struct FanCurveSourcePoint {
-    point-index: int,
-    slot: int,
-    table-index: int,
-    stage: int,
-    temperature: int,
-    label: string,
+    index: int,
+    level: int,
+    cpu-temperature: int,
+    gpu-temperature: int,
 }
 
 export struct GpuEntry {

@@ -367,78 +367,25 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
     app.set_nvidia_loaded(snap.nvidia_loaded);
     app.set_nvidia_boot_blacklisted(snap.nvidia_boot_blacklisted);
     app.set_has_igpu(snap.has_igpu);
-    // Do not overwrite the model from a periodic telemetry snapshot while
-    // the user has pointer capture on the editor. That race made dots jump
-    // back to stale firmware values mid-drag.
+    app.set_fan_curve_supported(snap.fan_curve.is_some());
+    // Slint receives one complete ten-row model, never the three firmware
+    // tables. Preserve the local model while dragging or while unapplied edits
+    // exist so telemetry refresh cannot make a point jump.
     if let Some(curve) = &snap.fan_curve
         && !app.get_fan_curve_editing()
         && !app.get_fan_curve_dirty()
     {
-        let model: Vec<i32> = curve.iter().map(|&v| v as i32).collect();
-        app.set_fan_curve(ModelRc::new(VecModel::from(model)));
-    }
-    app.set_fan_curve_supported(snap.fan_curve.is_some());
-    // The editable values remain exactly ten shared transport stages. The
-    // validated V3 presentation uses the merged active thresholds as compact
-    // scale context while every handle exposes only the meaningful CPU/GPU
-    // controller rows.
-    // Unknown layouts keep the honest ten-stage fallback without a temp scale.
-    if !app.get_fan_curve_editing() && !app.get_fan_curve_dirty() {
-        let presentation = fan_curve_presentation(&snap.fan_tables);
-        let text = app.get_t();
-        let table_labels = presentation
-            .tables
-            .iter()
-            .map(|table| {
-                let identity = match table.identity {
-                    FanCurveTableIdentity::Cpu => format!("{} · ", text.cpu),
-                    FanCurveTableIdentity::Gpu => format!("{} · ", text.gpu),
-                    FanCurveTableIdentity::Raw => String::new(),
-                };
-                SharedString::from(format!(
-                    "#{} · {identity}F{}/S{}",
-                    table.instance, table.fan_id, table.sensor_id
-                ))
-            })
-            .collect::<Vec<_>>();
-        app.set_fan_curve_has_threshold_scale(presentation.validated_layout);
+        let presentation = fan_curve_presentation(&snap.fan_tables, curve);
         app.set_fan_curve_points(ModelRc::new(VecModel::from(
             presentation
                 .points
                 .iter()
                 .map(|point| crate::FanCurvePoint {
-                    temperature: point.temperature as i32,
-                    stage: point.stage as i32 + 1,
-                    source_count: point.source_count as i32,
+                    index: point.index as i32,
+                    level: point.level as i32,
+                    cpu_temperature: point.cpu_temperature as i32,
+                    gpu_temperature: point.gpu_temperature as i32,
                 })
-                .collect::<Vec<_>>(),
-        )));
-        app.set_fan_curve_sources(ModelRc::new(VecModel::from(
-            presentation
-                .sources
-                .iter()
-                .map(|source| crate::FanCurveSourcePoint {
-                    point_index: source.point_index as i32,
-                    slot: source.slot as i32,
-                    table_index: source.table_index as i32,
-                    stage: source.stage as i32 + 1,
-                    temperature: source.temperature as i32,
-                    label: table_labels[source.table_index].clone(),
-                })
-                .collect::<Vec<_>>(),
-        )));
-        app.set_fan_curve_table_rpms(ModelRc::new(VecModel::from(
-            presentation
-                .tables
-                .iter()
-                .flat_map(|table| table.speeds_rpm.iter().map(|rpm| *rpm as i32))
-                .collect::<Vec<_>>(),
-        )));
-        app.set_fan_curve_axis_temperatures(ModelRc::new(VecModel::from(
-            presentation
-                .axis_temperatures
-                .iter()
-                .map(|temperature| *temperature as i32)
                 .collect::<Vec<_>>(),
         )));
     }
@@ -764,49 +711,24 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FanCurveTableIdentity {
-    Cpu,
-    Gpu,
-    Raw,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct FanCurveTableRow {
-    identity: FanCurveTableIdentity,
-    instance: u8,
-    fan_id: u8,
-    sensor_id: u8,
-    speeds_rpm: Vec<u32>,
-    temps_c: Vec<u32>,
-}
-
 #[derive(Debug, PartialEq, Eq)]
 struct FanCurveDisplayPoint {
-    temperature: u32,
-    stage: usize,
-    source_count: usize,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct FanCurveSource {
-    point_index: usize,
-    slot: usize,
-    table_index: usize,
-    stage: usize,
-    temperature: u32,
+    index: usize,
+    level: u8,
+    cpu_temperature: u32,
+    gpu_temperature: u32,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 struct FanCurvePresentation {
     validated_layout: bool,
-    tables: Vec<FanCurveTableRow>,
     points: Vec<FanCurveDisplayPoint>,
-    sources: Vec<FanCurveSource>,
-    axis_temperatures: Vec<u32>,
 }
 
-fn fan_curve_presentation(tables: &[sensors::FanTableSnapshot]) -> FanCurvePresentation {
+fn fan_curve_presentation(
+    tables: &[sensors::FanTableSnapshot],
+    levels: &[u8],
+) -> FanCurvePresentation {
     let custom = tables
         .iter()
         .filter(|table| {
@@ -844,127 +766,38 @@ fn fan_curve_presentation(tables: &[sensors::FanTableSnapshot]) -> FanCurvePrese
     });
 
     if let Some((low, high, gpu)) = v3 {
-        let tables = vec![
-            FanCurveTableRow {
-                identity: FanCurveTableIdentity::Raw,
-                instance: low.instance,
-                fan_id: low.fan_id,
-                sensor_id: low.sensor_id,
-                speeds_rpm: low.speeds_rpm.clone(),
-                temps_c: low.temps_c.clone(),
-            },
-            FanCurveTableRow {
-                identity: FanCurveTableIdentity::Gpu,
-                instance: gpu.instance,
-                fan_id: gpu.fan_id,
-                sensor_id: gpu.sensor_id,
-                speeds_rpm: gpu.speeds_rpm.clone(),
-                temps_c: gpu.temps_c.clone(),
-            },
-            FanCurveTableRow {
-                identity: FanCurveTableIdentity::Cpu,
-                instance: high.instance,
-                fan_id: high.fan_id,
-                sensor_id: high.sensor_id,
-                speeds_rpm: high.speeds_rpm.clone(),
-                temps_c: high.temps_c.clone(),
-            },
-        ];
-
-        let axis_temperatures = tables
-            .iter()
-            .flat_map(|table| table.temps_c.iter().copied())
-            .filter(|temperature| *temperature != 127)
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>();
-
-        // The transport has exactly ten independently editable stages. The
-        // merged threshold union is scale context, not sixteen extra handles.
-        // Point positions follow the CPU curve: F1/S1 supplies its three
-        // active low-temperature stages, then F1/S4 continues after the 127
-        // sentinel. GPU thresholds remain tooltip context, not X coordinates.
-        let mut points = Vec::with_capacity(10);
-        let mut sources = Vec::with_capacity(20);
-        for stage in 0..10 {
-            let low_temperature = tables[0].temps_c[stage];
-            let temperature = if low_temperature == 127 {
-                tables[2].temps_c[stage]
-            } else {
-                low_temperature
-            };
-            points.push(FanCurveDisplayPoint {
-                temperature,
-                stage,
-                source_count: 2,
-            });
-            // Presentation table order is Raw, GPU, CPU. Show CPU first.
-            sources.extend(
-                [2usize, 1]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(slot, table_index)| FanCurveSource {
-                        point_index: stage,
-                        slot,
-                        table_index,
-                        stage,
-                        temperature: tables[table_index].temps_c[stage],
-                    }),
-            );
-        }
-
+        let points = (0..10)
+            .map(|stage| {
+                let low_temperature = low.temps_c[stage];
+                let cpu_temperature = if low_temperature == 127 {
+                    high.temps_c[stage]
+                } else {
+                    low_temperature
+                };
+                FanCurveDisplayPoint {
+                    index: stage + 1,
+                    level: levels.get(stage).copied().unwrap_or(stage as u8 + 1),
+                    cpu_temperature,
+                    gpu_temperature: gpu.temps_c[stage],
+                }
+            })
+            .collect();
         return FanCurvePresentation {
             validated_layout: true,
-            tables,
             points,
-            sources,
-            axis_temperatures,
         };
     }
 
-    let tables = custom
-        .into_iter()
-        .map(|table| FanCurveTableRow {
-            identity: FanCurveTableIdentity::Raw,
-            instance: table.instance,
-            fan_id: table.fan_id,
-            sensor_id: table.sensor_id,
-            speeds_rpm: table.speeds_rpm.clone(),
-            temps_c: table.temps_c.clone(),
-        })
-        .collect::<Vec<_>>();
-    let points = (0..10)
-        .map(|stage| FanCurveDisplayPoint {
-            temperature: stage as u32 + 1,
-            stage,
-            source_count: tables
-                .iter()
-                .filter(|table| table.temps_c[stage] != 127)
-                .count(),
-        })
-        .collect::<Vec<_>>();
-    let sources = (0..10)
-        .flat_map(|stage| {
-            tables
-                .iter()
-                .enumerate()
-                .filter(move |(_, table)| table.temps_c[stage] != 127)
-                .enumerate()
-                .map(move |(slot, (table_index, table))| FanCurveSource {
-                    point_index: stage,
-                    slot,
-                    table_index,
-                    stage,
-                    temperature: table.temps_c[stage],
-                })
-        })
-        .collect();
     FanCurvePresentation {
         validated_layout: false,
-        tables,
-        points,
-        sources,
-        axis_temperatures: Vec::new(),
+        points: (0..10)
+            .map(|stage| FanCurveDisplayPoint {
+                index: stage + 1,
+                level: levels.get(stage).copied().unwrap_or(stage as u8 + 1),
+                cpu_temperature: 0,
+                gpu_temperature: 0,
+            })
+            .collect(),
     }
 }
 
@@ -1501,8 +1334,8 @@ mod tests {
     use legionix_core::sensors::{FanReading, FanRole, FanTableSnapshot, GpuSnapshot};
 
     use super::{
-        FanCurveTableIdentity, GpuRuntimeState, fan_curve_presentation, fan_display_label,
-        gpu_runtime_state, reconcile_preset_selection, validate_profile_state_response,
+        GpuRuntimeState, fan_curve_presentation, fan_display_label, gpu_runtime_state,
+        reconcile_preset_selection, validate_profile_state_response,
     };
 
     fn table(
@@ -1566,7 +1399,7 @@ mod tests {
     }
 
     #[test]
-    fn curve_presentation_keeps_ten_stages_and_merged_threshold_context() {
+    fn curve_presentation_builds_one_complete_ten_point_model() {
         let cpu_rpms = vec![2100, 2400, 2500, 2900, 3300, 3500, 4200, 4600, 5800, 6400];
         let gpu_rpms = vec![2200, 2500, 2700, 3000, 3300, 3700, 4500, 4800, 6000, 6400];
         let tables = [
@@ -1595,14 +1428,30 @@ mod tests {
                 vec![53, 53, 53, 53, 56, 59, 63, 68, 74, 74],
             ),
         ];
-        let presentation = fan_curve_presentation(&tables);
+        let levels = [1, 3, 4, 5, 5, 6, 8, 10, 10, 10];
+        let presentation = fan_curve_presentation(&tables, &levels);
         assert!(presentation.validated_layout);
-        assert_eq!(presentation.tables.len(), 3);
         assert_eq!(
             presentation
                 .points
                 .iter()
-                .map(|point| point.temperature)
+                .map(|point| point.index)
+                .collect::<Vec<_>>(),
+            (1..=10).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            presentation
+                .points
+                .iter()
+                .map(|point| point.level)
+                .collect::<Vec<_>>(),
+            levels
+        );
+        assert_eq!(
+            presentation
+                .points
+                .iter()
+                .map(|point| point.cpu_temperature)
                 .collect::<Vec<_>>(),
             vec![40, 45, 50, 67, 72, 76, 80, 83, 88, 92]
         );
@@ -1610,37 +1459,9 @@ mod tests {
             presentation
                 .points
                 .iter()
-                .map(|point| point.stage)
+                .map(|point| point.gpu_temperature)
                 .collect::<Vec<_>>(),
-            (0..10).collect::<Vec<_>>()
-        );
-        assert!(
-            presentation
-                .points
-                .iter()
-                .all(|point| point.source_count == 2)
-        );
-        assert_eq!(presentation.sources.len(), 20);
-        assert!(
-            presentation
-                .sources
-                .iter()
-                .all(|source| source.temperature != 127)
-        );
-        assert_eq!(
-            presentation
-                .sources
-                .iter()
-                .filter(|source| source.point_index == 3)
-                .map(|source| (source.table_index, source.stage, source.slot))
-                .collect::<Vec<_>>(),
-            vec![(2, 3, 0), (1, 3, 1)]
-        );
-        assert_eq!(
-            presentation.axis_temperatures,
-            vec![
-                40, 45, 50, 53, 56, 59, 63, 67, 68, 72, 74, 76, 80, 83, 88, 92
-            ]
+            vec![53, 53, 53, 53, 56, 59, 63, 68, 74, 74]
         );
     }
 
@@ -1659,18 +1480,23 @@ mod tests {
             ),
             table(11, 0xff, 2, 5, speeds, vec![53; 10]),
         ];
-        let presentation = fan_curve_presentation(&tables);
+        let levels = [1, 3, 4, 5, 5, 6, 8, 10, 10, 10];
+        let presentation = fan_curve_presentation(&tables, &levels);
         assert!(!presentation.validated_layout);
         assert_eq!(presentation.points.len(), 10);
-        assert_eq!(presentation.sources.len(), 30);
-        assert!(presentation.axis_temperatures.is_empty());
+        assert!(
+            presentation
+                .points
+                .iter()
+                .all(|point| point.cpu_temperature == 0 && point.gpu_temperature == 0)
+        );
         assert_eq!(
             presentation
-                .tables
+                .points
                 .iter()
-                .map(|table| table.identity)
+                .map(|point| point.level)
                 .collect::<Vec<_>>(),
-            vec![FanCurveTableIdentity::Raw; 3],
+            levels
         );
     }
 

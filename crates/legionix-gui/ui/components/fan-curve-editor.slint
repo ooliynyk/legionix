@@ -1,19 +1,12 @@
 // Performance fan-curve editor: profile guard, interactive chart and actions.
-import {
-    UiText, FanCurvePoint, FanCurveSourcePoint,
-} from "../types.slint";
+import { UiText, FanCurvePoint } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { ActionButton } from "action-button.slint";
 import { FanCurveChart } from "fan-curve-chart.slint";
 
 export component FanCurveEditor inherits VerticalLayout {
     in property <UiText> t;
-    in-out property <[int]> fan-curve: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
     in property <[FanCurvePoint]> fan-curve-points: [];
-    in property <[FanCurveSourcePoint]> fan-curve-sources: [];
-    in property <[int]> fan-curve-table-rpms: [];
-    in property <[int]> fan-curve-axis-temperatures: [];
-    in property <bool> fan-curve-has-threshold-scale: false;
     in-out property <bool> fan-curve-editing: false;
     in-out property <bool> fan-curve-dirty: false;
     in-out property <bool> fan-curve-applying: false;
@@ -21,7 +14,8 @@ export component FanCurveEditor inherits VerticalLayout {
     in property <bool> custom-profile-active: false;
     in property <bool> custom-profile-available: false;
     callback edit-fan-curve-point(int, int);
-    callback set-fan-curve([int]);
+    callback set-fan-curve();
+    callback reset-fan-curve();
 
     out property <bool> tooltip-visible: false;
     out property <int> tooltip-point-index: -1;
@@ -59,12 +53,7 @@ export component FanCurveEditor inherits VerticalLayout {
 
     if root.fan-curve-supported : curve-chart := FanCurveChart {
         t: root.t;
-        fan-curve: root.fan-curve;
         points: root.fan-curve-points;
-        sources: root.fan-curve-sources;
-        table-rpms: root.fan-curve-table-rpms;
-        axis-temperatures: root.fan-curve-axis-temperatures;
-        has-threshold-scale: root.fan-curve-has-threshold-scale;
         editing <=> root.fan-curve-editing;
         dirty <=> root.fan-curve-dirty;
         changed tooltip-visible => {
@@ -97,17 +86,14 @@ export component FanCurveEditor inherits VerticalLayout {
             enabled: root.fan-curve-dirty
                 && !root.fan-curve-applying
                 && (root.custom-profile-active || root.custom-profile-available);
-            clicked => { root.set-fan-curve(root.fan-curve); }
+            clicked => { root.set-fan-curve(); }
         }
         ActionButton {
             width: Theme.fan-curve-secondary-action-width;
             label: root.t.fan-curve-reset;
             secondary: true;
             enabled: !root.fan-curve-applying;
-            clicked => {
-                root.fan-curve = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-                root.fan-curve-dirty = true;
-            }
+            clicked => { root.reset-fan-curve(); }
         }
     }
     if !root.fan-curve-supported : Rectangle {

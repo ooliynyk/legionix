@@ -219,26 +219,21 @@ pending until success, a newer AC edge, or explicit manual intent.
 
 ## Fan curve editor (Performance page)
 
-The validated V3 chart has exactly ten draggable points for the writable
-firmware stages L1..L10. Its temperature ruler merges the sorted unique active
-thresholds from the three complete Custom records `(fan 1,sensor 1)`,
-`(fan 1,sensor 4)` and `(fan 2,sensor 5)`. The sensor-1 `127` disabled tail is
-excluded, yielding `40,45,50,53,56,59,63,67,68,72,74,76,80,83,88,92`; only a
-sparse subset is labelled. This merged ordering is a presentation surface,
-not a claim that the independent controller inputs are one physical
-CPU-package temperature.
+Rust collapses the validated V3 firmware records into one ten-element
+presentation model before Slint sees them. Each row contains exactly: ordinal
+`1..10`, editable firmware level, CPU threshold and GPU threshold. CPU uses
+`40,45,50` from the active `(fan 1,sensor 1)` prefix and
+`67,72,76,80,83,88,92` from `(fan 1,sensor 4)` after the `127` sentinel; GPU
+uses `53,53,53,53,56,59,63,68,74,74` from `(fan 2,sensor 5)`. Raw tables, RPM
+arrays, source rows and `127` never cross the Slint boundary.
 
-The ten point positions follow the CPU curve:
-`40,45,50` from the active `(fan 1,sensor 1)` prefix, then
-`67,72,76,80,83,88,92` from `(fan 1,sensor 4)` after the `127` sentinel. Each
-stage tooltip contains exactly two rows in CPU-then-GPU order; GPU
-`(fan 2,sensor 5)` thresholds are context and never replace the point's CPU X
-coordinate. The low record never appears as a third tooltip row, and disabled
-`127` sentinels are never rendered. The pressed point owns pointer capture and
-remains the tooltip anchor for the whole drag, avoiding hover retargeting,
-lagging animation and flicker. Non-decreasing curve normalization keeps stage
-edits synchronized. Any extra, missing or malformed record falls back to ten
-L1..L10 stage positions while preserving every active raw table identity.
+The chart positions points by ordinal, so all nine horizontal intervals are
+equal; temperatures are tooltip metadata and never affect geometry. Each
+tooltip contains exactly two rows in CPU-then-GPU order. The pressed point owns
+pointer capture and remains the tooltip anchor for the whole drag, avoiding
+hover retargeting, lagging animation and flicker. Non-decreasing curve
+normalization keeps stage edits synchronized. Unknown/malformed layouts keep
+the ten ordinal/level rows but expose no invented CPU/GPU temperature.
 
 Dragging edits only the local preview. Firmware writes happen after an
 explicit Apply action. A custom curve is valid only in the exact `custom`
