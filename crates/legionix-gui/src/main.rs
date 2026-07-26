@@ -675,7 +675,7 @@ mod layout_tests {
 
     fn set_validated_fan_curve_fixture(app: &AppWindow) {
         app.set_fan_curve_supported(true);
-        let point_temperatures = [40, 45, 50, 53, 56, 59, 63, 68, 74, 74];
+        let point_temperatures = [40, 45, 50, 67, 72, 76, 80, 83, 88, 92];
         app.set_fan_curve_points(ModelRc::new(VecModel::from(
             point_temperatures
                 .into_iter()
@@ -999,18 +999,12 @@ mod layout_tests {
         app.window().set_size(PhysicalSize::new(980, 800));
         slint::platform::update_timers_and_animations();
 
-        let point_53 = ElementHandle::find_by_accessible_label(&app, "Curve point #4 · 53°C")
+        let point_67 = ElementHandle::find_by_accessible_label(&app, "Curve point #4 · 67°C")
             .next()
-            .expect("53°C slider");
-        let point_68 = ElementHandle::find_by_accessible_label(&app, "Curve point #8 · 68°C")
+            .expect("67°C slider");
+        let point_83 = ElementHandle::find_by_accessible_label(&app, "Curve point #8 · 83°C")
             .next()
-            .expect("68°C slider");
-        let point_74_l9 = ElementHandle::find_by_accessible_label(&app, "Curve point #9 · 74°C")
-            .next()
-            .expect("74°C L9 slider");
-        let point_74_l10 = ElementHandle::find_by_accessible_label(&app, "Curve point #10 · 74°C")
-            .next()
-            .expect("74°C L10 slider");
+            .expect("83°C slider");
         let center = |element: &ElementHandle| {
             let position = element.absolute_position();
             let size = element.size();
@@ -1019,11 +1013,7 @@ mod layout_tests {
                 position.y + size.height / 2.0,
             )
         };
-        assert!(
-            (center(&point_74_l10).x - center(&point_74_l9).x).abs() >= point_74_l9.size().width,
-            "equal-temperature stage handles overlap"
-        );
-        let start = center(&point_53);
+        let start = center(&point_67);
         app.window()
             .dispatch_event(WindowEvent::PointerMoved { position: start });
         assert!(app.get_fan_curve_tooltip_visible());
@@ -1034,7 +1024,7 @@ mod layout_tests {
             button: PointerEventButton::Left,
         });
         assert!(app.get_fan_curve_editing());
-        let over_other_point = LogicalPosition::new(center(&point_68).x, 1.0);
+        let over_other_point = LogicalPosition::new(center(&point_83).x, 1.0);
         app.window().dispatch_event(WindowEvent::PointerMoved {
             position: over_other_point,
         });
@@ -1047,9 +1037,9 @@ mod layout_tests {
             3,
             "drag retargeted the tooltip to another point"
         );
-        assert_eq!(point_53.accessible_value().as_deref(), Some("10"));
+        assert_eq!(point_67.accessible_value().as_deref(), Some("10"));
         assert_eq!(
-            point_68.accessible_value().as_deref(),
+            point_83.accessible_value().as_deref(),
             Some("10"),
             "later stages did not follow the edited stage"
         );

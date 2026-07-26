@@ -40,8 +40,8 @@ export struct TempEntry {
 }
 
 // One visible fan-curve point for a shared writable firmware stage (1..10).
-// `temperature` is that stage's earliest active threshold across the
-// validated controller tables; all raw per-table values remain in `sources`.
+// `temperature` is that stage's CPU-curve threshold: the active F1/S1 prefix
+// followed by F1/S4 after the 127 sentinel. GPU context remains in `sources`.
 export struct FanCurvePoint {
     temperature: int,
     stage: int,

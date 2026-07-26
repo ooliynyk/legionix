@@ -58,11 +58,13 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
   use scan-free `Telemetry`; entering Settings and explicit actions may request
   full `Status` inventory. Do not restore a global full-status loop.
 - **Fan chart authority**: the merged threshold union is a sparse temperature
-  ruler, not sixteen editable curve points. A validated V3 stage is positioned
-  at its earliest active threshold; equal thresholds remain distinct,
-  accessible stage handles. Y is always the actual writable L1..L10 transport;
-  per-table RPM targets belong in the tooltip. The ruler is presentation, not
-  a claim that independent controller sensors are one CPU-package temperature.
+  ruler, not sixteen editable curve points. Validated V3 point positions follow
+  the CPU curve: use the three active `(fan 1,sensor 1)` thresholds, then
+  continue with `(fan 1,sensor 4)` after the `127` sentinel, yielding
+  `40,45,50,67,72,76,80,83,88,92`. Y is always the writable L1..L10 transport;
+  GPU thresholds and per-table RPM targets belong in the tooltip. The ruler is
+  presentation, not a claim that independent controller sensors are one
+  CPU-package temperature.
 - **Fan telemetry names**: show localized CPU/GPU names only from the
   structured driver role, preserve arbitrary driver labels, and number
   auxiliary fans separately with their firmware capability ID when known.

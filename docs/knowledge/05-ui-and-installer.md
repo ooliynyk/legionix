@@ -228,16 +228,17 @@ sparse subset is labelled. This merged ordering is a presentation surface,
 not a claim that the independent controller inputs are one physical
 CPU-package temperature.
 
-Each stage tooltip contains exactly the meaningful CPU `(fan 1,sensor 4)` and
-GPU `(fan 2,sensor 5)` threshold/RPM rows. The low `(fan 1,sensor 1)` record
-still contributes active thresholds to the ruler but never appears as a third
-tooltip row, and disabled `127` sentinels are never rendered. The pressed point
-owns pointer capture and remains the tooltip anchor for the whole drag,
-avoiding hover retargeting, lagging animation and flicker. Equal-temperature
-stages remain separate hit targets, and non-decreasing curve normalization
-keeps stage edits synchronized. Any extra, missing or malformed record falls
-back to ten L1..L10 stage positions while preserving every active raw table
-identity.
+The ten point positions follow the CPU curve:
+`40,45,50` from the active `(fan 1,sensor 1)` prefix, then
+`67,72,76,80,83,88,92` from `(fan 1,sensor 4)` after the `127` sentinel. Each
+stage tooltip contains exactly two rows in CPU-then-GPU order; GPU
+`(fan 2,sensor 5)` thresholds are context and never replace the point's CPU X
+coordinate. The low record never appears as a third tooltip row, and disabled
+`127` sentinels are never rendered. The pressed point owns pointer capture and
+remains the tooltip anchor for the whole drag, avoiding hover retargeting,
+lagging animation and flicker. Non-decreasing curve normalization keeps stage
+edits synchronized. Any extra, missing or malformed record falls back to ten
+L1..L10 stage positions while preserving every active raw table identity.
 
 Dragging edits only the local preview. Firmware writes happen after an
 explicit Apply action. A custom curve is valid only in the exact `custom`

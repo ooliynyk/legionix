@@ -881,19 +881,18 @@ fn fan_curve_presentation(tables: &[sensors::FanTableSnapshot]) -> FanCurvePrese
 
         // The transport has exactly ten independently editable stages. The
         // merged threshold union is scale context, not sixteen extra handles.
-        // Place each stage at its earliest active controller threshold and
-        // retain only the semantic CPU/GPU controller rows in the tooltip.
-        // The low F1/S1 record contributes to the merged ruler, but is not a
-        // third user-facing thermal source.
+        // Point positions follow the CPU curve: F1/S1 supplies its three
+        // active low-temperature stages, then F1/S4 continues after the 127
+        // sentinel. GPU thresholds remain tooltip context, not X coordinates.
         let mut points = Vec::with_capacity(10);
         let mut sources = Vec::with_capacity(20);
         for stage in 0..10 {
-            let temperature = tables
-                .iter()
-                .map(|table| table.temps_c[stage])
-                .filter(|temperature| *temperature != 127)
-                .min()
-                .expect("validated V3 stage has an active threshold");
+            let low_temperature = tables[0].temps_c[stage];
+            let temperature = if low_temperature == 127 {
+                tables[2].temps_c[stage]
+            } else {
+                low_temperature
+            };
             points.push(FanCurveDisplayPoint {
                 temperature,
                 stage,
@@ -1605,7 +1604,7 @@ mod tests {
                 .iter()
                 .map(|point| point.temperature)
                 .collect::<Vec<_>>(),
-            vec![40, 45, 50, 53, 56, 59, 63, 68, 74, 74]
+            vec![40, 45, 50, 67, 72, 76, 80, 83, 88, 92]
         );
         assert_eq!(
             presentation
