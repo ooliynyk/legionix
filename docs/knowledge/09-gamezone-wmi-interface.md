@@ -116,14 +116,23 @@ Legionix use:
   sends the Other-Method two-word structure;
 - methods 43/44/45 are owned by the in-tree GameZone driver. Legionix uses
   the resulting standard `platform_profile` interface, not raw WMI calls;
-- methods 63–66 overlap conceptually with GPU working-mode/lifecycle
-  functions, but their portable value domains and per-model behavior have not
-  been established for Legionix. They are not raw-probed.
+- Lenovo Legion Toolkit commit
+  [`63c17302`](https://github.com/BartoszCichecki/LenovoLegionToolkit/tree/63c173024495bae37283e247f11953a09f79ba11)
+  establishes the methods-63/64/65 family: support must be non-zero; method
+  64 returns `Default=0`, `IGPUOnly=1`, or `Auto=2`; method 65 consumes one
+  `u32 mode`. Its returned integer has no portable success-code semantics, so
+  Legionix requires exact bounded method-64 read-back;
+- method 66 remains a separate dGPU lifecycle notification. Its status
+  domain and equivalence to OtherMethod `0x02070000` are not established, so
+  Legionix does not call it.
 
-The working-mode transaction currently combines capability-declared
-`LENOVO_OTHER_METHOD` attribute `0x00010000` with the selected
-dynamic-display route. GameZone 40/41/42 is only a fallback when complete
-Capability Data 00 authoritatively rejects Other-Method dynamic display.
+The bridge prefers the complete GameZone 63/64/65 policy family when present.
+If capability-declared OtherMethod `0x00010000` is complete too, both reads
+must agree at discovery and on every transaction read. A mismatch suppresses
+all working-mode mutation. The selected dynamic-display provider remains an
+independent capability: GameZone 40/41/42 plus policy 63/64/65 exposes the
+four-mode LLT model; policy 63/64/65 without G-Sync exposes only its native
+three modes.
 
 ## Thermal modes and public Linux profile API
 
@@ -264,6 +273,10 @@ backported despite its 7.1 version number. Runtime capability, not
 Observed read-only inventory:
 
 - one GameZone method instance;
+- GameZone iGPU-policy support method 63 returns zero, so methods 64/65 are
+  not called or exposed on this firmware;
+- GameZone G-Sync support method 40 also returns zero, so the exact firmware
+  inventory remains `0 1 2`;
 - native profiles: `low-power balanced performance max-power custom`;
 - current profile: `custom`;
 - `max-power` proves the driver's method-43 support result was at least
@@ -301,7 +314,7 @@ Not yet for the full current feature set.
 | ten-stage fan curve | none | not implemented | yes |
 | exact fan/sensor threshold table | none | not implemented | yes |
 | live V3 controller CPU/GPU temperatures | none | thermal limits are not sensors | yes |
-| GPU working modes 0/1/2/3 | none | 7.2 `gpu_mode` means power-limit mode | yes |
+| GPU working modes 0/1/2/3 | none | 7.2 `gpu_mode` means power-limit mode; raw GameZone 63/64/65 is not exported | yes |
 | GameZone dynamic-display 40/41/42 | none | not exposed | yes |
 | dGPU deactivate/notify | none | not exposed | yes |
 | standard-profile CapData01 editing | no stable native UAPI | active Custom attributes only; debugfs is read-only diagnostic | yes |
@@ -331,6 +344,9 @@ complete matrix.
   domain, input buffer width and restoration path are established.
 - Do not conflate GameZone `GSync` with variable-refresh-rate policy; on
   these systems it participates in internal display routing/dGPU-only state.
+- Do not treat GameZone iGPU policy value `3` as dGPU-only. The documented
+  policy domain ends at `2`; dGPU-only is the canonical pair
+  `(IGPUMode=0,GSync=1)`.
 - Do not conflate 7.2 `gpu_mode` with GPU working mode.
 - Do not treat a thermal-limit attribute as live temperature.
 - Prefer exact runtime providers and capabilities over DMI or kernel-version

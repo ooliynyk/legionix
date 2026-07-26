@@ -414,17 +414,26 @@ separate in both UI and API.
 Capability Data 01 also provides mode-specific stock defaults. Legionix stores
 those as immutable `baselines.json` evidence, separate from user presets.
 
-Capability Data 00 is also the authority for GPU working-mode shape. The
+Capability Data 00 is one authority for GPU working-mode shape. The
 `support` bitmask decodes as bit0=VALID, bit1=GET, bit2=SET. When the
 complete table declares `GPU_MODE` GET+SET and `DYNAMIC_DISPLAY` is either
 absent or declared with the VALID bit clear (16APH8/M3CN49WW reports
 `support=0x6`), that is an authoritative "no usable dynamic-display route"
-and the bridge exposes raw policy modes 0/1/2. In that authoritative
-unsupported case only, a single GameZone instance with method-40 support and
-a domain-valid method-41 read may supplement the missing route and expose
-mode 3 through method 42. If OtherMethod declares VALID+GET+SET it remains
-primary; two usable routes must agree or working-mode mutation is hidden as a
-capability conflict. A failed or partial CapData query is unknown capability,
+and the bridge exposes raw policy modes 0/1/2.
+
+GameZone 63/64/65 is an independent, exact iGPU-policy provider:
+method 63 must return non-zero, method 64 must return `0/1/2`, and method 65
+takes one `u32`. It may expose those three modes even when OtherMethod
+CapData is unavailable. When both policy providers are complete, Legionix
+prefers GameZone for mutation but requires both reads to agree before and
+during every transaction.
+
+A coherent display-route provider supplements either policy provider and
+exposes mode 3. OtherMethod dynamic display remains primary when complete
+CapData declares it VALID+GET+SET. Otherwise a single GameZone instance may
+use 40/41/42 after support `>0` and a domain-valid `0/1` read. Two usable
+display routes must agree or working-mode mutation is hidden as a capability
+conflict. A failed or partial CapData query is unknown OtherMethod capability,
 never evidence that dynamic display is absent. There is
 deliberately no WMI-Get probe fallback for `DYNAMIC_DISPLAY`: firmware
 answers Get on unimplemented attributes with the CapData default (observed
@@ -440,9 +449,10 @@ There is no model allow-list. Probe these endpoints on the current boot:
 
 | Firmware endpoint | Meaning | Exposed working modes |
 |---|---|---|
-| `0x00010000` iGPU mode | default / iGPU-only / auto policy | Required and domain-validated. |
+| `0x00010000` iGPU mode | OtherMethod default / iGPU-only / auto policy | Accepted only from complete GET+SET CapData; cross-checked when GameZone policy also exists. |
+| GameZone methods 63/64/65 | GameZone default / iGPU-only / auto policy | Independent exact provider for `0/1/2`; preferred over a coherent OtherMethod provider. |
 | `0x00040000` dynamic display switching | Primary route for the internal-display bit | GET is required for any combined read; GET+SET is required for any combined mutation. Missing/failed evidence is never treated as `off`. |
-| GameZone methods 40/41/42 | Fallback route for the same bit | Accepted only with one instance, support `>0`, status in `0/1`, and only when complete CapData authoritatively rejects OtherMethod. |
+| GameZone methods 40/41/42 | Independent route for the same bit | Accepted only with one instance, support `>0`, and status in `0/1`; used when no complete OtherMethod display route supersedes it. |
 
 The combined state is: Hybrid = iGPU default + dynamic display off;
 iGPU-only = iGPU-only + off; Auto = auto + off; dGPU-only = iGPU default

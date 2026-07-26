@@ -107,44 +107,64 @@ static size_t setter_count(const struct fake_firmware *fake)
 
 static void test_route_matrix(void)
 {
-	expect(!legionix_gamezone_route_usable(0, 0, 2, 0, 0),
+	enum legionix_gpu_route route;
+
+	expect(!legionix_gamezone_state_usable(0, 0, 2, 0, 0, 1),
 	       "missing GameZone is unusable");
-	expect(legionix_gamezone_route_usable(1, 0, 2, 0, 0),
+	expect(legionix_gamezone_state_usable(1, 0, 2, 0, 0, 1),
 	       "one supported GameZone instance is usable");
-	expect(!legionix_gamezone_route_usable(2, 0, 2, 0, 0),
+	expect(!legionix_gamezone_state_usable(2, 0, 2, 0, 0, 1),
 	       "ambiguous GameZone instances are unusable");
-	expect(!legionix_gamezone_route_usable(1, -EIO, 2, 0, 0),
+	expect(!legionix_gamezone_state_usable(1, -EIO, 2, 0, 0, 1),
 	       "GameZone support error is unusable");
-	expect(!legionix_gamezone_route_usable(1, 0, 0, 0, 0),
+	expect(!legionix_gamezone_state_usable(1, 0, 0, 0, 0, 1),
 	       "GameZone support zero is unusable");
-	expect(!legionix_gamezone_route_usable(1, 0, 2, -EIO, 0),
+	expect(!legionix_gamezone_state_usable(1, 0, 2, -EIO, 0, 1),
 	       "GameZone status error is unusable");
-	expect(!legionix_gamezone_route_usable(1, 0, 2, 0, 2),
+	expect(!legionix_gamezone_state_usable(1, 0, 2, 0, 2, 1),
 	       "GameZone status outside 0/1 is unusable");
+	expect(legionix_gamezone_state_usable(1, 0, 1, 0, 2, 2),
+	       "GameZone iGPU policy accepts the documented 0/1/2 domain");
+	expect(!legionix_gamezone_state_usable(1, 0, 1, 0, 3, 2),
+	       "GameZone iGPU policy rejects undocumented state 3");
 	expect(legionix_select_gpu_route(
-		       true, LEGIONIX_OTHER_ROUTE_UNSUPPORTED, true, 0, 0) ==
+		       true, false, LEGIONIX_OTHER_ROUTE_UNSUPPORTED,
+		       true, 0, 0) ==
 		       LEGIONIX_GPU_ROUTE_GAMEZONE,
 	       "GameZone supplements an authoritatively unsupported Other route");
 	expect(legionix_select_gpu_route(
-		       true, LEGIONIX_OTHER_ROUTE_UNSUPPORTED, false, 0, 0) ==
+		       true, false, LEGIONIX_OTHER_ROUTE_UNSUPPORTED,
+		       false, 0, 0) ==
 		       LEGIONIX_GPU_ROUTE_RAW,
 	       "raw policy remains available without GameZone");
 	expect(legionix_select_gpu_route(
-		       true, LEGIONIX_OTHER_ROUTE_RW, true, 0, 0) ==
+		       true, false, LEGIONIX_OTHER_ROUTE_RW, true, 0, 0) ==
 		       LEGIONIX_GPU_ROUTE_OTHER,
 	       "coherent Other route remains primary");
 	expect(legionix_select_gpu_route(
-		       true, LEGIONIX_OTHER_ROUTE_RW, true, 0, 1) ==
+		       true, false, LEGIONIX_OTHER_ROUTE_RW, true, 0, 1) ==
 		       LEGIONIX_GPU_ROUTE_CONFLICT,
 	       "disagreeing routes fail closed");
 	expect(legionix_select_gpu_route(
-		       true, LEGIONIX_OTHER_ROUTE_UNKNOWN, true, 0, 0) ==
+		       true, false, LEGIONIX_OTHER_ROUTE_UNKNOWN,
+		       true, 0, 0) ==
 		       LEGIONIX_GPU_ROUTE_NONE,
 	       "GameZone cannot override unknown Other capability");
 	expect(legionix_select_gpu_route(
-		       false, LEGIONIX_OTHER_ROUTE_UNSUPPORTED, true, 0, 0) ==
+		       false, false, LEGIONIX_OTHER_ROUTE_UNSUPPORTED,
+		       true, 0, 0) ==
 		       LEGIONIX_GPU_ROUTE_NONE,
 	       "GPU policy CapData remains mandatory");
+	route = legionix_select_gpu_route(false, true,
+					  LEGIONIX_OTHER_ROUTE_UNKNOWN,
+					  false, 0, 0);
+	expect(route == LEGIONIX_GPU_ROUTE_RAW,
+	       "GameZone policy independently exposes its native modes");
+	route = legionix_select_gpu_route(false, true,
+					  LEGIONIX_OTHER_ROUTE_UNKNOWN,
+					  true, 0, 0);
+	expect(route == LEGIONIX_GPU_ROUTE_GAMEZONE,
+	       "complete GameZone policy and GSync families expose four modes");
 }
 
 static void test_pair_codec(void)

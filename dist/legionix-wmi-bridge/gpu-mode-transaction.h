@@ -52,31 +52,40 @@ struct legionix_gpu_transaction_result {
 	struct legionix_gpu_pair observed;
 };
 
-static inline bool legionix_gamezone_route_usable(
-	int instance_count,
-	int support_error,
-	u32 support,
-	int status_error,
-	u32 status)
+static inline bool legionix_gamezone_state_usable(int instance_count,
+						  int support_error,
+						  u32 support,
+						  int status_error,
+						  u32 status,
+						  u32 maximum_status)
 {
 	return instance_count == 1 && !support_error && support > 0 &&
-		!status_error && status <= 1;
+		!status_error && status <= maximum_status;
 }
 
 static inline enum legionix_gpu_route legionix_select_gpu_route(
-	bool gpu_policy_rw,
+	bool other_policy_rw,
+	bool gamezone_policy_rw,
 	enum legionix_other_route_capability other,
 	bool gamezone_rw,
 	u8 other_status,
 	u8 gamezone_status)
 {
-	if (!gpu_policy_rw)
+	if (!other_policy_rw && !gamezone_policy_rw)
 		return LEGIONIX_GPU_ROUTE_NONE;
 	if (other == LEGIONIX_OTHER_ROUTE_RW) {
 		if (gamezone_rw && other_status != gamezone_status)
 			return LEGIONIX_GPU_ROUTE_CONFLICT;
 		return LEGIONIX_GPU_ROUTE_OTHER;
 	}
+	/*
+	 * A complete GameZone 63/64/65 policy family is independent evidence:
+	 * it may safely expose its native 0/1/2 domain even when OtherMethod
+	 * CapData cannot establish whether DYNAMIC_DISPLAY exists.
+	 */
+	if (gamezone_policy_rw)
+		return gamezone_rw ? LEGIONIX_GPU_ROUTE_GAMEZONE :
+			LEGIONIX_GPU_ROUTE_RAW;
 	if (other != LEGIONIX_OTHER_ROUTE_UNSUPPORTED)
 		return LEGIONIX_GPU_ROUTE_NONE;
 	return gamezone_rw ? LEGIONIX_GPU_ROUTE_GAMEZONE :

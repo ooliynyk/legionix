@@ -54,11 +54,13 @@ Read diagnostically from bridge sysfs `gpu_mode`; mutation goes through
   boot. Card sits at `D3cold` — physically powered off.
 - **2 = Auto.** Firmware decides. Unclear semantics on our machine; we
   don't recommend it in the UI.
-- **3 = dGPU-only / Lenovo Hybrid Off.** Exposed when CapData declares the
-  OtherMethod dynamic-display route GET+SET, or when complete CapData
-  authoritatively rejects that route and one GameZone instance proves methods
-  40/41/42 through support `>0` and status `0/1`. GUID presence alone is not
-  capability evidence, and disagreeing usable routes fail closed.
+- **3 = dGPU-only / Lenovo Hybrid Off.** This is not GameZone iGPU-policy
+  value `3`. It is the canonical pair `(IGPUMode=0,GSync=1)` and is exposed
+  only when a writable policy provider plus a writable coherent display
+  route are proven. GameZone policy methods 63/64/65 cover only values
+  `0/1/2`; GameZone 40/41/42 or capability-declared OtherMethod dynamic
+  display supplies the independent G-Sync bit. GUID presence alone is not
+  capability evidence, and disagreeing usable providers fail closed.
 
 **Applied vs pending.** The requested `gpu_working_mode` must read back before
 Legionix reports success. `gpu_mode_status` is a legacy diagnostic bit and can
