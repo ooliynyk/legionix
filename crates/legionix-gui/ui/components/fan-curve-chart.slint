@@ -370,30 +370,25 @@ export component FanCurveChart inherits Rectangle {
                     + row * Theme.fan-curve-tooltip-row-height;
                 width: parent.width - 2 * Theme.fan-curve-tooltip-padding;
                 height: Theme.fan-curve-tooltip-row-height;
+                if row == 1 : Rectangle {
+                    width: parent.width;
+                    height: Theme.border-width;
+                    background: Theme.border;
+                    opacity: 0.55;
+                }
                 Text {
-                    width: parent.width / 2;
+                    width: parent.width;
                     height: parent.height;
                     text: (row == 0 ? root.t.cpu : root.t.gpu)
                         + (parent.temperature > 0
-                            ? " " + parent.temperature + "°C"
-                            : " —");
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-small;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                Text {
-                    x: parent.width / 2;
-                    width: parent.width / 2;
-                    height: parent.height;
-                    text: parent.rpm > 0
-                        ? parent.rpm + " RPM"
-                        : "—";
+                            ? " · " + parent.temperature + "°C"
+                            : " · —")
+                        + (parent.rpm > 0
+                            ? " · " + parent.rpm + " RPM"
+                            : " · —");
                     color: Theme.text-primary;
                     font-size: Theme.font-small;
                     font-weight: 600;
-                    horizontal-alignment: right;
                     vertical-alignment: center;
                     overflow: elide;
                 }

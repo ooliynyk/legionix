@@ -1154,27 +1154,38 @@ export component AppWindow inherits Window {
             vertical-alignment: center;
         }
         copy-status-button := Rectangle {
+            property <color> accent-color: parent.tone-color;
             x: parent.width - self.width - Theme.card-padding;
             y: (parent.height - self.height) / 2;
             width: Theme.status-toast-copy-width;
             height: Theme.control-height;
             border-radius: Theme.card-radius / 2;
             border-width: Theme.border-width;
-            border-color: parent.tone-color;
+            border-color: self.accent-color;
             background: copy-status-ta.has-hover ? Theme.bg-button-hover : Theme.bg-button;
-            Text {
-                text: root.t.status-copy;
-                color: Theme.text-primary;
-                font-size: Theme.font-body;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                overflow: elide;
+            Icon {
+                source: @image-url("../assets/icons/copy.svg");
+                tint: Theme.text-primary;
+                size: 16px;
             }
             copy-status-ta := TouchArea {
                 accessible-role: button;
                 accessible-label: root.t.status-copy;
                 mouse-cursor: pointer;
                 clicked => { root.copy-status(); }
+                changed has-hover => {
+                    if (self.has-hover) {
+                        Tooltip.pending-text = root.t.status-copy;
+                        Tooltip.accent = parent.accent-color;
+                        Tooltip.danger = false;
+                        Tooltip.anchor-x = parent.absolute-position.x;
+                        Tooltip.anchor-y = parent.absolute-position.y;
+                        Tooltip.anchor-w = parent.width;
+                        Tooltip.anchor-h = parent.height;
+                    } else {
+                        Tooltip.pending-text = "";
+                    }
+                }
             }
         }
     }
