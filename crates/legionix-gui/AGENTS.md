@@ -10,7 +10,9 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
 - `components/` — reusable widgets; a widget used by 2+ pages lives here.
 - Settings has three stable tabs: General, Graphics and Appearance. GPU policy
   and dGPU lifecycle controls belong to Graphics; app theme, font scale and
-  tray artwork belong to Appearance; Dashboard keeps GPU telemetry only.
+  tray artwork belong to Appearance. Dashboard may mirror only the
+  capability-gated firmware GPU-policy selector, with a direct link to
+  Graphics; session routing and dGPU lifecycle controls stay in Graphics.
 - Settings owns one page-level `ScrollView` with a `VerticalLayout` viewport;
   tab components must not be direct conditional children of the scroll view,
   and switching tabs resets the document offset to the top.

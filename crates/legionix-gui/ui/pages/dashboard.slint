@@ -6,6 +6,7 @@ import { Icon } from "../components/icon.slint";
 import { QuickActionCard, CenteredIcon } from "../components/quick-action-card.slint";
 import { DashboardTelemetry } from "../components/dashboard-telemetry.slint";
 import { DashboardQuickToggles } from "../components/dashboard-quick-toggles.slint";
+import { GpuModeSelector } from "../components/gpu-mode-selector.slint";
 
 export component DashboardPage inherits VerticalLayout {
     in property <UiText> t;
@@ -37,6 +38,15 @@ export component DashboardPage inherits VerticalLayout {
     in property <float> fan-frac;
     in property <float> cpu-freq-frac;
     callback open-perf-page;
+    callback open-gpu-settings;
+    in property <bool> bridge-available: false;
+    in property <int> gpu-mode-index: 0;
+    in property <[int]> gpu-mode-options: [];
+    in property <[string]> gpu-mode-option-labels: [];
+    in property <bool> gpu-mode-switching: false;
+    in property <string> gpu-mode-detail: "";
+    in property <bool> gpu-mode-detail-error: false;
+    in property <bool> has-igpu: true;
     in property <bool> conservation;
     in property <bool> has-rapid-charge;
     in property <bool> rapid-charge;
@@ -51,6 +61,7 @@ export component DashboardPage inherits VerticalLayout {
     out property <bool> action-layout-ok: telemetry.gpu-cards-fit;
     callback set-profile(string);
     callback apply-preset(string);
+    callback set-gpu-mode(int);
     callback set-conservation(bool);
     callback set-rapid-charge(bool);
     callback set-fn-lock(bool);
@@ -205,6 +216,87 @@ export component DashboardPage inherits VerticalLayout {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // Firmware GPU policy only. The detailed session, runtime-power and boot
+    // controls remain on Settings > Graphics.
+    if root.bridge-available && root.gpu-mode-options.length > 0 : QuickActionCard {
+        HorizontalLayout {
+            padding: 14px;
+            spacing: 14px;
+            CenteredIcon {
+                source: @image-url("../../assets/icons/gpu.svg");
+                tint: Theme.text-secondary;
+                size: 18px;
+            }
+            VerticalLayout {
+                spacing: 3px;
+                alignment: center;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                Text {
+                    text: root.t.gpu-mode;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-body;
+                    font-weight: 500;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.t.gpu-mode-desc;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                gpu-settings-btn := Rectangle {
+                    width: 32px;
+                    height: 32px;
+                    border-radius: 6px;
+                    background: gpu-settings-ta.has-hover ? Theme.bg-hover : transparent;
+                    Icon {
+                        source: @image-url("../../assets/icons/settings.svg");
+                        tint: Theme.text-secondary;
+                        size: 18px;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                    }
+                    gpu-settings-ta := TouchArea {
+                        accessible-role: button;
+                        accessible-label: root.t.settings-gpu;
+                        accessible-action-default => { root.open-gpu-settings(); }
+                        clicked => { root.open-gpu-settings(); }
+                        changed has-hover => {
+                            if (self.has-hover && root.t.settings-gpu != "") {
+                                Tooltip.pending-text = root.t.settings-gpu;
+                                Tooltip.danger = false;
+                                Tooltip.anchor-x = gpu-settings-btn.absolute-position.x;
+                                Tooltip.anchor-y = gpu-settings-btn.absolute-position.y;
+                                Tooltip.anchor-w = gpu-settings-btn.width;
+                                Tooltip.anchor-h = gpu-settings-btn.height;
+                            } else {
+                                Tooltip.pending-text = "";
+                            }
+                        }
+                    }
+                }
+            }
+            GpuModeSelector {
+                width: min(240px, max(160px, root.width / 3));
+                control-width: self.width;
+                t: root.t;
+                gpu-mode-index: root.gpu-mode-index;
+                gpu-mode-options: root.gpu-mode-options;
+                gpu-mode-option-labels: root.gpu-mode-option-labels;
+                gpu-mode-switching: root.gpu-mode-switching;
+                gpu-mode-detail: root.gpu-mode-detail;
+                gpu-mode-detail-error: root.gpu-mode-detail-error;
+                has-igpu: root.has-igpu;
+                set-gpu-mode(mode) => { root.set-gpu-mode(mode); }
             }
         }
     }

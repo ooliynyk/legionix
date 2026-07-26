@@ -1,9 +1,10 @@
 // Graphics settings are a responsive list of independent policies and
 // runtime controls. Keeping each concern in its own section makes long
 // localized explanations readable and avoids a card-within-card hierarchy.
-import { ComboBox, Switch, Button } from "std-widgets.slint";
+import { Switch, Button } from "std-widgets.slint";
 import { UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
+import { GpuModeSelector } from "gpu-mode-selector.slint";
 import { GraphicsSection, SectionRule } from "settings-graphics-section.slint";
 
 export component SettingsGpu inherits VerticalLayout {
@@ -51,30 +52,18 @@ export component SettingsGpu inherits VerticalLayout {
         title: root.t.gpu-mode;
         description: root.t.gpu-mode-desc;
 
-        HorizontalLayout {
-            alignment: end;
-            ComboBox {
-                accessible-label: root.t.gpu-mode;
-                width: min(320px, parent.width);
-                enabled: root.has-igpu && !root.gpu-mode-switching;
-                model: root.gpu-mode-option-labels;
-                current-index: root.gpu-mode-index;
-                selected(v) => {
-                    root.set-gpu-mode(root.gpu-mode-options[self.current-index]);
-                }
+        GpuModeSelector {
+            t: root.t;
+            gpu-mode-index: root.gpu-mode-index;
+            gpu-mode-options: root.gpu-mode-options;
+            gpu-mode-option-labels: root.gpu-mode-option-labels;
+            gpu-mode-switching: root.gpu-mode-switching;
+            gpu-mode-detail: root.gpu-mode-detail;
+            gpu-mode-detail-error: root.gpu-mode-detail-error;
+            has-igpu: root.has-igpu;
+            set-gpu-mode(mode) => {
+                root.set-gpu-mode(mode);
             }
-        }
-        if root.gpu-mode-switching : Text {
-            text: root.t.gpu-mode-pending;
-            color: Theme.text-error;
-            font-size: Theme.font-small;
-            wrap: word-wrap;
-        }
-        if root.gpu-mode-detail != "" : Text {
-            text: root.gpu-mode-detail;
-            color: root.gpu-mode-detail-error ? Theme.text-error : Theme.text-muted;
-            font-size: Theme.font-small;
-            wrap: word-wrap;
         }
     }
 

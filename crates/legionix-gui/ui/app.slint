@@ -698,6 +698,10 @@ export component AppWindow inherits Window {
                 fan-frac: root.fan-frac;
                 cpu-freq-frac: root.cpu-freq-frac;
                 open-perf-page => { root.page = 1; }
+                open-gpu-settings => {
+                    root.settings-active-tab = 1;
+                    root.page = 4;
+                }
                 profile: root.profile;
                 profile-index: root.profile-index;
                 choices: root.choices;
@@ -716,8 +720,17 @@ export component AppWindow inherits Window {
                 has-camera-privacy: root.has-camera-privacy;
                 camera-privacy: root.camera-privacy;
                 camera-privacy-enabled: root.camera-privacy-enabled;
+                bridge-available: root.bridge-available;
+                gpu-mode-index: root.gpu-mode-index;
+                gpu-mode-options: root.gpu-mode-options;
+                gpu-mode-option-labels: root.gpu-mode-option-labels;
+                gpu-mode-switching: root.gpu-mode-switching;
+                gpu-mode-detail: root.gpu-mode-detail;
+                gpu-mode-detail-error: root.gpu-mode-detail-error;
+                has-igpu: root.has-igpu;
                 set-profile(p) => { root.set-profile(p); }
                 apply-preset(n) => { root.apply-stored-preset(n); }
+                set-gpu-mode(v) => { root.set-gpu-mode(v); }
                 set-conservation(v) => { root.set-conservation(v); }
                 set-rapid-charge(v) => { root.set-rapid-charge(v); }
                 set-fn-lock(v) => { root.set-fn-lock(v); }

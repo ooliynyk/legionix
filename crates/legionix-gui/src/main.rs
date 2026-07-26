@@ -498,6 +498,7 @@ mod polling_tests {
 
 #[cfg(test)]
 mod layout_tests {
+    use i_slint_backend_testing::ElementHandle;
     use legionix_core::i18n::Lang;
     use slint::{ComponentHandle, LogicalPosition, Model, ModelRc, PhysicalSize, VecModel};
 
@@ -783,6 +784,25 @@ mod layout_tests {
             ),
         ])));
         app.show().expect("show headless AppWindow");
+        app.set_t(strings::ui_text(Lang::En));
+        app.window().set_size(PhysicalSize::new(980, 1400));
+        slint::platform::update_timers_and_animations();
+
+        ElementHandle::find_by_accessible_label(&app, "Firmware GPU policy")
+            .next()
+            .expect("Dashboard did not expose the firmware GPU-policy selector");
+        let gpu_settings = ElementHandle::find_by_accessible_label(&app, "Graphics")
+            .next()
+            .expect("Dashboard did not expose the Graphics shortcut");
+        gpu_settings.invoke_accessible_default_action();
+        slint::platform::update_timers_and_animations();
+        assert_eq!(app.get_page(), 4, "GPU shortcut did not open Settings");
+        assert_eq!(
+            app.get_settings_active_tab(),
+            1,
+            "GPU shortcut did not select the Graphics tab"
+        );
+        app.set_page(0);
 
         // Sweep arbitrary logical widths near the supported minimum. This is
         // the cheap boundary search; it is intentionally not just a pair of
@@ -847,8 +867,8 @@ mod layout_tests {
         }
 
         // A dGPU and its consumers remain useful even when firmware withholds
-        // the working-mode endpoint. GPU configuration now lives in Settings,
-        // but the capability-independent dGPU group must remain visible.
+        // the working-mode endpoint. Detailed GPU configuration stays in
+        // Settings, and the capability-independent dGPU group remains visible.
         app.set_gpu_mode_options(ModelRc::new(VecModel::default()));
         app.set_gpu_mode_option_labels(ModelRc::new(VecModel::default()));
         app.set_page(4);
