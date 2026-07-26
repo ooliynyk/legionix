@@ -311,6 +311,13 @@ preset:
   rename_preset_action: Rename
   renamed: "Renamed preset '%{old}' to '%{name}'"
   actions: More preset actions
+  tray_color: Tray colour
+  tray_color_desc: Choose an accent for this preset's Custom tray icon, or enter any hex colour.
+  tray_color_default: Profile default
+  tray_color_placeholder: "#RRGGBB"
+  tray_color_apply: Set colour
+  tray_color_invalid: "Enter a colour as #RRGGBB."
+  tray_color_saved: "Tray colour updated for preset '%{name}'"
   quick_desc: Apply another preset to the current Custom profile in one click.
   source: Performance parameters
   source_current: Current slider values

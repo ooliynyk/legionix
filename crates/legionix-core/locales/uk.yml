@@ -312,6 +312,13 @@ preset:
   rename_preset_action: Перейменувати
   renamed: "Пресет '%{old}' перейменовано на '%{name}'"
   actions: Інші дії з пресетом
+  tray_color: Колір трея
+  tray_color_desc: Виберіть акцент іконки трея для цього пресета Custom або введіть довільний HEX-колір.
+  tray_color_default: Типовий для профілю
+  tray_color_placeholder: "#RRGGBB"
+  tray_color_apply: Задати колір
+  tray_color_invalid: "Введіть колір у форматі #RRGGBB."
+  tray_color_saved: "Колір трея оновлено для пресета '%{name}'"
   quick_desc: Застосуйте інший пресет до поточного профілю Custom одним кліком.
   source: Параметри продуктивності
   source_current: Поточні значення слайдерів

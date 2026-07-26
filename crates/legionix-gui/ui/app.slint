@@ -57,6 +57,7 @@ export component AppWindow inherits Window {
     out property <bool> performance-preset-layout-ok: true;
     out property <bool> performance-preset-apply-enabled:
         root.presets.length > 0 && root.preset-editor-ready && !root.preset-applying;
+    out property <int> performance-preset-color-picker-activation: 0;
     out property <bool> fan-curve-readout-valid:
         root.fan-curve-points.length == 10
         && root.fan-curve-points[0].index == 1
@@ -160,6 +161,9 @@ export component AppWindow inherits Window {
     in property <int> active-preset-index: -1;
     in property <string> active-preset-name: "";
     in-out property <int> selected-preset-index: -1;
+    in-out property <color> selected-preset-tray-color: Theme.tray-custom-default;
+    in-out property <string> selected-preset-tray-color-hex;
+    in-out property <bool> selected-preset-has-tray-color: false;
     in-out property <bool> preset-applying: false;
     in property <bool> custom-profile-available: false;
     in property <string> device-model: "";
@@ -198,6 +202,7 @@ export component AppWindow inherits Window {
     callback create-preset(string, int);
     callback clone-preset(string, string);
     callback rename-preset(string, string);
+    callback set-preset-tray-color(string, string);
     callback load-preset-source(int);
     callback import-file();
     callback import-llt();
@@ -725,6 +730,9 @@ export component AppWindow inherits Window {
                 changed preset-toolbar-layout-ok => {
                     root.performance-preset-layout-ok = self.preset-toolbar-layout-ok;
                 }
+                changed preset-color-picker-activation => {
+                    root.performance-preset-color-picker-activation = self.preset-color-picker-activation;
+                }
                 t: root.t;
                 profile: root.profile;
                 cpu-attrs: root.cpu-attrs;
@@ -738,6 +746,9 @@ export component AppWindow inherits Window {
                 active-preset-name: root.active-preset-name;
                 selected-preset-index: root.selected-preset-index;
                 selected-preset-name: root.selected-preset-name;
+                selected-preset-tray-color: root.selected-preset-tray-color;
+                selected-preset-tray-color-hex: root.selected-preset-tray-color-hex;
+                selected-preset-has-tray-color: root.selected-preset-has-tray-color;
                 preset-applying: root.preset-applying;
                 has-dirty: root.has-dirty;
                 has-writes: root.has-writes;
@@ -767,6 +778,7 @@ export component AppWindow inherits Window {
                 create-preset(n, source) => { root.create-preset(n, source); }
                 clone-preset(source, n) => { root.clone-preset(source, n); }
                 rename-preset(old-name, new-name) => { root.rename-preset(old-name, new-name); }
+                set-preset-tray-color(name, color) => { root.set-preset-tray-color(name, color); }
                 load-preset-source(source) => { root.load-preset-source(source); }
                 combo-changed(n) => {
                     root.selected-preset-name = n;

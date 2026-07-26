@@ -209,6 +209,11 @@ pub fn ui_text(lang: Lang) -> UiText {
         preset_edit_name_placeholder: s("preset.rename_preset_placeholder", lang),
         preset_edit_name_action: s("preset.rename_preset_action", lang),
         preset_actions: s("preset.actions", lang),
+        preset_tray_color: s("preset.tray_color", lang),
+        preset_tray_color_desc: s("preset.tray_color_desc", lang),
+        preset_tray_color_default: s("preset.tray_color_default", lang),
+        preset_tray_color_placeholder: s("preset.tray_color_placeholder", lang),
+        preset_tray_color_apply: s("preset.tray_color_apply", lang),
         preset_quick_desc: s("preset.quick_desc", lang),
         preset_source: s("preset.source", lang),
         preset_source_current: s("preset.source_current", lang),
@@ -239,9 +244,12 @@ pub fn ui_text(lang: Lang) -> UiText {
 
 #[cfg(test)]
 mod tests {
+    use i_slint_backend_testing::ElementHandle;
     use legionix_core::i18n::Lang;
+    use slint::{ComponentHandle, ModelRc, PhysicalSize, VecModel};
 
     use super::ui_text;
+    use crate::AppWindow;
 
     #[test]
     fn preset_action_labels_resolve_in_every_shipped_locale() {
@@ -256,6 +264,11 @@ mod tests {
                 text.preset_clone,
                 text.preset_edit_name,
                 text.preset_actions,
+                text.preset_tray_color,
+                text.preset_tray_color_desc,
+                text.preset_tray_color_default,
+                text.preset_tray_color_placeholder,
+                text.preset_tray_color_apply,
                 text.apply_preset,
                 text.preset_load_builtin,
                 text.firmware_profiles,
@@ -287,5 +300,30 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn preset_tray_colour_picker_is_semantically_actionable() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = AppWindow::new().expect("create headless AppWindow");
+        app.set_t(ui_text(Lang::En));
+        app.set_page(1);
+        app.set_presets(ModelRc::new(VecModel::from(vec!["Gaming".into()])));
+        app.set_selected_preset_index(0);
+        app.set_selected_preset_name("Gaming".into());
+        app.set_editor_preset_name("Gaming".into());
+        app.window().set_size(PhysicalSize::new(980, 700));
+        slint::platform::update_timers_and_animations();
+
+        let colour_button = ElementHandle::find_by_accessible_label(&app, "Tray colour: Gaming")
+            .next()
+            .expect("preset tray colour button");
+        assert_eq!(
+            colour_button.accessible_role(),
+            Some(i_slint_backend_testing::AccessibleRole::Button)
+        );
+        colour_button.invoke_accessible_default_action();
+        slint::platform::update_timers_and_animations();
+        assert_eq!(app.get_performance_preset_color_picker_activation(), 1);
     }
 }

@@ -1030,6 +1030,7 @@ impl AppState {
                 };
                 clear_preset_baseline_source(&app);
                 app.set_editor_preset_name(name.clone().into());
+                service::set_selected_preset_tray_color(&app, Some(&target));
                 let lang = i18n::effective_lang();
                 for model in [app.get_cpu_attrs(), app.get_gpu_attrs()] {
                     for i in 0..model.row_count() {
@@ -1687,6 +1688,57 @@ impl AppState {
             });
         }
         {
+            // Tray colour is presentation-only preset metadata. Persist it
+            // immediately so the independently running tray can pick it up on
+            // its next refresh; no profile or firmware action is involved.
+            let weak = self.weak.clone();
+            app.on_set_preset_tray_color(move |name, value| {
+                use legionix_core::{preset, t};
+                let Some(app) = weak.upgrade() else { return };
+                if app.get_preset_applying() {
+                    return;
+                }
+                let name = name.to_string();
+                let value = value.to_string();
+                let color = if value.trim().is_empty() {
+                    None
+                } else {
+                    let Some(normalized) = preset::normalize_tray_color(&value) else {
+                        service::status_line(&app, t!("preset.tray_color_invalid").into_owned());
+                        return;
+                    };
+                    Some(normalized)
+                };
+                let mut store = match preset::Store::load() {
+                    Ok(store) => store,
+                    Err(error) => {
+                        service::status_line(
+                            &app,
+                            t!("status.error", detail = error.to_string()).into_owned(),
+                        );
+                        return;
+                    }
+                };
+                let Some(selected) = store.presets.iter_mut().find(|item| item.name == name) else {
+                    service::status_line(&app, t!("status.no_preset", name = name).into_owned());
+                    return;
+                };
+                selected.tray_color = color;
+                if let Err(error) = store.save() {
+                    service::status_line(
+                        &app,
+                        t!("status.error", detail = error.to_string()).into_owned(),
+                    );
+                    return;
+                }
+                service::load_presets(&app);
+                service::status_line(
+                    &app,
+                    t!("preset.tray_color_saved", name = name).into_owned(),
+                );
+            });
+        }
+        {
             // Preview immutable firmware-declared defaults in the sliders.
             // This is config/UI state only; Save/Create and Apply remain
             // separate explicit actions.
@@ -1888,6 +1940,7 @@ impl AppState {
                         attrs,
                         fan_table: None,
                         fan_full_speed: None,
+                        tray_color: None,
                     }
                 } else {
                     let source = match service::baseline_defaults(&source_key) {

@@ -17,6 +17,9 @@ export component PerformancePage inherits VerticalLayout {
     in property <string> active-preset-name;
     in property <int> selected-preset-index: -1;
     in property <string> selected-preset-name;
+    in property <color> selected-preset-tray-color: Theme.tray-custom-default;
+    in property <string> selected-preset-tray-color-hex;
+    in property <bool> selected-preset-has-tray-color: false;
     in property <bool> preset-applying: false;
     in property <bool> has-dirty: false;
     in property <bool> has-writes: false;
@@ -39,12 +42,14 @@ export component PerformancePage inherits VerticalLayout {
     callback create-preset(string, int);
     callback clone-preset(string, string);
     callback rename-preset(string, string);
+    callback set-preset-tray-color(string, string);
     callback load-preset-source(int);
     callback combo-changed(string);
     callback import-file();
     callback import-llt();
     out property <bool> preset-toolbar-layout-ok: preset-toolbar.layout-ok;
     out property <bool> preset-apply-enabled: preset-toolbar.apply-enabled;
+    out property <int> preset-color-picker-activation: preset-toolbar.color-picker-activation;
 
     // Rust collapses firmware records into this one ten-point UI model.
     in property <bool> bridge-available: false;
@@ -86,6 +91,9 @@ export component PerformancePage inherits VerticalLayout {
         preset-source-labels: root.preset-source-labels;
         selected-preset-index: root.selected-preset-index;
         selected-preset-name: root.selected-preset-name;
+        selected-preset-tray-color: root.selected-preset-tray-color;
+        selected-preset-tray-color-hex: root.selected-preset-tray-color-hex;
+        selected-preset-has-tray-color: root.selected-preset-has-tray-color;
         active-preset-name: root.active-preset-name;
         has-dirty: root.has-dirty;
         baseline-source-pending: root.baseline-source-pending;
@@ -101,6 +109,7 @@ export component PerformancePage inherits VerticalLayout {
         create-preset(n, source) => { root.create-preset(n, source); }
         clone-preset(source, n) => { root.clone-preset(source, n); }
         rename-preset(old-name, new-name) => { root.rename-preset(old-name, new-name); }
+        set-preset-tray-color(name, color) => { root.set-preset-tray-color(name, color); }
         load-preset-source(source) => { root.load-preset-source(source); }
         delete-preset(n) => { root.delete-preset(n); }
         export-preset(n) => { root.export-preset(n); }

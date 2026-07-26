@@ -22,6 +22,9 @@ pub struct Preset {
     pub fan_table: Option<Vec<u8>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fan_full_speed: Option<bool>,
+    /// Optional per-preset tray accent as canonical `#RRGGBB`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tray_color: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -131,6 +134,7 @@ impl Store {
                     attrs: BTreeMap::new(),
                     fan_table: None,
                     fan_full_speed: None,
+                    tray_color: None,
                 }
             });
             store.presets.push(seed);
@@ -289,6 +293,28 @@ impl Store {
     }
 }
 
+/// Validate and canonicalize a user-supplied tray colour.
+///
+/// Imported or hand-edited presets may contain arbitrary strings, so every
+/// read site must treat `None` as "use the profile default" rather than
+/// assuming persisted data is valid.
+pub fn normalize_tray_color(value: &str) -> Option<String> {
+    let hex = value.trim().strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(format!("#{}", hex.to_ascii_uppercase()))
+}
+
+pub fn parse_tray_color(value: &str) -> Option<[u8; 3]> {
+    let normalized = normalize_tray_color(value)?;
+    Some([
+        u8::from_str_radix(&normalized[1..3], 16).ok()?,
+        u8::from_str_radix(&normalized[3..5], 16).ok()?,
+        u8::from_str_radix(&normalized[5..7], 16).ok()?,
+    ])
+}
+
 /// Create a mutable user preset from immutable firmware-declared defaults.
 /// Fan-table baseline records are intentionally not converted: they are RPM
 /// evidence, not writable method-5 curve levels.
@@ -308,6 +334,7 @@ pub fn from_performance_defaults(name: &str, source: &PerformanceDefaults) -> Re
         attrs: source.attrs.clone(),
         fan_table: None,
         fan_full_speed: None,
+        tray_color: None,
     })
 }
 
@@ -367,6 +394,7 @@ pub fn from_current(name: &str) -> Result<Preset> {
         attrs,
         fan_table: None,
         fan_full_speed: None,
+        tray_color: None,
     })
 }
 
@@ -384,6 +412,7 @@ pub fn from_defaults(name: &str) -> Result<Preset> {
         attrs,
         fan_table: None,
         fan_full_speed: None,
+        tray_color: None,
     })
 }
 
@@ -397,6 +426,7 @@ mod tests {
             attrs: attrs.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
             fan_table: None,
             fan_full_speed: None,
+            tray_color: None,
         }
     }
     fn live(attrs: &[(&str, i64, i64, i64)]) -> Vec<Attribute> {
@@ -507,6 +537,7 @@ mod tests {
             attrs: [("ppt_pl1_spl".into(), 45)].into(),
             fan_table: Some(vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
             fan_full_speed: Some(false),
+            tray_color: Some("#7C3AED".into()),
         };
         let mut store = Store {
             active: Some("Original".into()),
@@ -520,6 +551,7 @@ mod tests {
         assert_eq!(copy.attrs, original.attrs);
         assert_eq!(copy.fan_table, original.fan_table);
         assert_eq!(copy.fan_full_speed, original.fan_full_speed);
+        assert_eq!(copy.tray_color, original.tray_color);
         assert!(store.clone_preset("Original", "Copy").is_err());
     }
 
@@ -530,6 +562,7 @@ mod tests {
             attrs: [("ppt_pl1_spl".into(), 45)].into(),
             fan_table: Some(vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
             fan_full_speed: Some(false),
+            tray_color: Some("#00C2FF".into()),
         };
         let mut store = Store {
             active: Some("Original".into()),
@@ -543,6 +576,7 @@ mod tests {
         assert_eq!(renamed.attrs, original.attrs);
         assert_eq!(renamed.fan_table, original.fan_table);
         assert_eq!(renamed.fan_full_speed, original.fan_full_speed);
+        assert_eq!(renamed.tray_color, original.tray_color);
         assert!(store.find("Original").is_none());
         assert!(store.rename_preset("Renamed", "Existing").is_err());
         assert!(store.rename_preset("Missing", "Other").is_err());
@@ -561,5 +595,24 @@ mod tests {
         assert_eq!(preset.attrs, source.attrs);
         assert!(preset.fan_table.is_none());
         assert!(preset.fan_full_speed.is_none());
+        assert!(preset.tray_color.is_none());
+    }
+
+    #[test]
+    fn tray_colour_is_canonical_and_invalid_values_fall_back() {
+        assert_eq!(normalize_tray_color("#7c3aEd").as_deref(), Some("#7C3AED"));
+        assert_eq!(parse_tray_color("#00C2FF"), Some([0x00, 0xC2, 0xFF]));
+        assert!(normalize_tray_color("7C3AED").is_none());
+        assert!(normalize_tray_color("#12345").is_none());
+        assert!(normalize_tray_color("#nothex").is_none());
+    }
+
+    #[test]
+    fn legacy_preset_without_tray_colour_still_loads() {
+        let legacy: Preset = serde_json::from_str(
+            r#"{"name":"Legacy","attrs":{"ppt_pl1_spl":45},"fan_full_speed":false}"#,
+        )
+        .expect("legacy preset");
+        assert!(legacy.tray_color.is_none());
     }
 }

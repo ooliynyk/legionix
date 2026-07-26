@@ -54,6 +54,7 @@ fn apply_tunable_map(attrs: BTreeMap<String, i64>) -> Vec<serde_json::Value> {
         attrs,
         fan_table: None,
         fan_full_speed: None,
+        tray_color: None,
     };
     preset::apply(&p)
         .into_iter()

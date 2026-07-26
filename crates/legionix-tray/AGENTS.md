@@ -52,9 +52,10 @@ Standalone SNI tray process. No Slint — ksni + tiny-skia, a few MB resident.
   16–24px. The one allowed depth device is the pixel-snapped glyph shadow
   (`render::glyph_shadow_*`): a single solid dark copy offset by whole
   pixels, which stays crisp and doubles as contrast backing.
-- **State colour**: digits and the fan indicator share
-  `render::state_color` — profile accent normally, blending into alarm red
-  between 80–92°C. Never colour one without the other.
+- **State colour**: digits and the fan indicator share the same state-colour
+  path — a validated per-preset accent while Custom is active, otherwise the
+  profile accent, blending into alarm red between 80–92°C. Invalid preset
+  colours fall back; never colour one signal without the other.
 - **Both styles stay in sync**: a new signal (e.g. a new profile accent)
   lands in `render.rs` and `dial.rs` in the same change; shared bits go
   through `render::accent` / `segdigits`.
@@ -69,7 +70,10 @@ Standalone SNI tray process. No Slint — ksni + tiny-skia, a few MB resident.
   authoritative applied-choice indicator.
 - The tooltip prefers an explicitly identified CPU fan. If none exists it
   uses the first readable channel with a neutral/driver-provided label; it
-  never calls channel one CPU by position.
+  never calls channel one CPU by position. An identified CPU fan is rendered
+  as bare `N RPM` because the tooltip row already begins with CPU; fallback
+  channels retain their label. The build version lives in the tooltip only,
+  never in the context menu.
 
 ## Verification
 

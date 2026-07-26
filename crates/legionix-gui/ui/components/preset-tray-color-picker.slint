@@ -1,0 +1,125 @@
+import { LineEdit } from "std-widgets.slint";
+import { UiText } from "../types.slint";
+import { Theme } from "../theme.slint";
+import { ActionButton } from "action-button.slint";
+
+component ColorSwatch inherits Rectangle {
+    in property <color> swatch;
+    in property <string> hex;
+    in property <string> selected-hex;
+    callback clicked(string);
+
+    width: Theme.tray-color-swatch-size;
+    height: Theme.tray-color-swatch-size;
+    border-radius: self.width / 2;
+    background: root.swatch;
+    border-width: root.selected-hex == root.hex ? Theme.border-width * 3 : Theme.border-width;
+    border-color: root.selected-hex == root.hex ? Theme.text-primary : Theme.border;
+
+    TouchArea {
+        accessible-role: button;
+        accessible-label: root.hex;
+        accessible-action-default => { root.clicked(root.hex); }
+        clicked => { root.clicked(root.hex); }
+    }
+}
+
+export component PresetTrayColorPicker inherits VerticalLayout {
+    in property <UiText> t;
+    in property <string> preset-name;
+    in property <string> selected-hex;
+    in-out property <string> draft;
+    callback set-color(string);
+
+    spacing: Theme.control-gap;
+
+    Text {
+        text: root.t.preset-tray-color + ": " + root.preset-name;
+        color: Theme.text-primary;
+        font-size: Theme.font-body;
+        font-weight: 600;
+        wrap: word-wrap;
+    }
+    Text {
+        text: root.t.preset-tray-color-desc;
+        color: Theme.text-secondary;
+        font-size: Theme.font-caption;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        spacing: Theme.control-gap * 2 / 3;
+        ColorSwatch {
+            swatch: Theme.tray-cyan;
+            hex: "#00C2FF";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-blue;
+            hex: "#2979FF";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-violet;
+            hex: "#7C3AED";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-magenta;
+            hex: "#C04CFF";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-pink;
+            hex: "#FF2D95";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-red;
+            hex: "#FF453A";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-orange;
+            hex: "#FF7A2F";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-green;
+            hex: "#32D74B";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+    }
+    color-input := LineEdit {
+        accessible-label: root.t.preset-tray-color;
+        placeholder-text: root.t.preset-tray-color-placeholder;
+        text <=> root.draft;
+        accepted(value) => {
+            if (value != "") {
+                root.set-color(value);
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.control-gap * 2 / 3;
+        ActionButton {
+            label: root.t.preset-tray-color-default;
+            secondary: true;
+            horizontal-stretch: 1;
+            clicked => { root.set-color(""); }
+        }
+        ActionButton {
+            label: root.t.preset-tray-color-apply;
+            horizontal-stretch: 1;
+            enabled: color-input.text != "";
+            clicked => { root.set-color(color-input.text); }
+        }
+    }
+}

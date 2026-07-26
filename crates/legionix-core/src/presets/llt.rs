@@ -100,6 +100,7 @@ pub fn import(path: &Path) -> Result<LltImport> {
             attrs,
             fan_table,
             fan_full_speed,
+            tray_color: None,
         });
     }
 

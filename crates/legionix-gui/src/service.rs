@@ -1060,12 +1060,29 @@ pub fn load_presets(app: &AppWindow) {
         .position(|name| name == &selected_name)
         .map(|index| index as i32)
         .unwrap_or(-1);
+    set_selected_preset_tray_color(app, store.find(&selected_name));
     app.set_presets(ModelRc::new(VecModel::from(names)));
     app.set_active_preset_index(active_idx.map(|i| i as i32).unwrap_or(-1));
     app.set_active_preset_name(active_name.into());
     app.set_selected_preset_index(selected_idx);
     app.set_selected_preset_name(selected_name.into());
     app.set_editor_preset_name(editor_name.into());
+}
+
+pub fn set_selected_preset_tray_color(app: &AppWindow, selected: Option<&preset::Preset>) {
+    let parsed = selected
+        .and_then(|item| item.tray_color.as_deref())
+        .and_then(preset::parse_tray_color);
+    let [r, g, b] = parsed.unwrap_or([0xC0, 0x4C, 0xFF]);
+    app.set_selected_preset_tray_color(slint::Color::from_rgb_u8(r, g, b));
+    app.set_selected_preset_has_tray_color(parsed.is_some());
+    app.set_selected_preset_tray_color_hex(
+        selected
+            .and_then(|item| item.tray_color.as_deref())
+            .and_then(preset::normalize_tray_color)
+            .unwrap_or_default()
+            .into(),
+    );
 }
 
 fn reconcile_preset_selection(

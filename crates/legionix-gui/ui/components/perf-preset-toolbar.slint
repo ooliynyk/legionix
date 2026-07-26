@@ -7,6 +7,7 @@ import { Theme } from "../theme.slint";
 import { Tooltip } from "../tooltip.slint";
 import { ActionButton } from "action-button.slint";
 import { Icon } from "icon.slint";
+import { PresetTrayColorPicker } from "preset-tray-color-picker.slint";
 
 component IconButton inherits Rectangle {
     in property <image> source;
@@ -35,6 +36,7 @@ component IconButton inherits Rectangle {
         accessible-label: root.hint;
         accessible-enabled: root.enabled;
         enabled: root.enabled;
+        accessible-action-default => { root.clicked(); }
         clicked => { root.clicked(); }
         changed has-hover => {
             if (self.has-hover && root.hint != "") {
@@ -82,6 +84,9 @@ export component PerfPresetToolbar inherits HorizontalLayout {
     in property <int> selected-preset-index: -1;
     in property <string> selected-preset-name;
     in property <string> active-preset-name;
+    in property <color> selected-preset-tray-color: Theme.tray-custom-default;
+    in property <string> selected-preset-tray-color-hex;
+    in property <bool> selected-preset-has-tray-color: false;
     in property <bool> has-dirty: false;
     in property <bool> baseline-source-pending: false;
     in property <bool> preset-editor-ready: false;
@@ -91,6 +96,7 @@ export component PerfPresetToolbar inherits HorizontalLayout {
     callback create-preset(string, int);
     callback clone-preset(string, string);
     callback rename-preset(string, string);
+    callback set-preset-tray-color(string, string);
     callback load-preset-source(int);
     callback delete-preset(string);
     callback export-preset(string);
@@ -101,6 +107,7 @@ export component PerfPresetToolbar inherits HorizontalLayout {
     callback import-llt();
     out property <bool> apply-enabled:
         root.presets.length > 0 && root.preset-editor-ready && !root.preset-applying;
+    out property <int> color-picker-activation: 0;
     out property <bool> layout-ok:
         combo.width >= 160px
         && more-btn.x + more-btn.width <= root.width + 0.5px
@@ -109,13 +116,14 @@ export component PerfPresetToolbar inherits HorizontalLayout {
     // therefore expand the ComboBox instead of being forced into a 300px box.
     property <length> dialog-width: max(340px, root.width - 8px);
     property <string> rename-draft;
+    property <string> tray-color-draft;
 
     spacing: 8px;
     alignment: start;
 
     combo := ComboBox {
         accessible-label: root.t.preset-selected;
-        width: min(280px, max(160px, root.width - 312px));
+        width: min(280px, max(160px, root.width - 356px));
         model: root.presets;
         current-index: root.selected-preset-index >= 0 ? root.selected-preset-index : 0;
         enabled: !root.preset-applying;
@@ -128,6 +136,20 @@ export component PerfPresetToolbar inherits HorizontalLayout {
         hint: root.t.apply-preset + ": " + root.selected-preset-name;
         enabled: root.apply-enabled;
         clicked => { root.apply-preset(root.selected-preset-name); }
+    }
+
+    if root.presets.length > 0 : color-btn := IconButton {
+        source: @image-url("../../assets/icons/palette.svg");
+        tint: root.selected-preset-has-tray-color
+            ? root.selected-preset-tray-color
+            : Theme.tray-custom-default;
+        hint: root.t.preset-tray-color + ": " + root.selected-preset-name;
+        enabled: root.preset-editor-ready && !root.preset-applying;
+        clicked => {
+            root.color-picker-activation += 1;
+            root.tray-color-draft = root.selected-preset-tray-color-hex;
+            color-popup.show();
+        }
     }
 
     new-preset-btn := IconButton {
@@ -336,6 +358,35 @@ export component PerfPresetToolbar inherits HorizontalLayout {
                         root.rename-preset(root.selected-preset-name, rename-name.text);
                         rename-popup.close();
                     }
+                }
+            }
+        }
+    }
+
+    color-popup := PopupWindow {
+        close-policy: close-on-click-outside;
+        x: 0px;
+        y: 44px;
+        width: root.dialog-width;
+        height: color-content.preferred-height + 24px;
+        Rectangle {
+            background: Theme.bg-card;
+            border-radius: Theme.card-radius;
+            border-width: Theme.border-width;
+            border-color: Theme.border;
+            drop-shadow-blur: 14px;
+            drop-shadow-color: #000000a0;
+            color-content := PresetTrayColorPicker {
+                x: 12px;
+                y: 12px;
+                width: parent.width - 24px;
+                t: root.t;
+                preset-name: root.selected-preset-name;
+                selected-hex: root.selected-preset-tray-color-hex;
+                draft <=> root.tray-color-draft;
+                set-color(value) => {
+                    root.set-preset-tray-color(root.selected-preset-name, value);
+                    color-popup.close();
                 }
             }
         }

@@ -34,6 +34,17 @@ export global Theme {
     // Accent (constant across themes — Legion brand red)
     out property <color> accent:            #e2231a;
     out property <color> accent-hover:      #f03428;
+    // User-selectable tray accents. These are data swatches rather than app
+    // theme accents, but still live here so components never hardcode paint.
+    out property <color> tray-custom-default: #c04cff;
+    out property <color> tray-cyan:           #00c2ff;
+    out property <color> tray-blue:           #2979ff;
+    out property <color> tray-violet:         #7c3aed;
+    out property <color> tray-magenta:        #c04cff;
+    out property <color> tray-pink:           #ff2d95;
+    out property <color> tray-red:            #ff453a;
+    out property <color> tray-orange:         #ff7a2f;
+    out property <color> tray-green:           #32d74b;
 
     // Shared layout grid. Pages and reusable cards consume these instead of
     // carrying their own nearly-identical magic numbers, so headings, card
@@ -45,6 +56,7 @@ export global Theme {
     out property <length> control-gap:      12px;
     out property <length> border-width:     1px;
     out property <length> control-height:   36px;
+    out property <length> tray-color-swatch-size: 28px;
     out property <length> settings-combo-width: 180px;
     out property <length> menu-row-height:  32px;
     out property <length> fan-curve-chart-height: 390px;

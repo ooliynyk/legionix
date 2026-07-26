@@ -3,10 +3,8 @@
 //! The artwork is a flat metric readout: the temperature fills the canvas at
 //! the same visual height as neighbouring panel glyphs, with a thin
 //! accent-coloured underline showing fan speed (its colour encodes the power
-//! profile). No dial, gradients or shadows — a ring inscribes the digits in
-//! a circle and shrinks them to half the height of every other icon in a
-//! 16px GNOME panel slot, which reads as a speck next to full-height
-//! symbolic icons.
+//! profile). It uses no ring or gradients; the only depth is one pixel-snapped
+//! shadow behind the condensed cockpit digits.
 
 use tiny_skia::{Color, Paint, Pixmap, Rect, Transform};
 #[cfg(test)]
@@ -46,21 +44,35 @@ impl IconStyle {
     }
 }
 
-/// Flat accent colour per power profile. The light-scheme variants are the
-/// deeper shades so the accent keeps contrast on light panels; dark
-/// panels get the brighter ones. Shared by both icon styles.
+/// Saturated accent colour per power profile. The light-scheme variants are
+/// deeper so they retain contrast on light panels; dark panels get the
+/// brighter neon shades. Shared by both icon styles.
+#[cfg(test)]
 pub(crate) fn accent(profile: &str, light_scheme: bool) -> Color {
+    accent_with_custom(profile, light_scheme, None)
+}
+
+pub(crate) fn accent_with_custom(
+    profile: &str,
+    light_scheme: bool,
+    custom_color: Option<[u8; 3]>,
+) -> Color {
+    if matches!(profile, "custom" | "max-power")
+        && let Some([r, g, b]) = custom_color
+    {
+        return Color::from_rgba8(r, g, b, 255);
+    }
     let (r, g, b) = match (profile, light_scheme) {
-        ("low-power" | "quiet", true) => (0x25, 0x63, 0xEB),
-        ("low-power" | "quiet", false) => (0x60, 0xA5, 0xFA),
-        ("balanced", true) => (0x16, 0xA3, 0x4A),
-        ("balanced", false) => (0x4A, 0xDE, 0x80),
-        ("performance", true) => (0xEA, 0x58, 0x0C),
-        ("performance", false) => (0xFB, 0x92, 0x3C),
-        ("custom" | "max-power", true) => (0xC0, 0x26, 0xD3),
-        ("custom" | "max-power", false) => (0xE8, 0x79, 0xF9),
+        ("low-power" | "quiet", true) => (0x00, 0x78, 0xD4),
+        ("low-power" | "quiet", false) => (0x22, 0xC7, 0xFF),
+        ("balanced", true) => (0x00, 0x9F, 0x47),
+        ("balanced", false) => (0x42, 0xF5, 0x87),
+        ("performance", true) => (0xF0, 0x45, 0x15),
+        ("performance", false) => (0xFF, 0x7A, 0x2F),
+        ("custom" | "max-power", true) => (0x6D, 0x28, 0xD9),
+        ("custom" | "max-power", false) => (0xC0, 0x4C, 0xFF),
         (_, true) => (0x4B, 0x55, 0x63),
-        (_, false) => (0x9C, 0xA3, 0xAF),
+        (_, false) => (0xB8, 0xC0, 0xCC),
     };
     Color::from_rgba8(r, g, b, 255)
 }
@@ -73,8 +85,18 @@ pub(crate) fn accent(profile: &str, light_scheme: bool) -> Color {
 const BLEND_FROM: f32 = 80.0;
 const BLEND_TO: f32 = 92.0;
 
+#[cfg(test)]
 pub(crate) fn state_color(profile: &str, temp: u32, light_scheme: bool) -> Color {
-    let base = accent(profile, light_scheme);
+    state_color_with_custom(profile, temp, light_scheme, None)
+}
+
+pub(crate) fn state_color_with_custom(
+    profile: &str,
+    temp: u32,
+    light_scheme: bool,
+    custom_color: Option<[u8; 3]>,
+) -> Color {
+    let base = accent_with_custom(profile, light_scheme, custom_color);
     let red = if light_scheme {
         Color::from_rgba8(0xD3, 0x1F, 0x16, 255)
     } else {
@@ -124,13 +146,20 @@ fn bands(size: u32) -> (f32, f32, f32) {
     (s - underline - gap, gap, underline)
 }
 
-fn render_pixmap(size: u32, temp: i64, fan_frac: f32, profile: &str, light_scheme: bool) -> Pixmap {
+fn render_pixmap_with_custom(
+    size: u32,
+    temp: i64,
+    fan_frac: f32,
+    profile: &str,
+    light_scheme: bool,
+    custom_color: Option<[u8; 3]>,
+) -> Pixmap {
     let mut pixmap = Pixmap::new(size, size).expect("pixmap");
     let s = size as f32;
     let temp = temp.clamp(0, 999) as u32;
     let (area_h, _gap, underline_h) = bands(size);
 
-    let digit_color = state_color(profile, temp, light_scheme);
+    let digit_color = state_color_with_custom(profile, temp, light_scheme, custom_color);
     let shadow = glyph_shadow_offset(size);
     let shadow_color = glyph_shadow_color(light_scheme);
 
@@ -160,9 +189,9 @@ fn render_pixmap(size: u32, temp: i64, fan_frac: f32, profile: &str, light_schem
         // Seven-segment metrics: regular for 1–2 digits, compacted for 3 so
         // the extra digit trades stroke air rather than glyph height.
         let (width_ratio, gap_ratio, stroke_ratio) = if temp >= 100 {
-            (0.52, 0.16, 0.24)
+            (0.50, 0.14, 0.30)
         } else {
-            (0.58, 0.26, 0.26)
+            (0.52, 0.16, 0.34)
         };
         let count = if temp >= 100 {
             3.0
@@ -173,7 +202,7 @@ fn render_pixmap(size: u32, temp: i64, fan_frac: f32, profile: &str, light_schem
         };
         let width_per_h = count * width_ratio + (count - 1.0) * width_ratio * gap_ratio;
         let digit_h = (s * 0.98 / width_per_h).min(area_h);
-        segdigits::draw_number_styled(
+        segdigits::draw_number_tech(
             &mut pixmap.as_mut(),
             temp,
             s / 2.0 + shadow,
@@ -184,7 +213,7 @@ fn render_pixmap(size: u32, temp: i64, fan_frac: f32, profile: &str, light_schem
             gap_ratio,
             stroke_ratio,
         );
-        segdigits::draw_number_styled(
+        segdigits::draw_number_tech(
             &mut pixmap.as_mut(),
             temp,
             s / 2.0,
@@ -214,7 +243,12 @@ fn render_pixmap(size: u32, temp: i64, fan_frac: f32, profile: &str, light_schem
     let fill_w = (s * fan_frac.clamp(0.0, 1.0)).round();
     if fill_w >= 1.0 {
         let mut fill = Paint::default();
-        fill.set_color(state_color(profile, temp, light_scheme));
+        fill.set_color(state_color_with_custom(
+            profile,
+            temp,
+            light_scheme,
+            custom_color,
+        ));
         pixmap.fill_rect(
             Rect::from_xywh(0.0, y, fill_w, underline_h).expect("fill"),
             &fill,
@@ -226,6 +260,12 @@ fn render_pixmap(size: u32, temp: i64, fan_frac: f32, profile: &str, light_schem
     pixmap
 }
 
+#[cfg(test)]
+fn render_pixmap(size: u32, temp: i64, fan_frac: f32, profile: &str, light_scheme: bool) -> Pixmap {
+    render_pixmap_with_custom(size, temp, fan_frac, profile, light_scheme, None)
+}
+
+#[cfg(test)]
 pub fn render_icon(
     style: IconStyle,
     size: u32,
@@ -234,9 +274,30 @@ pub fn render_icon(
     profile: &str,
     light_scheme: bool,
 ) -> ksni::Icon {
+    render_icon_with_custom(style, size, temp, fan_frac, profile, light_scheme, None)
+}
+
+pub fn render_icon_with_custom(
+    style: IconStyle,
+    size: u32,
+    temp: i64,
+    fan_frac: f32,
+    profile: &str,
+    light_scheme: bool,
+    custom_color: Option<[u8; 3]>,
+) -> ksni::Icon {
     let pixmap = match style {
-        IconStyle::Digits => render_pixmap(size, temp, fan_frac, profile, light_scheme),
-        IconStyle::Dial => crate::dial::render_pixmap(size, temp, fan_frac, profile, light_scheme),
+        IconStyle::Digits => {
+            render_pixmap_with_custom(size, temp, fan_frac, profile, light_scheme, custom_color)
+        }
+        IconStyle::Dial => crate::dial::render_pixmap_with_custom(
+            size,
+            temp,
+            fan_frac,
+            profile,
+            light_scheme,
+            custom_color,
+        ),
     };
 
     // tiny-skia stores premultiplied RGBA; SNI wants ARGB32 network byte
@@ -355,6 +416,27 @@ mod tests {
                 "mid-range blends"
             );
             assert!(mid.green() < cool.green(), "green fades on the way to red");
+        }
+    }
+
+    #[test]
+    fn custom_preset_colour_drives_both_artwork_styles_only_in_custom_mode() {
+        let violet = Some([0x7C, 0x3A, 0xED]);
+        for style in [IconStyle::Digits, IconStyle::Dial] {
+            let default = render_icon_with_custom(style, 24, 62, 0.72, "custom", false, None);
+            let overridden = render_icon_with_custom(style, 24, 62, 0.72, "custom", false, violet);
+            assert_ne!(
+                default.data, overridden.data,
+                "{style:?} ignores the active preset colour"
+            );
+
+            let balanced = render_icon_with_custom(style, 24, 62, 0.72, "balanced", false, None);
+            let balanced_with_override =
+                render_icon_with_custom(style, 24, 62, 0.72, "balanced", false, violet);
+            assert_eq!(
+                balanced.data, balanced_with_override.data,
+                "{style:?} leaked Custom preset colour into another profile"
+            );
         }
     }
 

@@ -1,8 +1,8 @@
-//! Rounded seven-segment digits for the tray icon.
+//! Two seven-segment faces for the tray icon.
 //!
-//! The geometry stays dependency-free and scales with the icon, while round
-//! caps avoid the thin, harsh rectangles that look especially cheap in large
-//! panel slots.
+//! The dial keeps softened large-size terminals; the square readout uses
+//! squared "cockpit" terminals. Thin panel-size strokes stay butt-capped and
+//! pixel-snapped in both styles so antialiasing cannot turn them into blur.
 
 use tiny_skia::{Color, LineCap, Paint, PathBuilder, PixmapMut, Rect, Stroke, Transform};
 
@@ -42,7 +42,14 @@ const COMPACT_DIGITS: [[u8; 5]; 10] = [
     [0b111, 0b101, 0b111, 0b001, 0b111],
 ];
 
-fn segment(pixmap: &mut PixmapMut, from: (f32, f32), to: (f32, f32), thickness: f32, color: Color) {
+fn segment(
+    pixmap: &mut PixmapMut,
+    from: (f32, f32),
+    to: (f32, f32),
+    thickness: f32,
+    color: Color,
+    tech_face: bool,
+) {
     let mut pb = PathBuilder::new();
     pb.move_to(from.0, from.1);
     pb.line_to(to.0, to.1);
@@ -60,6 +67,8 @@ fn segment(pixmap: &mut PixmapMut, from: (f32, f32), to: (f32, f32), thickness: 
         // grey smear across the digit's waist.
         line_cap: if thickness < 3.0 {
             LineCap::Butt
+        } else if tech_face {
+            LineCap::Square
         } else {
             LineCap::Round
         },
@@ -137,6 +146,59 @@ pub fn draw_number_styled(
     gap_ratio: f32,
     stroke_ratio: f32,
 ) {
+    draw_number_face(
+        pixmap,
+        value,
+        cx,
+        cy,
+        digit_h,
+        color,
+        width_ratio,
+        gap_ratio,
+        stroke_ratio,
+        false,
+    );
+}
+
+/// Squared, condensed face used by the full-height readout style.
+pub fn draw_number_tech(
+    pixmap: &mut PixmapMut,
+    value: u32,
+    cx: f32,
+    cy: f32,
+    digit_h: f32,
+    color: Color,
+    width_ratio: f32,
+    gap_ratio: f32,
+    stroke_ratio: f32,
+) {
+    draw_number_face(
+        pixmap,
+        value,
+        cx,
+        cy,
+        digit_h,
+        color,
+        width_ratio,
+        gap_ratio,
+        stroke_ratio,
+        true,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_number_face(
+    pixmap: &mut PixmapMut,
+    value: u32,
+    cx: f32,
+    cy: f32,
+    digit_h: f32,
+    color: Color,
+    width_ratio: f32,
+    gap_ratio: f32,
+    stroke_ratio: f32,
+    tech_face: bool,
+) {
     let text = value.min(999).to_string();
     let digit_w = digit_h * width_ratio;
     let gap = digit_w * gap_ratio;
@@ -153,6 +215,7 @@ pub fn draw_number_styled(
             digit_h,
             color,
             stroke_ratio,
+            tech_face,
         );
         x += digit_w + gap;
     }
@@ -167,6 +230,7 @@ fn draw_digit_styled(
     h: f32,
     color: Color,
     stroke_ratio: f32,
+    tech_face: bool,
 ) {
     // Segments are all axis-aligned, so snap the stroke to whole pixels and
     // its centre line to the grid (integer for even widths, half-integer for
@@ -192,13 +256,13 @@ fn draw_digit_styled(
     let joint_gap = if t < 3.0 { 0.0 } else { t * 0.52 };
 
     if seg & A != 0 {
-        segment(pixmap, (left, top), (right, top), t, color);
+        segment(pixmap, (left, top), (right, top), t, color, tech_face);
     }
     if seg & D != 0 {
-        segment(pixmap, (left, bottom), (right, bottom), t, color);
+        segment(pixmap, (left, bottom), (right, bottom), t, color, tech_face);
     }
     if seg & G != 0 {
-        segment(pixmap, (left, middle), (right, middle), t, color);
+        segment(pixmap, (left, middle), (right, middle), t, color, tech_face);
     }
     if seg & F != 0 {
         segment(
@@ -207,6 +271,7 @@ fn draw_digit_styled(
             (left, middle - joint_gap),
             t,
             color,
+            tech_face,
         );
     }
     if seg & B != 0 {
@@ -216,6 +281,7 @@ fn draw_digit_styled(
             (right, middle - joint_gap),
             t,
             color,
+            tech_face,
         );
     }
     if seg & E != 0 {
@@ -225,6 +291,7 @@ fn draw_digit_styled(
             (left, bottom - joint_gap),
             t,
             color,
+            tech_face,
         );
     }
     if seg & C != 0 {
@@ -234,6 +301,7 @@ fn draw_digit_styled(
             (right, bottom - joint_gap),
             t,
             color,
+            tech_face,
         );
     }
 }

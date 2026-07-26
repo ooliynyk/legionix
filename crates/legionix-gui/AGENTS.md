@@ -38,6 +38,9 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
 - **Profile notifications**: translate the firmware profile name and include
   the active preset whenever Custom is active; a preset-only change while
   remaining in Custom is a new notification state.
+- **Preset tray colour**: the Performance preset toolbar owns the
+  presentation-only colour picker. Palette, manual `#RRGGBB`, and reset update
+  only the selected preset metadata; they never apply or switch a profile.
 - **Component size**: a page/component approaching ~400 lines gets split
   along visual-section boundaries into `components/`.
 - **Fan curve evidence**: collapse validated firmware records in Rust into one

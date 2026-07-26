@@ -1,14 +1,14 @@
 //! Dial icon style — the temperature inside a flat fan-speed ring.
 //!
-//! This is the classic legionix tray look, repainted flat: no gradients,
-//! shadows or backing disc (painterly depth just smears at panel sizes).
+//! This is the classic legionix tray look, repainted flat: no gradients or
+//! backing disc. Its only depth is the shared pixel-snapped glyph shadow.
 //! The ring stays close to the canvas edge so the temperature remains legible
 //! at panel sizes; users who prefer the gauge silhouette pick this via
 //! `tray_icon_style`.
 
 use tiny_skia::{Color, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
-use crate::render::{glyph_shadow_color, glyph_shadow_offset, state_color};
+use crate::render::{glyph_shadow_color, glyph_shadow_offset, state_color_with_custom};
 use crate::segdigits;
 
 #[derive(Clone, Copy)]
@@ -38,11 +38,11 @@ fn recipe(size: u32) -> Recipe {
     Recipe {
         padding: (s * 0.025).max(0.5),
         stroke: (s * 0.07).round().max(1.0),
-        safe_gap: (s * 0.015).max(0.25),
+        safe_gap: (s * 0.01).max(0.2),
         digit_scale: 1.0,
-        digit_width: 0.58,
-        digit_gap: 0.26,
-        segment_stroke: 0.26,
+        digit_width: 0.54,
+        digit_gap: 0.14,
+        segment_stroke: 0.35,
     }
 }
 
@@ -62,10 +62,10 @@ impl Layout {
         // panel sizes; at 24px and below the compact pixel-font path takes
         // over entirely, so no seven-segment tuning is needed there.
         if temp >= 100 && (25..=32).contains(&size) {
-            recipe.digit_width = 0.54;
-            recipe.digit_gap = 0.19;
-            recipe.segment_stroke = 0.24;
-            recipe.digit_scale = 0.92;
+            recipe.digit_width = 0.48;
+            recipe.digit_gap = 0.12;
+            recipe.segment_stroke = 0.30;
+            recipe.digit_scale = 0.96;
         }
         let s = size as f32;
         let center = s / 2.0;
@@ -76,10 +76,14 @@ impl Layout {
         // fit inside a circle that is separated from the ring's inner edge by
         // safe_gap. This is stricter than width-only sizing and guarantees
         // that 1/2/3-digit temperatures never touch or overlap the gauge.
-        // The glyph shadow extends one snapped pixel down-right, so its
-        // reach is reserved too.
-        let safe_radius =
-            radius - stroke_w * 0.5 - recipe.safe_gap - crate::render::glyph_shadow_offset(size);
+        // Reserve half of the one-pixel shadow reach. The coloured face stays
+        // clear of the ring while the dark backing may tuck beneath its inner
+        // edge, buying materially larger digits at 16–24px without adding
+        // blurry effects or shrinking the gauge.
+        let safe_radius = radius
+            - stroke_w * 0.5
+            - recipe.safe_gap
+            - crate::render::glyph_shadow_offset(size) * 0.5;
         let width_per_h = width_per_h(temp, recipe);
         let digit_h =
             2.0 * safe_radius / (width_per_h * width_per_h + 1.0).sqrt() * recipe.digit_scale;
@@ -100,12 +104,24 @@ fn circle(cx: f32, cy: f32, radius: f32) -> tiny_skia::Path {
     pb.finish().expect("circle")
 }
 
+#[cfg(test)]
 pub fn render_pixmap(
     size: u32,
     temp: i64,
     fan_frac: f32,
     profile: &str,
     light_scheme: bool,
+) -> Pixmap {
+    render_pixmap_with_custom(size, temp, fan_frac, profile, light_scheme, None)
+}
+
+pub fn render_pixmap_with_custom(
+    size: u32,
+    temp: i64,
+    fan_frac: f32,
+    profile: &str,
+    light_scheme: bool,
+    custom_color: Option<[u8; 3]>,
 ) -> Pixmap {
     let mut pixmap = Pixmap::new(size, size).expect("pixmap");
     let temp = temp.clamp(0, 999) as u32;
@@ -119,7 +135,11 @@ pub fn render_pixmap(
 
     let stroke = Stroke {
         width: stroke_w,
-        line_cap: LineCap::Round,
+        line_cap: if stroke_w < 3.0 {
+            LineCap::Butt
+        } else {
+            LineCap::Round
+        },
         line_join: LineJoin::Round,
         ..Stroke::default()
     };
@@ -158,7 +178,12 @@ pub fn render_pixmap(
         }
         if let Some(path) = pb.finish() {
             let mut arc = Paint::default();
-            arc.set_color(state_color(profile, temp, light_scheme));
+            arc.set_color(state_color_with_custom(
+                profile,
+                temp,
+                light_scheme,
+                custom_color,
+            ));
             arc.anti_alias = true;
             pixmap
                 .as_mut()
@@ -168,13 +193,13 @@ pub fn render_pixmap(
 
     // Digits share the state colour with the arc, over a pixel-snapped
     // shadow pass (the tray's one allowed depth device).
-    let digit_color = state_color(profile, temp, light_scheme);
+    let digit_color = state_color_with_custom(profile, temp, light_scheme, custom_color);
     let shadow = glyph_shadow_offset(size);
     let shadow_color = glyph_shadow_color(light_scheme);
-    // 16px always uses the integer pixel font; 17–24px falls back to it for
-    // three-digit temperatures, where pixel-snapped seven-segment rails
-    // collide inside the ring and the glyphs smear together.
-    if size == 16 || (size <= 24 && temp >= 100) {
+    // Three-digit temperatures use the honest HI pixel marker at panel sizes.
+    // One and two digits keep the larger condensed cockpit glyph even at
+    // 16px; the old 3×5 fallback was clear but looked like a tiny speck.
+    if size <= 24 && temp >= 100 {
         segdigits::draw_compact_number(
             &mut pixmap.as_mut(),
             temp,
@@ -252,6 +277,18 @@ mod tests {
                 hot.data(),
                 cold.data(),
                 "{size}px dial lost its temperature glyphs"
+            );
+        }
+    }
+
+    #[test]
+    fn panel_size_digits_are_not_a_tiny_center_speck() {
+        for size in [16_u32, 20, 22, 24] {
+            let layout = Layout::new(size, 88);
+            assert!(
+                layout.digit_h >= size as f32 * 0.42,
+                "88 at {size}px is only {:.1}px tall",
+                layout.digit_h
             );
         }
     }

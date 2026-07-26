@@ -29,6 +29,9 @@ Sysfs/firmware access layer + shared state. No UI, no D-Bus service code
 - **Preset store**: loading an empty store must seed and persist an active
   `Default`. Prefer the current tunable snapshot; if inventory is unavailable,
   use an empty neutral payload rather than guessed firmware defaults.
+  A preset may carry an optional canonical `#RRGGBB` tray accent; invalid or
+  absent values degrade to the tray's Custom-profile default and never affect
+  the hardware payload.
 - **Locales**: every new key lands in BOTH `locales/en.yml` and
   `locales/uk.yml` in the same change. Keep `build.rs` locale dependencies
   complete so editing either translation invalidates Cargo's generated i18n

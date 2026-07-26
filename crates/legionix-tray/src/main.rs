@@ -41,6 +41,7 @@ struct LegionixTray {
     /// full telemetry dashboard; the main UI shows every fan channel.
     fan_rpm: i64,
     fan_label: String,
+    fan_is_cpu: bool,
     fan_frac: f32,
     cpu_freq_mhz: Option<i64>,
     cpu_power_w: Option<f32>,
@@ -48,6 +49,7 @@ struct LegionixTray {
     choices: Vec<String>,
     lang: Lang,
     active_preset: String,
+    preset_color: Option<[u8; 3]>,
     icon_style: render::IconStyle,
     /// Menu switches go through the same serialized executor as the
     /// automations, so a manual choice is always the last write and can
@@ -78,13 +80,14 @@ impl ksni::Tray for LegionixTray {
         render::SIZES
             .iter()
             .map(|&s| {
-                render::render_icon(
+                render::render_icon_with_custom(
                     self.icon_style,
                     s,
                     self.temp,
                     self.fan_frac,
                     &self.profile,
                     light_scheme,
+                    self.preset_color,
                 )
             })
             .collect()
@@ -121,11 +124,7 @@ impl ksni::Tray for LegionixTray {
         } else {
             self.fan_label.clone()
         };
-        let stats_line = format!(
-            "CPU {} · {fan_label} {} RPM",
-            cpu_bits.join(" · "),
-            self.fan_rpm
-        );
+        let stats_line = tray_stats_line(&cpu_bits, &fan_label, self.fan_rpm, self.fan_is_cpu);
         let description = format!("{profile_line}\nv{}", legionix_core::BUILD_VERSION);
         ksni::ToolTip {
             title: stats_line,
@@ -141,14 +140,7 @@ impl ksni::Tray for LegionixTray {
 
         items.push(
             StandardItem {
-                // SNI/DBusMenu has no per-span styling or real right-align.
-                // Non-breaking spaces keep the version at the right side of
-                // the first item instead of letting the DE collapse padding.
-                label: format!(
-                    "{}\u{00a0}\u{00a0}\u{00a0}\u{00a0}\u{00a0}v{}",
-                    t!("tray.open", locale = self.lang.code()),
-                    legionix_core::BUILD_VERSION
-                ),
+                label: tray_open_menu_label(self.lang.code()),
                 activate: Box::new(|_tray: &mut Self| gui::open_window()),
                 ..Default::default()
             }
@@ -294,6 +286,19 @@ impl ksni::Tray for LegionixTray {
         );
         items
     }
+}
+
+fn tray_stats_line(cpu_bits: &[String], fan_label: &str, fan_rpm: i64, fan_is_cpu: bool) -> String {
+    let rpm = if fan_is_cpu {
+        format!("{fan_rpm} RPM")
+    } else {
+        format!("{fan_label} {fan_rpm} RPM")
+    };
+    format!("CPU {} · {rpm}", cpu_bits.join(" · "))
+}
+
+fn tray_open_menu_label(locale: &str) -> String {
+    t!("tray.open", locale = locale).into_owned()
 }
 
 fn enqueue_manual_target(tray: &mut LegionixTray, target: ProfileTarget) {
@@ -965,6 +970,7 @@ fn main() {
             temp: 0,
             fan_rpm: 0,
             fan_label: String::new(),
+            fan_is_cpu: false,
             fan_frac: 0.0,
             cpu_freq_mhz: None,
             cpu_power_w: None,
@@ -972,6 +978,7 @@ fn main() {
             choices: vec![],
             lang: effective_lang(&config),
             active_preset: String::new(),
+            preset_color: None,
             icon_style: render::IconStyle::from_config(&config.tray_icon_style),
             switch_tx: switch_tx.clone(),
             manual_epoch: Arc::clone(&manual_epoch),
@@ -1042,9 +1049,14 @@ fn main() {
             // switch: a rule firing on the very first tick would otherwise
             // apply a fallback preset's hardware limits instead of the
             // actually active ones.
-            if slow_tick == 0 {
-                active_preset = preset::Store::load()
-                    .ok()
+            let preset_store = preset::Store::load().ok();
+            if let Some(explicit) = preset_store.as_ref().and_then(preset::Store::active) {
+                // Config-only changes (including the preset tray colour) land
+                // within one refresh interval without rescanning firmware.
+                active_preset = explicit.name.clone();
+            } else if slow_tick == 0 {
+                active_preset = preset_store
+                    .as_ref()
                     .and_then(|store| {
                         let live = attributes::list().unwrap_or_default();
                         store.find_active(&live).map(|preset| preset.name.clone())
@@ -1193,6 +1205,15 @@ fn main() {
             let profile_for_update = profile.clone();
             let choices_for_update = choices.clone();
             let active_preset_for_update = active_preset.clone();
+            let preset_color_for_update = allows_attribute_writes(&profile_for_update)
+                .then_some(preset_store.as_ref())
+                .flatten()
+                .and_then(|store| {
+                    store
+                        .find(&active_preset_for_update)
+                        .and_then(|selected| selected.tray_color.as_deref())
+                        .and_then(preset::parse_tray_color)
+                });
             let primary_fan = snap
                 .fan_readings
                 .iter()
@@ -1206,6 +1227,8 @@ fn main() {
                 .unwrap_or(0);
             let primary_fan_label =
                 tray_fan_display_label(primary_fan.as_ref(), &snap.fan_readings, lang.code());
+            let primary_fan_is_cpu =
+                primary_fan.as_ref().and_then(|fan| fan.role) == Some(sensors::FanRole::Cpu);
             let updated = handle
                 .update(move |tray| {
                     tray.temp = snap.cpu_temp_c.unwrap_or(0);
@@ -1214,6 +1237,7 @@ fn main() {
                     // A fraction exists only with a firmware-declared max.
                     tray.fan_rpm = primary_rpm;
                     tray.fan_label = primary_fan_label.clone();
+                    tray.fan_is_cpu = primary_fan_is_cpu;
                     tray.fan_frac = snap
                         .fan_max_rpm
                         .first()
@@ -1227,6 +1251,7 @@ fn main() {
                     tray.choices = choices_for_update.clone();
                     tray.lang = lang;
                     tray.active_preset = active_preset_for_update.clone();
+                    tray.preset_color = preset_color_for_update;
                     tray.icon_style = icon_style;
                 })
                 .await;
@@ -1250,7 +1275,7 @@ mod tests {
     use super::{
         GuiConfig, PowerAutomation, ProfileTarget, active_custom_target_from,
         available_preset_attrs, profile_state_outcome, tray_fan_display_label,
-        tray_preset_menu_label,
+        tray_open_menu_label, tray_preset_menu_label, tray_stats_line,
     };
     use crate::automation::SwitchOutcome;
     use legionix_core::attributes::Attribute;
@@ -1293,6 +1318,28 @@ mod tests {
             tray_fan_display_label(Some(&fans[1]), &fans, "uk"),
             "Додатковий кулер 1 · 0x04030003"
         );
+    }
+
+    #[test]
+    fn cpu_tooltip_does_not_repeat_the_cpu_fan_label() {
+        let bits = vec!["62°C".into(), "4200 MHz".into(), "38 W".into()];
+        assert_eq!(
+            tray_stats_line(&bits, "Кулер CPU", 2850, true),
+            "CPU 62°C · 4200 MHz · 38 W · 2850 RPM"
+        );
+        assert_eq!(
+            tray_stats_line(&bits[..1], "Chassis fan", 1200, false),
+            "CPU 62°C · Chassis fan 1200 RPM"
+        );
+    }
+
+    #[test]
+    fn context_menu_open_item_omits_the_build_version() {
+        for locale in ["en", "uk"] {
+            let label = tray_open_menu_label(locale);
+            assert!(!label.contains(legionix_core::BUILD_VERSION));
+            assert!(!label.starts_with('v'));
+        }
     }
 
     #[test]
@@ -1378,12 +1425,14 @@ mod tests {
             attrs: BTreeMap::new(),
             fan_table: None,
             fan_full_speed: None,
+            tray_color: None,
         };
         let gaming = Preset {
             name: "Gaming".into(),
             attrs: BTreeMap::new(),
             fan_table: None,
             fan_full_speed: None,
+            tray_color: None,
         };
         let target = active_custom_target_from(
             &Store {
