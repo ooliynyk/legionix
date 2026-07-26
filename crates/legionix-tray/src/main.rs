@@ -7,6 +7,7 @@
 //! that the GUI would otherwise cost 24/7.
 
 mod automation;
+mod collection;
 mod dial;
 mod gui;
 mod render;
@@ -245,18 +246,10 @@ impl ksni::Tray for LegionixTray {
         items.push(
             SubMenu {
                 label: t!("tray.icon_style", locale = self.lang.code()).into_owned(),
-                submenu: vec![
-                    style_item(
-                        "tray.icon_style_digits",
-                        render::IconStyle::Digits,
-                        self.icon_style,
-                    ),
-                    style_item(
-                        "tray.icon_style_dial",
-                        render::IconStyle::Dial,
-                        self.icon_style,
-                    ),
-                ],
+                submenu: render::IconStyle::ALL
+                    .into_iter()
+                    .map(|style| style_item(style.label_key(), style, self.icon_style))
+                    .collect(),
                 ..Default::default()
             }
             .into(),

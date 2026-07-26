@@ -239,6 +239,14 @@ tray:
   icon_style: Icon style
   icon_style_digits: Large temperature
   icon_style_dial: Temperature ring
+  icon_style_brasswork: Brasswork
+  icon_style_wasteland_terminal: Wasteland Terminal
+  icon_style_zone_detector: Zone Detector
+  icon_style_nixie_bank: Nixie Bank
+  icon_style_reactor_hex: Reactor Hex
+  icon_style_cyberdeck: Cyberdeck
+  icon_style_blueprint: Blueprint
+  icon_style_industrial_stencil: Industrial Stencil
   no_host_gnome: 'No system tray detected. Install the GNOME "AppIndicator and KStatusNotifierItem Support" extension to get the tray icon.'
   no_host_generic: No system tray detected — the tray icon is unavailable in this environment.
   install_extension: Install extension

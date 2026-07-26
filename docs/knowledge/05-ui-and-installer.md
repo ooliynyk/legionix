@@ -134,6 +134,29 @@ digit geometry for every advertised size; compact-glyph invariance checks that
 the fan arc cannot paint into the 16px centre. The test includes digit shadow
 and arc glow; do not loosen it into a visual/tuned width factor.
 
+### Tray artwork collection
+
+`tray_icon_style` is an append-only persisted identifier. Core owns the
+canonical Settings order:
+
+`digits`, `dial`, `brasswork`, `wasteland-terminal`, `zone-detector`,
+`nixie-bank`, `reactor-hex`, `cyberdeck`, `blueprint`,
+`industrial-stencil`.
+
+The eight collection styles live in `legionix-tray/src/collection.rs` and do
+not share one generic gauge template. They encode fan fraction respectively as
+gear teeth, terminal vents, detector bars, cathode pips, hex cooling cells,
+HUD ticks, drafting ruler marks and plate chevrons. Temperature always uses the
+shared state-colour path so profile/custom accents and the 80–92°C alarm blend
+remain consistent. Theme-specific chassis/rim shades are flat; gradients remain
+forbidden.
+
+The renderer test matrix covers every style at every advertised native size,
+both panel schemes, 1/2/3-digit temperatures, stopped/partial/full fan states,
+profile accents and black/white custom preset extremes. Its composited panel
+contrast assertions are the non-image proof path for tasks that prohibit
+preview creation.
+
 ## Cheap layout regression testing
 
 Do not diagnose ordinary layout overflow with repeated screenshots. Export

@@ -42,9 +42,8 @@ pub struct GuiConfig {
     /// Balanced/Quiet must not become a custom override.
     #[serde(default)]
     pub verified_custom_fan_curve: Option<Vec<u8>>,
-    /// Tray icon artwork: "digits" (full-height temperature, fan underline)
-    /// or "dial" (temperature inside a fan-speed ring). Unknown values fall
-    /// back to "digits" at the render site.
+    /// Stable tray artwork identifier. Existing "digits" and "dial" values
+    /// remain valid; unknown values fall back to "digits" at the read site.
     #[serde(default = "default_tray_icon_style")]
     pub tray_icon_style: String,
     /// Platform profile to apply when AC is plugged in; "" disables the
@@ -155,6 +154,41 @@ fn default_auto_update() -> bool {
 
 fn default_tray_icon_style() -> String {
     "digits".to_string()
+}
+
+/// Stable persisted values in the same order used by the GUI selector.
+///
+/// Append-only: changing an existing string would silently rewrite a user's
+/// chosen artwork into another style.
+pub const TRAY_ICON_STYLE_VALUES: [&str; 10] = [
+    "digits",
+    "dial",
+    "brasswork",
+    "wasteland-terminal",
+    "zone-detector",
+    "nixie-bank",
+    "reactor-hex",
+    "cyberdeck",
+    "blueprint",
+    "industrial-stencil",
+];
+
+/// Resolve a persisted value for UI selection. Hand-edited unknown strings
+/// degrade to the original default instead of selecting an arbitrary theme.
+pub fn tray_icon_style_index(value: &str) -> usize {
+    TRAY_ICON_STYLE_VALUES
+        .iter()
+        .position(|candidate| *candidate == value)
+        .unwrap_or(0)
+}
+
+/// Resolve a UI selection for persistence. Out-of-range indices degrade to
+/// the original default, matching config parsing in the tray.
+pub fn tray_icon_style_value(index: usize) -> &'static str {
+    TRAY_ICON_STYLE_VALUES
+        .get(index)
+        .copied()
+        .unwrap_or("digits")
 }
 
 /// Bounds keep the update-check polite even if someone hand-edits gui.json.
@@ -424,7 +458,25 @@ pub fn valid_custom_fan_curve(levels: &[u8]) -> Option<[u8; 10]> {
 
 #[cfg(test)]
 mod tests {
-    use super::{GuiConfig, ProfileTarget};
+    use super::{
+        GuiConfig, ProfileTarget, TRAY_ICON_STYLE_VALUES, tray_icon_style_index,
+        tray_icon_style_value,
+    };
+
+    #[test]
+    fn tray_icon_style_values_round_trip_without_silent_fallback() {
+        for (index, value) in TRAY_ICON_STYLE_VALUES.into_iter().enumerate() {
+            assert_eq!(tray_icon_style_index(value), index);
+            assert_eq!(tray_icon_style_value(index), value);
+        }
+        assert_eq!(tray_icon_style_index("hand-edited-unknown"), 0);
+        assert_eq!(tray_icon_style_value(usize::MAX), "digits");
+
+        let legacy: GuiConfig =
+            serde_json::from_str(r#"{"tray_icon_style":"dial"}"#).expect("legacy dial config");
+        assert_eq!(legacy.tray_icon_style, "dial");
+        assert_eq!(tray_icon_style_index(&legacy.tray_icon_style), 1);
+    }
 
     #[test]
     fn new_and_legacy_configs_default_to_daily_update_checks() {

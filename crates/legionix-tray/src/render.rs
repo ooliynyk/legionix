@@ -19,19 +19,48 @@ use crate::segdigits;
 // to simpler hosts; 256px is retained for extra-large non-GNOME panels.
 pub const SIZES: &[u32] = &[16, 20, 22, 24, 32, 40, 44, 48, 64, 96, 128, 192, 256];
 
-/// Which artwork the tray renders; persisted as `tray_icon_style` in
-/// gui.json ("digits" / "dial").
+/// Which artwork the tray renders; persisted as a stable `tray_icon_style`
+/// string in gui.json.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum IconStyle {
     #[default]
     Digits,
     Dial,
+    Brasswork,
+    WastelandTerminal,
+    ZoneDetector,
+    NixieBank,
+    ReactorHex,
+    Cyberdeck,
+    Blueprint,
+    IndustrialStencil,
 }
 
 impl IconStyle {
+    pub const ALL: [Self; 10] = [
+        Self::Digits,
+        Self::Dial,
+        Self::Brasswork,
+        Self::WastelandTerminal,
+        Self::ZoneDetector,
+        Self::NixieBank,
+        Self::ReactorHex,
+        Self::Cyberdeck,
+        Self::Blueprint,
+        Self::IndustrialStencil,
+    ];
+
     pub fn from_config(value: &str) -> Self {
         match value {
             "dial" => Self::Dial,
+            "brasswork" => Self::Brasswork,
+            "wasteland-terminal" => Self::WastelandTerminal,
+            "zone-detector" => Self::ZoneDetector,
+            "nixie-bank" => Self::NixieBank,
+            "reactor-hex" => Self::ReactorHex,
+            "cyberdeck" => Self::Cyberdeck,
+            "blueprint" => Self::Blueprint,
+            "industrial-stencil" => Self::IndustrialStencil,
             _ => Self::Digits,
         }
     }
@@ -40,6 +69,29 @@ impl IconStyle {
         match self {
             Self::Digits => "digits",
             Self::Dial => "dial",
+            Self::Brasswork => "brasswork",
+            Self::WastelandTerminal => "wasteland-terminal",
+            Self::ZoneDetector => "zone-detector",
+            Self::NixieBank => "nixie-bank",
+            Self::ReactorHex => "reactor-hex",
+            Self::Cyberdeck => "cyberdeck",
+            Self::Blueprint => "blueprint",
+            Self::IndustrialStencil => "industrial-stencil",
+        }
+    }
+
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::Digits => "tray.icon_style_digits",
+            Self::Dial => "tray.icon_style_dial",
+            Self::Brasswork => "tray.icon_style_brasswork",
+            Self::WastelandTerminal => "tray.icon_style_wasteland_terminal",
+            Self::ZoneDetector => "tray.icon_style_zone_detector",
+            Self::NixieBank => "tray.icon_style_nixie_bank",
+            Self::ReactorHex => "tray.icon_style_reactor_hex",
+            Self::Cyberdeck => "tray.icon_style_cyberdeck",
+            Self::Blueprint => "tray.icon_style_blueprint",
+            Self::IndustrialStencil => "tray.icon_style_industrial_stencil",
         }
     }
 }
@@ -314,6 +366,15 @@ pub fn render_icon_with_custom(
             light_scheme,
             custom_color,
         ),
+        style => crate::collection::render_pixmap_with_custom(
+            style,
+            size,
+            temp,
+            fan_frac,
+            profile,
+            light_scheme,
+            custom_color,
+        ),
     };
 
     // tiny-skia stores premultiplied RGBA; SNI wants ARGB32 network byte
@@ -355,6 +416,174 @@ mod tests {
         let (_, _, underline) = bands(size as u32);
         let from = size * (size - underline as usize) * 4;
         icon.data[from..].to_vec()
+    }
+
+    fn changed_pixels(left: &ksni::Icon, right: &ksni::Icon) -> usize {
+        left.data
+            .chunks_exact(4)
+            .zip(right.data.chunks_exact(4))
+            .filter(|(left, right)| left != right)
+            .count()
+    }
+
+    fn pixels_with_panel_contrast(icon: &ksni::Icon, light_scheme: bool) -> usize {
+        let background = if light_scheme { 238.0 } else { 35.0 };
+        icon.data
+            .chunks_exact(4)
+            .filter(|pixel| {
+                let alpha = f32::from(pixel[0]) / 255.0;
+                let foreground = f32::from(pixel[1]) * 0.299
+                    + f32::from(pixel[2]) * 0.587
+                    + f32::from(pixel[3]) * 0.114;
+                let composited = foreground * alpha + background * (1.0 - alpha);
+                (composited - background).abs() >= 38.0
+            })
+            .count()
+    }
+
+    #[test]
+    fn stable_style_inventory_round_trips_and_unknown_values_use_digits() {
+        assert_eq!(
+            IconStyle::ALL.len(),
+            legionix_core::gui_config::TRAY_ICON_STYLE_VALUES.len()
+        );
+        let mut labels = std::collections::HashSet::new();
+        for (style, value) in IconStyle::ALL
+            .into_iter()
+            .zip(legionix_core::gui_config::TRAY_ICON_STYLE_VALUES)
+        {
+            assert_eq!(style.config_value(), value);
+            assert_eq!(IconStyle::from_config(value), style);
+            for locale in ["en", "uk"] {
+                let label = legionix_core::t!(style.label_key(), locale = locale).into_owned();
+                assert!(
+                    !label.starts_with("tray."),
+                    "unresolved {locale} menu label for {style:?}"
+                );
+                assert!(
+                    labels.insert((locale, label)),
+                    "duplicate {locale} menu label for {style:?}"
+                );
+            }
+        }
+        assert_eq!(
+            IconStyle::from_config("hand-edited-unknown"),
+            IconStyle::Digits
+        );
+    }
+
+    #[test]
+    fn every_style_covers_native_sizes_schemes_and_temperature_widths() {
+        for style in IconStyle::ALL {
+            for &size in SIZES {
+                for light in [false, true] {
+                    let one = render_icon(style, size, 8, 0.5, "balanced", light);
+                    let two = render_icon(style, size, 68, 0.5, "balanced", light);
+                    let three = render_icon(style, size, 108, 0.5, "balanced", light);
+                    for icon in [&one, &two, &three] {
+                        assert_eq!(icon.width, size as i32);
+                        assert_eq!(icon.height, size as i32);
+                        assert_eq!(icon.data.len(), (size * size * 4) as usize);
+                        assert!(
+                            pixels_with_panel_contrast(icon, light)
+                                >= ((size * size) / 40).max(5) as usize,
+                            "{style:?} at {size}px has too little contrast on the {} scheme",
+                            if light { "light" } else { "dark" }
+                        );
+                    }
+                    assert_ne!(
+                        one.data, two.data,
+                        "{style:?} lost 1/2-digit behavior at {size}px"
+                    );
+                    assert_ne!(
+                        two.data, three.data,
+                        "{style:?} lost 2/3-digit behavior at {size}px"
+                    );
+                    assert!(
+                        changed_pixels(&one, &two) >= ((size * size) / 64).max(4) as usize,
+                        "{style:?} temperature face is too small at {size}px"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_style_encodes_fan_fraction_and_profile_accent_at_every_size() {
+        for style in IconStyle::ALL {
+            for &size in SIZES {
+                for light in [false, true] {
+                    let stopped = render_icon(style, size, 62, 0.0, "balanced", light);
+                    let half = render_icon(style, size, 62, 0.5, "balanced", light);
+                    let full = render_icon(style, size, 62, 1.0, "balanced", light);
+                    assert_ne!(
+                        stopped.data, half.data,
+                        "{style:?} ignores partial fan speed at {size}px"
+                    );
+                    assert_ne!(
+                        half.data, full.data,
+                        "{style:?} cannot distinguish half/full fan at {size}px"
+                    );
+                    let performance = render_icon(style, size, 62, 1.0, "performance", light);
+                    assert_ne!(
+                        full.data, performance.data,
+                        "{style:?} ignores the profile accent at {size}px"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_style_keeps_extreme_custom_colours_legible_on_both_schemes() {
+        for style in IconStyle::ALL {
+            for &size in SIZES {
+                for light in [false, true] {
+                    let black = render_icon_with_custom(
+                        style,
+                        size,
+                        62,
+                        0.72,
+                        "custom",
+                        light,
+                        Some([0, 0, 0]),
+                    );
+                    let white = render_icon_with_custom(
+                        style,
+                        size,
+                        62,
+                        0.72,
+                        "custom",
+                        light,
+                        Some([255, 255, 255]),
+                    );
+                    assert_ne!(
+                        black.data, white.data,
+                        "{style:?} drops extreme custom colours at {size}px"
+                    );
+                    for (name, icon) in [("black", &black), ("white", &white)] {
+                        assert!(
+                            pixels_with_panel_contrast(icon, light)
+                                >= ((size * size) / 40).max(5) as usize,
+                            "{style:?} {name} custom colour loses contrast at {size}px on the {} scheme",
+                            if light { "light" } else { "dark" }
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn collection_has_distinct_panel_size_compositions() {
+        let mut signatures = std::collections::HashSet::new();
+        for style in IconStyle::ALL {
+            let icon = render_icon(style, 24, 68, 0.55, "balanced", false);
+            assert!(
+                signatures.insert(icon.data),
+                "{style:?} duplicates another theme's 24px composition"
+            );
+        }
     }
 
     #[test]
@@ -438,7 +667,7 @@ mod tests {
     #[test]
     fn custom_preset_colour_drives_both_artwork_styles_only_in_custom_mode() {
         let violet = Some([0x7C, 0x3A, 0xED]);
-        for style in [IconStyle::Digits, IconStyle::Dial] {
+        for style in IconStyle::ALL {
             let default = render_icon_with_custom(style, 24, 62, 0.72, "custom", false, None);
             let overridden = render_icon_with_custom(style, 24, 62, 0.72, "custom", false, violet);
             assert_ne!(
@@ -541,6 +770,15 @@ mod tests {
                     IconStyle::Dial => {
                         crate::dial::render_pixmap(size, temp, 0.72, "performance", light_scheme)
                     }
+                    style => crate::collection::render_pixmap_with_custom(
+                        style,
+                        size,
+                        temp,
+                        0.72,
+                        "performance",
+                        light_scheme,
+                        None,
+                    ),
                 };
                 let zoom = (96.0 / size as f32).max(1.0);
                 let x = column as f32 * cell_w as f32 + (cell_w as f32 - size as f32 * zoom) / 2.0;

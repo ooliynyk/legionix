@@ -162,6 +162,14 @@ pub fn ui_text(lang: Lang) -> UiText {
         tray_icon_style_desc: s("settings.tray_icon_style_desc", lang),
         tray_icon_digits: s("tray.icon_style_digits", lang),
         tray_icon_dial: s("tray.icon_style_dial", lang),
+        tray_icon_brasswork: s("tray.icon_style_brasswork", lang),
+        tray_icon_wasteland_terminal: s("tray.icon_style_wasteland_terminal", lang),
+        tray_icon_zone_detector: s("tray.icon_style_zone_detector", lang),
+        tray_icon_nixie_bank: s("tray.icon_style_nixie_bank", lang),
+        tray_icon_reactor_hex: s("tray.icon_style_reactor_hex", lang),
+        tray_icon_cyberdeck: s("tray.icon_style_cyberdeck", lang),
+        tray_icon_blueprint: s("tray.icon_style_blueprint", lang),
+        tray_icon_industrial_stencil: s("tray.icon_style_industrial_stencil", lang),
         auto_profile_desc: s("settings.auto_profile_desc", lang),
         auto_profile_ac: s("settings.auto_profile_ac", lang),
         auto_profile_battery: s("settings.auto_profile_battery", lang),
@@ -309,6 +317,71 @@ mod tests {
                 assert!(
                     !value.contains("settings.") && !value.contains("time."),
                     "unresolved dashboard refresh label in {}: {value}",
+                    lang.code()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn tray_theme_selector_exposes_every_localized_style_semantically() {
+        i_slint_backend_testing::init_no_event_loop();
+        for lang in [Lang::En, Lang::Uk] {
+            let text = ui_text(lang);
+            let accessible_label = text.tray_icon_style.to_string();
+            let labels = [
+                text.tray_icon_digits.to_string(),
+                text.tray_icon_dial.to_string(),
+                text.tray_icon_brasswork.to_string(),
+                text.tray_icon_wasteland_terminal.to_string(),
+                text.tray_icon_zone_detector.to_string(),
+                text.tray_icon_nixie_bank.to_string(),
+                text.tray_icon_reactor_hex.to_string(),
+                text.tray_icon_cyberdeck.to_string(),
+                text.tray_icon_blueprint.to_string(),
+                text.tray_icon_industrial_stencil.to_string(),
+            ];
+            assert_eq!(
+                labels.len(),
+                legionix_core::gui_config::TRAY_ICON_STYLE_VALUES.len()
+            );
+            assert!(
+                labels.iter().all(|label| !label.contains("tray.")),
+                "unresolved tray theme label in {}",
+                lang.code()
+            );
+            assert_eq!(
+                labels
+                    .iter()
+                    .collect::<std::collections::HashSet<_>>()
+                    .len(),
+                labels.len(),
+                "tray theme labels must be distinct in {}",
+                lang.code()
+            );
+
+            let app = AppWindow::new().expect("create headless AppWindow");
+            app.set_t(text);
+            app.set_page(4);
+            app.set_settings_active_tab(2);
+            app.set_text_scale(1.3);
+            app.window().set_size(PhysicalSize::new(780, 700));
+            slint::platform::update_timers_and_animations();
+
+            for (index, expected) in labels.iter().enumerate() {
+                app.set_tray_icon_style_index(index as i32);
+                slint::platform::update_timers_and_animations();
+                let selector =
+                    ElementHandle::find_by_accessible_label(&app, accessible_label.as_str())
+                        .find(|element| {
+                            element.accessible_role()
+                                == Some(i_slint_backend_testing::AccessibleRole::Combobox)
+                        })
+                        .expect("tray theme ComboBox");
+                assert_eq!(
+                    selector.accessible_value().as_deref(),
+                    Some(expected.as_str()),
+                    "wrong semantic tray theme value at index {index} in {}",
                     lang.code()
                 );
             }

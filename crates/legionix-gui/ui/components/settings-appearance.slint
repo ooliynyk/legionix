@@ -44,7 +44,18 @@ export component SettingsAppearance inherits VerticalLayout {
         ComboBox {
             accessible-label: root.t.tray-icon-style;
             width: 200px;
-            model: [root.t.tray-icon-digits, root.t.tray-icon-dial];
+            model: [
+                root.t.tray-icon-digits,
+                root.t.tray-icon-dial,
+                root.t.tray-icon-brasswork,
+                root.t.tray-icon-wasteland-terminal,
+                root.t.tray-icon-zone-detector,
+                root.t.tray-icon-nixie-bank,
+                root.t.tray-icon-reactor-hex,
+                root.t.tray-icon-cyberdeck,
+                root.t.tray-icon-blueprint,
+                root.t.tray-icon-industrial-stencil,
+            ];
             current-index: root.tray-icon-style-index;
             selected(v) => { root.set-tray-icon-style(self.current-index); }
         }

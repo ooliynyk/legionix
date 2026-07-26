@@ -669,7 +669,9 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
         };
         app.set_profile_on_ac_index(profile_index_of(&config.profile_on_ac));
         app.set_profile_on_battery_index(profile_index_of(&config.profile_on_battery));
-        app.set_tray_icon_style_index(i32::from(config.tray_icon_style == "dial"));
+        app.set_tray_icon_style_index(legionix_core::gui_config::tray_icon_style_index(
+            &config.tray_icon_style,
+        ) as i32);
         let mut auto_profile_options: Vec<SharedString> = vec![app.get_t().auto_profile_off];
         auto_profile_options.extend(choices_display.iter().cloned());
         app.set_auto_profile_options(ModelRc::new(VecModel::from(auto_profile_options)));

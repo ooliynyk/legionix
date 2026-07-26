@@ -102,6 +102,40 @@ pub fn draw_compact_number(
             .map(|ch| COMPACT_DIGITS[(ch - b'0') as usize])
             .collect::<Vec<_>>()
     };
+    draw_pixel_patterns(pixmap, &patterns, cx, cy, pixel, color);
+}
+
+/// Draw the exact value with the native 3×5 pixel face.
+///
+/// Theme artwork with a full-width rectangular readout can fit all three
+/// digits at panel sizes, unlike the compact centre of the dial. Keeping this
+/// separate from `draw_compact_number` preserves the dial's honest `HI`
+/// fallback while giving stencil/terminal themes a distinct numeral face.
+pub fn draw_pixel_number(
+    pixmap: &mut PixmapMut,
+    value: u32,
+    cx: f32,
+    cy: f32,
+    pixel: f32,
+    color: Color,
+) {
+    let patterns = value
+        .min(999)
+        .to_string()
+        .bytes()
+        .map(|ch| COMPACT_DIGITS[(ch - b'0') as usize])
+        .collect::<Vec<_>>();
+    draw_pixel_patterns(pixmap, &patterns, cx, cy, pixel, color);
+}
+
+fn draw_pixel_patterns(
+    pixmap: &mut PixmapMut,
+    patterns: &[[u8; 5]],
+    cx: f32,
+    cy: f32,
+    pixel: f32,
+    color: Color,
+) {
     let pixel = pixel.max(1.0).round();
     let glyph_w = 3.0 * pixel;
     let gap = pixel;
@@ -112,9 +146,9 @@ pub fn draw_compact_number(
     paint.set_color(color);
     paint.anti_alias = false;
 
-    for (digit_index, digit) in patterns.into_iter().enumerate() {
+    for (digit_index, digit) in patterns.iter().enumerate() {
         let x = origin_x + digit_index as f32 * (glyph_w + gap);
-        for (row, bits) in digit.into_iter().enumerate() {
+        for (row, bits) in digit.iter().copied().enumerate() {
             for column in 0..3 {
                 if bits & (1 << (2 - column)) == 0 {
                     continue;
@@ -125,7 +159,7 @@ pub fn draw_compact_number(
                     pixel,
                     pixel,
                 )
-                .expect("compact digit cell");
+                .expect("pixel digit cell");
                 pixmap.fill_rect(rect, &paint, Transform::identity(), None);
             }
         }

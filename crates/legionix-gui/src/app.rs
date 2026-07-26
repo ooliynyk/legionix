@@ -2289,13 +2289,17 @@ impl AppState {
         {
             let weak = self.weak.clone();
             app.on_set_tray_icon_style(move |index| {
+                let value = legionix_core::gui_config::tray_icon_style_value(
+                    usize::try_from(index).unwrap_or(0),
+                );
+                let resolved_index = legionix_core::gui_config::tray_icon_style_index(value) as i32;
                 if let Err(error) = legionix_core::GuiConfig::update(|config| {
-                    config.tray_icon_style = if index == 1 { "dial" } else { "digits" }.to_string();
+                    config.tray_icon_style = value.to_string();
                 }) {
                     log::warn!("tray icon style persistence failed: {error}");
                 }
                 if let Some(app) = weak.upgrade() {
-                    app.set_tray_icon_style_index(index);
+                    app.set_tray_icon_style_index(resolved_index);
                 }
             });
         }

@@ -5,8 +5,11 @@ Standalone SNI tray process. No Slint — ksni + tiny-skia, a few MB resident.
 ## Owns
 
 - `render.rs` — "digits" style (default): full-height temperature digits +
-  profile-coloured fan underline; `IconStyle` enum + dispatch.
+  profile-coloured fan underline; `IconStyle` enum + dispatch for every style.
 - `dial.rs` — "dial" style: digits inside a flat fan-speed ring.
+- `collection.rs` — eight original instrument styles: Brasswork, Wasteland
+  Terminal, Zone Detector, Nixie Bank, Reactor Hex, Cyberdeck, Blueprint and
+  Industrial Stencil. Each owns a distinct silhouette and fan vocabulary.
 - `segdigits.rs` — shared glyph drawing (7-segment + integer pixel font).
 - `automation.rs` — process-triggered rules (`app_profile_rules`), evaluated
   every tick. `main.rs` owns AC-transition state and the shared executor. The
@@ -40,6 +43,9 @@ Standalone SNI tray process. No Slint — ksni + tiny-skia, a few MB resident.
   names are exe basenames (argv0 fallback) with `comm` kept as an alias.
 - Icon style persists as `tray_icon_style` in core's `GuiConfig`; the tray
   re-reads it every refresh tick, the context menu writes it.
+- Persisted icon identifiers and GUI order come from core's append-only
+  `TRAY_ICON_STYLE_VALUES`. Existing strings must never be renamed or reordered;
+  unknown values degrade to `digits`.
 
 ## Local contracts
 
@@ -60,9 +66,13 @@ Standalone SNI tray process. No Slint — ksni + tiny-skia, a few MB resident.
   path — a validated per-preset accent while Custom is active, otherwise the
   profile accent, blending into alarm red between 80–92°C. Invalid preset
   colours fall back; never colour one signal without the other.
-- **Both styles stay in sync**: a new signal (e.g. a new profile accent)
-  lands in `render.rs` and `dial.rs` in the same change; shared bits go
-  through `render::accent` / `segdigits`.
+- **All styles stay in sync**: a new signal (e.g. a new profile accent)
+  lands in every renderer in the same change; shared bits go through
+  `render::accent` / `segdigits`.
+- **Collection proof**: every style must pass the deterministic size × panel
+  scheme × temperature-width × fan × profile × extreme-custom-colour matrix.
+  Geometry/coverage/contrast tests are authoritative when a task prohibits
+  creating preview images.
 - **Visual changes ship with proof**: regenerate the preview sheets
   (`cargo test -p legionix-tray --release -- --ignored writes_visual_preview_sheet`,
   outputs `/tmp/legionix-tray-preview-{digits,dial}.png`) and look at them
