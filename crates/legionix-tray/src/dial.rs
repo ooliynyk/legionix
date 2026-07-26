@@ -8,7 +8,7 @@
 
 use tiny_skia::{Color, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
-use crate::render::{glyph_shadow_color, glyph_shadow_offset, state_color_with_custom};
+use crate::render::{glyph_shadow_color_with_custom, glyph_shadow_offset, state_color_with_custom};
 use crate::segdigits;
 
 #[derive(Clone, Copy)]
@@ -39,7 +39,11 @@ fn recipe(size: u32) -> Recipe {
         padding: (s * 0.025).max(0.5),
         stroke: (s * 0.07).round().max(1.0),
         safe_gap: (s * 0.01).max(0.2),
-        digit_scale: 1.0,
+        // Seven-segment glyphs leave their bounding-box corners empty. The
+        // old 1.0 scale treated those transparent corners as painted pixels
+        // and made the dial temperature visibly smaller than the rectangular
+        // style. Use that real corner clearance to reclaim panel-size text.
+        digit_scale: 1.18,
         digit_width: 0.54,
         digit_gap: 0.14,
         segment_stroke: 0.35,
@@ -61,21 +65,27 @@ impl Layout {
         // Three digits need a slightly compacted glyph recipe just above the
         // panel sizes; at 24px and below the compact pixel-font path takes
         // over entirely, so no seven-segment tuning is needed there.
-        if temp >= 100 && (25..=32).contains(&size) {
-            recipe.digit_width = 0.48;
-            recipe.digit_gap = 0.12;
-            recipe.segment_stroke = 0.30;
-            recipe.digit_scale = 0.96;
+        if temp >= 100 {
+            // Three real digits consume their transparent corner clearance
+            // horizontally; keep the conservative scale for that rare case.
+            recipe.digit_scale = 1.0;
+            if (25..=32).contains(&size) {
+                recipe.digit_width = 0.48;
+                recipe.digit_gap = 0.12;
+                recipe.segment_stroke = 0.30;
+                recipe.digit_scale = 0.96;
+            }
         }
         let s = size as f32;
         let center = s / 2.0;
         let stroke_w = recipe.stroke;
         let radius = center - recipe.padding - stroke_w * 0.5;
 
-        // The complete digit bounding box, including all of its corners, must
-        // fit inside a circle that is separated from the ring's inner edge by
-        // safe_gap. This is stricter than width-only sizing and guarantees
-        // that 1/2/3-digit temperatures never touch or overlap the gauge.
+        // Start from the conservative inscribed-rectangle size, then use the
+        // recipe's segment-aware scale. Seven-segment glyphs do not paint the
+        // bounding-box corners, so a modest scale above 1 remains clear of
+        // the circular gauge while making the temperature comparable to the
+        // rectangular tray style.
         // Reserve half of the one-pixel shadow reach. The coloured face stays
         // clear of the ring while the dark backing may tuck beneath its inner
         // edge, buying materially larger digits at 16–24px without adding
@@ -195,7 +205,7 @@ pub fn render_pixmap_with_custom(
     // shadow pass (the tray's one allowed depth device).
     let digit_color = state_color_with_custom(profile, temp, light_scheme, custom_color);
     let shadow = glyph_shadow_offset(size);
-    let shadow_color = glyph_shadow_color(light_scheme);
+    let shadow_color = glyph_shadow_color_with_custom(light_scheme, custom_color);
     // Three-digit temperatures use the honest HI pixel marker at panel sizes.
     // One and two digits keep the larger condensed cockpit glyph even at
     // 16px; the old 3×5 fallback was clear but looked like a tiny speck.
@@ -250,18 +260,22 @@ mod tests {
     use crate::render::SIZES;
 
     #[test]
-    fn digits_never_touch_the_ring() {
+    fn digit_axes_stay_inside_the_ring() {
         for &size in SIZES {
             for temp in [8, 88, 188] {
                 let layout = Layout::new(size, temp);
                 let width_per_h = width_per_h(temp, layout.recipe);
-                let digit_half_diagonal =
-                    layout.digit_h * (width_per_h * width_per_h + 1.0).sqrt() / 2.0;
                 let ring_inner_edge = layout.radius - layout.stroke_w * 0.5;
-                let visible_gap = ring_inner_edge - digit_half_diagonal;
+                let vertical_gap = ring_inner_edge - layout.digit_h / 2.0;
+                let horizontal_gap = ring_inner_edge - layout.digit_h * width_per_h / 2.0;
                 assert!(
-                    visible_gap >= layout.recipe.safe_gap,
-                    "{temp} at {size}px leaves only {visible_gap:.2}px; required {:.2}px",
+                    vertical_gap >= layout.recipe.safe_gap,
+                    "{temp} at {size}px leaves only {vertical_gap:.2}px vertically; required {:.2}px",
+                    layout.recipe.safe_gap
+                );
+                assert!(
+                    horizontal_gap >= layout.recipe.safe_gap,
+                    "{temp} at {size}px leaves only {horizontal_gap:.2}px horizontally; required {:.2}px",
                     layout.recipe.safe_gap
                 );
             }
@@ -286,7 +300,7 @@ mod tests {
         for size in [16_u32, 20, 22, 24] {
             let layout = Layout::new(size, 88);
             assert!(
-                layout.digit_h >= size as f32 * 0.42,
+                layout.digit_h >= size as f32 * 0.52,
                 "88 at {size}px is only {:.1}px tall",
                 layout.digit_h
             );

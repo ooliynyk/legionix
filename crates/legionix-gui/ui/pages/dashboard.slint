@@ -1,4 +1,4 @@
-import { ComboBox, ScrollView } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
 import { UiText, FanEntry, TempEntry, GpuEntry } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { Tooltip } from "../tooltip.slint";
@@ -7,6 +7,7 @@ import { QuickActionCard, CenteredIcon } from "../components/quick-action-card.s
 import { DashboardTelemetry } from "../components/dashboard-telemetry.slint";
 import { DashboardQuickToggles } from "../components/dashboard-quick-toggles.slint";
 import { GpuModeSelector } from "../components/gpu-mode-selector.slint";
+import { DashboardDropdown } from "../components/dashboard-dropdown.slint";
 
 export component DashboardPage inherits VerticalLayout {
     in property <UiText> t;
@@ -24,6 +25,9 @@ export component DashboardPage inherits VerticalLayout {
     in property <string> ac-state;
     in property <string> profile;
     in property <string> active-preset-name;
+    in property <color> active-preset-tray-color: Theme.tray-custom-default;
+    in property <bool> active-preset-has-tray-color: false;
+    in property <bool> active-preset-dark-color-text: false;
     in property <[string]> presets;
     in property <int> active-preset-index: -1;
     in property <bool> preset-applying: false;
@@ -132,7 +136,7 @@ export component DashboardPage inherits VerticalLayout {
                     border-radius: 6px;
                     background: gear-ta.has-hover ? Theme.bg-hover : transparent;
                     Icon {
-                        source: @image-url("../../assets/icons/settings.svg");
+                        source: @image-url("../../assets/icons/sliders-horizontal.svg");
                         tint: Theme.text-secondary;
                         size: 18px;
                         x: (parent.width - self.width) / 2;
@@ -160,12 +164,11 @@ export component DashboardPage inherits VerticalLayout {
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 0;
-                ComboBox {
-                    accessible-label: root.t.platform-profile;
-                    width: 160px;
+                profile-combo := DashboardDropdown {
+                    a11y-label: root.t.platform-profile;
                     model: root.choices-display.length > 0 ? root.choices-display : root.choices;
                     current-index: root.profile-index;
-                    selected(v) => { root.set-profile(root.choices[self.current-index]); }
+                    selected(_, index) => { root.set-profile(root.choices[index]); }
                 }
             }
         }
@@ -204,14 +207,16 @@ export component DashboardPage inherits VerticalLayout {
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 0;
-                preset-combo := ComboBox {
-                    accessible-label: root.t.preset-active;
-                    width: min(240px, max(160px, root.width / 3));
+                preset-combo := DashboardDropdown {
+                    a11y-label: root.t.preset-active;
                     model: root.presets;
                     current-index: root.active-preset-index >= 0 ? root.active-preset-index : 0;
                     enabled: !root.preset-applying;
-                    selected(name) => {
-                        if (self.current-index != root.active-preset-index) {
+                    accented: root.active-preset-has-tray-color;
+                    accent: root.active-preset-tray-color;
+                    dark-accent-text: root.active-preset-dark-color-text;
+                    selected(name, index) => {
+                        if (index != root.active-preset-index) {
                             root.apply-preset(name);
                         }
                     }
@@ -259,7 +264,7 @@ export component DashboardPage inherits VerticalLayout {
                     border-radius: 6px;
                     background: gpu-settings-ta.has-hover ? Theme.bg-hover : transparent;
                     Icon {
-                        source: @image-url("../../assets/icons/settings.svg");
+                        source: @image-url("../../assets/icons/sliders-horizontal.svg");
                         tint: Theme.text-secondary;
                         size: 18px;
                         x: (parent.width - self.width) / 2;
@@ -286,7 +291,7 @@ export component DashboardPage inherits VerticalLayout {
                 }
             }
             GpuModeSelector {
-                width: min(240px, max(160px, root.width / 3));
+                width: Theme.dashboard-action-control-width;
                 control-width: self.width;
                 t: root.t;
                 gpu-mode-index: root.gpu-mode-index;

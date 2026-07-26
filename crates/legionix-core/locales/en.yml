@@ -322,6 +322,12 @@ preset:
   source: Performance parameters
   source_current: Current slider values
   load_builtin: Use built-in profile parameters
+  leave_title: Finish preset changes?
+  leave_message_save: Save these preset changes before continuing.
+  leave_message_apply: Apply the selected preset to the device before continuing.
+  leave_message_both: Apply these changes to the device and save them to the preset before continuing.
+  apply_save: Apply and save
+  leave_discard: Discard and continue
   partial_source: "%{profile} (known firmware values only)"
   baseline_loaded: "Loaded built-in %{profile} parameters — review them, then Save or create a preset."
   baseline_missing: "No compatible built-in parameters are available for %{profile}."

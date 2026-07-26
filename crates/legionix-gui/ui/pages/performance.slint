@@ -44,7 +44,7 @@ export component PerformancePage inherits VerticalLayout {
     callback rename-preset(string, string);
     callback set-preset-tray-color(string, string);
     callback load-preset-source(int);
-    callback combo-changed(string);
+    callback preset-selection-requested(string, int);
     callback import-file();
     callback import-llt();
     out property <bool> preset-toolbar-layout-ok: preset-toolbar.layout-ok;
@@ -71,20 +71,6 @@ export component PerformancePage inherits VerticalLayout {
     Text { text: root.t.performance; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 700; overflow: elide; }
     Text { text: root.t.perf-hint; color: Theme.text-secondary; font-size: Theme.font-caption; wrap: word-wrap; }
 
-    // Debounce editor previews: rapid cycling should not repeatedly rebuild
-    // slider rows. Preview never writes hardware or changes active state.
-    property <string> pending-preset;
-    load-debounce := Timer {
-        interval: 300ms;
-        running: false;
-        triggered => {
-            self.running = false;
-            if (root.pending-preset != "") {
-                root.preview-preset(root.pending-preset);
-            }
-        }
-    }
-
     preset-toolbar := PerfPresetToolbar {
         t: root.t;
         presets: root.presets;
@@ -96,15 +82,12 @@ export component PerformancePage inherits VerticalLayout {
         selected-preset-has-tray-color: root.selected-preset-has-tray-color;
         active-preset-name: root.active-preset-name;
         has-dirty: root.has-dirty;
+        has-writes: root.has-writes;
+        preset-live-dirty: root.preset-live-dirty;
         baseline-source-pending: root.baseline-source-pending;
         preset-editor-ready: root.preset-editor-ready;
         preset-applying: root.preset-applying;
-        preset-selected(v) => {
-            root.pending-preset = v;
-            root.combo-changed(v);
-            load-debounce.running = false;
-            load-debounce.running = true;
-        }
+        preset-selected(v, index) => { root.preset-selection-requested(v, index); }
         apply-preset(n) => { root.apply-preset(n); }
         create-preset(n, source) => { root.create-preset(n, source); }
         clone-preset(source, n) => { root.clone-preset(source, n); }

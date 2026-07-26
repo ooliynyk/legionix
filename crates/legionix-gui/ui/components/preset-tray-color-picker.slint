@@ -46,53 +46,259 @@ export component PresetTrayColorPicker inherits VerticalLayout {
         font-size: Theme.font-caption;
         wrap: word-wrap;
     }
+    // Five compact rows cover neutral, cool, neon, warm, and green accents.
+    // Arbitrary #RRGGBB input remains available below.
     HorizontalLayout {
         spacing: Theme.control-gap * 2 / 3;
         ColorSwatch {
+            swatch: Theme.tray-black;
+            hex: "#0B0B0F";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-graphite;
+            hex: "#23242A";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-slate;
+            hex: "#475569";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-steel;
+            hex: "#64748B";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-silver;
+            hex: "#A1A1AA";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-pearl;
+            hex: "#E4E4E7";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-cream;
+            hex: "#FFF4E0";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-white;
+            hex: "#FFFFFF";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.control-gap * 2 / 3;
+        ColorSwatch {
+            swatch: Theme.tray-ice;
+            hex: "#B8D8E8";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
             swatch: Theme.tray-cyan;
-            hex: "#00C2FF";
+            hex: "#55B6C7";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-sky;
+            hex: "#6FAFD6";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-azure;
+            hex: "#4F91C4";
             selected-hex: root.selected-hex;
             clicked(value) => { root.set-color(value); }
         }
         ColorSwatch {
             swatch: Theme.tray-blue;
-            hex: "#2979FF";
+            hex: "#5277B8";
             selected-hex: root.selected-hex;
             clicked(value) => { root.set-color(value); }
         }
         ColorSwatch {
+            swatch: Theme.tray-cobalt;
+            hex: "#4B5FA8";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-indigo;
+            hex: "#5D5B9E";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-midnight;
+            hex: "#3F4F7A";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.control-gap * 2 / 3;
+        ColorSwatch {
             swatch: Theme.tray-violet;
-            hex: "#7C3AED";
+            hex: "#7663A8";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-purple;
+            hex: "#8B6FB0";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-lavender;
+            hex: "#A68BBF";
             selected-hex: root.selected-hex;
             clicked(value) => { root.set-color(value); }
         }
         ColorSwatch {
             swatch: Theme.tray-magenta;
-            hex: "#C04CFF";
+            hex: "#9D6AA8";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-fuchsia;
+            hex: "#B06C9F";
             selected-hex: root.selected-hex;
             clicked(value) => { root.set-color(value); }
         }
         ColorSwatch {
             swatch: Theme.tray-pink;
-            hex: "#FF2D95";
+            hex: "#C77698";
             selected-hex: root.selected-hex;
             clicked(value) => { root.set-color(value); }
         }
         ColorSwatch {
+            swatch: Theme.tray-rose;
+            hex: "#C9828C";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-hot-red;
+            hex: "#B95F70";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.control-gap * 2 / 3;
+        ColorSwatch {
             swatch: Theme.tray-red;
-            hex: "#FF453A";
+            hex: "#B85C57";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-coral;
+            hex: "#C97A70";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-vermilion;
+            hex: "#C86F4D";
             selected-hex: root.selected-hex;
             clicked(value) => { root.set-color(value); }
         }
         ColorSwatch {
             swatch: Theme.tray-orange;
-            hex: "#FF7A2F";
+            hex: "#C98252";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-tangerine;
+            hex: "#D09354";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-amber;
+            hex: "#C99A5B";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-gold;
+            hex: "#C7A75B";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-yellow;
+            hex: "#D0BB73";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.control-gap * 2 / 3;
+        ColorSwatch {
+            swatch: Theme.tray-acid;
+            hex: "#A8B96A";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-lime;
+            hex: "#8FAF63";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-chartreuse;
+            hex: "#72A86C";
             selected-hex: root.selected-hex;
             clicked(value) => { root.set-color(value); }
         }
         ColorSwatch {
             swatch: Theme.tray-green;
-            hex: "#32D74B";
+            hex: "#5FA878";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-emerald;
+            hex: "#4D9A7B";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-teal;
+            hex: "#4F9692";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-turquoise;
+            hex: "#55A8A0";
+            selected-hex: root.selected-hex;
+            clicked(value) => { root.set-color(value); }
+        }
+        ColorSwatch {
+            swatch: Theme.tray-mint;
+            hex: "#82B8A8";
             selected-hex: root.selected-hex;
             clicked(value) => { root.set-color(value); }
         }

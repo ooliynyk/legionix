@@ -14,6 +14,7 @@ export component NavItem inherits Rectangle {
     ta := TouchArea {
         accessible-role: button;
         accessible-label: root.label;
+        accessible-action-default => { root.clicked(); }
         clicked => { root.clicked(); }
     }
 

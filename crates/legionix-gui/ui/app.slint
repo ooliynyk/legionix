@@ -16,6 +16,7 @@ import { ClampDialog } from "components/clamp-dialog.slint";
 import { InstallUpdateDialog } from "components/install-update-dialog.slint";
 import { InstallerProgressDialog } from "components/installer-progress-dialog.slint";
 import { DgpuActionDialog } from "components/dgpu-action-dialog.slint";
+import { PresetLeaveDialog } from "components/preset-leave-dialog.slint";
 import { DashboardPage } from "pages/dashboard.slint";
 import { PerformancePage } from "pages/performance.slint";
 import { BatteryPage } from "pages/battery.slint";
@@ -160,11 +161,26 @@ export component AppWindow inherits Window {
     in property <[AppRuleRow]> app-rules: [];
     in property <int> active-preset-index: -1;
     in property <string> active-preset-name: "";
+    in property <color> active-preset-tray-color: Theme.tray-custom-default;
+    in property <bool> active-preset-has-tray-color: false;
+    in property <bool> active-preset-dark-color-text: false;
     in-out property <int> selected-preset-index: -1;
     in-out property <color> selected-preset-tray-color: Theme.tray-custom-default;
     in-out property <string> selected-preset-tray-color-hex;
     in-out property <bool> selected-preset-has-tray-color: false;
     in-out property <bool> preset-applying: false;
+    changed preset-applying => {
+        if root.preset-leave-action-running
+            && !self.preset-applying
+            && !root.clamp-shown {
+            if root.preset-leave-needed {
+                root.preset-leave-action-running = false;
+                root.preset-leave-shown = true;
+            } else {
+                root.finish-preset-leave();
+            }
+        }
+    }
     in property <bool> custom-profile-available: false;
     in property <string> device-model: "";
     in property <string> app-version: "";
@@ -193,6 +209,7 @@ export component AppWindow inherits Window {
     callback apply-firmware-profile-attrs();
     callback reset-changes();
     callback apply-preset(string);
+    callback apply-save-preset(string);
     callback apply-stored-preset(string);
     callback preview-preset(string);
     callback export-preset(string);
@@ -206,6 +223,133 @@ export component AppWindow inherits Window {
     callback load-preset-source(int);
     callback import-file();
     callback import-llt();
+    out property <bool> preset-leave-dialog-visible: root.preset-leave-shown;
+    property <bool> preset-leave-shown: false;
+    property <bool> preset-leave-action-running: false;
+    property <int> preset-leave-pending-page: -1;
+    property <string> preset-leave-pending-name;
+    property <int> preset-leave-pending-index: -1;
+    property <string> preset-preview-pending-name;
+    property <bool> preset-live-save-only:
+        root.preset-live-dirty
+        && root.selected-preset-name == root.active-preset-name
+        && !root.has-dirty
+        && !root.preset-baseline-pending;
+    property <bool> preset-leave-save-needed:
+        root.has-dirty || root.preset-baseline-pending || root.preset-live-save-only;
+    property <bool> preset-leave-apply-needed:
+        root.has-writes && !root.preset-live-save-only;
+    property <bool> preset-leave-needed:
+        root.preset-editor-ready
+        && (root.preset-leave-save-needed || root.preset-leave-apply-needed);
+
+    function commit-page(target: int) {
+        root.page = target;
+        if target == 1 {
+            root.refresh-attrs();
+        }
+    }
+
+    function request-page(target: int) {
+        if target == root.page {
+            return;
+        }
+        if root.page == 1 && root.preset-leave-needed {
+            root.preset-leave-pending-page = target;
+            root.preset-leave-pending-name = "";
+            root.preset-leave-pending-index = -1;
+            root.preset-leave-shown = true;
+        } else {
+            root.commit-page(target);
+        }
+    }
+
+    function commit-preset-selection(name: string, index: int) {
+        root.selected-preset-name = name;
+        root.selected-preset-index = index;
+        if root.preset-baseline-target != name {
+            root.preset-baseline-source = "";
+            root.preset-baseline-target = "";
+        }
+        root.preset-preview-pending-name = name;
+        preset-preview-debounce.running = false;
+        preset-preview-debounce.running = true;
+    }
+
+    public function request-preset-selection(name: string, index: int) {
+        if name == root.selected-preset-name {
+            return;
+        }
+        if root.preset-leave-needed {
+            root.preset-leave-pending-page = -1;
+            root.preset-leave-pending-name = name;
+            root.preset-leave-pending-index = index;
+            root.preset-leave-shown = true;
+        } else {
+            root.commit-preset-selection(name, index);
+        }
+    }
+
+    function finish-preset-leave() {
+        let target-page = root.preset-leave-pending-page;
+        let target-name = root.preset-leave-pending-name;
+        let target-index = root.preset-leave-pending-index;
+        root.preset-leave-shown = false;
+        root.preset-leave-action-running = false;
+        root.preset-leave-pending-page = -1;
+        root.preset-leave-pending-name = "";
+        root.preset-leave-pending-index = -1;
+        if target-name != "" {
+            root.commit-preset-selection(target-name, target-index);
+        } else if target-page >= 0 {
+            root.commit-page(target-page);
+        }
+    }
+
+    function resolve-preset-leave() {
+        root.preset-leave-shown = false;
+        root.preset-leave-action-running = true;
+        if root.preset-leave-save-needed && root.preset-leave-apply-needed {
+            root.apply-save-preset(root.selected-preset-name);
+        } else if root.preset-leave-save-needed {
+            root.save-preset(root.selected-preset-name);
+        } else {
+            root.apply-preset(root.selected-preset-name);
+        }
+        if !root.preset-applying && !root.clamp-shown {
+            if root.preset-leave-needed {
+                root.preset-leave-action-running = false;
+                root.preset-leave-shown = true;
+            } else {
+                root.finish-preset-leave();
+            }
+        }
+    }
+
+    function discard-preset-leave() {
+        root.reset-changes();
+        root.finish-preset-leave();
+    }
+
+    function cancel-preset-leave() {
+        root.preset-leave-shown = false;
+        root.preset-leave-action-running = false;
+        root.preset-leave-pending-page = -1;
+        root.preset-leave-pending-name = "";
+        root.preset-leave-pending-index = -1;
+    }
+
+    preset-preview-debounce := Timer {
+        interval: 300ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if root.preset-preview-pending-name != "" {
+                root.preview-preset(root.preset-preview-pending-name);
+                root.preset-preview-pending-name = "";
+            }
+        }
+    }
     in-out property <bool> conflict-shown: false;
     in-out property <string> conflict-message;
     callback conflict-overwrite();
@@ -589,31 +733,31 @@ export component AppWindow inherits Window {
                     icon-source: @image-url("../assets/icons/layout-dashboard.svg");
                     label: root.t.dashboard;
                     active: root.page == 0;
-                    clicked => { root.page = 0; }
+                    clicked => { root.request-page(0); }
                 }
                 NavItem {
                     icon-source: @image-url("../assets/icons/sliders-horizontal.svg");
                     label: root.t.performance;
                     active: root.page == 1;
-                    clicked => { root.page = 1; root.refresh-attrs(); }
+                    clicked => { root.request-page(1); }
                 }
                 NavItem {
                     icon-source: @image-url("../assets/icons/battery.svg");
                     label: root.t.battery;
                     active: root.page == 2;
-                    clicked => { root.page = 2; }
+                    clicked => { root.request-page(2); }
                 }
                 NavItem {
                     icon-source: @image-url("../assets/icons/info.svg");
                     label: root.t.system;
                     active: root.page == 3;
-                    clicked => { root.page = 3; }
+                    clicked => { root.request-page(3); }
                 }
                 NavItem {
-                    icon-source: @image-url("../assets/icons/settings.svg");
+                    icon-source: @image-url("../assets/icons/sliders-horizontal.svg");
                     label: root.t.settings;
                     active: root.page == 4;
-                    clicked => { root.page = 4; }
+                    clicked => { root.request-page(4); }
                 }
                 Rectangle { }
                 TouchArea {
@@ -697,16 +841,19 @@ export component AppWindow inherits Window {
                 cpu-temp-frac: root.cpu-temp-frac;
                 fan-frac: root.fan-frac;
                 cpu-freq-frac: root.cpu-freq-frac;
-                open-perf-page => { root.page = 1; }
+                open-perf-page => { root.request-page(1); }
                 open-gpu-settings => {
                     root.settings-active-tab = 1;
-                    root.page = 4;
+                    root.request-page(4);
                 }
                 profile: root.profile;
                 profile-index: root.profile-index;
                 choices: root.choices;
                 choices-display: root.choices-display;
                 active-preset-name: root.active-preset-name;
+                active-preset-tray-color: root.active-preset-tray-color;
+                active-preset-has-tray-color: root.active-preset-has-tray-color;
+                active-preset-dark-color-text: root.active-preset-dark-color-text;
                 presets: root.presets;
                 active-preset-index: root.active-preset-index;
                 preset-applying: root.preset-applying;
@@ -793,12 +940,8 @@ export component AppWindow inherits Window {
                 rename-preset(old-name, new-name) => { root.rename-preset(old-name, new-name); }
                 set-preset-tray-color(name, color) => { root.set-preset-tray-color(name, color); }
                 load-preset-source(source) => { root.load-preset-source(source); }
-                combo-changed(n) => {
-                    root.selected-preset-name = n;
-                    if (root.preset-baseline-target != n) {
-                        root.preset-baseline-source = "";
-                        root.preset-baseline-target = "";
-                    }
+                preset-selection-requested(n, index) => {
+                    root.request-preset-selection(n, index);
                 }
                 import-file => { root.import-file(); }
                 import-llt => { root.import-llt(); }
@@ -957,9 +1100,37 @@ export component AppWindow inherits Window {
         t: root.t;
         shown: root.clamp-shown;
         preset-name: root.clamp-preset-name;
-        apply-only => { root.clamp-apply(); }
-        apply-save => { root.clamp-apply-save(root.clamp-preset-name); }
-        cancel => { root.clamp-cancel(); }
+        apply-only => {
+            root.clamp-apply();
+            if root.preset-leave-action-running && !root.preset-applying {
+                root.preset-leave-action-running = false;
+                root.preset-leave-shown = true;
+            }
+        }
+        apply-save => {
+            root.clamp-apply-save(root.clamp-preset-name);
+            if root.preset-leave-action-running && !root.preset-applying {
+                root.preset-leave-action-running = false;
+                root.preset-leave-shown = true;
+            }
+        }
+        cancel => {
+            root.clamp-cancel();
+            if root.preset-leave-action-running {
+                root.preset-leave-action-running = false;
+                root.preset-leave-shown = true;
+            }
+        }
+    }
+    PresetLeaveDialog {
+        t: root.t;
+        shown: root.preset-leave-shown;
+        need-save: root.preset-leave-save-needed;
+        need-apply: root.preset-leave-apply-needed;
+        busy: root.preset-leave-action-running;
+        primary => { root.resolve-preset-leave(); }
+        discard => { root.discard-preset-leave(); }
+        cancel => { root.cancel-preset-leave(); }
     }
     DgpuActionDialog {
         t: root.t;

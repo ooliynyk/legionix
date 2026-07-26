@@ -44,9 +44,9 @@ impl IconStyle {
     }
 }
 
-/// Saturated accent colour per power profile. The light-scheme variants are
-/// deeper so they retain contrast on light panels; dark panels get the
-/// brighter neon shades. Shared by both icon styles.
+/// Muted accent shade per power profile. The light-scheme variants are
+/// deeper so they retain contrast on light panels; dark panels get softer,
+/// brighter companions without falling back to raw rainbow primaries.
 #[cfg(test)]
 pub(crate) fn accent(profile: &str, light_scheme: bool) -> Color {
     accent_with_custom(profile, light_scheme, None)
@@ -63,14 +63,14 @@ pub(crate) fn accent_with_custom(
         return Color::from_rgba8(r, g, b, 255);
     }
     let (r, g, b) = match (profile, light_scheme) {
-        ("low-power" | "quiet", true) => (0x00, 0x78, 0xD4),
-        ("low-power" | "quiet", false) => (0x22, 0xC7, 0xFF),
-        ("balanced", true) => (0x00, 0x9F, 0x47),
-        ("balanced", false) => (0x42, 0xF5, 0x87),
-        ("performance", true) => (0xF0, 0x45, 0x15),
-        ("performance", false) => (0xFF, 0x7A, 0x2F),
-        ("custom" | "max-power", true) => (0x6D, 0x28, 0xD9),
-        ("custom" | "max-power", false) => (0xC0, 0x4C, 0xFF),
+        ("low-power" | "quiet", true) => (0x42, 0x6F, 0x8F),
+        ("low-power" | "quiet", false) => (0x6F, 0xAF, 0xC1),
+        ("balanced", true) => (0x3F, 0x7A, 0x5B),
+        ("balanced", false) => (0x6F, 0xAE, 0x86),
+        ("performance", true) => (0xA8, 0x50, 0x3D),
+        ("performance", false) => (0xC9, 0x82, 0x52),
+        ("custom" | "max-power", true) => (0x6E, 0x56, 0x8D),
+        ("custom" | "max-power", false) => (0x9D, 0x7C, 0xB2),
         (_, true) => (0x4B, 0x55, 0x63),
         (_, false) => (0xB8, 0xC0, 0xCC),
     };
@@ -98,9 +98,9 @@ pub(crate) fn state_color_with_custom(
 ) -> Color {
     let base = accent_with_custom(profile, light_scheme, custom_color);
     let red = if light_scheme {
-        Color::from_rgba8(0xD3, 0x1F, 0x16, 255)
+        Color::from_rgba8(0xA8, 0x42, 0x3D, 255)
     } else {
-        Color::from_rgba8(0xFF, 0x45, 0x3A, 255)
+        Color::from_rgba8(0xD3, 0x6B, 0x63, 255)
     };
     let t = ((temp as f32 - BLEND_FROM) / (BLEND_TO - BLEND_FROM)).clamp(0.0, 1.0);
     // Exact endpoints: float mixing at t=1.0 is not bit-identical to the
@@ -137,6 +137,22 @@ pub(crate) fn glyph_shadow_color(light_scheme: bool) -> Color {
     }
 }
 
+pub(crate) fn glyph_shadow_color_with_custom(
+    light_scheme: bool,
+    custom_color: Option<[u8; 3]>,
+) -> Color {
+    if let Some([r, g, b]) = custom_color {
+        let brightness = (u32::from(r) * 299 + u32::from(g) * 587 + u32::from(b) * 114) / 1000;
+        if !light_scheme && brightness < 56 {
+            return Color::from_rgba8(0xFF, 0xFF, 0xFF, 135);
+        }
+        if light_scheme && brightness > 215 {
+            return Color::from_rgba8(0x00, 0x00, 0x00, 105);
+        }
+    }
+    glyph_shadow_color(light_scheme)
+}
+
 /// Vertical split of the canvas: digits above, fan underline below, one
 /// pixel-snapped gap between. Returns (digit_area_h, gap, underline_h).
 fn bands(size: u32) -> (f32, f32, f32) {
@@ -161,7 +177,7 @@ fn render_pixmap_with_custom(
 
     let digit_color = state_color_with_custom(profile, temp, light_scheme, custom_color);
     let shadow = glyph_shadow_offset(size);
-    let shadow_color = glyph_shadow_color(light_scheme);
+    let shadow_color = glyph_shadow_color_with_custom(light_scheme, custom_color);
 
     // Digits, centred in the band above the underline; a pixel-snapped
     // shadow pass first, the state-coloured glyphs on top.
@@ -438,6 +454,20 @@ mod tests {
                 "{style:?} leaked Custom preset colour into another profile"
             );
         }
+    }
+
+    #[test]
+    fn extreme_custom_colours_get_scheme_contrast_backing() {
+        assert_ne!(
+            glyph_shadow_color_with_custom(false, Some([0, 0, 0])),
+            glyph_shadow_color(false),
+            "black must not disappear on a dark panel"
+        );
+        assert_ne!(
+            glyph_shadow_color_with_custom(true, Some([255, 255, 255])),
+            glyph_shadow_color(true),
+            "white must not disappear on a light panel"
+        );
     }
 
     #[test]

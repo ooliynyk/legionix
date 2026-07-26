@@ -1060,6 +1060,7 @@ pub fn load_presets(app: &AppWindow) {
         .position(|name| name == &selected_name)
         .map(|index| index as i32)
         .unwrap_or(-1);
+    set_active_preset_tray_color(app, active.as_ref());
     set_selected_preset_tray_color(app, store.find(&selected_name));
     app.set_presets(ModelRc::new(VecModel::from(names)));
     app.set_active_preset_index(active_idx.map(|i| i as i32).unwrap_or(-1));
@@ -1069,11 +1070,24 @@ pub fn load_presets(app: &AppWindow) {
     app.set_editor_preset_name(editor_name.into());
 }
 
+fn set_active_preset_tray_color(app: &AppWindow, active: Option<&preset::Preset>) {
+    let parsed = active
+        .and_then(|item| item.tray_color.as_deref())
+        .and_then(preset::parse_tray_color);
+    let [r, g, b] = parsed.unwrap_or([0x8B, 0x6F, 0xB0]);
+    // YIQ brightness is sufficient for choosing readable black/white control
+    // text over arbitrary user-provided #RRGGBB accents.
+    let use_dark_text = u32::from(r) * 299 + u32::from(g) * 587 + u32::from(b) * 114 >= 160_000;
+    app.set_active_preset_tray_color(slint::Color::from_rgb_u8(r, g, b));
+    app.set_active_preset_has_tray_color(parsed.is_some());
+    app.set_active_preset_dark_color_text(use_dark_text);
+}
+
 pub fn set_selected_preset_tray_color(app: &AppWindow, selected: Option<&preset::Preset>) {
     let parsed = selected
         .and_then(|item| item.tray_color.as_deref())
         .and_then(preset::parse_tray_color);
-    let [r, g, b] = parsed.unwrap_or([0xC0, 0x4C, 0xFF]);
+    let [r, g, b] = parsed.unwrap_or([0x8B, 0x6F, 0xB0]);
     app.set_selected_preset_tray_color(slint::Color::from_rgb_u8(r, g, b));
     app.set_selected_preset_has_tray_color(parsed.is_some());
     app.set_selected_preset_tray_color_hex(

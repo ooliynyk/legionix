@@ -248,6 +248,7 @@ fn promote_normalized_values(app: &AppWindow, applied: &BTreeMap<String, i64>) {
                 row.value = *value as i32;
                 row.min = row.min.min(row.value);
                 row.max = row.max.max(row.value);
+                row.dirty = row.value != row.reference;
                 model.set_row_data(index, row);
             }
         }
@@ -298,8 +299,11 @@ fn do_apply_preset(
             service::refresh_sensors(&app);
             if result.is_ok() {
                 app.set_profile("custom".into());
+                // Reflect the exact normalized payload that the daemon
+                // accepted. If Apply-only clamped a value, it remains dirty
+                // against the stored preset and the Save action is surfaced.
+                promote_normalized_values(&app, &attrs);
                 if save_after {
-                    promote_normalized_values(&app, &attrs);
                     save_preset_from_ui(&app, &name);
                 }
             }
@@ -356,6 +360,13 @@ fn save_preset_from_ui(app: &AppWindow, name: &str) {
         clear_preset_baseline_source(app);
         String::new()
     };
+    // When the active preset is known to differ from firmware only because a
+    // prior Apply was normalized/clamped, Save means "adopt live". There are
+    // no user edits in this branch, so copying row.live cannot discard work.
+    let save_live_values = source_key.is_empty()
+        && app.get_preset_live_dirty()
+        && app.get_active_preset_name().as_str() == name
+        && !app.get_has_dirty();
     let mut new_attrs: BTreeMap<String, i64> = if source_key.is_empty() {
         BTreeMap::new()
     } else {
@@ -378,7 +389,12 @@ fn save_preset_from_ui(app: &AppWindow, name: &str) {
     for model in [app.get_cpu_attrs(), app.get_gpu_attrs()] {
         for i in 0..model.row_count() {
             if let Some(row) = model.row_data(i) {
-                new_attrs.insert(row.name.to_string(), row.value as i64);
+                let value = if save_live_values {
+                    row.live
+                } else {
+                    row.value
+                };
+                new_attrs.insert(row.name.to_string(), value as i64);
             }
         }
     }
@@ -398,6 +414,11 @@ fn save_preset_from_ui(app: &AppWindow, name: &str) {
     for model in [app.get_cpu_attrs(), app.get_gpu_attrs()] {
         for i in 0..model.row_count() {
             if let Some(mut row) = model.row_data(i) {
+                if save_live_values {
+                    row.value = row.live;
+                    row.min = row.min.min(row.value);
+                    row.max = row.max.max(row.value);
+                }
                 row.reference = row.value;
                 row.dirty = false;
                 model.set_row_data(i, row);
@@ -912,6 +933,49 @@ impl AppState {
                         .unwrap_or_else(|error| error.into_inner())
                         .take();
                     do_apply_preset(weak.clone(), name, attrs, false);
+                }
+            });
+        }
+        {
+            // Navigation guard's one-step action. It uses the same
+            // transactional apply and clamp confirmation as the normal Apply
+            // button, but persists the normalized values after verification.
+            let weak = self.weak.clone();
+            let pending = Arc::clone(&self.pending_preset_apply);
+            app.on_apply_save_preset(move |name| {
+                let Some(app) = weak.upgrade() else { return };
+                let name = name.to_string();
+                if app.get_preset_applying() {
+                    return;
+                }
+                if name.is_empty() || app.get_editor_preset_name().as_str() != name {
+                    use legionix_core::t;
+                    service::status_line(
+                        &app,
+                        t!("preset.editor_not_ready", name = name).into_owned(),
+                    );
+                    return;
+                }
+                let any_oor = app
+                    .get_cpu_attrs()
+                    .iter()
+                    .chain(app.get_gpu_attrs().iter())
+                    .any(|row| row.out_of_range);
+                let attrs = preset_attrs_from_ui(&app);
+                if any_oor {
+                    *pending.lock().unwrap_or_else(|error| error.into_inner()) =
+                        Some(PendingPresetApply {
+                            name: name.clone(),
+                            attrs,
+                        });
+                    app.set_clamp_preset_name(name.into());
+                    app.set_clamp_shown(true);
+                } else {
+                    pending
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .take();
+                    do_apply_preset(weak.clone(), name, attrs, true);
                 }
             });
         }

@@ -14,15 +14,38 @@ component IconButton inherits Rectangle {
     in property <color> tint;
     in property <string> hint;
     in property <bool> enabled: true;
+    in property <bool> attention: false;
     callback clicked;
+    property <bool> pulse-expanded: false;
 
     width: 36px;
     height: 36px;
     border-radius: 8px;
-    background: ta.has-hover && root.enabled ? Theme.bg-hover : transparent;
+    background: root.attention && root.enabled
+        ? Theme.action-attention-bg
+        : (ta.has-hover && root.enabled ? Theme.bg-hover : transparent);
     border-width: 1px;
-    border-color: Theme.border;
+    border-color: root.attention && root.enabled ? Theme.action-attention : Theme.border;
     opacity: root.enabled ? 1 : 0.45;
+    drop-shadow-blur: root.attention && root.enabled
+        ? (root.pulse-expanded ? Theme.action-glow-expanded : Theme.action-glow-resting)
+        : 0px;
+    drop-shadow-color: root.attention && root.enabled
+        ? Theme.action-attention-glow
+        : transparent;
+
+    animate background { duration: 160ms; }
+    animate border-color { duration: 160ms; }
+    animate drop-shadow-blur {
+        duration: Theme.action-pulse-duration;
+        easing: ease-in-out;
+    }
+
+    pulse-timer := Timer {
+        interval: Theme.action-pulse-duration;
+        running: root.attention && root.enabled;
+        triggered => { root.pulse-expanded = !root.pulse-expanded; }
+    }
 
     Icon {
         source: root.source;
@@ -88,10 +111,12 @@ export component PerfPresetToolbar inherits HorizontalLayout {
     in property <string> selected-preset-tray-color-hex;
     in property <bool> selected-preset-has-tray-color: false;
     in property <bool> has-dirty: false;
+    in property <bool> has-writes: false;
+    in property <bool> preset-live-dirty: false;
     in property <bool> baseline-source-pending: false;
     in property <bool> preset-editor-ready: false;
     in property <bool> preset-applying: false;
-    callback preset-selected(string);
+    callback preset-selected(string, int);
     callback apply-preset(string);
     callback create-preset(string, int);
     callback clone-preset(string, string);
@@ -117,6 +142,12 @@ export component PerfPresetToolbar inherits HorizontalLayout {
     property <length> dialog-width: max(340px, root.width - 8px);
     property <string> rename-draft;
     property <string> tray-color-draft;
+    property <bool> save-needed:
+        root.has-dirty
+        || root.baseline-source-pending
+        || (root.preset-live-dirty && root.selected-preset-name == root.active-preset-name);
+    property <bool> apply-needed:
+        root.has-writes || root.selected-preset-name != root.active-preset-name;
 
     spacing: 8px;
     alignment: start;
@@ -127,7 +158,13 @@ export component PerfPresetToolbar inherits HorizontalLayout {
         model: root.presets;
         current-index: root.selected-preset-index >= 0 ? root.selected-preset-index : 0;
         enabled: !root.preset-applying;
-        selected(value) => { root.preset-selected(value); }
+        selected(value) => {
+            let requested-index = self.current-index;
+            // The owner decides whether this selection is safe. Restore the
+            // committed index until it accepts the request.
+            self.current-index = root.selected-preset-index;
+            root.preset-selected(value, requested-index);
+        }
     }
 
     if root.presets.length > 0 : apply-btn := IconButton {
@@ -135,6 +172,7 @@ export component PerfPresetToolbar inherits HorizontalLayout {
         tint: Theme.accent;
         hint: root.t.apply-preset + ": " + root.selected-preset-name;
         enabled: root.apply-enabled;
+        attention: root.apply-needed;
         clicked => { root.apply-preset(root.selected-preset-name); }
     }
 
@@ -160,17 +198,10 @@ export component PerfPresetToolbar inherits HorizontalLayout {
         clicked => { new-popup.show(); }
     }
 
-    if root.preset-source-labels.length > 1 : source-btn := IconButton {
-        source: @image-url("../../assets/icons/sliders-horizontal.svg");
-        tint: Theme.text-primary;
-        hint: root.t.preset-load-builtin;
-        enabled: root.preset-editor-ready && !root.preset-applying;
-        clicked => { source-popup.show(); }
-    }
-
     Rectangle { horizontal-stretch: 1; }
 
-    if root.preset-editor-ready && (root.has-dirty || root.baseline-source-pending) : IconButton {
+    if root.preset-editor-ready
+        && (root.has-dirty || root.baseline-source-pending) : IconButton {
         source: @image-url("../../assets/icons/undo-2.svg");
         tint: Theme.text-primary;
         hint: root.t.reset-changes;
@@ -178,12 +209,13 @@ export component PerfPresetToolbar inherits HorizontalLayout {
         clicked => { root.reset-changes(); }
     }
     if root.preset-editor-ready
-        && (root.has-dirty || root.baseline-source-pending)
+        && root.save-needed
         && root.presets.length > 0 : IconButton {
         source: @image-url("../../assets/icons/save.svg");
-        tint: Theme.text-primary;
+        tint: Theme.action-attention;
         hint: root.t.preset-save + ": " + root.selected-preset-name;
         enabled: !root.preset-applying;
+        attention: true;
         clicked => { root.save-preset(root.selected-preset-name); }
     }
 
@@ -394,7 +426,7 @@ export component PerfPresetToolbar inherits HorizontalLayout {
 
     source-popup := PopupWindow {
         close-policy: close-on-click-outside;
-        x: 0px;
+        x: max(0px, root.width - self.width);
         y: 44px;
         width: root.dialog-width;
         height: source-content.preferred-height + 24px;
@@ -447,6 +479,14 @@ export component PerfPresetToolbar inherits HorizontalLayout {
                 y: 4px;
                 width: parent.width - 8px;
                 spacing: 0px;
+                if root.preset-source-labels.length > 1
+                    && root.preset-editor-ready : MenuRow {
+                    label: root.t.preset-load-builtin;
+                    clicked => {
+                        more-popup.close();
+                        source-popup.show();
+                    }
+                }
                 if root.presets.length > 0 : MenuRow {
                     label: root.t.preset-edit-name;
                     clicked => {

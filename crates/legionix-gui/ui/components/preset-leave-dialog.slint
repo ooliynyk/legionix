@@ -1,0 +1,82 @@
+import { Button } from "std-widgets.slint";
+import { UiText } from "../types.slint";
+import { Theme } from "../theme.slint";
+
+// Guards navigation and preset switching when the Performance editor owns
+// changes that have not yet been saved and/or applied.
+export component PresetLeaveDialog inherits Rectangle {
+    in property <UiText> t;
+    in property <bool> shown: false;
+    in property <bool> need-save: false;
+    in property <bool> need-apply: false;
+    in property <bool> busy: false;
+    callback primary;
+    callback discard;
+    callback cancel;
+
+    visible: root.shown;
+    background: Theme.modal-scrim;
+
+    Rectangle {
+        width: 500px;
+        height: dialog-content.preferred-height + 40px;
+        border-radius: Theme.card-radius;
+        background: Theme.bg-card;
+        border-width: Theme.border-width;
+        border-color: Theme.border;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        drop-shadow-blur: 20px;
+        drop-shadow-color: Theme.popup-shadow;
+
+        dialog-content := VerticalLayout {
+            x: 20px;
+            y: 20px;
+            width: parent.width - 40px;
+            spacing: 12px;
+
+            Text {
+                text: root.t.preset-leave-title;
+                color: Theme.text-primary;
+                font-size: Theme.font-heading;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.need-save && root.need-apply
+                    ? root.t.preset-leave-message-both
+                    : root.need-save
+                        ? root.t.preset-leave-message-save
+                        : root.t.preset-leave-message-apply;
+                color: Theme.text-secondary;
+                font-size: Theme.font-body;
+                wrap: word-wrap;
+            }
+            Rectangle { height: 8px; }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Button {
+                    text: root.t.preset-cancel;
+                    enabled: !root.busy;
+                    clicked => { root.cancel(); }
+                }
+                Button {
+                    text: root.t.preset-leave-discard;
+                    enabled: !root.busy;
+                    clicked => { root.discard(); }
+                }
+                Button {
+                    text: root.need-save && root.need-apply
+                        ? root.t.preset-apply-save
+                        : root.need-save
+                            ? root.t.preset-save
+                            : root.t.apply-preset;
+                    primary: true;
+                    enabled: !root.busy;
+                    clicked => { root.primary(); }
+                }
+            }
+        }
+    }
+}

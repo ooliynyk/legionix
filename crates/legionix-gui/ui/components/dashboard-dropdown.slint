@@ -1,0 +1,171 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
+
+component DropdownRow inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected: false;
+    in property <bool> show-accent: false;
+    in property <color> accent: transparent;
+    callback clicked;
+
+    height: Theme.control-height;
+    border-radius: 6px;
+    background: row-ta.has-hover || root.selected ? Theme.bg-hover : transparent;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        if root.show-accent : Rectangle {
+            width: 10px;
+            height: 10px;
+            border-radius: 5px;
+            background: root.accent;
+        }
+        Text {
+            text: root.label;
+            color: Theme.text-primary;
+            font-size: Theme.font-body;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if root.selected : Icon {
+            source: @image-url("../../assets/icons/check.svg");
+            tint: Theme.accent;
+            size: 14px;
+        }
+    }
+
+    row-ta := TouchArea {
+        accessible-role: list-item;
+        accessible-label: root.label;
+        accessible-action-default => { root.clicked(); }
+        clicked => { root.clicked(); }
+    }
+}
+
+// Shared control for the adjacent dashboard selectors. Unlike the platform
+// ComboBox theme, this can carry the active preset's user-selected accent
+// while keeping power-mode and preset geometry exactly aligned.
+export component DashboardDropdown inherits Rectangle {
+    in property <[string]> model;
+    in-out property <int> current-index: 0;
+    in property <string> a11y-label;
+    in property <bool> enabled: true;
+    in property <bool> accented: false;
+    in property <color> accent: transparent;
+    in property <bool> dark-accent-text: false;
+    callback selected(string, int);
+
+    width: Theme.dashboard-action-control-width;
+    height: Theme.control-height;
+    border-radius: 8px;
+    border-width: Theme.border-width;
+    border-color: root.accented ? Theme.accent-control-border : Theme.border;
+    background: !root.enabled
+        ? Theme.bg-button
+        : root.accented
+            ? root.accent
+            : (button-ta.has-hover ? Theme.bg-button-hover : Theme.bg-button);
+    opacity: root.enabled ? 1 : 0.55;
+    drop-shadow-blur: root.accented ? 5px : 0px;
+    drop-shadow-color: root.accented ? Theme.accent-control-shadow : transparent;
+    forward-focus: control-focus;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        spacing: 8px;
+        Text {
+            text: root.current-index >= 0 && root.current-index < root.model.length
+                ? root.model[root.current-index]
+                : "";
+            color: root.accented
+                ? (root.dark-accent-text ? Theme.text-on-light-accent : Theme.text-on-accent)
+                : Theme.text-primary;
+            font-size: Theme.font-body;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        Icon {
+            source: @image-url("../../assets/icons/chevron-down.svg");
+            tint: root.accented
+                ? (root.dark-accent-text ? Theme.text-on-light-accent : Theme.text-on-accent)
+                : Theme.text-secondary;
+            size: 14px;
+        }
+    }
+
+    control-focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == Key.UpArrow && root.current-index > 0 {
+                root.current-index -= 1;
+                root.selected(root.model[root.current-index], root.current-index);
+                return accept;
+            }
+            if event.text == Key.DownArrow && root.current-index < root.model.length - 1 {
+                root.current-index += 1;
+                root.selected(root.model[root.current-index], root.current-index);
+                return accept;
+            }
+            if event.text == Key.Return {
+                dropdown.show();
+                return accept;
+            }
+            return reject;
+        }
+        button-ta := TouchArea {
+            enabled: root.enabled;
+            accessible-role: combobox;
+            accessible-label: root.a11y-label;
+            accessible-value: root.current-index >= 0 && root.current-index < root.model.length
+                ? root.model[root.current-index]
+                : "";
+            accessible-enabled: root.enabled;
+            accessible-expandable: true;
+            accessible-action-expand => { dropdown.show(); }
+            accessible-action-default => { dropdown.show(); }
+            clicked => {
+                control-focus.focus();
+                dropdown.show();
+            }
+        }
+    }
+
+    dropdown := PopupWindow {
+        close-policy: close-on-click-outside;
+        x: 0px;
+        y: root.height + 4px;
+        width: root.width;
+        height: min(root.model.length, 6) * Theme.control-height + 8px;
+        Rectangle {
+            background: Theme.bg-card;
+            border-radius: 8px;
+            border-width: Theme.border-width;
+            border-color: Theme.border;
+            drop-shadow-blur: 14px;
+            drop-shadow-color: Theme.popup-shadow;
+            ScrollView {
+                VerticalLayout {
+                    padding: 4px;
+                    spacing: 0px;
+                    for label[index] in root.model : DropdownRow {
+                        label: label;
+                        selected: index == root.current-index;
+                        show-accent: root.accented && index == root.current-index;
+                        accent: root.accent;
+                        clicked => {
+                            root.current-index = index;
+                            root.selected(label, index);
+                            dropdown.close();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -30,21 +30,66 @@ export global Theme {
     out property <color> text-error:        scheme == 0 ? #ef4444 : #b91c1c;
     out property <color> text-success:      scheme == 0 ? #22c55e : #15803d;
     out property <color> text-on-accent:    #ffffff;
+    out property <color> text-on-light-accent: #17171a;
+    out property <color> popup-shadow:      #000000a0;
+    out property <color> modal-scrim:       #00000090;
+    out property <color> accent-control-border: scheme == 0 ? #ffffff55 : #00000055;
+    out property <color> accent-control-shadow: scheme == 0 ? #00000088 : #0000003d;
 
     // Accent (constant across themes — Legion brand red)
     out property <color> accent:            #e2231a;
     out property <color> accent-hover:      #f03428;
+    // Warm, animated attention state for pending Apply/Save actions. It is
+    // intentionally distinct from the red brand accent and from error red.
+    out property <color> action-attention:       scheme == 0 ? #ffad32 : #c86f00;
+    out property <color> action-attention-bg:    scheme == 0 ? #3a2810 : #fff0d5;
+    out property <color> action-attention-glow:  scheme == 0 ? #ff941866 : #e979004d;
+    out property <length> action-glow-resting:   5px;
+    out property <length> action-glow-expanded:  14px;
+    out property <duration> action-pulse-duration: 850ms;
     // User-selectable tray accents. These are data swatches rather than app
     // theme accents, but still live here so components never hardcode paint.
-    out property <color> tray-custom-default: #c04cff;
-    out property <color> tray-cyan:           #00c2ff;
-    out property <color> tray-blue:           #2979ff;
-    out property <color> tray-violet:         #7c3aed;
-    out property <color> tray-magenta:        #c04cff;
-    out property <color> tray-pink:           #ff2d95;
-    out property <color> tray-red:            #ff453a;
-    out property <color> tray-orange:         #ff7a2f;
-    out property <color> tray-green:           #32d74b;
+    out property <color> tray-custom-default: #8b6fb0;
+    out property <color> tray-black:           #0b0b0f;
+    out property <color> tray-graphite:        #23242a;
+    out property <color> tray-slate:           #475569;
+    out property <color> tray-steel:           #64748b;
+    out property <color> tray-silver:          #a1a1aa;
+    out property <color> tray-pearl:           #e4e4e7;
+    out property <color> tray-cream:           #fff4e0;
+    out property <color> tray-white:           #ffffff;
+    out property <color> tray-ice:             #b8d8e8;
+    out property <color> tray-cyan:            #55b6c7;
+    out property <color> tray-azure:           #4f91c4;
+    out property <color> tray-blue:            #5277b8;
+    out property <color> tray-cobalt:          #4b5fa8;
+    out property <color> tray-violet:          #7663a8;
+    out property <color> tray-magenta:         #9d6aa8;
+    out property <color> tray-lavender:        #a68bbf;
+    out property <color> tray-fuchsia:         #b06c9f;
+    out property <color> tray-pink:            #c77698;
+    out property <color> tray-rose:            #c9828c;
+    out property <color> tray-hot-red:         #b95f70;
+    out property <color> tray-red:             #b85c57;
+    out property <color> tray-coral:           #c97a70;
+    out property <color> tray-vermilion:       #c86f4d;
+    out property <color> tray-orange:          #c98252;
+    out property <color> tray-tangerine:       #d09354;
+    out property <color> tray-amber:           #c99a5b;
+    out property <color> tray-gold:            #c7a75b;
+    out property <color> tray-yellow:          #d0bb73;
+    out property <color> tray-acid:            #a8b96a;
+    out property <color> tray-lime:            #8faf63;
+    out property <color> tray-chartreuse:      #72a86c;
+    out property <color> tray-green:           #5fa878;
+    out property <color> tray-emerald:         #4d9a7b;
+    out property <color> tray-teal:            #4f9692;
+    out property <color> tray-turquoise:       #55a8a0;
+    out property <color> tray-mint:            #82b8a8;
+    out property <color> tray-sky:             #6fafd6;
+    out property <color> tray-indigo:          #5d5b9e;
+    out property <color> tray-midnight:        #3f4f7a;
+    out property <color> tray-purple:          #8b6fb0;
 
     // Shared layout grid. Pages and reusable cards consume these instead of
     // carrying their own nearly-identical magic numbers, so headings, card
@@ -56,6 +101,7 @@ export global Theme {
     out property <length> control-gap:      12px;
     out property <length> border-width:     1px;
     out property <length> control-height:   36px;
+    out property <length> dashboard-action-control-width: 220px;
     out property <length> tray-color-swatch-size: 28px;
     out property <length> settings-combo-width: 180px;
     out property <length> menu-row-height:  32px;

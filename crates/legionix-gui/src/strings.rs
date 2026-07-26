@@ -218,6 +218,12 @@ pub fn ui_text(lang: Lang) -> UiText {
         preset_source: s("preset.source", lang),
         preset_source_current: s("preset.source_current", lang),
         preset_load_builtin: s("preset.load_builtin", lang),
+        preset_leave_title: s("preset.leave_title", lang),
+        preset_leave_message_save: s("preset.leave_message_save", lang),
+        preset_leave_message_apply: s("preset.leave_message_apply", lang),
+        preset_leave_message_both: s("preset.leave_message_both", lang),
+        preset_apply_save: s("preset.apply_save", lang),
+        preset_leave_discard: s("preset.leave_discard", lang),
         clamp_title: s("clamp.title", lang),
         clamp_message: s("clamp.message", lang),
         clamp_apply_only: s("clamp.apply_only", lang),
@@ -244,6 +250,8 @@ pub fn ui_text(lang: Lang) -> UiText {
 
 #[cfg(test)]
 mod tests {
+    use std::{cell::Cell, rc::Rc};
+
     use i_slint_backend_testing::ElementHandle;
     use legionix_core::i18n::Lang;
     use slint::{ComponentHandle, ModelRc, PhysicalSize, VecModel};
@@ -271,6 +279,12 @@ mod tests {
                 text.preset_tray_color_apply,
                 text.apply_preset,
                 text.preset_load_builtin,
+                text.preset_leave_title,
+                text.preset_leave_message_save,
+                text.preset_leave_message_apply,
+                text.preset_leave_message_both,
+                text.preset_apply_save,
+                text.preset_leave_discard,
                 text.firmware_profiles,
                 text.firmware_profiles_desc,
                 text.firmware_profiles_apply,
@@ -325,5 +339,96 @@ mod tests {
         colour_button.invoke_accessible_default_action();
         slint::platform::update_timers_and_animations();
         assert_eq!(app.get_performance_preset_color_picker_activation(), 1);
+    }
+
+    #[test]
+    fn dirty_preset_blocks_navigation_and_offers_apply_and_save() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = AppWindow::new().expect("create headless AppWindow");
+        app.set_t(ui_text(Lang::En));
+        app.set_page(1);
+        app.set_presets(ModelRc::new(VecModel::from(vec!["Gaming".into()])));
+        app.set_selected_preset_index(0);
+        app.set_selected_preset_name("Gaming".into());
+        app.set_editor_preset_name("Gaming".into());
+        app.set_has_dirty(true);
+        app.set_has_writes(true);
+        app.window().set_size(PhysicalSize::new(980, 700));
+
+        let combined_called = Rc::new(Cell::new(false));
+        let called = Rc::clone(&combined_called);
+        app.on_apply_save_preset(move |name| {
+            assert_eq!(name.as_str(), "Gaming");
+            called.set(true);
+        });
+        slint::platform::update_timers_and_animations();
+
+        ElementHandle::find_by_accessible_label(&app, "Dashboard")
+            .next()
+            .expect("dashboard nav item")
+            .invoke_accessible_default_action();
+        slint::platform::update_timers_and_animations();
+        assert_eq!(app.get_page(), 1, "dirty editor must retain the page");
+        assert!(app.get_preset_leave_dialog_visible());
+
+        ElementHandle::find_by_accessible_label(&app, "Apply and save")
+            .next()
+            .expect("contextual combined action")
+            .invoke_accessible_default_action();
+        slint::platform::update_timers_and_animations();
+        assert!(combined_called.get());
+        assert_eq!(app.get_page(), 1);
+    }
+
+    #[test]
+    fn dirty_preset_blocks_another_preset_preview() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = AppWindow::new().expect("create headless AppWindow");
+        app.set_t(ui_text(Lang::En));
+        app.set_page(1);
+        app.set_presets(ModelRc::new(VecModel::from(vec![
+            "Gaming".into(),
+            "Quiet".into(),
+        ])));
+        app.set_selected_preset_index(0);
+        app.set_selected_preset_name("Gaming".into());
+        app.set_editor_preset_name("Gaming".into());
+        app.set_has_dirty(true);
+        app.window().set_size(PhysicalSize::new(980, 700));
+        slint::platform::update_timers_and_animations();
+
+        app.invoke_request_preset_selection("Quiet".into(), 1);
+        slint::platform::update_timers_and_animations();
+
+        assert_eq!(app.get_selected_preset_name().as_str(), "Gaming");
+        assert_eq!(app.get_selected_preset_index(), 0);
+        assert!(app.get_preset_leave_dialog_visible());
+    }
+
+    #[test]
+    fn dashboard_power_and_preset_dropdowns_share_geometry() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = AppWindow::new().expect("create headless AppWindow");
+        app.set_t(ui_text(Lang::En));
+        app.set_page(0);
+        app.set_profile("custom".into());
+        app.set_choices(ModelRc::new(VecModel::from(vec!["custom".into()])));
+        app.set_choices_display(ModelRc::new(VecModel::from(vec!["Custom".into()])));
+        app.set_profile_index(0);
+        app.set_presets(ModelRc::new(VecModel::from(vec!["Gaming".into()])));
+        app.set_active_preset_index(0);
+        app.set_active_preset_name("Gaming".into());
+        app.set_active_preset_has_tray_color(true);
+        app.set_active_preset_tray_color(slint::Color::from_rgb_u8(0x8B, 0x6F, 0xB0));
+        app.window().set_size(PhysicalSize::new(980, 900));
+        slint::platform::update_timers_and_animations();
+
+        let power = ElementHandle::find_by_element_id(&app, "DashboardPage::profile-combo")
+            .next()
+            .expect("power mode dropdown");
+        let preset = ElementHandle::find_by_element_id(&app, "DashboardPage::preset-combo")
+            .next()
+            .expect("active preset dropdown");
+        assert_eq!(power.size(), preset.size());
     }
 }
