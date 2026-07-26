@@ -108,7 +108,9 @@ else
     }
     for relative in \
         bin/legionix bin/legionixd bin/legionix-gui bin/legionix-tray \
-        dist/install.sh dist/legionix-wmi-bridge/legionix-wmi-bridge.c; do
+        dist/install.sh \
+        dist/legionix-wmi-bridge/legionix-wmi-bridge.c \
+        dist/legionix-wmi-bridge/gpu-mode-transaction.h; do
         [ -f "$LOCAL_PACKAGE/$relative" ] && [ ! -L "$LOCAL_PACKAGE/$relative" ] || {
             echo >&2 "local package file is missing or is a symlink: $relative"
             exit 2
@@ -146,7 +148,7 @@ install_dkms_module() {
 
     bridge_dir="$PKG/dist/legionix-wmi-bridge"
     bridge_hash=$(
-        for input in legionix-wmi-bridge.c Makefile dkms.conf; do
+        for input in legionix-wmi-bridge.c gpu-mode-transaction.h Makefile dkms.conf; do
             sha256sum "$bridge_dir/$input" | cut -d' ' -f1
         done |
             sha256sum |
@@ -191,10 +193,13 @@ install_dkms_module() {
         version=$1
         registered="/usr/src/${DKMS_MODULE}-${version}"
         [ -f "$registered/legionix-wmi-bridge.c" ] &&
+            [ -f "$registered/gpu-mode-transaction.h" ] &&
             [ -f "$registered/Makefile" ] &&
             [ -f "$registered/dkms.conf" ] || return 1
         cmp -s "$bridge_dir/legionix-wmi-bridge.c" \
             "$registered/legionix-wmi-bridge.c" &&
+            cmp -s "$bridge_dir/gpu-mode-transaction.h" \
+                "$registered/gpu-mode-transaction.h" &&
             cmp -s "$bridge_dir/Makefile" "$registered/Makefile" &&
             sed 's/^PACKAGE_VERSION=.*/PACKAGE_VERSION="@PACKAGE_VERSION@"/' \
                 "$registered/dkms.conf" |
@@ -236,6 +241,7 @@ install_dkms_module() {
     echo "-> staging DKMS source tree at $src"
     install -d "$src"
     install -m644 "$bridge_dir/legionix-wmi-bridge.c" "$src/"
+    install -m644 "$bridge_dir/gpu-mode-transaction.h" "$src/"
     install -m644 "$bridge_dir/Makefile" "$src/"
     # dkms.conf ships with a @PACKAGE_VERSION@ placeholder so a single
     # source file drives every stamped version consistently.

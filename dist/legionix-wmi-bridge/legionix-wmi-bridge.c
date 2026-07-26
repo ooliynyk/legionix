@@ -42,7 +42,10 @@
 #include <linux/unaligned.h>
 #include <linux/wmi.h>
 
+#include "gpu-mode-transaction.h"
+
 #define LEGIONIX_OTHER_GUID "DC2A8805-3A8C-41BA-A6F7-092E0089CD3B"
+#define LEGIONIX_GAMEZONE_GUID "887B54E3-DDDC-4B2C-8B88-68A26A8835D0"
 #define LEGIONIX_FAN_GUID   "92549549-4BDE-4F06-AC04-CE8BF898DBAA"
 #define LEGIONIX_FAN_TABLE_DATA_GUID "87FB2A6D-D802-48E7-9208-4576C5F5C8D8"
 #define LEGIONIX_CAPDATA00_GUID "362A3AFE-3D96-4665-8530-96DAD5BB300E"
@@ -53,6 +56,9 @@
 #define LEGIONIX_METHOD_FAN_GET_MAX_SPEED  3
 #define LEGIONIX_METHOD_FAN_GET_TABLE      5
 #define LEGIONIX_METHOD_FAN_SET_TABLE      6
+#define LEGIONIX_METHOD_GAMEZONE_GSYNC_SUPPORT 40
+#define LEGIONIX_METHOD_GAMEZONE_GSYNC_GET     41
+#define LEGIONIX_METHOD_GAMEZONE_GSYNC_SET     42
 
 #define LEGIONIX_ATTR_DEV_FAN     0x04u
 #define LEGIONIX_ATTR_FEATURE_RPM 0x03u
@@ -110,6 +116,7 @@ struct legionix_capdata01 {
 
 struct legionix_capabilities {
 	int other_instance;
+	int gamezone_instance;
 	int fan_method_instance;
 	bool capdata00_present;
 	bool capdata00_complete;
@@ -124,6 +131,10 @@ struct legionix_capabilities {
 	bool dynamic_display_get;
 	bool dynamic_display_set;
 	bool dynamic_display_unsupported;
+	u32 gamezone_gsync_support;
+	bool gamezone_gsync_get;
+	bool gamezone_gsync_set;
+	enum legionix_gpu_route gpu_route;
 	bool dgpu_notify_set;
 	bool cpu_temperature_get;
 	bool gpu_temperature_get;
@@ -134,6 +145,7 @@ struct legionix_capabilities {
 
 static struct legionix_capabilities legionix_caps = {
 	.other_instance = -1,
+	.gamezone_instance = -1,
 	.fan_method_instance = -1,
 };
 
@@ -321,35 +333,26 @@ static bool legionix_profile_tunable_record(
  */
 static bool legionix_gpu_raw_policy_rw(void)
 {
-	return legionix_caps.capdata00_complete &&
-	       legionix_caps.gpu_mode_get &&
-	       legionix_caps.gpu_mode_set &&
-	       legionix_caps.dynamic_display_unsupported;
+	return legionix_caps.gpu_route == LEGIONIX_GPU_ROUTE_RAW;
 }
 
 static bool legionix_gpu_combined_rw(void)
 {
-	return legionix_caps.gpu_mode_get &&
-	       legionix_caps.gpu_mode_set &&
-	       legionix_caps.dynamic_display_get &&
-	       legionix_caps.dynamic_display_set;
+	return legionix_caps.gpu_route == LEGIONIX_GPU_ROUTE_OTHER ||
+	       legionix_caps.gpu_route == LEGIONIX_GPU_ROUTE_GAMEZONE;
 }
 
-static int legionix_wmi_get_feature(u32 attr_id, u32 *value)
+static int legionix_wmi_evaluate_u32(const char *guid, u8 instance,
+				      u32 method,
+				      const struct acpi_buffer *input,
+				      u32 *value)
 {
-	struct legionix_method_args args = { .arg0 = attr_id, .arg1 = 0 };
-	struct acpi_buffer input = { sizeof(args), &args };
 	struct acpi_buffer output = { ACPI_ALLOCATE_BUFFER, NULL };
 	union acpi_object *obj;
 	acpi_status status;
 	int ret = 0;
 
-	if (legionix_caps.other_instance < 0)
-		return -ENODEV;
-	status = wmi_evaluate_method(LEGIONIX_OTHER_GUID,
-				     legionix_caps.other_instance,
-				     LEGIONIX_METHOD_GET_FEATURE_VALUE,
-				     &input, &output);
+	status = wmi_evaluate_method(guid, instance, method, input, &output);
 	if (ACPI_FAILURE(status))
 		return -EIO;
 
@@ -364,6 +367,18 @@ static int legionix_wmi_get_feature(u32 attr_id, u32 *value)
 		ret = -EPROTO;
 	kfree(obj);
 	return ret;
+}
+
+static int legionix_wmi_get_feature(u32 attr_id, u32 *value)
+{
+	struct legionix_method_args args = { .arg0 = attr_id, .arg1 = 0 };
+	struct acpi_buffer input = { sizeof(args), &args };
+
+	if (legionix_caps.other_instance < 0)
+		return -ENODEV;
+	return legionix_wmi_evaluate_u32(LEGIONIX_OTHER_GUID,
+		(u8)legionix_caps.other_instance,
+		LEGIONIX_METHOD_GET_FEATURE_VALUE, &input, value);
 }
 
 static int legionix_wmi_set_feature(u32 attr_id, u32 value)
@@ -381,6 +396,48 @@ static int legionix_wmi_set_feature(u32 attr_id, u32 value)
 						 legionix_caps.other_instance,
 						 LEGIONIX_METHOD_SET_FEATURE_VALUE,
 						 &input, NULL);
+	return ACPI_FAILURE(status) ? -EIO : 0;
+}
+
+static int legionix_wmi_gamezone_gsync_support(u32 *support)
+{
+	if (legionix_caps.gamezone_instance < 0)
+		return -ENODEV;
+	return legionix_wmi_evaluate_u32(LEGIONIX_GAMEZONE_GUID,
+		(u8)legionix_caps.gamezone_instance,
+		LEGIONIX_METHOD_GAMEZONE_GSYNC_SUPPORT, NULL, support);
+}
+
+static int legionix_wmi_gamezone_get_gsync(u32 *value)
+{
+	int err;
+
+	if (legionix_caps.gamezone_instance < 0)
+		return -ENODEV;
+	err = legionix_wmi_evaluate_u32(LEGIONIX_GAMEZONE_GUID,
+		(u8)legionix_caps.gamezone_instance,
+		LEGIONIX_METHOD_GAMEZONE_GSYNC_GET, NULL, value);
+	if (err)
+		return err;
+	return *value <= 1 ? 0 : -EPROTO;
+}
+
+static int legionix_wmi_gamezone_set_gsync(u8 value)
+{
+	struct acpi_buffer input = { sizeof(value), &value };
+	acpi_status status;
+
+	if (value > 1)
+		return -EINVAL;
+	if (legionix_caps.gamezone_instance < 0)
+		return -ENODEV;
+	/* GameZone method 42 consumes exactly one u8. It is not the eight-byte
+	 * OtherMethod SetFeature ABI.
+	 */
+	static_assert(sizeof(value) == 1);
+	status = wmi_evaluate_method(LEGIONIX_GAMEZONE_GUID,
+		(u8)legionix_caps.gamezone_instance,
+		LEGIONIX_METHOD_GAMEZONE_GSYNC_SET, &input, NULL);
 	return ACPI_FAILURE(status) ? -EIO : 0;
 }
 
@@ -698,129 +755,142 @@ static ssize_t gpu_mode_status_show(struct device *dev,
 }
 
 /*
- * Lenovo calls 0x00010000 "IGPU mode" and 0x00040000 "dynamic display
- * switching".  Together these two independently probed firmware features
- * form the user-visible GPU working modes.  There is deliberately no DMI
- * table here: a mode is shown only when its WMI endpoint answers on this
- * particular boot.  The four values are a stable Legion protocol contract:
- *   hybrid    = iGPU default + dynamic display off
- *   iGPU-only = iGPU-only     + dynamic display off
- *   auto      = iGPU auto     + dynamic display off
- *   dGPU-only = iGPU default + dynamic display on
+ * Lenovo exposes the display-route bit through either OtherMethod
+ * DYNAMIC_DISPLAY or GameZone GSync methods 40/41/42. OtherMethod stays
+ * primary when fully capability-declared; GameZone is a fallback only when
+ * complete CapData authoritatively says OtherMethod is unusable.
  */
+static const char *legionix_gpu_route_name(enum legionix_gpu_route route)
+{
+	switch (route) {
+	case LEGIONIX_GPU_ROUTE_RAW:
+		return "raw";
+	case LEGIONIX_GPU_ROUTE_OTHER:
+		return "other";
+	case LEGIONIX_GPU_ROUTE_GAMEZONE:
+		return "gamezone";
+	case LEGIONIX_GPU_ROUTE_CONFLICT:
+		return "conflict";
+	default:
+		return "none";
+	}
+}
+
+static int legionix_wmi_get_gsync(enum legionix_gpu_route route, u32 *value)
+{
+	switch (route) {
+	case LEGIONIX_GPU_ROUTE_OTHER:
+		return legionix_wmi_get_feature(LEGIONIX_ATTR_DYNAMIC_DISPLAY,
+					       value);
+	case LEGIONIX_GPU_ROUTE_GAMEZONE:
+		return legionix_wmi_gamezone_get_gsync(value);
+	default:
+		return -EOPNOTSUPP;
+	}
+}
+
+static int legionix_wmi_set_gsync(enum legionix_gpu_route route, u8 value)
+{
+	switch (route) {
+	case LEGIONIX_GPU_ROUTE_OTHER:
+		return legionix_wmi_set_feature(LEGIONIX_ATTR_DYNAMIC_DISPLAY,
+					       value);
+	case LEGIONIX_GPU_ROUTE_GAMEZONE:
+		return legionix_wmi_gamezone_set_gsync(value);
+	default:
+		return -EOPNOTSUPP;
+	}
+}
+
+static int legionix_read_gpu_pair(enum legionix_gpu_route route,
+				   struct legionix_gpu_pair *pair)
+{
+	u32 secondary;
+	int err;
+
+	if (route != LEGIONIX_GPU_ROUTE_OTHER &&
+	    route != LEGIONIX_GPU_ROUTE_GAMEZONE)
+		return -EOPNOTSUPP;
+	err = legionix_wmi_get_feature(LEGIONIX_ATTR_GPU_MODE, &pair->igpu);
+	if (err)
+		return err;
+	err = legionix_wmi_get_gsync(route, &secondary);
+	if (err)
+		return err;
+	if (secondary > 1)
+		return -EPROTO;
+	pair->gsync = (u8)secondary;
+
+	/* If both routes were proven usable, every read must remain coherent.
+	 * The selected route is still the only route used for mutation.
+	 */
+	if (route == LEGIONIX_GPU_ROUTE_OTHER &&
+	    legionix_caps.gamezone_gsync_get &&
+	    legionix_caps.gamezone_gsync_set) {
+		err = legionix_wmi_gamezone_get_gsync(&secondary);
+		if (err)
+			return err;
+		if (secondary != pair->gsync) {
+			pr_warn_ratelimited("legionix-wmi-bridge: GPU display-route conflict: Other=%u GameZone=%u; refusing working-mode access\n",
+					    pair->gsync, secondary);
+			return -EPROTO;
+		}
+	}
+	return legionix_gpu_pair_domain_valid(pair) ? 0 : -EPROTO;
+}
+
 static int legionix_get_gpu_working_mode(u32 *mode)
 {
-	u32 igpu, dynamic;
+	struct legionix_gpu_pair pair;
 	int err;
 
-	if (!legionix_caps.gpu_mode_get)
-		return -EOPNOTSUPP;
-	err = legionix_wmi_get_feature(LEGIONIX_ATTR_GPU_MODE, &igpu);
-	if (err)
-		return err;
-	if (igpu > LEGIONIX_GPU_WORKING_AUTO)
-		return -EPROTO;
 	if (legionix_gpu_raw_policy_rw()) {
-		*mode = igpu;
+		err = legionix_wmi_get_feature(LEGIONIX_ATTR_GPU_MODE,
+					      &pair.igpu);
+		if (err)
+			return err;
+		if (pair.igpu > LEGIONIX_GPU_WORKING_AUTO)
+			return -EPROTO;
+		*mode = pair.igpu;
 		return 0;
 	}
-	if (!legionix_caps.dynamic_display_get)
+	if (!legionix_gpu_combined_rw())
 		return -EOPNOTSUPP;
-
-	err = legionix_wmi_get_feature(LEGIONIX_ATTR_DYNAMIC_DISPLAY,
-				       &dynamic);
+	err = legionix_read_gpu_pair(legionix_caps.gpu_route, &pair);
 	if (err)
 		return err;
-	if (dynamic > 1)
-		return -EPROTO;
-	if (igpu != LEGIONIX_GPU_WORKING_HYBRID && dynamic)
-		return -EPROTO;
-	if (igpu == LEGIONIX_GPU_WORKING_IGPU_ONLY ||
-	    igpu == LEGIONIX_GPU_WORKING_AUTO) {
-		*mode = igpu;
-		return 0;
-	}
-	*mode = dynamic ? LEGIONIX_GPU_WORKING_DGPU_ONLY :
-		LEGIONIX_GPU_WORKING_HYBRID;
-	return 0;
+	return legionix_gpu_mode_from_pair(&pair, mode);
 }
 
-struct legionix_gpu_raw_state {
-	u32 igpu;
-	u32 dynamic;
+struct legionix_gpu_transaction_context {
+	enum legionix_gpu_route route;
 };
 
-static int legionix_read_gpu_raw_state(struct legionix_gpu_raw_state *state)
+static int legionix_transaction_read_pair(
+	void *context, struct legionix_gpu_pair *pair)
 {
-	int err;
+	struct legionix_gpu_transaction_context *transaction = context;
 
-	if (!legionix_caps.gpu_mode_get ||
-	    !legionix_caps.dynamic_display_get)
-		return -EOPNOTSUPP;
-	err = legionix_wmi_get_feature(LEGIONIX_ATTR_GPU_MODE, &state->igpu);
-	if (err)
-		return err;
-	if (state->igpu > LEGIONIX_GPU_WORKING_AUTO)
-		return -EPROTO;
-	err = legionix_wmi_get_feature(LEGIONIX_ATTR_DYNAMIC_DISPLAY,
-				       &state->dynamic);
-	if (err)
-		return err;
-	if (state->dynamic > 1)
-		return -EPROTO;
-	if (state->igpu != LEGIONIX_GPU_WORKING_HYBRID && state->dynamic)
-		return -EPROTO;
-	return 0;
+	return legionix_read_gpu_pair(transaction->route, pair);
 }
 
-static int legionix_restore_gpu_raw_state(
-	const struct legionix_gpu_raw_state *state)
+static int legionix_transaction_set_igpu(void *context, u32 value)
 {
-	struct legionix_gpu_raw_state observed;
-	int err;
-
-	if (!legionix_caps.gpu_mode_set ||
-	    !legionix_caps.dynamic_display_set)
-		return -EOPNOTSUPP;
-	if (!state->dynamic) {
-		err = legionix_wmi_set_feature(LEGIONIX_ATTR_DYNAMIC_DISPLAY, 0);
-		if (err)
-			return err;
-	}
-	err = legionix_wmi_set_feature(LEGIONIX_ATTR_GPU_MODE, state->igpu);
-	if (err)
-		return err;
-	if (state->dynamic) {
-		err = legionix_wmi_set_feature(LEGIONIX_ATTR_DYNAMIC_DISPLAY, 1);
-		if (err)
-			return err;
-	}
-	err = legionix_read_gpu_raw_state(&observed);
-	if (err)
-		return err;
-	if (observed.igpu != state->igpu ||
-	    observed.dynamic != state->dynamic)
-		return -EUCLEAN;
-	return 0;
+	(void)context;
+	return legionix_wmi_set_feature(LEGIONIX_ATTR_GPU_MODE, value);
 }
 
-static int legionix_wait_gpu_target(u32 target)
+static int legionix_transaction_set_gsync(void *context, u8 value)
 {
-	struct legionix_gpu_raw_state state;
-	u32 wanted_igpu = target == LEGIONIX_GPU_WORKING_DGPU_ONLY ?
-		LEGIONIX_GPU_WORKING_HYBRID : target;
-	u32 wanted_dynamic = target == LEGIONIX_GPU_WORKING_DGPU_ONLY;
-	int attempt, err;
+	struct legionix_gpu_transaction_context *transaction = context;
 
-	for (attempt = 0; attempt < 8; attempt++) {
-		err = legionix_read_gpu_raw_state(&state);
-		if (!err && state.igpu == wanted_igpu &&
-		    state.dynamic == wanted_dynamic)
-			return 0;
-		if (attempt < 7)
-			msleep(125);
-	}
-	return err ? err : -EUCLEAN;
+	return legionix_wmi_set_gsync(transaction->route, value);
+}
+
+static void legionix_transaction_delay(void *context)
+{
+	(void)context;
+	msleep(125);
 }
 
 static int legionix_wait_gpu_policy(u32 target, u32 *observed)
@@ -858,7 +928,7 @@ static int legionix_restore_gpu_policy(u32 prior)
 static ssize_t gpu_working_modes_show(struct device *dev,
 				      struct device_attribute *attr, char *buf)
 {
-	struct legionix_gpu_raw_state state;
+	struct legionix_gpu_pair pair;
 	u32 policy;
 	int err;
 
@@ -867,7 +937,7 @@ static ssize_t gpu_working_modes_show(struct device *dev,
 		err = legionix_wmi_get_feature(LEGIONIX_ATTR_GPU_MODE,
 					      &policy);
 	else
-		err = legionix_read_gpu_raw_state(&state);
+		err = legionix_read_gpu_pair(legionix_caps.gpu_route, &pair);
 	mutex_unlock(&legionix_wmi_lock);
 	if (err)
 		return err;
@@ -878,6 +948,8 @@ static ssize_t gpu_working_modes_show(struct device *dev,
 	}
 	if (!legionix_gpu_combined_rw())
 		return -EOPNOTSUPP;
+	if (!legionix_gpu_pair_canonical(&pair))
+		return -EPROTO;
 	return sysfs_emit(buf, "0 1 2 3\n");
 }
 
@@ -910,6 +982,10 @@ static int legionix_apply_gpu_policy(struct device *dev, u32 target)
 		goto out_unlock;
 	if (before > LEGIONIX_GPU_WORKING_AUTO) {
 		err = -EPROTO;
+		goto out_unlock;
+	}
+	if (before == target) {
+		err = 0;
 		goto out_unlock;
 	}
 
@@ -952,10 +1028,20 @@ static ssize_t gpu_working_mode_store(struct device *dev,
 				      struct device_attribute *attr,
 				      const char *buf, size_t count)
 {
-	struct legionix_gpu_raw_state before;
+	struct legionix_gpu_transaction_context context = {
+		.route = legionix_caps.gpu_route,
+	};
+	struct legionix_gpu_transaction_io io = {
+		.context = &context,
+		.read_pair = legionix_transaction_read_pair,
+		.set_igpu = legionix_transaction_set_igpu,
+		.set_gsync = legionix_transaction_set_gsync,
+		.delay = legionix_transaction_delay,
+		.readback_attempts = 8,
+	};
+	struct legionix_gpu_transaction_result result;
 	u32 target;
-	bool mutated = false;
-	int err, rollback_err;
+	int err;
 
 	err = kstrtou32(buf, 10, &target);
 	if (err)
@@ -972,56 +1058,33 @@ static ssize_t gpu_working_mode_store(struct device *dev,
 		return -EOPNOTSUPP;
 
 	mutex_lock(&legionix_wmi_lock);
-	err = legionix_read_gpu_raw_state(&before);
-	if (err)
-		goto out_unlock;
-	/* Disable the dGPU-only display route before selecting an iGPU policy.
-	 * This avoids a transient impossible combination on firmware that applies
-	 * each WMI write eagerly. */
-	if (target != LEGIONIX_GPU_WORKING_DGPU_ONLY) {
-		mutated = true;
-		err = legionix_wmi_set_feature(LEGIONIX_ATTR_DYNAMIC_DISPLAY, 0);
-		if (err)
-			goto rollback;
-	}
-
-	mutated = true;
-	err = legionix_wmi_set_feature(LEGIONIX_ATTR_GPU_MODE,
-		target == LEGIONIX_GPU_WORKING_DGPU_ONLY ?
-		LEGIONIX_GPU_WORKING_HYBRID : target);
-	if (err)
-		goto rollback;
-	if (target == LEGIONIX_GPU_WORKING_DGPU_ONLY) {
-		err = legionix_wmi_set_feature(LEGIONIX_ATTR_DYNAMIC_DISPLAY, 1);
-		if (err)
-			goto rollback;
-	}
-
-	err = legionix_wait_gpu_target(target);
+	err = legionix_gpu_apply_mode(&io, target, &result);
 	if (err) {
-		dev_warn(dev,
-			 "GPU transition read-back pending or mismatched (%d); not rolling back a possibly queued firmware transition\n",
-			 err);
-		goto out_unlock;
-	}
-	mutex_unlock(&legionix_wmi_lock);
-	return count;
-
-rollback:
-	if (mutated) {
-		rollback_err = legionix_restore_gpu_raw_state(&before);
-		if (rollback_err)
+		if (result.rollback_error)
 			dev_err(dev,
-				"GPU transition failed (%d), rollback also failed (%d)\n",
-				err, rollback_err);
+				"GPU transition route=%s setter failed (%d), exact rollback also failed (%d); observed=(%u,%u)\n",
+				legionix_gpu_route_name(context.route),
+				result.setter_error, result.rollback_error,
+				result.observed.igpu, result.observed.gsync);
+		else if (result.setter_error)
+			dev_warn(dev,
+				 "GPU transition route=%s setter failed (%d), exact prior pair restored; observed=(%u,%u)\n",
+				 legionix_gpu_route_name(context.route),
+				 result.setter_error, result.observed.igpu,
+				 result.observed.gsync);
+		else if (result.setter_succeeded)
+			dev_warn(dev,
+				 "GPU transition route=%s read-back pending or mismatched (%d); observed=(%u,%u); not rolling back a possibly queued firmware transition\n",
+				 legionix_gpu_route_name(context.route), err,
+				 result.observed.igpu, result.observed.gsync);
 		else
 			dev_warn(dev,
-				 "GPU transition failed (%d), prior state restored\n",
-				 err);
+				 "GPU transition route=%s refused before mutation (%d); observed=(%u,%u)\n",
+				 legionix_gpu_route_name(context.route), err,
+				 result.observed.igpu, result.observed.gsync);
 	}
-out_unlock:
 	mutex_unlock(&legionix_wmi_lock);
-	return err;
+	return err ? err : count;
 }
 
 /*
@@ -1488,8 +1551,9 @@ static ssize_t capabilities_show(struct device *dev,
 				 struct device_attribute *attr, char *buf)
 {
 	return sysfs_emit(buf,
-		"other_instance=%d fan_method_instance=%d capdata00=%u capdata00_complete=%u capdata01=%u capdata01_complete=%u profile_tunables=%u fan_mask=0x%02x fan_identity_mask=0x%02x gpu_mode_get=%u gpu_mode_set=%u gpu_raw_policy_rw=%u gpu_combined_rw=%u gpu_status_get=%u dynamic_display_get=%u dynamic_display_set=%u dynamic_display_unsupported=%u dgpu_notify_set=%u cpu_temperature_get=%u gpu_temperature_get=%u fan_curve_get=%u fan_curve_set=%u fan_table_data=%u\n",
+		"other_instance=%d gamezone_instance=%d fan_method_instance=%d capdata00=%u capdata00_complete=%u capdata01=%u capdata01_complete=%u profile_tunables=%u fan_mask=0x%02x fan_identity_mask=0x%02x gpu_mode_get=%u gpu_mode_set=%u gpu_route=%s gpu_raw_policy_rw=%u gpu_combined_rw=%u gpu_status_get=%u dynamic_display_get=%u dynamic_display_set=%u dynamic_display_unsupported=%u gamezone_gsync_support=0x%x gamezone_gsync_get=%u gamezone_gsync_set=%u dgpu_notify_set=%u cpu_temperature_get=%u gpu_temperature_get=%u fan_curve_get=%u fan_curve_set=%u fan_table_data=%u\n",
 		legionix_caps.other_instance,
+		legionix_caps.gamezone_instance,
 		legionix_caps.fan_method_instance,
 		legionix_caps.capdata00_present,
 		legionix_caps.capdata00_complete,
@@ -1500,12 +1564,16 @@ static ssize_t capabilities_show(struct device *dev,
 		legionix_caps.fan_identity_mask,
 		legionix_caps.gpu_mode_get,
 		legionix_caps.gpu_mode_set,
+		legionix_gpu_route_name(legionix_caps.gpu_route),
 		legionix_gpu_raw_policy_rw(),
 		legionix_gpu_combined_rw(),
 		legionix_caps.gpu_status_get,
 		legionix_caps.dynamic_display_get,
 		legionix_caps.dynamic_display_set,
 		legionix_caps.dynamic_display_unsupported,
+		legionix_caps.gamezone_gsync_support,
+		legionix_caps.gamezone_gsync_get,
+		legionix_caps.gamezone_gsync_set,
 		legionix_caps.dgpu_notify_set,
 		legionix_caps.cpu_temperature_get,
 		legionix_caps.gpu_temperature_get,
@@ -1567,13 +1635,11 @@ static umode_t legionix_sysfs_is_visible(struct kobject *kobj,
 		if (legionix_gpu_raw_policy_rw() ||
 		    legionix_gpu_combined_rw())
 			return 0644;
-		return legionix_caps.gpu_mode_get &&
-		       legionix_caps.dynamic_display_get ? 0444 : 0;
+		return 0;
 	}
 	if (attr == &dev_attr_deactivate_dgpu.attr)
 		return legionix_caps.dgpu_notify_set &&
-		       legionix_caps.gpu_mode_get &&
-		       legionix_caps.dynamic_display_get ? 0200 : 0;
+		       legionix_gpu_combined_rw() ? 0200 : 0;
 	if (attr == &dev_attr_fan_curve.attr) {
 		if (legionix_caps.fan_curve_set)
 			return 0644;
@@ -1600,8 +1666,13 @@ static void legionix_discover_capabilities(void)
 	struct legionix_capdata00 capdata00;
 	struct legionix_capdata01 capdata01;
 	u8 levels[LEGIONIX_FAN_CURVE_POINTS];
-	u32 support, value, attr;
-	int count, channel, instance;
+	u32 support, value, attr, other_status = 0, gamezone_status = 0;
+	int count, channel, instance, gamezone_count;
+	int gamezone_support_err = -ENODEV;
+	int gamezone_status_err = -ENODEV;
+	int other_status_err = -EOPNOTSUPP;
+	enum legionix_other_route_capability other_route =
+		LEGIONIX_OTHER_ROUTE_UNKNOWN;
 
 	count = wmi_instance_count(LEGIONIX_OTHER_GUID);
 	if (count == 1)
@@ -1609,6 +1680,13 @@ static void legionix_discover_capabilities(void)
 	else if (count > 1)
 		pr_warn("legionix-wmi-bridge: refusing ambiguous Other WMI instance count %d\n",
 			count);
+
+	gamezone_count = wmi_instance_count(LEGIONIX_GAMEZONE_GUID);
+	if (gamezone_count == 1)
+		legionix_caps.gamezone_instance = 0;
+	else if (gamezone_count > 1)
+		pr_warn("legionix-wmi-bridge: refusing ambiguous GameZone WMI instance count %d\n",
+			gamezone_count);
 
 	count = wmi_instance_count(LEGIONIX_FAN_GUID);
 	if (count == 1)
@@ -1750,6 +1828,56 @@ static void legionix_discover_capabilities(void)
 				LEGIONIX_ATTR_GPU_TEMPERATURE, &value);
 	}
 
+	support = 0;
+	gamezone_status = ~0U;
+	if (legionix_caps.gamezone_instance >= 0) {
+		gamezone_support_err =
+			legionix_wmi_gamezone_gsync_support(&support);
+		if (!gamezone_support_err) {
+			legionix_caps.gamezone_gsync_support = support;
+			if (support > 0)
+				gamezone_status_err =
+					legionix_wmi_gamezone_get_gsync(
+						&gamezone_status);
+		}
+	}
+	if (legionix_gamezone_route_usable(gamezone_count,
+					   gamezone_support_err, support,
+					   gamezone_status_err,
+					   gamezone_status)) {
+		legionix_caps.gamezone_gsync_support = support;
+		legionix_caps.gamezone_gsync_get = true;
+		/* Method 42 is the documented setter paired with support/get.
+		 * It is not probed by mutation during module discovery.
+		 */
+		legionix_caps.gamezone_gsync_set = true;
+	}
+
+	if (legionix_caps.capdata00_complete &&
+	    legionix_caps.gpu_mode_get && legionix_caps.gpu_mode_set) {
+		if (legionix_caps.dynamic_display_get &&
+		    legionix_caps.dynamic_display_set) {
+			other_route = LEGIONIX_OTHER_ROUTE_RW;
+			other_status_err = legionix_wmi_get_feature(
+				LEGIONIX_ATTR_DYNAMIC_DISPLAY, &other_status);
+			if (!other_status_err && other_status > 1)
+				other_status_err = -EPROTO;
+		} else if (legionix_caps.dynamic_display_unsupported) {
+			other_route = LEGIONIX_OTHER_ROUTE_UNSUPPORTED;
+		}
+
+		if (other_route != LEGIONIX_OTHER_ROUTE_RW ||
+		    !other_status_err)
+			legionix_caps.gpu_route = legionix_select_gpu_route(
+				true, other_route,
+				legionix_caps.gamezone_gsync_get &&
+					legionix_caps.gamezone_gsync_set,
+				(u8)other_status, (u8)gamezone_status);
+	}
+	if (legionix_caps.gpu_route == LEGIONIX_GPU_ROUTE_CONFLICT)
+		pr_warn("legionix-wmi-bridge: Other and GameZone display routes disagree (%u != %u); refusing GPU working-mode mutation\n",
+			other_status, gamezone_status);
+
 	if (legionix_caps.fan_method_instance >= 0 &&
 	    !legionix_wmi_get_fan_curve(levels)) {
 		legionix_caps.fan_curve_get = true;
@@ -1777,6 +1905,7 @@ static int __init legionix_init(void)
 
 	legionix_discover_capabilities();
 	if (legionix_caps.other_instance < 0 &&
+	    legionix_caps.gamezone_instance < 0 &&
 	    legionix_caps.fan_method_instance < 0 &&
 	    !legionix_caps.capdata00_present &&
 	    !legionix_caps.capdata01_present &&

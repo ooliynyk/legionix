@@ -54,13 +54,17 @@ Read diagnostically from bridge sysfs `gpu_mode`; mutation goes through
   boot. Card sits at `D3cold` — physically powered off.
 - **2 = Auto.** Firmware decides. Unclear semantics on our machine; we
   don't recommend it in the UI.
-- **3 = dGPU-only.** Exposed only when CapData independently declares
-  dynamic-display GET+SET. It is not inferred from a successful unknown WMI
-  read.
+- **3 = dGPU-only / Lenovo Hybrid Off.** Exposed when CapData declares the
+  OtherMethod dynamic-display route GET+SET, or when complete CapData
+  authoritatively rejects that route and one GameZone instance proves methods
+  40/41/42 through support `>0` and status `0/1`. GUID presence alone is not
+  capability evidence, and disagreeing usable routes fail closed.
 
 **Applied vs pending.** The requested `gpu_working_mode` must read back before
 Legionix reports success. `gpu_mode_status` is a legacy diagnostic bit and can
 remain false after a valid transition; it is never the apply verdict.
+This read-back is configured firmware state, not proof that live DRM routing
+changed. The GUI always reports that a reboot is required after confirmation.
 
 ## Runtime Nvidia driver unload
 
@@ -263,6 +267,12 @@ DRM card, `boot_vga=1`, and an enabled connected eDP/LVDS/DSI panel owned by
 that card. Raw policy transitions 0/1/2 additionally require authoritative
 CapData GET+SET support. Deactivation requires a readable combined route that
 is not dGPU-only; the bridge refuses deactivation in dGPU-only/unknown state.
+Immediately before iGPU-only, HAL repeats the DRM and holder scans, rejects an
+active NVIDIA display or critical holder, and requires that same internal
+panel fallback. Immediately before dGPU-only, it requires an NVIDIA VGA/3D
+PCI function bound to `nvidia`, the base/modeset/DRM modules, and no kernel or
+modprobe boot blacklist. These preflights never unload modules, kill holders,
+or change services.
 Recovery actions (load modules, remove blacklist) remain allowed. When
 `snap.has_igpu` is false:
 

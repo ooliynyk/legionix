@@ -35,12 +35,10 @@ fn fallback_topology_is_safe(driver: &str, boot_vga: bool, internal_panel: bool)
 /// This intentionally does not use VRAM size or PCI IDs. A discrete AMD GPU
 /// can satisfy any one of these facts, so hardware-off callers must combine
 /// this topology with a validated non-dGPU-only WMI display route.
-pub fn integrated_display_fallback_present() -> bool {
+fn integrated_display_fallback_checked() -> std::io::Result<bool> {
     let drm_root = Path::new("/sys/class/drm");
-    let Ok(entries) = std::fs::read_dir(drm_root) else {
-        return false;
-    };
-    for entry in entries.flatten() {
+    let entries: Vec<_> = std::fs::read_dir(drm_root)?.collect::<Result<_, _>>()?;
+    for entry in &entries {
         let card = entry.file_name().to_string_lossy().into_owned();
         let Some(suffix) = card.strip_prefix("card") else {
             continue;
@@ -55,29 +53,33 @@ pub fn integrated_display_fallback_present() -> bool {
         let boot_vga = std::fs::read_to_string(device.join("boot_vga"))
             .ok()
             .is_some_and(|value| value.trim() == "1");
-        let internal_panel = std::fs::read_dir(drm_root)
-            .ok()
-            .into_iter()
-            .flatten()
-            .flatten()
-            .any(|connector| {
-                let name = connector.file_name().to_string_lossy().into_owned();
-                let internal = ["eDP", "LVDS", "DSI"]
-                    .iter()
-                    .any(|kind| name.starts_with(&format!("{card}-{kind}-")));
-                internal
-                    && std::fs::read_to_string(connector.path().join("status"))
-                        .ok()
-                        .is_some_and(|value| value.trim() == "connected")
-                    && std::fs::read_to_string(connector.path().join("enabled"))
-                        .ok()
-                        .is_some_and(|value| value.trim() == "enabled")
-            });
+        let mut internal_panel = false;
+        for connector in &entries {
+            let name = connector.file_name().to_string_lossy().into_owned();
+            let internal = ["eDP", "LVDS", "DSI"]
+                .iter()
+                .any(|kind| name.starts_with(&format!("{card}-{kind}-")));
+            if !internal {
+                continue;
+            }
+            let connected = std::fs::read_to_string(connector.path().join("status"))?;
+            let enabled = std::fs::read_to_string(connector.path().join("enabled"))?;
+            if connected.trim() == "connected" && enabled.trim() == "enabled" {
+                internal_panel = true;
+                break;
+            }
+        }
         if fallback_topology_is_safe(&driver, boot_vga, internal_panel) {
-            return true;
+            return Ok(true);
         }
     }
-    false
+    Ok(false)
+}
+
+pub fn integrated_display_fallback_present() -> bool {
+    integrated_display_fallback_checked()
+        .inspect_err(|error| log::warn!("integrated display fallback scan unavailable: {error}"))
+        .unwrap_or(false)
 }
 
 /// Whether an enabled connected DRM output belongs to an NVIDIA card.
@@ -124,7 +126,7 @@ pub fn nvidia_active_display_connected() -> std::io::Result<bool> {
 }
 
 fn require_integrated_display_fallback(action: &str) -> std::io::Result<()> {
-    if integrated_display_fallback_present() {
+    if integrated_display_fallback_checked()? {
         return Ok(());
     }
     let detail = format!(
@@ -132,6 +134,134 @@ fn require_integrated_display_fallback(action: &str) -> std::io::Result<()> {
     );
     log::warn!("{detail}");
     Err(std::io::Error::other(detail))
+}
+
+fn nvidia_display_function(class: u32, vendor: u32) -> bool {
+    vendor == 0x10de && matches!(class & 0xffff00, 0x030000 | 0x030200)
+}
+
+fn parse_sysfs_hex(path: &Path) -> std::io::Result<u32> {
+    let raw = std::fs::read_to_string(path)?;
+    u32::from_str_radix(raw.trim().trim_start_matches("0x"), 16).map_err(|error| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("invalid hexadecimal value at {}: {error}", path.display()),
+        )
+    })
+}
+
+fn bound_nvidia_display_function() -> std::io::Result<Option<String>> {
+    let entries: Vec<_> = std::fs::read_dir("/sys/bus/pci/devices")?.collect::<Result<_, _>>()?;
+    for entry in entries {
+        let vendor = parse_sysfs_hex(&entry.path().join("vendor"))?;
+        let class = parse_sysfs_hex(&entry.path().join("class"))?;
+        if !nvidia_display_function(class, vendor) {
+            continue;
+        }
+        if driver_of(&entry.path()).as_deref() == Some("nvidia") {
+            return Ok(Some(entry.file_name().to_string_lossy().into_owned()));
+        }
+    }
+    Ok(None)
+}
+
+fn nvidia_boot_blocked_checked() -> std::io::Result<bool> {
+    let cmdline = std::fs::read_to_string("/proc/cmdline")?;
+    if cmdline.split_ascii_whitespace().any(|argument| {
+        [
+            "module_blacklist=",
+            "modprobe.blacklist=",
+            "rd.driver.blacklist=",
+        ]
+        .iter()
+        .find_map(|prefix| argument.strip_prefix(prefix))
+        .is_some_and(|list| {
+            list.split(',')
+                .any(|module| module == "nvidia" || module.starts_with("nvidia_"))
+        })
+    }) {
+        return Ok(true);
+    }
+
+    let output = std::process::Command::new("modprobe")
+        .arg("--showconfig")
+        .output()?;
+    if !output.status.success() {
+        return Err(std::io::Error::other(format!(
+            "modprobe --showconfig failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).lines().any(|line| {
+        let mut fields = line
+            .split('#')
+            .next()
+            .unwrap_or_default()
+            .split_whitespace();
+        fields.next() == Some("blacklist")
+            && fields
+                .next()
+                .is_some_and(|module| module == "nvidia" || module.starts_with("nvidia_"))
+    }))
+}
+
+fn required_nvidia_modules_loaded(modules: &[String]) -> bool {
+    ["nvidia", "nvidia_modeset", "nvidia_drm"]
+        .iter()
+        .all(|required| modules.iter().any(|module| module == required))
+}
+
+/// Fresh fail-closed safety evidence for firmware GPU working-mode mutation.
+pub fn preflight_gpu_mode_transition(mode: crate::wmi_bridge::GpuMode) -> std::io::Result<()> {
+    match mode {
+        crate::wmi_bridge::GpuMode::IGpuOnly => {
+            require_integrated_display_fallback("iGPU-only firmware mode")?;
+            if nvidia_active_display_connected()? {
+                return Err(std::io::Error::other(
+                    "refusing iGPU-only mode while NVIDIA owns an enabled connected display",
+                ));
+            }
+            let mut critical_holders = dgpu_consumers_checked()?
+                .into_iter()
+                .filter(|consumer| is_system_dgpu_holder(&consumer.name))
+                .map(|consumer| consumer.name)
+                .collect::<Vec<_>>();
+            critical_holders.sort();
+            critical_holders.dedup();
+            if !critical_holders.is_empty() {
+                return Err(std::io::Error::other(format!(
+                    "refusing iGPU-only mode while critical NVIDIA holders are active: {}",
+                    critical_holders.join(", ")
+                )));
+            }
+            Ok(())
+        }
+        crate::wmi_bridge::GpuMode::DGpuOnly => {
+            let pci = bound_nvidia_display_function()?.ok_or_else(|| {
+                std::io::Error::other(
+                    "refusing dGPU-only mode because no NVIDIA VGA/3D PCI function is bound to the nvidia driver",
+                )
+            })?;
+            let modules = nvidia_loaded_modules_checked()?;
+            if !required_nvidia_modules_loaded(&modules) {
+                return Err(std::io::Error::other(format!(
+                    "refusing dGPU-only mode because required NVIDIA modules are unavailable; loaded=[{}]",
+                    modules.join(", ")
+                )));
+            }
+            if nvidia_boot_blocked_checked()? {
+                return Err(std::io::Error::other(
+                    "refusing dGPU-only mode while NVIDIA is blacklisted for the next boot",
+                ));
+            }
+            log::info!(
+                "dGPU-only preflight passed: pci={pci}; modules=[{}]; boot_blacklist=false",
+                modules.join(", ")
+            );
+            Ok(())
+        }
+        crate::wmi_bridge::GpuMode::Hybrid | crate::wmi_bridge::GpuMode::Auto => Ok(()),
+    }
 }
 
 fn require_safe_display_fallback(action: &str) -> std::io::Result<()> {
@@ -1530,7 +1660,10 @@ fn driver_of(dev: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod safety_tests {
-    use super::{fallback_topology_is_safe, is_system_dgpu_holder};
+    use super::{
+        fallback_topology_is_safe, is_system_dgpu_holder, nvidia_display_function,
+        required_nvidia_modules_loaded,
+    };
 
     #[test]
     fn fallback_topology_requires_driver_boot_vga_and_internal_panel() {
@@ -1549,5 +1682,21 @@ mod safety_tests {
         assert!(is_system_dgpu_holder("gdm-wayland-ses"));
         assert!(is_system_dgpu_holder("cinnamon-launch"));
         assert!(!is_system_dgpu_holder("blender"));
+    }
+
+    #[test]
+    fn nvidia_preflight_requires_display_class_and_driver_modules() {
+        assert!(nvidia_display_function(0x030000, 0x10de));
+        assert!(nvidia_display_function(0x030200, 0x10de));
+        assert!(!nvidia_display_function(0x040300, 0x10de));
+        assert!(!nvidia_display_function(0x030000, 0x1002));
+
+        let complete = vec![
+            "nvidia".to_string(),
+            "nvidia_modeset".to_string(),
+            "nvidia_drm".to_string(),
+        ];
+        assert!(required_nvidia_modules_loaded(&complete));
+        assert!(!required_nvidia_modules_loaded(&complete[..2]));
     }
 }

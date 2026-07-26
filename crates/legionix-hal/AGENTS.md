@@ -18,6 +18,10 @@ compositor primary-GPU pinning.
   login session started after that file was written) are separate facts.
 - GPU discovery is read-only; keep it robust to iGPU-only machines (e.g.
   Legion Slim AMD variants have no dGPU at all).
+- Firmware GPU-mode mutation repeats fail-closed topology evidence immediately
+  before writing: iGPU-only requires an iGPU-owned boot panel plus no active
+  NVIDIA display/critical holder; dGPU-only requires a bound NVIDIA display
+  function, its boot-capable modules, and no NVIDIA boot blacklist.
 
 ## Verification
 

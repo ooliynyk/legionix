@@ -28,6 +28,7 @@ refuses ambiguous counts; data blocks are decoded per instance.
 | Class name                | GUID (upper-case)                        | Purpose |
 |---------------------------|------------------------------------------|---------|
 | `LENOVO_OTHER_METHOD`     | `DC2A8805-3A8C-41BA-A6F7-092E0089CD3B`   | Feature reads/writes (attributes). Methods **17 = Get_Feature**, **18 = Set_Feature**. |
+| `LENOVO_GAMEZONE_DATA`    | `887B54E3-DDDC-4B2C-8B88-68A26A8835D0`   | Alternate dynamic-display route. Methods **40 = IsSupportGSync**, **41 = GetGSyncStatus**, **42 = SetGSyncStatus**. |
 | `LENOVO_FAN_METHOD`       | `92549549-4BDE-4F06-AC04-CE8BF898DBAA`   | Fan control. Legionix uses **5 = Get_Table** and **6 = Set_Table** with fixed validated layouts. Method 3 is not used. |
 | `LENOVO_GPU_METHOD`       | Not currently used from Linux — GPU mode reads through `LENOVO_OTHER_METHOD` feature attributes. |
 | `CAPABILITY_DATA_00`      | `362A3AFE-3D96-4665-8530-96DAD5BB300E`   | Firmware capability discovery (which features/attributes exist). Mainline's capability-driven WMI work uses this rather than a DMI model list. |
@@ -69,7 +70,13 @@ Return object type on Linux is `union acpi_object`:
 - `ACPI_TYPE_INTEGER` — value is `obj->integer.value`.
 - `ACPI_TYPE_BUFFER` — parse `obj->buffer.pointer[0..3]` via
   `get_unaligned_le32()`. Firmware sometimes returns int, sometimes
-  buffer — the module handles both.
+buffer — the module handles both.
+
+GameZone is a separate ABI, not an alternate spelling of OtherMethod.
+Methods 40/41 take no input; their Integer or four-byte Buffer result is
+domain-checked. Method 40 must return `>0`, method 41 exactly `0` or `1`, and
+method 42 accepts exactly one `u8` byte in `{0,1}`. Never pass the eight-byte
+OtherMethod structure to method 42.
 
 ### Fan/sensor controller generations
 
@@ -408,9 +415,13 @@ Capability Data 00 is also the authority for GPU working-mode shape. The
 complete table declares `GPU_MODE` GET+SET and `DYNAMIC_DISPLAY` is either
 absent or declared with the VALID bit clear (16APH8/M3CN49WW reports
 `support=0x6`), that is an authoritative "no usable dynamic-display route"
-and the bridge exposes raw policy modes 0/1/2. Mode 3 exists only when both
-attributes declare VALID+GET+SET. A failed or partial CapData query is
-unknown capability, never evidence that dynamic display is absent. There is
+and the bridge exposes raw policy modes 0/1/2. In that authoritative
+unsupported case only, a single GameZone instance with method-40 support and
+a domain-valid method-41 read may supplement the missing route and expose
+mode 3 through method 42. If OtherMethod declares VALID+GET+SET it remains
+primary; two usable routes must agree or working-mode mutation is hidden as a
+capability conflict. A failed or partial CapData query is unknown capability,
+never evidence that dynamic display is absent. There is
 deliberately no WMI-Get probe fallback for `DYNAMIC_DISPLAY`: firmware
 answers Get on unimplemented attributes with the CapData default (observed
 `1` on 16APH8), which once produced a phantom read-only `DGpuOnly` on a
@@ -426,12 +437,15 @@ There is no model allow-list. Probe these endpoints on the current boot:
 | Firmware endpoint | Meaning | Exposed working modes |
 |---|---|---|
 | `0x00010000` iGPU mode | default / iGPU-only / auto policy | Required and domain-validated. |
-| `0x00040000` dynamic display switching | route internal display to dGPU | GET is required for any combined read; GET+SET is required for any combined mutation. Missing/failed evidence is never treated as `off`. |
+| `0x00040000` dynamic display switching | Primary route for the internal-display bit | GET is required for any combined read; GET+SET is required for any combined mutation. Missing/failed evidence is never treated as `off`. |
+| GameZone methods 40/41/42 | Fallback route for the same bit | Accepted only with one instance, support `>0`, status in `0/1`, and only when complete CapData authoritatively rejects OtherMethod. |
 
 The combined state is: Hybrid = iGPU default + dynamic display off;
 iGPU-only = iGPU-only + off; Auto = auto + off; dGPU-only = iGPU default
-+ dynamic display on. A display route can require reboot; do not restart a
-live compositor or kill session processes to try to force it.
++ dynamic display on. The bridge snapshots and transacts the canonical
+`(IGPUMode,GSync)` pair through one selected route; non-canonical pairs are
+diagnosed, never normalized implicitly. A display route requires reboot; do
+not restart a live compositor or kill session processes to try to force it.
 
 ## Do NOT run these commands on the reference laptop
 

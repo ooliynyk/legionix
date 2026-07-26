@@ -19,10 +19,11 @@ platform_profile) — the bridge is only the WMI-touching subset.
 ## Packaging: DKMS
 
 - Source lives at `dist/legionix-wmi-bridge/` in the repo.
-- `install.sh` hashes the bridge C source, Makefile, and normalized DKMS
+- `install.sh` hashes the bridge C source, shared GPU transaction header,
+  Makefile, and normalized DKMS
   configuration, then copies a changed payload to
   `/usr/src/legionix-wmi-bridge-${VERSION}+${PAYLOAD_HASH}/`.
-- An already-installed payload is reused only when those three build inputs,
+- An already-installed payload is reused only when those four build inputs,
   exact DKMS status, active-version link, built artifact, and kernel resolver
   all agree. A release-only version change does not rewrite an identical
   module.
@@ -45,15 +46,15 @@ All under `/sys/devices/platform/legionix-wmi-bridge/`:
 |----------|------|---------|
 | `gpu_mode` | RO | Raw iGPU policy value for diagnostics. Writes use the capability-shaped `gpu_working_mode` transaction. |
 | `gpu_mode_status` | RO | Legacy diagnostic bit only. It can remain false after a confirmed mode read-back, so it is never the apply verdict. |
-| `gpu_working_modes` | RO | `0 1 2` when a complete CapData table declares raw GPU policy GET+SET and dynamic display is authoritatively unusable (row absent OR declared with the VALID bit clear, e.g. 16APH8's `support=0x6`); `0 1 2 3` only when both attributes declare VALID+GET+SET. Partial/failed discovery exposes no mutation list, and there is no WMI-Get probe fallback for the dynamic route — firmware echoes CapData defaults for unimplemented attributes. |
-| `gpu_working_mode` | RW | Raw-policy-only machines transact solely on `GPU_MODE`; full combined machines transact on GPU policy plus dynamic route. Both snapshot, perform bounded read-back, and restore after explicit step errors. A delayed mismatch is reported without rollback because firmware may have queued it. |
+| `gpu_working_modes` | RO | `0 1 2` when complete CapData declares raw GPU policy GET+SET and Other dynamic display authoritatively unusable; `0 1 2 3` when either Other declares full VALID+GET+SET or the exact GameZone 40/41/42 fallback is proven. Partial discovery, ambiguous GameZone instances, zero/error support, invalid status, or cross-route disagreement fail closed. |
+| `gpu_working_mode` | RW | Raw-policy-only machines transact solely on `GPU_MODE`; full combined machines transact on the canonical `(IGPUMode,GSync)` pair through one selected route. Every non-no-op step gets exact bounded read-back. Explicit setter errors trigger exact snapshot restoration; a successful setter with delayed mismatch returns `EUCLEAN` without blind rollback. |
 | `deactivate_dgpu` | WO | Write exactly `1` to send the known dGPU notification feature. It remains unavailable without an authoritative readable dynamic route and dGPU-notify capability; HAL additionally requires a positively identified iGPU. |
 | `fan_curve` | RW | 10-byte u8 vector, validated as non-decreasing levels 1..10 for ten firmware stages. The stages are not labelled as CPU-package temperatures. Read: method 5. Write: method 6 with byte-offset packing, read-back, and rollback to the verified prior curve on failure. |
 | `fan_max_rpm` | RO | One global ceiling: maximum validated speed across every `LENOVO_FAN_TABLE_DATA` WMI instance. It is not duplicated into fictional per-channel maxima. |
 | `fan_table` | RO | Exact `(mode, fan_id, sensor_id, speeds, temps)` records from every instance. The 72-byte decoder uses `Mode=u16@0`, `Fan_Id=u16@2`, and `Sensor_ID=u32@28`; raw IDs are not assumed to match hwmon channels. |
 | `capdata00` / `capdata01` | RO | Exact firmware capability records used for endpoint gating and immutable base-profile evidence. |
 | `profile_tunables` | RW | Compact inventory/write endpoint for known standard-profile CapData01 records only. It is exposed only after a complete table scan and requires an exact allowlisted ID, standard mode, coherent range/step, and VALID+GET+SET. Each write snapshots method-17, uses method-18, requires bounded exact read-back, and restores the prior value after every unverified result. |
-| `capabilities` | RO | One-line discovery verdict for each bridge endpoint and WMI method instance. |
+| `capabilities` | RO | One-line discovery verdict including `gamezone_instance`, `gamezone_gsync_support/get/set`, selected `gpu_route`, and every other bridge endpoint. |
 
 The module discovers up to four protocol fan channels and registers only
 channels that are GET-capable and successfully readable. It does not assign
@@ -77,10 +78,12 @@ the target or the bounded timeout is reached, then require full RPM recovery
 before another causal scenario.
 
 All bridge WMI evaluations are serialized by one kernel mutex. A raw-policy
-transition snapshots one value; a full working-mode transition snapshots both
-policy and dynamic route. Both roll back only when a write step returns an
-explicit error. A delayed read-back mismatch is reported without rollback
-because firmware may have queued a valid transition.
+transition snapshots one value; a full working-mode transition snapshots the
+canonical pair. Non-dGPU targets disable GSync before changing iGPU policy;
+dGPU-only selects iGPU default before enabling GSync. No-op setters are
+skipped. Explicit setter errors are reread and restored in the corresponding
+dependency-safe order. A delayed read-back mismatch after setter success is
+reported without rollback because firmware may have queued a valid transition.
 
 Fan writes have the stricter opposite rule: the prior curve is read before
 mutation, the requested curve is accepted only if it is non-decreasing, and

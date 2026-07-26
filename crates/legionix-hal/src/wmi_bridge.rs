@@ -80,14 +80,18 @@ fn read_u32(name: &str) -> Result<u32> {
 pub fn supported_gpu_modes() -> Result<Vec<GpuMode>> {
     let p = path("gpu_working_modes");
     let raw = read_trimmed(&p)?;
+    parse_supported_gpu_modes(&p, &raw)
+}
+
+fn parse_supported_gpu_modes(p: &Path, raw: &str) -> Result<Vec<GpuMode>> {
     raw.split_ascii_whitespace()
         .map(|part| {
             let value = part.parse::<u32>().map_err(|_| Error::Parse {
-                path: p.clone(),
+                path: p.to_path_buf(),
                 value: part.to_owned(),
             })?;
             GpuMode::from_raw(value).ok_or_else(|| Error::Parse {
-                path: p.clone(),
+                path: p.to_path_buf(),
                 value: value.to_string(),
             })
         })
@@ -110,13 +114,14 @@ pub fn set_gpu_mode(mode: GpuMode) -> Result<()> {
             "GPU working mode {mode:?} is not advertised by this firmware; supported={supported:?}"
         )));
     }
-    if mode == GpuMode::IGpuOnly && !crate::gpu::integrated_display_fallback_present() {
-        return Err(Error::NotSupported(
-            "refusing iGPU-only mode because no safe internal-display fallback was identified"
-                .into(),
-        ));
-    }
     let before = get_gpu_mode();
+    if before.as_ref().is_ok_and(|current| *current == mode) {
+        log::info!("legionix-wmi-bridge: GPU working-mode request={mode:?}; already applied");
+        return Ok(());
+    }
+    crate::gpu::preflight_gpu_mode_transition(mode).map_err(|error| {
+        Error::NotSupported(format!("GPU working-mode safety preflight failed: {error}"))
+    })?;
     log::info!(
         "legionix-wmi-bridge: GPU working-mode request={mode:?}; before={before:?}; supported={supported:?}"
     );
@@ -221,6 +226,25 @@ mod tests {
         assert!(ensure_deactivation_safe(GpuMode::Hybrid).is_ok());
         assert!(ensure_deactivation_safe(GpuMode::IGpuOnly).is_ok());
         assert!(ensure_deactivation_safe(GpuMode::Auto).is_ok());
+    }
+
+    #[test]
+    fn working_mode_inventory_reflects_route_capability() {
+        let path = Path::new("gpu_working_modes");
+        assert_eq!(
+            parse_supported_gpu_modes(path, "0 1 2\n").unwrap(),
+            vec![GpuMode::Hybrid, GpuMode::IGpuOnly, GpuMode::Auto]
+        );
+        assert_eq!(
+            parse_supported_gpu_modes(path, "0 1 2 3\n").unwrap(),
+            vec![
+                GpuMode::Hybrid,
+                GpuMode::IGpuOnly,
+                GpuMode::Auto,
+                GpuMode::DGpuOnly
+            ]
+        );
+        assert!(parse_supported_gpu_modes(path, "0 1 2 4\n").is_err());
     }
 
     #[test]

@@ -382,6 +382,26 @@ fn apply_profile_state_locked(
     Ok(response)
 }
 
+fn set_gpu_mode_locked(
+    mutation_lock: Arc<Mutex<()>>,
+    mode: legionix_core::wmi_bridge::GpuMode,
+) -> fdo::Result<()> {
+    let _mutation = mutation_lock
+        .lock()
+        .map_err(|_| fdo::Error::Failed("hardware mutation lock poisoned".into()))?;
+    log::info!("D-Bus SetGpuMode request: mode={mode:?}");
+    match legionix_core::wmi_bridge::set_gpu_mode(mode) {
+        Ok(()) => {
+            log::info!("D-Bus SetGpuMode result: mode={mode:?}; applied=true");
+            Ok(())
+        }
+        Err(error) => {
+            log::warn!("D-Bus SetGpuMode result: mode={mode:?}; applied=false; error={error}");
+            Err(to_fdo(error))
+        }
+    }
+}
+
 #[interface(name = "dev.legionix.Manager1")]
 impl Service {
     /// Full status as JSON: profile, choices, sensors, tunables.
@@ -623,20 +643,11 @@ impl Service {
     /// current firmware; this is intentionally not a model-specific list.
     async fn set_gpu_mode(&self, #[zbus(header)] header: Header<'_>, mode: u32) -> fdo::Result<()> {
         self.authorize(&header).await?;
-        let _mutation = self.lock_mutations()?;
         let m = legionix_core::wmi_bridge::GpuMode::from_raw(mode)
             .ok_or_else(|| fdo::Error::InvalidArgs(format!("bad gpu_mode {mode}")))?;
-        log::info!("D-Bus SetGpuMode request: raw={mode}; mode={m:?}");
-        match legionix_core::wmi_bridge::set_gpu_mode(m) {
-            Ok(()) => {
-                log::info!("D-Bus SetGpuMode result: mode={m:?}; applied=true");
-                Ok(())
-            }
-            Err(e) => {
-                log::warn!("D-Bus SetGpuMode result: mode={m:?}; applied=false; error={e}");
-                Err(to_fdo(e))
-            }
-        }
+        log::info!("D-Bus SetGpuMode accepted: raw={mode}; mode={m:?}");
+        let mutation_lock = Arc::clone(&self.mutation_lock);
+        blocking::unblock(move || set_gpu_mode_locked(mutation_lock, m)).await
     }
 
     /// Fire the firmware "deactivate discrete GPU" hint — BIOS suspends

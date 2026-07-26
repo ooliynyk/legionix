@@ -170,13 +170,13 @@ system:
   dgpu_runtime_suspended: Suspended (D3)
   dgpu_igpu_only_active: "iGPU-only policy is selected, but NVIDIA is still driver-bound and active in this session. Legionix does not poll nvidia-smi in this mode. Disconnect external displays and restart the session or laptop."
   gpu_mode: Firmware GPU policy
-  gpu_mode_desc: "Policy advertised by this laptop's firmware. This is not NVIDIA's current power state; a transition may require a restart."
+  gpu_mode_desc: "Policy advertised by this laptop's firmware. This is not NVIDIA's current power state; reboot after a confirmed change to apply display routing."
   gpu_mode_hybrid: Hybrid
   gpu_mode_igpu_only: iGPU-only
   gpu_mode_auto: Auto
-  gpu_mode_dgpu_only: dGPU-only
-  gpu_mode_pending: "dGPU is busy — switch queued; close apps using it, then retry."
-  gpu_mode_confirmed: "Firmware read-back confirmed: %{mode}"
+  gpu_mode_dgpu_only: dGPU-only (Hybrid Off)
+  gpu_mode_pending: "Applying the firmware GPU mode and checking read-back…"
+  gpu_mode_confirmed: "Firmware read-back confirmed: %{mode}. Reboot required to apply display routing."
   deactivate_dgpu: Deactivate discrete GPU
   deactivate_dgpu_desc: "Ask BIOS to power down the discrete GPU if nothing is using it right now."
   deactivate_dgpu_action: Deactivate now
