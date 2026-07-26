@@ -8,8 +8,9 @@ nav:
   settings: Налаштування
 
 app:
-  open_logs: Відкрити журнали діагностики
+  open_logs: Експортувати діагностику
   copy_status: Копіювати
+  diagnostics_exported: "Діагностику збережено: %{path}"
 
 card:
   cpu: ЦП

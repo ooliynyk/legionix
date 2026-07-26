@@ -29,6 +29,9 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
 - Global action feedback is a short-lived content toast. It must never occupy
   the navigation rail, and automatic loading of the already-active preset is
   silent.
+- The header diagnostics action exports one user-owned `.tar.gz` bundle with
+  rotated GUI/tray logs, daemon logs, bounded journals, a status snapshot and
+  build provenance. Never require user processes to write into `/var/log`.
 - Graphics is a vertical list of policy/runtime cards: firmware mode,
   dGPU status/consumers, and NVIDIA driver lifecycle. Runtime module control
   and the next-boot blacklist share one driver card with explicit

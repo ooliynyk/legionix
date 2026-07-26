@@ -4,6 +4,7 @@
 mod app;
 mod autostart;
 mod background;
+mod diagnostics_bundle;
 mod i18n;
 mod notify;
 mod service;

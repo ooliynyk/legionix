@@ -8,8 +8,9 @@ nav:
   settings: Settings
 
 app:
-  open_logs: Open diagnostics logs
+  open_logs: Export diagnostics bundle
   copy_status: Copy
+  diagnostics_exported: "Diagnostics saved to %{path}"
 
 card:
   cpu: CPU

@@ -2712,15 +2712,36 @@ impl AppState {
             });
         }
         {
-            app.on_open_logs(|| {
-                // The daemon owns the consequential operations (WMI,
-                // firmware writes, NVIDIA module changes) and writes their
-                // verified outcomes here. This is the support-log folder,
-                // rather than the old GUI-only state directory.
-                let dir = std::path::PathBuf::from("/var/log/legionix");
-                if let Err(e) = std::process::Command::new("xdg-open").arg(&dir).status() {
-                    log::warn!("xdg-open {dir:?}: {e}");
-                }
+            let weak = self.weak.clone();
+            app.on_open_logs(move || {
+                let Some(destination) = rfd::FileDialog::new()
+                    .add_filter("gzip archive", &["gz"])
+                    .set_file_name(format!(
+                        "legionix-diagnostics-{}.tar.gz",
+                        chrono::Local::now().format("%Y%m%d-%H%M%S")
+                    ))
+                    .save_file()
+                else {
+                    return;
+                };
+                let weak = weak.clone();
+                std::thread::spawn(move || {
+                    let result = crate::diagnostics_bundle::export(&destination);
+                    let _ = weak.upgrade_in_event_loop(move |app| match result {
+                        Ok(()) => service::status_success(
+                            &app,
+                            t!(
+                                "app.diagnostics_exported",
+                                path = destination.display().to_string()
+                            )
+                            .into_owned(),
+                        ),
+                        Err(error) => service::status_error(
+                            &app,
+                            t!("status.error", detail = error).into_owned(),
+                        ),
+                    });
+                });
             });
         }
     }
