@@ -675,26 +675,16 @@ mod layout_tests {
 
     fn set_validated_fan_curve_fixture(app: &AppWindow) {
         app.set_fan_curve_supported(true);
-        let merged_temperatures = [
-            40, 45, 50, 53, 56, 59, 63, 67, 68, 72, 74, 76, 80, 83, 88, 92,
-        ];
-        let merged_stages = [1, 2, 3, 4, 5, 6, 7, 4, 8, 5, 10, 6, 7, 8, 9, 10];
-        let merged_rpm_tables = [0, 0, 0, 1, 1, 1, 1, 2, 1, 2, 1, 2, 2, 2, 2, 2];
-        let source_counts = [1, 1, 1, 4, 1, 1, 1, 4, 1, 1, 2, 1, 1, 1, 1, 1];
+        let point_temperatures = [40, 45, 50, 53, 56, 59, 63, 68, 74, 74];
         app.set_fan_curve_points(ModelRc::new(VecModel::from(
-            merged_temperatures
+            point_temperatures
                 .into_iter()
-                .zip(merged_stages)
-                .zip(merged_rpm_tables)
-                .zip(source_counts)
-                .map(
-                    |(((temperature, stage), rpm_table), source_count)| FanCurvePoint {
-                        temperature,
-                        stage,
-                        rpm_table,
-                        source_count,
-                    },
-                )
+                .enumerate()
+                .map(|(stage, temperature)| FanCurvePoint {
+                    temperature,
+                    stage: stage as i32 + 1,
+                    source_count: 3,
+                })
                 .collect::<Vec<_>>(),
         )));
         let source_tables = [
@@ -714,22 +704,12 @@ mod layout_tests {
                 [67, 67, 67, 67, 72, 76, 80, 83, 88, 92],
             ),
         ];
-        let mut source_slots = [0; 16];
         let mut source_points = Vec::new();
         for (label, table_index, temperatures) in source_tables {
             for (stage, temperature) in temperatures.into_iter().enumerate() {
-                if temperature == 127 {
-                    continue;
-                }
-                let point_index = merged_temperatures
-                    .iter()
-                    .position(|candidate| *candidate == temperature)
-                    .unwrap();
-                let slot = source_slots[point_index];
-                source_slots[point_index] += 1;
                 source_points.push(FanCurveSourcePoint {
-                    point_index: point_index as i32,
-                    slot,
+                    point_index: stage as i32,
+                    slot: table_index,
                     table_index,
                     stage: stage as i32 + 1,
                     temperature,
@@ -743,11 +723,10 @@ mod layout_tests {
             3300, 3700, 4500, 4800, 6000, 6400, 2100, 2400, 2500, 2900, 3300, 3500, 4200, 4600,
             5800, 6400,
         ])));
-        app.set_fan_curve_axis_rpms(ModelRc::new(VecModel::from(vec![
-            2100, 2200, 2400, 2500, 2700, 2900, 3000, 3300, 3500, 3700, 4200, 4500, 4600, 4800,
-            5800, 6000, 6400,
+        app.set_fan_curve_axis_temperatures(ModelRc::new(VecModel::from(vec![
+            40, 45, 50, 53, 56, 59, 63, 67, 68, 72, 74, 76, 80, 83, 88, 92,
         ])));
-        app.set_fan_curve_real_axes(true);
+        app.set_fan_curve_has_threshold_scale(true);
     }
 
     #[test]
@@ -810,10 +789,10 @@ mod layout_tests {
             "merged fan points must retain source and RPM provenance"
         );
         assert!(
-            app.get_fan_curve_real_axis_valid(),
-            "validated V3 fan presentation must provide increasing merged axes"
+            app.get_fan_curve_threshold_scale_valid(),
+            "validated V3 fan presentation must provide an increasing merged threshold scale"
         );
-        assert_eq!(app.get_fan_curve_visible_point_count(), 16);
+        assert_eq!(app.get_fan_curve_visible_point_count(), 10);
         app.set_dgpu_consumers_text("browser compositor IDE compute-worker video-encoder".into());
         app.set_system_dgpu_consumers_text("display-manager compositor background-service".into());
         let gpu = |subtitle: &str, status: &str, active: bool| GpuEntry {
@@ -1023,12 +1002,18 @@ mod layout_tests {
         app.window().set_size(PhysicalSize::new(980, 800));
         slint::platform::update_timers_and_animations();
 
-        let point_53 = ElementHandle::find_by_accessible_label(&app, "Curve point 53°C")
+        let point_53 = ElementHandle::find_by_accessible_label(&app, "Curve point #4 · 53°C")
             .next()
             .expect("53°C slider");
-        let point_67 = ElementHandle::find_by_accessible_label(&app, "Curve point 67°C")
+        let point_68 = ElementHandle::find_by_accessible_label(&app, "Curve point #8 · 68°C")
             .next()
-            .expect("67°C slider");
+            .expect("68°C slider");
+        let point_74_l9 = ElementHandle::find_by_accessible_label(&app, "Curve point #9 · 74°C")
+            .next()
+            .expect("74°C L9 slider");
+        let point_74_l10 = ElementHandle::find_by_accessible_label(&app, "Curve point #10 · 74°C")
+            .next()
+            .expect("74°C L10 slider");
         let center = |element: &ElementHandle| {
             let position = element.absolute_position();
             let size = element.size();
@@ -1037,6 +1022,10 @@ mod layout_tests {
                 position.y + size.height / 2.0,
             )
         };
+        assert!(
+            (center(&point_74_l10).x - center(&point_74_l9).x).abs() >= point_74_l9.size().width,
+            "equal-temperature stage handles overlap"
+        );
         let start = center(&point_53);
         app.window()
             .dispatch_event(WindowEvent::PointerMoved { position: start });
@@ -1048,7 +1037,7 @@ mod layout_tests {
             button: PointerEventButton::Left,
         });
         assert!(app.get_fan_curve_editing());
-        let over_other_point = LogicalPosition::new(center(&point_67).x, 1.0);
+        let over_other_point = LogicalPosition::new(center(&point_68).x, 1.0);
         app.window().dispatch_event(WindowEvent::PointerMoved {
             position: over_other_point,
         });
@@ -1063,9 +1052,9 @@ mod layout_tests {
         );
         assert_eq!(point_53.accessible_value().as_deref(), Some("10"));
         assert_eq!(
-            point_67.accessible_value().as_deref(),
+            point_68.accessible_value().as_deref(),
             Some("10"),
-            "points sharing firmware stage 4 did not move together"
+            "later stages did not follow the edited stage"
         );
 
         app.window().dispatch_event(WindowEvent::PointerReleased {

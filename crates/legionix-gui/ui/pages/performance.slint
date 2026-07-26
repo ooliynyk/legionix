@@ -53,8 +53,8 @@ export component PerformancePage inherits VerticalLayout {
     in property <[FanCurvePoint]> fan-curve-points: [];
     in property <[FanCurveSourcePoint]> fan-curve-sources: [];
     in property <[int]> fan-curve-table-rpms: [];
-    in property <[int]> fan-curve-axis-rpms: [];
-    in property <bool> fan-curve-real-axes: false;
+    in property <[int]> fan-curve-axis-temperatures: [];
+    in property <bool> fan-curve-has-threshold-scale: false;
     in-out property <bool> fan-curve-editing: false;
     in-out property <bool> fan-curve-dirty: false;
     in-out property <bool> fan-curve-applying: false;
@@ -124,8 +124,8 @@ export component PerformancePage inherits VerticalLayout {
                 fan-curve-points: root.fan-curve-points;
                 fan-curve-sources: root.fan-curve-sources;
                 fan-curve-table-rpms: root.fan-curve-table-rpms;
-                fan-curve-axis-rpms: root.fan-curve-axis-rpms;
-                fan-curve-real-axes: root.fan-curve-real-axes;
+                fan-curve-axis-temperatures: root.fan-curve-axis-temperatures;
+                fan-curve-has-threshold-scale: root.fan-curve-has-threshold-scale;
                 fan-curve-editing <=> root.fan-curve-editing;
                 fan-curve-dirty <=> root.fan-curve-dirty;
                 fan-curve-applying <=> root.fan-curve-applying;

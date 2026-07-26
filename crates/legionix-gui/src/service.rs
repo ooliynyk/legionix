@@ -378,10 +378,10 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
         app.set_fan_curve(ModelRc::new(VecModel::from(model)));
     }
     app.set_fan_curve_supported(snap.fan_curve.is_some());
-    // The editable values remain the shared L1..L10 transport. The validated
-    // V3 presentation merges every active threshold from all three source
-    // tables while retaining the exact table and stage behind each dot.
-    // Unknown layouts keep the honest ten-stage fallback.
+    // The editable values remain exactly ten shared transport stages. The
+    // validated V3 presentation uses the merged active thresholds as compact
+    // scale context while every handle retains all three raw stage rows.
+    // Unknown layouts keep the honest ten-stage fallback without a temp scale.
     if !app.get_fan_curve_editing() && !app.get_fan_curve_dirty() {
         let presentation = fan_curve_presentation(&snap.fan_tables);
         let text = app.get_t();
@@ -400,7 +400,7 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
                 ))
             })
             .collect::<Vec<_>>();
-        app.set_fan_curve_real_axes(presentation.real_axes);
+        app.set_fan_curve_has_threshold_scale(presentation.validated_layout);
         app.set_fan_curve_points(ModelRc::new(VecModel::from(
             presentation
                 .points
@@ -408,7 +408,6 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
                 .map(|point| crate::FanCurvePoint {
                     temperature: point.temperature as i32,
                     stage: point.stage as i32 + 1,
-                    rpm_table: point.rpm_table as i32,
                     source_count: point.source_count as i32,
                 })
                 .collect::<Vec<_>>(),
@@ -434,11 +433,11 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
                 .flat_map(|table| table.speeds_rpm.iter().map(|rpm| *rpm as i32))
                 .collect::<Vec<_>>(),
         )));
-        app.set_fan_curve_axis_rpms(ModelRc::new(VecModel::from(
+        app.set_fan_curve_axis_temperatures(ModelRc::new(VecModel::from(
             presentation
-                .axis_rpms
+                .axis_temperatures
                 .iter()
-                .map(|rpm| *rpm as i32)
+                .map(|temperature| *temperature as i32)
                 .collect::<Vec<_>>(),
         )));
     }
@@ -785,7 +784,6 @@ struct FanCurveTableRow {
 struct FanCurveDisplayPoint {
     temperature: u32,
     stage: usize,
-    rpm_table: usize,
     source_count: usize,
 }
 
@@ -800,11 +798,11 @@ struct FanCurveSource {
 
 #[derive(Debug, PartialEq, Eq)]
 struct FanCurvePresentation {
-    real_axes: bool,
+    validated_layout: bool,
     tables: Vec<FanCurveTableRow>,
     points: Vec<FanCurveDisplayPoint>,
     sources: Vec<FanCurveSource>,
-    axis_rpms: Vec<u32>,
+    axis_temperatures: Vec<u32>,
 }
 
 fn fan_curve_presentation(tables: &[sensors::FanTableSnapshot]) -> FanCurvePresentation {
@@ -872,59 +870,53 @@ fn fan_curve_presentation(tables: &[sensors::FanTableSnapshot]) -> FanCurvePrese
             },
         ];
 
-        let mut grouped = std::collections::BTreeMap::<u32, Vec<(usize, usize)>>::new();
-        for (table_index, table) in tables.iter().enumerate() {
-            for (stage, temperature) in table.temps_c.iter().copied().enumerate() {
-                if temperature != 127 {
-                    grouped
-                        .entry(temperature)
-                        .or_default()
-                        .push((table_index, stage));
-                }
-            }
-        }
+        let axis_temperatures = tables
+            .iter()
+            .flat_map(|table| table.temps_c.iter().copied())
+            .filter(|temperature| *temperature != 127)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
 
-        let mut points = Vec::with_capacity(grouped.len());
-        let mut sources = Vec::new();
-        for (point_index, (temperature, contributors)) in grouped.into_iter().enumerate() {
-            // Repeated thresholds activate several stages at once. Because the
-            // writable curve is non-decreasing, the highest contributing
-            // stage is the effective draggable point; every lower stage still
-            // remains visible in the point's provenance readout.
-            let &(rpm_table, stage) = contributors
+        // The transport has exactly ten independently editable stages. The
+        // merged threshold union is scale context, not sixteen extra handles.
+        // Place each stage at its earliest active controller threshold and
+        // retain every raw table row (including disabled 127 tails) in the
+        // stage tooltip.
+        let mut points = Vec::with_capacity(10);
+        let mut sources = Vec::with_capacity(30);
+        for stage in 0..10 {
+            let temperature = tables
                 .iter()
-                .max_by_key(|(_, stage)| *stage)
-                .expect("grouped fan threshold has a contributor");
+                .map(|table| table.temps_c[stage])
+                .filter(|temperature| *temperature != 127)
+                .min()
+                .expect("validated V3 stage has an active threshold");
             points.push(FanCurveDisplayPoint {
                 temperature,
                 stage,
-                rpm_table,
-                source_count: contributors.len(),
+                source_count: tables.len(),
             });
-            sources.extend(contributors.into_iter().enumerate().map(
-                |(slot, (table_index, stage))| FanCurveSource {
-                    point_index,
-                    slot,
-                    table_index,
-                    stage,
-                    temperature,
-                },
-            ));
+            sources.extend(
+                tables
+                    .iter()
+                    .enumerate()
+                    .map(|(table_index, table)| FanCurveSource {
+                        point_index: stage,
+                        slot: table_index,
+                        table_index,
+                        stage,
+                        temperature: table.temps_c[stage],
+                    }),
+            );
         }
 
-        let axis_rpms = tables
-            .iter()
-            .flat_map(|table| table.speeds_rpm.iter().copied())
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect();
-
         return FanCurvePresentation {
-            real_axes: true,
+            validated_layout: true,
             tables,
             points,
             sources,
-            axis_rpms,
+            axis_temperatures,
         };
     }
 
@@ -943,7 +935,6 @@ fn fan_curve_presentation(tables: &[sensors::FanTableSnapshot]) -> FanCurvePrese
         .map(|stage| FanCurveDisplayPoint {
             temperature: stage as u32 + 1,
             stage,
-            rpm_table: 0,
             source_count: tables.len(),
         })
         .collect::<Vec<_>>();
@@ -962,11 +953,11 @@ fn fan_curve_presentation(tables: &[sensors::FanTableSnapshot]) -> FanCurvePrese
         })
         .collect();
     FanCurvePresentation {
-        real_axes: false,
+        validated_layout: false,
         tables,
         points,
         sources,
-        axis_rpms: Vec::new(),
+        axis_temperatures: Vec::new(),
     }
 }
 
@@ -1568,7 +1559,7 @@ mod tests {
     }
 
     #[test]
-    fn curve_presentation_merges_every_active_v3_threshold_with_provenance() {
+    fn curve_presentation_keeps_ten_stages_and_merged_threshold_context() {
         let cpu_rpms = vec![2100, 2400, 2500, 2900, 3300, 3500, 4200, 4600, 5800, 6400];
         let gpu_rpms = vec![2200, 2500, 2700, 3000, 3300, 3700, 4500, 4800, 6000, 6400];
         let tables = [
@@ -1598,7 +1589,7 @@ mod tests {
             ),
         ];
         let presentation = fan_curve_presentation(&tables);
-        assert!(presentation.real_axes);
+        assert!(presentation.validated_layout);
         assert_eq!(presentation.tables.len(), 3);
         assert_eq!(
             presentation
@@ -1606,9 +1597,7 @@ mod tests {
                 .iter()
                 .map(|point| point.temperature)
                 .collect::<Vec<_>>(),
-            vec![
-                40, 45, 50, 53, 56, 59, 63, 67, 68, 72, 74, 76, 80, 83, 88, 92
-            ]
+            vec![40, 45, 50, 53, 56, 59, 63, 68, 74, 74]
         );
         assert_eq!(
             presentation
@@ -1616,29 +1605,30 @@ mod tests {
                 .iter()
                 .map(|point| point.stage)
                 .collect::<Vec<_>>(),
-            vec![0, 1, 2, 3, 4, 5, 6, 3, 7, 4, 9, 5, 6, 7, 8, 9]
+            (0..10).collect::<Vec<_>>()
         );
-        assert_eq!(presentation.sources.len(), 23);
-        assert!(
+        assert_eq!(presentation.sources.len(), 30);
+        assert_eq!(
             presentation
                 .sources
                 .iter()
-                .all(|source| source.temperature != 127)
+                .filter(|source| source.temperature == 127)
+                .count(),
+            7
         );
         assert_eq!(
             presentation
                 .sources
                 .iter()
-                .filter(|source| source.temperature == 53)
+                .filter(|source| source.point_index == 3)
                 .map(|source| (source.table_index, source.stage, source.slot))
                 .collect::<Vec<_>>(),
-            vec![(1, 0, 0), (1, 1, 1), (1, 2, 2), (1, 3, 3)]
+            vec![(0, 3, 0), (1, 3, 1), (2, 3, 2)]
         );
         assert_eq!(
-            presentation.axis_rpms,
+            presentation.axis_temperatures,
             vec![
-                2100, 2200, 2400, 2500, 2700, 2900, 3000, 3300, 3500, 3700, 4200, 4500, 4600, 4800,
-                5800, 6000, 6400,
+                40, 45, 50, 53, 56, 59, 63, 67, 68, 72, 74, 76, 80, 83, 88, 92
             ]
         );
     }
@@ -1659,10 +1649,10 @@ mod tests {
             table(11, 0xff, 2, 5, speeds, vec![53; 10]),
         ];
         let presentation = fan_curve_presentation(&tables);
-        assert!(!presentation.real_axes);
+        assert!(!presentation.validated_layout);
         assert_eq!(presentation.points.len(), 10);
         assert_eq!(presentation.sources.len(), 30);
-        assert!(presentation.axis_rpms.is_empty());
+        assert!(presentation.axis_temperatures.is_empty());
         assert_eq!(
             presentation
                 .tables

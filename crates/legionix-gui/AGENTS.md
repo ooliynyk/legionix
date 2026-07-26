@@ -41,13 +41,13 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
 - **Component size**: a page/component approaching ~400 lines gets split
   along visual-section boundaries into `components/`.
 - **Fan curve evidence**: render the editable L1..L10 transport as one
-  connected curve. On the validated V3 layout, merge the sorted unique active
-  thresholds from `(fan 1,sensor 1)`, `(fan 1,sensor 4)` and
-  `(fan 2,sensor 5)`; exclude the sensor-1 `127` disabled tail. Every visible
-  point retains all contributing raw table/stage records in its hover/drag
-  tooltip. Repeated thresholds use their highest stage as the effective
-  draggable point because the writable curve is non-decreasing. Unknown
-  layouts keep ten stage positions and every complete raw table identity.
+  connected curve with exactly ten draggable stage points. On the validated
+  V3 layout, merge the sorted unique active thresholds from
+  `(fan 1,sensor 1)`, `(fan 1,sensor 4)` and `(fan 2,sensor 5)` into scale
+  context; exclude `127` disabled tails from that scale. Never promote every
+  threshold or RPM target into a handle/axis label. Each stage tooltip retains
+  all three raw table rows, including disabled entries as `—`. Unknown layouts
+  keep ten stage positions and every complete raw table identity.
 - **No DE branches** in look (root rule); capability checks (tray host
   presence) may branch on the environment, styling may not.
 - **Bounded telemetry polling**: Dashboard samples at the persisted Settings
@@ -55,12 +55,12 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
   pages stop polling, and hidden windows skip timer samples. Periodic samples
   use scan-free `Telemetry`; entering Settings and explicit actions may request
   full `Status` inventory. Do not restore a global full-status loop.
-- **Fan chart authority**: only the validated V3 tuple gets real non-uniform
-  axes: X is the union of active controller thresholds and Y is the union of
-  source RPM targets. The merged X ordering is presentation, not a claim that
-  independent controller sensors are one CPU-package temperature. Unknown
-  layouts keep L1..L10/raw identity. UI dragging still emits only safe
-  firmware levels, and every point sharing a stage moves from the same value.
+- **Fan chart authority**: the merged threshold union is a sparse temperature
+  ruler, not sixteen editable curve points. A validated V3 stage is positioned
+  at its earliest active threshold; equal thresholds remain distinct,
+  accessible stage handles. Y is always the actual writable L1..L10 transport;
+  per-table RPM targets belong in the tooltip. The ruler is presentation, not
+  a claim that independent controller sensors are one CPU-package temperature.
 - **Fan telemetry names**: show localized CPU/GPU names only from the
   structured driver role, preserve arbitrary driver labels, and number
   auxiliary fans separately with their firmware capability ID when known.

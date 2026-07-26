@@ -39,18 +39,16 @@ export struct TempEntry {
     fraction: float, // 0..1 relative to 100°C for the bar
 }
 
-// One visible fan-curve point. `stage` is the shared writable firmware
-// stage (1..10); `rpm-table` selects the source table used for its Y value.
+// One visible fan-curve point for a shared writable firmware stage (1..10).
+// `temperature` is that stage's earliest active threshold across the
+// validated controller tables; all raw per-table values remain in `sources`.
 export struct FanCurvePoint {
     temperature: int,
     stage: int,
-    rpm-table: int,
     source-count: int,
 }
 
-// One raw firmware record contributing to a visible point. Several records
-// can share a temperature; keeping them separate preserves table and stage
-// provenance in the hover/drag readout.
+// One raw firmware table row for a visible stage point.
 export struct FanCurveSourcePoint {
     point-index: int,
     slot: int,

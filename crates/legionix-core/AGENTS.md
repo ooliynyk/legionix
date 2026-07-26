@@ -30,7 +30,9 @@ Sysfs/firmware access layer + shared state. No UI, no D-Bus service code
   `Default`. Prefer the current tunable snapshot; if inventory is unavailable,
   use an empty neutral payload rather than guessed firmware defaults.
 - **Locales**: every new key lands in BOTH `locales/en.yml` and
-  `locales/uk.yml` in the same change.
+  `locales/uk.yml` in the same change. Keep `build.rs` locale dependencies
+  complete so editing either translation invalidates Cargo's generated i18n
+  output without requiring a clean build.
 - **No process assumptions**: core is linked into CLI, daemon, GUI and tray —
   no blocking prompts, no GUI deps, no session-bus requirements outside the
   `client` feature.

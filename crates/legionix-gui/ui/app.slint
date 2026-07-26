@@ -61,14 +61,14 @@ export component AppWindow inherits Window {
         root.fan-curve-points.length > 0
         && Math.mod(root.fan-curve-table-rpms.length, 10) == 0
         && root.fan-curve-sources.length > 0;
-    out property <bool> fan-curve-real-axis-valid:
-        !root.fan-curve-real-axes
-        || (root.fan-curve-points.length > 1
-            && root.fan-curve-axis-rpms.length > 1
-            && root.fan-curve-points[0].temperature
-                < root.fan-curve-points[root.fan-curve-points.length - 1].temperature
-            && root.fan-curve-axis-rpms[0]
-                < root.fan-curve-axis-rpms[root.fan-curve-axis-rpms.length - 1]);
+    out property <bool> fan-curve-threshold-scale-valid:
+        !root.fan-curve-has-threshold-scale
+        || (root.fan-curve-points.length == 10
+            && root.fan-curve-axis-temperatures.length > 1
+            && root.fan-curve-axis-temperatures[0]
+                < root.fan-curve-axis-temperatures[
+                    root.fan-curve-axis-temperatures.length - 1
+                ]);
     out property <int> fan-curve-visible-point-count: root.fan-curve-points.length;
     out property <bool> fan-curve-tooltip-visible: false;
     out property <int> fan-curve-tooltip-point-index: -1;
@@ -311,13 +311,13 @@ export component AppWindow inherits Window {
     in property <string> gpu-mode-detail: "";
     in property <bool> gpu-mode-detail-error: false;
     in property <[int]> fan-curve: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-    // Runtime presentation of the firmware's threshold/RPM records. Visible
-    // points retain their raw contributing table and stage entries.
+    // Ten editable firmware stages plus the merged controller-threshold scale.
+    // Each point retains the raw row from every source table.
     in property <[FanCurvePoint]> fan-curve-points: [];
     in property <[FanCurveSourcePoint]> fan-curve-sources: [];
     in property <[int]> fan-curve-table-rpms: [];
-    in property <[int]> fan-curve-axis-rpms: [];
-    in property <bool> fan-curve-real-axes: false;
+    in property <[int]> fan-curve-axis-temperatures: [];
+    in property <bool> fan-curve-has-threshold-scale: false;
     in-out property <bool> fan-curve-editing: false;
     in-out property <bool> fan-curve-dirty: false;
     in-out property <bool> fan-curve-applying: false;
@@ -795,8 +795,8 @@ export component AppWindow inherits Window {
                 fan-curve-points: root.fan-curve-points;
                 fan-curve-sources: root.fan-curve-sources;
                 fan-curve-table-rpms: root.fan-curve-table-rpms;
-                fan-curve-axis-rpms: root.fan-curve-axis-rpms;
-                fan-curve-real-axes: root.fan-curve-real-axes;
+                fan-curve-axis-temperatures: root.fan-curve-axis-temperatures;
+                fan-curve-has-threshold-scale: root.fan-curve-has-threshold-scale;
                 fan-curve-editing <=> root.fan-curve-editing;
                 fan-curve-dirty <=> root.fan-curve-dirty;
                 fan-curve-applying: root.fan-curve-applying;

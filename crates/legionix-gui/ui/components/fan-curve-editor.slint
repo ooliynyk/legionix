@@ -12,8 +12,8 @@ export component FanCurveEditor inherits VerticalLayout {
     in property <[FanCurvePoint]> fan-curve-points: [];
     in property <[FanCurveSourcePoint]> fan-curve-sources: [];
     in property <[int]> fan-curve-table-rpms: [];
-    in property <[int]> fan-curve-axis-rpms: [];
-    in property <bool> fan-curve-real-axes: false;
+    in property <[int]> fan-curve-axis-temperatures: [];
+    in property <bool> fan-curve-has-threshold-scale: false;
     in-out property <bool> fan-curve-editing: false;
     in-out property <bool> fan-curve-dirty: false;
     in-out property <bool> fan-curve-applying: false;
@@ -63,8 +63,8 @@ export component FanCurveEditor inherits VerticalLayout {
         points: root.fan-curve-points;
         sources: root.fan-curve-sources;
         table-rpms: root.fan-curve-table-rpms;
-        axis-rpms: root.fan-curve-axis-rpms;
-        real-axes: root.fan-curve-real-axes;
+        axis-temperatures: root.fan-curve-axis-temperatures;
+        has-threshold-scale: root.fan-curve-has-threshold-scale;
         editing <=> root.fan-curve-editing;
         dirty <=> root.fan-curve-dirty;
         changed tooltip-visible => {
