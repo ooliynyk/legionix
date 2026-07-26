@@ -9,6 +9,7 @@ nav:
 
 app:
   open_logs: Open diagnostics logs
+  copy_status: Copy
 
 card:
   cpu: CPU
@@ -127,7 +128,7 @@ settings:
   usb_charging_desc: "Keep the powered USB port charging devices while the laptop sleeps or is off."
   tray_icon_style: Tray icon style
   tray_icon_style_desc: "Artwork of the tray icon — also switchable from the tray's right-click menu."
-  auto_profile_desc: "Switch the power mode automatically when the charger is plugged or unplugged. Custom can apply an exact preset. Fires on the transition only, so manual choices stick until the next plug/unplug."
+  auto_profile_desc: "Switches mode when the charger is connected or disconnected. Manual choices stay until the next power-source change."
   auto_profile_ac: Power mode on AC
   auto_profile_battery: Power mode on battery
   auto_profile_off: "Don't switch"
@@ -159,6 +160,8 @@ settings:
 system:
   about_desc: Control Lenovo Legion laptops through the in-tree lenovo-wmi drivers.
   daemon_desc: "Daemon: dev.legionix (system D-Bus, polkit)."
+  copy_row: Copy row
+  copy_all: Copy all
   dgpu_group: Discrete GPU
   dgpu_group_desc: "Shows firmware policy and the discrete GPU's actual runtime state separately."
   dgpu_runtime_active: Active (D0)
@@ -244,11 +247,6 @@ tray:
   icon_style_cyberdeck: Cyberdeck
   icon_style_blueprint: Blueprint
   icon_style_industrial_stencil: Industrial Stencil
-  icon_style_clockwork_chronometer: Steampunk Clock
-  icon_style_cassette_core: Cassette Core
-  icon_style_crystal_shard: Crystal Shard
-  icon_style_orbital_relay: Orbital Relay
-  icon_style_overheated_tux: Overheated Tux
   no_host_gnome: 'No system tray detected. Install the GNOME "AppIndicator and KStatusNotifierItem Support" extension to get the tray icon.'
   no_host_generic: No system tray detected — the tray icon is unavailable in this environment.
   install_extension: Install extension

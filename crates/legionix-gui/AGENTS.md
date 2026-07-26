@@ -14,6 +14,8 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
   scale and tray artwork belong to Appearance. Read-only system inventory is a
   separate top-level page placed below Power & Battery, with both pages
   directly following Settings in the navigation.
+  Each system inventory row and the full inventory expose plain-text copy
+  actions using `Name: value` lines.
   Dashboard may mirror only the
   capability-gated firmware GPU-policy selector, with a direct link to
   Graphics; session routing and dGPU lifecycle controls stay in Graphics.
@@ -21,8 +23,11 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
   tab components must not be direct conditional children of the scroll view,
   and switching tabs resets the document offset to the top.
 - Branded selectors shared by Dashboard and Appearance use
-  `components/solid-dropdown.slint`. Long models stay in its bounded,
-  scrollable popup; do not replace them with an unbounded platform ComboBox.
+  `components/solid-dropdown.slint`. Long fixed catalogs use its bounded
+  palette; do not replace them with an unbounded platform ComboBox.
+- Global action feedback is a short-lived content toast. It must never occupy
+  the navigation rail, and automatic loading of the already-active preset is
+  silent.
 - Graphics is a vertical list of policy/runtime cards: firmware mode,
   dGPU status/consumers, and NVIDIA driver lifecycle. Runtime module control
   and the next-boot blacklist share one driver card with explicit

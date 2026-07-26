@@ -7,10 +7,10 @@ use std::sync::{Arc, Mutex};
 use slint::{ComponentHandle, Model, Weak};
 
 static CHECK_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
-/// True after the proactive install-update dialog has been shown once
-/// this session. Prevents re-prompting on every subsequent auto-check
-/// while the same update is still pending.
-static INSTALL_PROMPT_SHOWN: AtomicBool = AtomicBool::new(false);
+/// True after an available update has been announced once this session.
+/// Automatic checks stay quiet after the first toast; a manual check always
+/// reports its result.
+static UPDATE_TOAST_SHOWN: AtomicBool = AtomicBool::new(false);
 
 use legionix_core::preset::Preset;
 use legionix_core::{baseline, client};
@@ -38,6 +38,23 @@ fn automation_preset_at(app: &AppWindow, index: i32) -> String {
         .row_data(index as usize)
         .map(|preset| preset.to_string())
         .unwrap_or_default()
+}
+
+fn sysinfo_clipboard_text(rows: impl IntoIterator<Item = (String, String)>) -> String {
+    rows.into_iter()
+        .map(|(key, value)| format!("{key}: {value}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn set_clipboard_text(context: &str, text: String) {
+    if text.is_empty() {
+        return;
+    }
+    match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.set_text(text.clone())) {
+        Ok(()) => log::debug!("copied {context} to clipboard ({} chars)", text.len()),
+        Err(error) => log::warn!("{context} clipboard write failed: {error}"),
+    }
 }
 
 fn update_automation_preset_references(
@@ -186,6 +203,10 @@ fn preset_editor_value(attrs: &BTreeMap<String, i64>, name: &str, live: i32) -> 
         .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
+fn preset_preview_needs_status(previewed: &str, active: &str) -> bool {
+    previewed != active
+}
+
 fn normalized_row_value(row: &crate::AttrRow) -> i64 {
     let value = row.value.clamp(row.fw_min, row.fw_max);
     let increment = row.step.max(1);
@@ -308,7 +329,7 @@ fn do_apply_preset(
             service::load_presets(&app);
             recompute_state(&app);
             match result {
-                Ok(message) if !save_after => service::status_line(&app, message),
+                Ok(message) if !save_after => service::status_success(&app, message),
                 Ok(_) => {}
                 Err(error) => {
                     use legionix_core::t;
@@ -332,7 +353,7 @@ fn save_preset_from_ui(app: &AppWindow, name: &str) {
             "preset save refused: target={name:?}; loaded_editor={:?}",
             app.get_editor_preset_name()
         );
-        service::status_line(app, t!("preset.editor_not_ready", name = name).into_owned());
+        service::status_warning(app, t!("preset.editor_not_ready", name = name).into_owned());
         return;
     }
     let mut store = match preset::Store::load() {
@@ -376,7 +397,7 @@ fn save_preset_from_ui(app: &AppWindow, name: &str) {
                 );
                 let profile_key = format!("profile.{source_key}");
                 let profile = t!(&profile_key).into_owned();
-                service::status_line(
+                service::status_warning(
                     app,
                     t!("preset.baseline_missing", profile = profile).into_owned(),
                 );
@@ -397,7 +418,7 @@ fn save_preset_from_ui(app: &AppWindow, name: &str) {
         }
     }
     let Some(target) = store.presets.iter_mut().find(|p| p.name == name) else {
-        service::status_line(app, t!("status.no_preset", name = name).into_owned());
+        service::status_warning(app, t!("status.no_preset", name = name).into_owned());
         return;
     };
     for (k, v) in &new_attrs {
@@ -426,7 +447,7 @@ fn save_preset_from_ui(app: &AppWindow, name: &str) {
     recompute_state(app);
     clear_preset_baseline_source(app);
     service::load_presets(app);
-    service::status_line(app, t!("preset.saved", name = name).into_owned());
+    service::status_success(app, t!("preset.saved", name = name).into_owned());
 }
 
 fn preview_performance_defaults(app: &AppWindow, source: &baseline::PerformanceDefaults) {
@@ -702,7 +723,7 @@ impl AppState {
                         match result {
                             Ok(()) => {
                                 app.set_profile(profile.as_str().into());
-                                service::status_line(
+                                service::status_success(
                                     &app,
                                     t!("status.profile", name = profile.clone()).into_owned(),
                                 );
@@ -710,7 +731,7 @@ impl AppState {
                                     log::warn!(
                                         "profile switch: selected preset {selected_preset:?} was not fully restored after profile={profile}: {detail}"
                                     );
-                                    service::status_line(
+                                    service::status_warning(
                                         &app,
                                         t!(
                                             "status.profile_preset_restore_warning",
@@ -727,7 +748,7 @@ impl AppState {
                                     log::warn!(
                                         "profile switch changed fan curve: profile={profile}; before={curve_before:?}; after={curve_after:?}"
                                     );
-                                    service::status_line(
+                                    service::status_warning(
                                         &app,
                                         t!("status.fan_curve_changed_by_profile").into_owned(),
                                     );
@@ -832,7 +853,10 @@ impl AppState {
                     .collect::<Result<BTreeMap<_, _>, _>>();
                 let Ok(requested) = requested else {
                     use legionix_core::t;
-                    service::status_line(&app, t!("perf.firmware_profiles_invalid").into_owned());
+                    service::status_warning(
+                        &app,
+                        t!("perf.firmware_profiles_invalid").into_owned(),
+                    );
                     return;
                 };
                 if requested.is_empty() {
@@ -865,7 +889,7 @@ impl AppState {
                                     records,
                                     i18n::effective_lang(),
                                 );
-                                service::status_line(
+                                service::status_success(
                                     &app,
                                     t!("status.applied", total = total).into_owned(),
                                 );
@@ -927,7 +951,7 @@ impl AppState {
                 }
                 if name.is_empty() || app.get_editor_preset_name().as_str() != name {
                     use legionix_core::t;
-                    service::status_line(
+                    service::status_warning(
                         &app,
                         t!("preset.editor_not_ready", name = name).into_owned(),
                     );
@@ -970,7 +994,7 @@ impl AppState {
                 }
                 if name.is_empty() || app.get_editor_preset_name().as_str() != name {
                     use legionix_core::t;
-                    service::status_line(
+                    service::status_warning(
                         &app,
                         t!("preset.editor_not_ready", name = name).into_owned(),
                     );
@@ -1035,7 +1059,7 @@ impl AppState {
                     Ok(request) => request,
                     Err(name) => {
                         use legionix_core::t;
-                        service::status_line(
+                        service::status_warning(
                             &app,
                             t!("preset.editor_not_ready", name = name).into_owned(),
                         );
@@ -1064,7 +1088,7 @@ impl AppState {
                     Ok(request) => request,
                     Err(name) => {
                         use legionix_core::t;
-                        service::status_line(
+                        service::status_warning(
                             &app,
                             t!("preset.editor_not_ready", name = name).into_owned(),
                         );
@@ -1098,6 +1122,8 @@ impl AppState {
                     return;
                 }
                 let name = name.to_string();
+                let announce_preview =
+                    preset_preview_needs_status(&name, app.get_active_preset_name().as_str());
                 let store = match preset::Store::load() {
                     Ok(s) => s,
                     Err(e) => {
@@ -1109,7 +1135,7 @@ impl AppState {
                     }
                 };
                 let Some(target) = store.presets.iter().find(|p| p.name == name).cloned() else {
-                    service::status_line(&app, t!("status.no_preset", name = name).into_owned());
+                    service::status_warning(&app, t!("status.no_preset", name = name).into_owned());
                     return;
                 };
                 clear_preset_baseline_source(&app);
@@ -1152,10 +1178,14 @@ impl AppState {
                     }
                 }
                 recompute_state(&app);
-                service::status_line(
-                    &app,
-                    t!("preset.preview_loaded", name = name.clone()).into_owned(),
-                );
+                if announce_preview {
+                    service::status_line(
+                        &app,
+                        t!("preset.preview_loaded", name = name.clone()).into_owned(),
+                    );
+                } else {
+                    app.set_status_text("".into());
+                }
             });
         }
         {
@@ -1559,7 +1589,7 @@ impl AppState {
                             } else {
                                 t!("status.error", detail = e).into_owned()
                             };
-                            service::status_line(&app, message);
+                            service::status_error(&app, message);
                         } else {
                             log::info!("UI SetFanCurve result: firmware read-back confirmed; levels={levels_vec:?}");
                             let stored = match legionix_core::GuiConfig::update(|config| {
@@ -1606,22 +1636,27 @@ impl AppState {
                                 }
                             }
                             app.set_fan_curve_dirty(false);
-                            service::status_line(
-                                &app,
-                                if switched
-                                    && let Some(detail) = preset_restore_warning
-                                {
+                            if switched
+                                && let Some(detail) = preset_restore_warning
+                            {
+                                service::status_warning(
+                                    &app,
                                     t!(
                                         "status.fan_curve_switched_applied_preset_warning",
                                         detail = detail
                                     )
-                                    .into_owned()
-                                } else if switched {
-                                    t!("status.fan_curve_switched_applied").into_owned()
-                                } else {
-                                    t!("status.fan_curve_applied").into_owned()
-                                },
-                            );
+                                    .into_owned(),
+                                );
+                            } else {
+                                service::status_success(
+                                    &app,
+                                    if switched {
+                                        t!("status.fan_curve_switched_applied").into_owned()
+                                    } else {
+                                        t!("status.fan_curve_applied").into_owned()
+                                    },
+                                );
+                            }
                         }
                         if switched {
                             let lang = i18n::effective_lang();
@@ -1703,14 +1738,17 @@ impl AppState {
                         let result = service::export_preset(&name, &p);
                         let _ = weak.upgrade_in_event_loop(move |app| {
                             use legionix_core::t;
-                            let msg = match result {
-                                Ok(()) => {
+                            match result {
+                                Ok(()) => service::status_success(
+                                    &app,
                                     t!("preset.export_success", path = p.display().to_string())
-                                        .into_owned()
-                                }
-                                Err(e) => t!("status.error", detail = e).into_owned(),
-                            };
-                            service::status_line(&app, msg);
+                                        .into_owned(),
+                                ),
+                                Err(e) => service::status_error(
+                                    &app,
+                                    t!("status.error", detail = e).into_owned(),
+                                ),
+                            }
                         });
                     }
                 });
@@ -1729,14 +1767,17 @@ impl AppState {
                         let result = service::export_all(&p);
                         let _ = weak.upgrade_in_event_loop(move |app| {
                             use legionix_core::t;
-                            let msg = match result {
-                                Ok(()) => {
+                            match result {
+                                Ok(()) => service::status_success(
+                                    &app,
                                     t!("preset.export_success", path = p.display().to_string())
-                                        .into_owned()
-                                }
-                                Err(e) => t!("status.error", detail = e).into_owned(),
-                            };
-                            service::status_line(&app, msg);
+                                        .into_owned(),
+                                ),
+                                Err(e) => service::status_error(
+                                    &app,
+                                    t!("status.error", detail = e).into_owned(),
+                                ),
+                            }
                         });
                     }
                 });
@@ -1798,7 +1839,7 @@ impl AppState {
                     None
                 } else {
                     let Some(normalized) = preset::normalize_tray_color(&value) else {
-                        service::status_line(&app, t!("preset.tray_color_invalid").into_owned());
+                        service::status_warning(&app, t!("preset.tray_color_invalid").into_owned());
                         return;
                     };
                     Some(normalized)
@@ -1814,7 +1855,7 @@ impl AppState {
                     }
                 };
                 let Some(selected) = store.presets.iter_mut().find(|item| item.name == name) else {
-                    service::status_line(&app, t!("status.no_preset", name = name).into_owned());
+                    service::status_warning(&app, t!("status.no_preset", name = name).into_owned());
                     return;
                 };
                 selected.tray_color = color;
@@ -1826,7 +1867,7 @@ impl AppState {
                     return;
                 }
                 service::load_presets(&app);
-                service::status_line(
+                service::status_success(
                     &app,
                     t!("preset.tray_color_saved", name = name).into_owned(),
                 );
@@ -1851,12 +1892,15 @@ impl AppState {
                 let target = app.get_selected_preset_name().to_string();
                 if target.is_empty() {
                     clear_preset_baseline_source(&app);
-                    service::status_line(&app, t!("status.no_preset", name = target).into_owned());
+                    service::status_warning(
+                        &app,
+                        t!("status.no_preset", name = target).into_owned(),
+                    );
                     return;
                 }
                 if app.get_editor_preset_name().as_str() != target {
                     clear_preset_baseline_source(&app);
-                    service::status_line(
+                    service::status_warning(
                         &app,
                         t!("preset.editor_not_ready", name = target).into_owned(),
                     );
@@ -1879,7 +1923,7 @@ impl AppState {
                         log::warn!("preset baseline preview failed for {key:?}: {error}");
                         let profile_key = format!("profile.{key}");
                         let profile = t!(&profile_key).into_owned();
-                        service::status_line(
+                        service::status_warning(
                             &app,
                             t!("preset.baseline_missing", profile = profile).into_owned(),
                         )
@@ -1911,7 +1955,7 @@ impl AppState {
                     }
                 };
                 if store.find(&name).is_some() {
-                    service::status_line(&app, t!("preset.exists", name = name).into_owned());
+                    service::status_warning(&app, t!("preset.exists", name = name).into_owned());
                     return;
                 }
                 if let Err(error) = store
@@ -1927,7 +1971,7 @@ impl AppState {
                 app.set_selected_preset_name(name.clone().into());
                 service::load_presets(&app);
                 app.invoke_preview_preset(name.clone().into());
-                service::status_line(
+                service::status_success(
                     &app,
                     t!("preset.cloned", source = source, name = name).into_owned(),
                 );
@@ -1984,7 +2028,7 @@ impl AppState {
                 service::load_presets(&app);
                 service::refresh_sensors(&app);
                 app.invoke_preview_preset(new_name.clone().into());
-                service::status_line(
+                service::status_success(
                     &app,
                     t!("preset.renamed", old = old_name, name = new_name).into_owned(),
                 );
@@ -2016,7 +2060,7 @@ impl AppState {
                     }
                 };
                 if store.presets.iter().any(|p| p.name == name) {
-                    service::status_line(&app, t!("preset.exists", name = name).into_owned());
+                    service::status_warning(&app, t!("preset.exists", name = name).into_owned());
                     return;
                 }
                 let source_key = preset_source_key_at(&app, source_index);
@@ -2045,7 +2089,7 @@ impl AppState {
                             );
                             let profile_key = format!("profile.{source_key}");
                             let profile = t!(&profile_key).into_owned();
-                            service::status_line(
+                            service::status_warning(
                                 &app,
                                 t!("preset.baseline_missing", profile = profile).into_owned(),
                             );
@@ -2077,7 +2121,7 @@ impl AppState {
                 app.set_selected_preset_name(name.clone().into());
                 service::load_presets(&app);
                 app.invoke_preview_preset(name.clone().into());
-                service::status_line(&app, t!("preset.created", name = name).into_owned());
+                service::status_success(&app, t!("preset.created", name = name).into_owned());
             });
         }
         // ── Import from file ──────────────────────────────────────────────────
@@ -2570,7 +2614,7 @@ impl AppState {
                     Err(error) => {
                         log::warn!("restart handoff failed: {error}");
                         if let Some(app) = weak.upgrade() {
-                            service::status_line(&app, error);
+                            service::status_error(&app, error);
                         }
                     }
                 }
@@ -2620,13 +2664,28 @@ impl AppState {
             app.on_copy_status(move || {
                 let Some(app) = weak.upgrade() else { return };
                 let text = app.get_status_text().to_string();
-                if text.is_empty() {
-                    return;
-                }
-                match arboard::Clipboard::new().and_then(|mut c| c.set_text(text.clone())) {
-                    Ok(()) => log::debug!("copied status to clipboard ({} chars)", text.len()),
-                    Err(e) => log::warn!("clipboard set failed: {e}"),
-                }
+                set_clipboard_text("status", text);
+            });
+        }
+        {
+            app.on_copy_sysinfo_row(move |key, value| {
+                set_clipboard_text(
+                    "system information row",
+                    sysinfo_clipboard_text([(key.to_string(), value.to_string())]),
+                );
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_copy_sysinfo_all(move || {
+                let Some(app) = weak.upgrade() else { return };
+                let model = app.get_sysinfo();
+                let rows = (0..model.row_count()).filter_map(|index| {
+                    model
+                        .row_data(index)
+                        .map(|row| (row.key.to_string(), row.value.to_string()))
+                });
+                set_clipboard_text("system information", sysinfo_clipboard_text(rows));
             });
         }
         {
@@ -2725,11 +2784,14 @@ fn advance_import(app: &AppWindow, session: &Arc<Mutex<Option<ImportSession>>>) 
     };
 
     use legionix_core::t;
-    let msg = match service::apply_import(accepted, &resolutions) {
-        Ok(n) => t!("preset.imported", count = n).into_owned(),
-        Err(e) => t!("status.error", detail = e).into_owned(),
-    };
-    service::status_line(app, msg);
+    match service::apply_import(accepted, &resolutions) {
+        Ok(n) => {
+            service::status_success(app, t!("preset.imported", count = n).into_owned());
+        }
+        Err(e) => {
+            service::status_error(app, t!("status.error", detail = e).into_owned());
+        }
+    }
     service::load_presets(app);
 }
 
@@ -2766,30 +2828,30 @@ pub(crate) fn run_update_check(weak: slint::Weak<AppWindow>, manual: bool) {
                     if has_update {
                         let published = format_published(&info.published_at);
                         let remote_short = &info.commit[..info.commit.len().min(7)];
-                        app.set_update_version(
-                            format!("v{} · {remote_short}", info.version).into(),
-                        );
-                        app.set_update_published(published.into());
+                        let tag = format!("v{} · {remote_short}", info.version);
+                        app.set_update_version(tag.clone().into());
+                        app.set_update_published(published.clone().into());
                         app.set_update_info_text("".into());
-                        // Proactively surface the update once per session:
-                        // pop the install dialog on the first auto-check that
-                        // finds it. Manual "Check now" clicks skip the prompt
-                        // because the user is already looking at the banner.
-                        if !manual && !INSTALL_PROMPT_SHOWN.swap(true, Ordering::SeqCst) {
-                            app.set_install_update_shown(true);
+                        let first_announcement = !UPDATE_TOAST_SHOWN.swap(true, Ordering::SeqCst);
+                        if manual || first_announcement {
+                            service::status_warning(
+                                &app,
+                                t!("settings.update_available", tag = tag, date = published)
+                                    .into_owned(),
+                            );
                         }
                     } else if manual {
-                        app.set_update_info_text(t!("settings.update_none").into_owned().into());
+                        let message = t!("settings.update_none").into_owned();
+                        app.set_update_info_text(message.clone().into());
+                        service::status_success(&app, message);
                     } else {
                         app.set_update_info_text("".into());
                     }
                 }
                 None if manual => {
-                    app.set_update_info_text(
-                        t!("status.error", detail = "no network")
-                            .into_owned()
-                            .into(),
-                    );
+                    let message = t!("status.error", detail = "no network").into_owned();
+                    app.set_update_info_text(message.clone().into());
+                    service::status_error(&app, message);
                 }
                 _ => {}
             }
@@ -3043,21 +3105,21 @@ fn installer_finish(
             let total = app.get_installer_step_total();
             app.set_installer_step(total);
             app.set_installer_step_label(t!("installer.finished_warning").into_owned().into());
-            service::status_line(&app, t!("settings.update_warning").into_owned());
+            service::status_warning(&app, t!("settings.update_warning").into_owned());
         } else if ok {
             let total = app.get_installer_step_total();
             app.set_installer_step(total);
             if reboot_required {
                 app.set_installer_step_label(t!("installer.reboot_required").into_owned().into());
-                service::status_line(&app, t!("installer.reboot_required").into_owned());
+                service::status_warning(&app, t!("installer.reboot_required").into_owned());
             } else {
                 app.set_installer_step_label(t!("installer.finished_ok").into_owned().into());
-                service::status_line(&app, t!("settings.update_success").into_owned());
+                service::status_success(&app, t!("settings.update_success").into_owned());
             }
         } else {
             let msg = format!("{}: {}", t!("installer.failed"), detail_owned);
             app.set_installer_step_label(msg.into());
-            service::status_line(&app, t!("status.error", detail = detail_owned).into_owned());
+            service::status_error(&app, t!("status.error", detail = detail_owned).into_owned());
         }
     });
 }
@@ -3074,7 +3136,8 @@ mod tests {
     use super::{
         PendingPresetApply, automation_preset_at, camera_error_is_stable_unsupported,
         installer_reboot_marker, installer_warning_marker, normalized_fan_curve_edit,
-        preset_editor_value, take_pending_preset_apply, tunable_restore_result,
+        preset_editor_value, preset_preview_needs_status, sysinfo_clipboard_text,
+        take_pending_preset_apply, tunable_restore_result,
     };
 
     #[test]
@@ -3104,6 +3167,17 @@ mod tests {
         assert!(!installer_reboot_marker(
             "-> bridge already loaded; new module will activate after reboot"
         ));
+    }
+
+    #[test]
+    fn system_information_clipboard_is_plain_key_value_text() {
+        assert_eq!(
+            sysinfo_clipboard_text([
+                ("Kernel".to_string(), "6.18.0".to_string()),
+                ("Session".to_string(), "Wayland / KDE".to_string()),
+            ]),
+            "Kernel: 6.18.0\nSession: Wayland / KDE"
+        );
     }
 
     #[test]
@@ -3159,6 +3233,12 @@ mod tests {
         let attrs = BTreeMap::from([("ppt_pl1_spl".into(), 65)]);
         assert_eq!(preset_editor_value(&attrs, "ppt_pl1_spl", 40), 65);
         assert_eq!(preset_editor_value(&attrs, "gpu_temp", 82), 82);
+    }
+
+    #[test]
+    fn automatic_active_preset_preview_stays_silent() {
+        assert!(!preset_preview_needs_status("Gaming", "Gaming"));
+        assert!(preset_preview_needs_status("Quiet", "Gaming"));
     }
 
     #[test]

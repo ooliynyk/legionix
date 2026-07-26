@@ -1233,8 +1233,53 @@ pub fn baseline_defaults(profile: &str) -> Result<baseline::PerformanceDefaults,
         .ok_or_else(|| format!("no known firmware performance defaults for {profile}"))
 }
 
+#[derive(Clone, Copy)]
+enum StatusTone {
+    Info = 0,
+    Success = 1,
+    Warning = 2,
+    Error = 3,
+}
+
+fn show_status(app: &AppWindow, text: impl Into<SharedString>, tone: StatusTone) {
+    let text = text.into();
+    app.set_status_tone(tone as i32);
+    // Repeated identical messages still need to restart the toast timer.
+    app.set_status_text("".into());
+    app.set_status_text(text);
+}
+
+fn looks_like_localized_error(text: &str) -> bool {
+    let lang = crate::i18n::effective_lang();
+    [
+        t!("status.error", detail = "", locale = lang.code()).into_owned(),
+        t!("status.errors", detail = "", locale = lang.code()).into_owned(),
+    ]
+    .into_iter()
+    .map(|prefix| prefix.trim().to_string())
+    .any(|prefix| !prefix.is_empty() && text.starts_with(&prefix))
+}
+
 pub fn status_line(app: &AppWindow, text: impl Into<SharedString>) {
-    app.set_status_text(text.into());
+    let text = text.into();
+    let tone = if looks_like_localized_error(text.as_str()) {
+        StatusTone::Error
+    } else {
+        StatusTone::Info
+    };
+    show_status(app, text, tone);
+}
+
+pub fn status_success(app: &AppWindow, text: impl Into<SharedString>) {
+    show_status(app, text, StatusTone::Success);
+}
+
+pub fn status_warning(app: &AppWindow, text: impl Into<SharedString>) {
+    show_status(app, text, StatusTone::Warning);
+}
+
+pub fn status_error(app: &AppWindow, text: impl Into<SharedString>) {
+    show_status(app, text, StatusTone::Error);
 }
 
 // ── Import helpers ────────────────────────────────────────────────────────────

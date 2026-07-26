@@ -9,6 +9,7 @@ nav:
 
 app:
   open_logs: Відкрити журнали діагностики
+  copy_status: Копіювати
 
 card:
   cpu: ЦП
@@ -127,7 +128,7 @@ settings:
   usb_charging_desc: "Заряджає пристрої від USB-порту, коли ноутбук спить або вимкнений."
   tray_icon_style: Стиль іконки трею
   tray_icon_style_desc: "Вигляд іконки в треї — також перемикається з контекстного меню трею."
-  auto_profile_desc: "Автоматично перемикає режим живлення при під'єднанні/від'єднанні зарядки. Для Custom можна вибрати точний пресет. Спрацьовує лише на переході — ручний вибір діє до наступного перемикання."
+  auto_profile_desc: "Перемикає режим при під'єднанні чи від'єднанні зарядки. Ручний вибір діє до наступної зміни живлення."
   auto_profile_ac: Режим від мережі
   auto_profile_battery: Режим на батареї
   auto_profile_off: "Не перемикати"
@@ -160,6 +161,8 @@ settings:
 system:
   about_desc: Керування ноутбуками Lenovo Legion через штатні драйвери lenovo-wmi.
   daemon_desc: "Демон: dev.legionix (системний D-Bus, polkit)."
+  copy_row: Копіювати рядок
+  copy_all: Копіювати все
   dgpu_group: Дискретна GPU
   dgpu_group_desc: "Окремо показує policy firmware і фактичний runtime-стан дискретної GPU."
   dgpu_runtime_active: Активна (D0)
@@ -245,11 +248,6 @@ tray:
   icon_style_cyberdeck: Кібердека
   icon_style_blueprint: Креслення
   icon_style_industrial_stencil: Промисловий трафарет
-  icon_style_clockwork_chronometer: Стімпанк-годинник
-  icon_style_cassette_core: Касетне ядро
-  icon_style_crystal_shard: Кристалічний уламок
-  icon_style_orbital_relay: Орбітальний ретранслятор
-  icon_style_overheated_tux: Перегрітий Тюкс
   no_host_gnome: 'Системний трей не виявлено. Встановіть розширення GNOME «AppIndicator and KStatusNotifierItem Support», щоб бачити іконку в треї.'
   no_host_generic: Системний трей не виявлено — іконка трею недоступна у цьому середовищі.
   install_extension: Встановити розширення

@@ -1,9 +1,12 @@
-import { InfoRow } from "../types.slint";
+import { InfoRow, UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
+import { ActionButton } from "action-button.slint";
 
 // System inventory content is hosted by the top-level System page.
 export component SettingsSystem inherits VerticalLayout {
+    in property <UiText> t;
     in property <[InfoRow]> sysinfo;
+    callback copy-row(string, string);
 
     spacing: Theme.control-gap;
     min-width: 0px;
@@ -48,6 +51,12 @@ export component SettingsSystem inherits VerticalLayout {
                 font-size: Theme.font-body;
                 vertical-alignment: center;
                 wrap: word-wrap;
+            }
+            ActionButton {
+                width: Theme.system-copy-button-width;
+                label: root.t.system-copy-row;
+                secondary: true;
+                clicked => { root.copy-row(r.key, r.value); }
             }
         }
     }

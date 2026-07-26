@@ -31,15 +31,10 @@ pub enum IconStyle {
     Cyberdeck,
     Blueprint,
     IndustrialStencil,
-    ClockworkChronometer,
-    CassetteCore,
-    CrystalShard,
-    OrbitalRelay,
-    OverheatedTux,
 }
 
 impl IconStyle {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 7] = [
         Self::Dial,
         Self::Digits,
         Self::WastelandTerminal,
@@ -47,11 +42,6 @@ impl IconStyle {
         Self::Cyberdeck,
         Self::Blueprint,
         Self::IndustrialStencil,
-        Self::ClockworkChronometer,
-        Self::CassetteCore,
-        Self::CrystalShard,
-        Self::OrbitalRelay,
-        Self::OverheatedTux,
     ];
 
     pub fn from_config(value: &str) -> Self {
@@ -63,11 +53,6 @@ impl IconStyle {
             "cyberdeck" => Self::Cyberdeck,
             "blueprint" => Self::Blueprint,
             "industrial-stencil" => Self::IndustrialStencil,
-            "clockwork-chronometer" => Self::ClockworkChronometer,
-            "cassette-core" => Self::CassetteCore,
-            "crystal-shard" => Self::CrystalShard,
-            "orbital-relay" => Self::OrbitalRelay,
-            "overheated-tux" => Self::OverheatedTux,
             _ => Self::Dial,
         }
     }
@@ -81,11 +66,6 @@ impl IconStyle {
             Self::Cyberdeck => "cyberdeck",
             Self::Blueprint => "blueprint",
             Self::IndustrialStencil => "industrial-stencil",
-            Self::ClockworkChronometer => "clockwork-chronometer",
-            Self::CassetteCore => "cassette-core",
-            Self::CrystalShard => "crystal-shard",
-            Self::OrbitalRelay => "orbital-relay",
-            Self::OverheatedTux => "overheated-tux",
         }
     }
 
@@ -98,11 +78,6 @@ impl IconStyle {
             Self::Cyberdeck => "tray.icon_style_cyberdeck",
             Self::Blueprint => "tray.icon_style_blueprint",
             Self::IndustrialStencil => "tray.icon_style_industrial_stencil",
-            Self::ClockworkChronometer => "tray.icon_style_clockwork_chronometer",
-            Self::CassetteCore => "tray.icon_style_cassette_core",
-            Self::CrystalShard => "tray.icon_style_crystal_shard",
-            Self::OrbitalRelay => "tray.icon_style_orbital_relay",
-            Self::OverheatedTux => "tray.icon_style_overheated_tux",
         }
     }
 }
@@ -377,26 +352,6 @@ pub fn render_icon_with_custom(
             light_scheme,
             custom_color,
         ),
-        IconStyle::ClockworkChronometer
-        | IconStyle::CassetteCore
-        | IconStyle::CrystalShard
-        | IconStyle::OrbitalRelay => crate::artifacts::render_pixmap_with_custom(
-            style,
-            size,
-            temp,
-            fan_frac,
-            profile,
-            light_scheme,
-            custom_color,
-        ),
-        IconStyle::OverheatedTux => crate::tux::render_pixmap_with_custom(
-            size,
-            temp,
-            fan_frac,
-            profile,
-            light_scheme,
-            custom_color,
-        ),
         style => crate::collection::render_pixmap_with_custom(
             style,
             size,
@@ -454,14 +409,6 @@ mod tests {
             .chunks_exact(4)
             .zip(right.data.chunks_exact(4))
             .filter(|(left, right)| left != right)
-            .count()
-    }
-
-    fn visible_pixels_in_top_quarter(icon: &ksni::Icon) -> usize {
-        let size = icon.width as usize;
-        icon.data[..size * (size / 4) * 4]
-            .chunks_exact(4)
-            .filter(|pixel| pixel[0] != 0)
             .count()
     }
 
@@ -628,30 +575,6 @@ mod tests {
                 "{style:?} duplicates another theme's 24px composition"
             );
         }
-    }
-
-    #[test]
-    fn overheated_tux_adds_a_steam_wisp_at_each_thermal_threshold() {
-        let visible = |temp| {
-            visible_pixels_in_top_quarter(&render_icon(
-                IconStyle::OverheatedTux,
-                64,
-                temp,
-                0.5,
-                "balanced",
-                false,
-            ))
-        };
-        let cool = visible(74);
-        let one_wisp = visible(75);
-        let two_wisps = visible(84);
-        let three_wisps = visible(92);
-        assert!(one_wisp > cool, "75°C must add the first steam wisp");
-        assert!(two_wisps > one_wisp, "84°C must add the second steam wisp");
-        assert!(
-            three_wisps > two_wisps,
-            "92°C must add the third steam wisp"
-        );
     }
 
     #[test]
@@ -838,26 +761,6 @@ mod tests {
                     IconStyle::Dial => {
                         crate::dial::render_pixmap(size, temp, 0.72, "performance", light_scheme)
                     }
-                    IconStyle::ClockworkChronometer
-                    | IconStyle::CassetteCore
-                    | IconStyle::CrystalShard
-                    | IconStyle::OrbitalRelay => crate::artifacts::render_pixmap_with_custom(
-                        style,
-                        size,
-                        temp,
-                        0.72,
-                        "performance",
-                        light_scheme,
-                        None,
-                    ),
-                    IconStyle::OverheatedTux => crate::tux::render_pixmap_with_custom(
-                        size,
-                        temp,
-                        0.72,
-                        "performance",
-                        light_scheme,
-                        None,
-                    ),
                     style => crate::collection::render_pixmap_with_custom(
                         style,
                         size,

@@ -140,8 +140,7 @@ and arc glow; do not loosen it into a visual/tuned width factor.
 never stored. Core owns the canonical Settings order:
 
 `dial`, `digits`, `wasteland-terminal`, `nixie-bank`, `cyberdeck`, `blueprint`,
-`industrial-stencil`, `clockwork-chronometer`, `cassette-core`,
-`crystal-shard`, `orbital-relay`, `overheated-tux`.
+`industrial-stencil`.
 
 `dial` is the default. Unknown, hand-edited, and explicitly retired artwork
 identifiers resolve to `dial` in both GUI and tray. A failed persistence write
@@ -154,9 +153,6 @@ terminal vents, cathode pips, HUD ticks, drafting ruler marks and plate
 chevrons. Temperature always uses the shared state-colour path so
 profile/custom accents and the 80–92°C alarm blend remain consistent.
 Theme-specific chassis/rim shades are flat; gradients remain forbidden.
-
-The four object-shaped styles live in `artifacts.rs`; the temperature-reactive
-Tux lives alone in `tux.rs`.
 
 The renderer test matrix covers every style at every advertised native size,
 both panel schemes, 1/2/3-digit temperatures, stopped/partial/full fan states,

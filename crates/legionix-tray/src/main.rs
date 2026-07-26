@@ -6,7 +6,6 @@
 //! idle, so it can autostart on login without punishing the memory budget
 //! that the GUI would otherwise cost 24/7.
 
-mod artifacts;
 mod automation;
 mod collection;
 mod dial;
@@ -15,7 +14,6 @@ mod render;
 mod segdigits;
 mod single_instance;
 mod theme;
-mod tux;
 
 use std::time::Duration;
 use std::{

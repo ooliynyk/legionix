@@ -35,11 +35,13 @@ export component SettingsRow inherits Rectangle {
                 font-size: Theme.font-nav;
                 overflow: elide;
             }
-            Text {
+            description-text := Text {
                 text: root.description;
                 color: Theme.text-muted;
                 font-size: Theme.font-small;
                 wrap: word-wrap;
+                overflow: elide;
+                max-height: Theme.settings-description-max-height;
             }
         }
         @children

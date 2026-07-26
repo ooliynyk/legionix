@@ -153,7 +153,14 @@ export component AppWindow inherits Window {
     in property <bool> tray-available: true;
     in property <string> tray-warning: "";
     in property <bool> tray-missing-gnome: false;
-    in property <string> status-text: "";
+    in-out property <string> status-text: "";
+    in-out property <int> status-tone: 0; // 0 info, 1 success, 2 warning, 3 error
+    property <bool> status-toast-visible: false;
+    changed status-text => {
+        status-toast-timer.running = false;
+        root.status-toast-visible = root.status-text != "";
+        status-toast-timer.running = root.status-text != "";
+    }
     in property <int> theme-scheme: 0;
     in property <int> theme-index: 0;
     in property <int> tray-icon-style-index: 0;
@@ -201,6 +208,8 @@ export component AppWindow inherits Window {
     callback set-page-hint(int);
     callback open-logs();
     callback copy-status();
+    callback copy-sysinfo-row(string, string);
+    callback copy-sysinfo-all();
     callback set-profile(string);
     callback set-theme(int);
     callback set-tray-icon-style(int);
@@ -360,6 +369,17 @@ export component AppWindow inherits Window {
                 root.preview-preset(root.preset-preview-pending-name);
                 root.preset-preview-pending-name = "";
             }
+        }
+    }
+    status-toast-timer := Timer {
+        interval: root.status-tone >= 2
+            ? Theme.status-toast-attention-duration
+            : Theme.status-toast-duration;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.status-toast-visible = false;
+            root.status-text = "";
         }
     }
     in-out property <bool> conflict-shown: false;
@@ -766,32 +786,6 @@ export component AppWindow inherits Window {
                     clicked => { root.request-page(4); }
                 }
                 Rectangle { }
-                if root.status-text != "" : Rectangle {
-                    height: min(status-text.preferred-height + 16px, 112px);
-                    background: status-ta.has-hover ? Theme.bg-hover : Theme.bg-card;
-                    border-radius: Theme.card-radius / 2;
-                    border-width: Theme.border-width;
-                    border-color: Theme.border;
-                    status-text := Text {
-                        x: 8px;
-                        y: 8px;
-                        width: parent.width - 16px;
-                        height: parent.height - 16px;
-                        text: root.status-text;
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-small;
-                        wrap: word-wrap;
-                        overflow: elide;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                    status-ta := TouchArea {
-                        accessible-role: button;
-                        accessible-label: root.status-text;
-                        mouse-cursor: pointer;
-                        clicked => { root.copy-status(); }
-                    }
-                }
             }
         }
 
@@ -1098,11 +1092,91 @@ export component AppWindow inherits Window {
             if root.page == 4 : SystemPage {
                 t: root.t;
                 sysinfo: root.sysinfo;
+                copy-row(key, value) => { root.copy-sysinfo-row(key, value); }
+                copy-all => { root.copy-sysinfo-all(); }
             }
                 }
             }
         }
     }
+    }
+
+    // Short-lived action feedback belongs over the content, never inside the
+    // navigation rail. The explicit action preserves the complete, unelided
+    // message in the clipboard.
+    if root.status-toast-visible && root.status-text != "" : Rectangle {
+        property <color> tone-color:
+            root.status-tone == 3 ? Theme.text-error
+            : root.status-tone == 2 ? Theme.action-attention
+            : root.status-tone == 1 ? Theme.text-success
+            : Theme.accent;
+        property <color> tone-background:
+            root.status-tone == 3 ? Theme.settings-error-bg
+            : root.status-tone == 2 ? Theme.settings-warning-bg
+            : root.status-tone == 1 ? Theme.settings-success-bg
+            : Theme.bg-card;
+        width: min(
+            Theme.status-toast-max-width,
+            root.width - 2 * Theme.status-toast-margin
+        );
+        height: min(max(
+            status-toast-text.preferred-height + 2 * Theme.card-padding,
+            Theme.control-height + 2 * Theme.card-padding
+        ), Theme.status-toast-max-height);
+        x: root.width - self.width - Theme.status-toast-margin;
+        y: root.height - self.height - Theme.status-toast-margin;
+        background: self.tone-background;
+        border-radius: Theme.card-radius;
+        border-width: Theme.border-width;
+        border-color: self.tone-color;
+        drop-shadow-blur: 14px;
+        drop-shadow-color: Theme.popup-shadow;
+        Rectangle {
+            x: 0px;
+            y: Theme.card-radius;
+            width: 3px;
+            height: parent.height - 2 * Theme.card-radius;
+            border-radius: 2px;
+            background: parent.tone-color;
+        }
+        status-toast-text := Text {
+            x: Theme.card-padding;
+            y: Theme.card-padding;
+            width: parent.width
+                - 3 * Theme.card-padding
+                - Theme.status-toast-copy-width;
+            height: parent.height - 2 * Theme.card-padding;
+            text: root.status-text;
+            color: Theme.text-primary;
+            font-size: Theme.font-body;
+            wrap: word-wrap;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        copy-status-button := Rectangle {
+            x: parent.width - self.width - Theme.card-padding;
+            y: (parent.height - self.height) / 2;
+            width: Theme.status-toast-copy-width;
+            height: Theme.control-height;
+            border-radius: Theme.card-radius / 2;
+            border-width: Theme.border-width;
+            border-color: parent.tone-color;
+            background: copy-status-ta.has-hover ? Theme.bg-button-hover : Theme.bg-button;
+            Text {
+                text: root.t.status-copy;
+                color: Theme.text-primary;
+                font-size: Theme.font-body;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            copy-status-ta := TouchArea {
+                accessible-role: button;
+                accessible-label: root.t.status-copy;
+                mouse-cursor: pointer;
+                clicked => { root.copy-status(); }
+            }
+        }
     }
 
     // Modal dialogs — declared AFTER the main VerticalLayout so Slint's

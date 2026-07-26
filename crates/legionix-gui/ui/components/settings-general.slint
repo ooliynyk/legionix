@@ -86,8 +86,8 @@ export component SettingsGeneral inherits VerticalLayout {
     SettingsRow {
         title: root.t.auto-profile-ac;
         description: root.t.auto-profile-desc;
-        HorizontalLayout {
-            spacing: Theme.control-gap;
+        VerticalLayout {
+            spacing: Theme.control-gap / 2;
             ComboBox {
                 accessible-label: root.t.auto-profile-ac;
                 width: Theme.settings-combo-width;
@@ -109,8 +109,8 @@ export component SettingsGeneral inherits VerticalLayout {
     SettingsRow {
         title: root.t.auto-profile-battery;
         description: root.t.auto-profile-desc;
-        HorizontalLayout {
-            spacing: Theme.control-gap;
+        VerticalLayout {
+            spacing: Theme.control-gap / 2;
             ComboBox {
                 accessible-label: root.t.auto-profile-battery;
                 width: Theme.settings-combo-width;

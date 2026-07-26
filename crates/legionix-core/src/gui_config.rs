@@ -163,7 +163,7 @@ pub const DEFAULT_TRAY_ICON_STYLE: &str = "dial";
 ///
 /// Persist the stable string, never the index. Explicitly retired artwork is
 /// removed from this visible list and resolves through the default fallback.
-pub const TRAY_ICON_STYLE_VALUES: [&str; 12] = [
+pub const TRAY_ICON_STYLE_VALUES: [&str; 7] = [
     "dial",
     "digits",
     "wasteland-terminal",
@@ -171,11 +171,6 @@ pub const TRAY_ICON_STYLE_VALUES: [&str; 12] = [
     "cyberdeck",
     "blueprint",
     "industrial-stencil",
-    "clockwork-chronometer",
-    "cassette-core",
-    "crystal-shard",
-    "orbital-relay",
-    "overheated-tux",
 ];
 
 /// Resolve a persisted value for UI selection. Hand-edited unknown and
@@ -494,6 +489,8 @@ mod tests {
         assert_eq!(tray_icon_style_index("brasswork"), 0);
         assert_eq!(tray_icon_style_index("zone-detector"), 0);
         assert_eq!(tray_icon_style_index("reactor-hex"), 0);
+        assert_eq!(tray_icon_style_index("clockwork-chronometer"), 0);
+        assert_eq!(tray_icon_style_index("overheated-tux"), 0);
         assert_eq!(tray_icon_style_value(usize::MAX), DEFAULT_TRAY_ICON_STYLE);
         assert_eq!(GuiConfig::default().tray_icon_style, "dial");
         let missing: GuiConfig =
@@ -529,7 +526,7 @@ mod tests {
 
         GuiConfig::update_at(&path, |config| {
             config.language = "uk".to_string();
-            config.tray_icon_style = "overheated-tux".to_string();
+            config.tray_icon_style = "industrial-stencil".to_string();
         })
         .expect("persist tray style");
         GuiConfig::update_at(&path, |config| {
@@ -540,7 +537,7 @@ mod tests {
         let (loaded, migrated) = GuiConfig::load_unlocked(&path);
         assert!(!migrated);
         assert_eq!(loaded.language, "uk");
-        assert_eq!(loaded.tray_icon_style, "overheated-tux");
+        assert_eq!(loaded.tray_icon_style, "industrial-stencil");
         assert_eq!(loaded.dashboard_refresh_interval_ms, 5_000);
 
         std::fs::remove_file(&path).expect("remove test config");

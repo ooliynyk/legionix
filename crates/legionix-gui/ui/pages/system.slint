@@ -2,6 +2,7 @@ import { ScrollView } from "std-widgets.slint";
 import { InfoRow, UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { Icon } from "../components/icon.slint";
+import { ActionButton } from "../components/action-button.slint";
 import { SettingsSystem } from "../components/settings-system.slint";
 
 // Read-only system inventory is a first-class navigation page. It follows
@@ -9,6 +10,8 @@ import { SettingsSystem } from "../components/settings-system.slint";
 export component SystemPage inherits VerticalLayout {
     in property <UiText> t;
     in property <[InfoRow]> sysinfo;
+    callback copy-row(string, string);
+    callback copy-all();
 
     padding: Theme.page-padding;
     spacing: Theme.page-spacing;
@@ -39,6 +42,13 @@ export component SystemPage inherits VerticalLayout {
             vertical-alignment: center;
             overflow: elide;
         }
+        ActionButton {
+            width: Theme.system-copy-button-width;
+            label: root.t.system-copy-all;
+            secondary: true;
+            enabled: root.sysinfo.length > 0;
+            clicked => { root.copy-all(); }
+        }
     }
 
     system-scroll := ScrollView {
@@ -48,7 +58,9 @@ export component SystemPage inherits VerticalLayout {
         VerticalLayout {
             width: system-scroll.visible-width;
             SettingsSystem {
+                t: root.t;
                 sysinfo: root.sysinfo;
+                copy-row(key, value) => { root.copy-row(key, value); }
             }
         }
     }

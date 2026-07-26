@@ -771,6 +771,17 @@ mod layout_tests {
         app.set_page(3);
         app.set_t(strings::ui_text(Lang::Uk));
         app.set_text_scale(1.5);
+        app.set_auto_profile_options(ModelRc::new(VecModel::from(vec![
+            "Не перемикати".into(),
+            "Збалансований".into(),
+            "Користувацький".into(),
+        ])));
+        app.set_automation_preset_options(ModelRc::new(VecModel::from(vec![
+            "Не вибрано".into(),
+            "Дуже довга назва користувацького пресета".into(),
+        ])));
+        app.set_custom_profile_option_index(2);
+        app.set_profile_on_ac_index(2);
         app.set_bridge_available(true);
         app.set_gpu_mode_options(ModelRc::new(VecModel::from(vec![0, 1, 2, 3])));
         app.set_gpu_mode_option_labels(ModelRc::new(VecModel::from(vec![
@@ -846,6 +857,13 @@ mod layout_tests {
             "System inventory did not remain a separate navigation page"
         );
         assert_element_horizontally_bounded(&app, "Ядро Linux", 780.0);
+        assert!(
+            ElementHandle::find_by_accessible_label(&app, "Копіювати рядок").count() >= 2,
+            "each system information row must expose a copy action"
+        );
+        ElementHandle::find_by_accessible_label(&app, "Копіювати все")
+            .next()
+            .expect("copy all system information action");
         app.set_page(3);
 
         // Keep the minimum width while making every conditional notice part
@@ -856,6 +874,15 @@ mod layout_tests {
         for _ in 0..6 {
             slint::platform::update_timers_and_animations();
         }
+        let auto_profile_description = accessible_element(
+            &app,
+            "Перемикає режим при під'єднанні чи від'єднанні зарядки. Ручний вибір діє до наступної зміни живлення.",
+        );
+        assert!(
+            auto_profile_description.size().height <= 96.0,
+            "AC automation description became an unbounded vertical column: size={:?}",
+            auto_profile_description.size()
+        );
         assert_element_horizontally_bounded(
             &app,
             "Доступне оновлення: v123.456.789-long-prerelease-build\nОпубліковано у дуже довгому локалізованому форматі дати для перевірки переносу",
