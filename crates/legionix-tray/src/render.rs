@@ -725,9 +725,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "developer aid: writes /tmp/legionix-tray-preview-{digits,dial}.png"]
+    #[ignore = "developer aid: writes /tmp/legionix-tray-preview-<style>.png"]
     fn writes_visual_preview_sheet() {
-        for style in [IconStyle::Digits, IconStyle::Dial] {
+        for style in IconStyle::ALL {
             write_preview_sheet(style);
         }
     }

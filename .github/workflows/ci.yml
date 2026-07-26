@@ -124,7 +124,7 @@ jobs:
   publish-gist:
     name: Publish to gist
     needs: [build]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     env:
       GIST_ID: a5ee12fa3dec39b36de616b653c109aa

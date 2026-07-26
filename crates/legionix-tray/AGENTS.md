@@ -75,7 +75,7 @@ Standalone SNI tray process. No Slint — ksni + tiny-skia, a few MB resident.
   creating preview images.
 - **Visual changes ship with proof**: regenerate the preview sheets
   (`cargo test -p legionix-tray --release -- --ignored writes_visual_preview_sheet`,
-  outputs `/tmp/legionix-tray-preview-{digits,dial}.png`) and look at them
+  outputs one `/tmp/legionix-tray-preview-<style>.png` per style) and look at them
   before committing.
 - Unknown `tray_icon_style` values fall back to digits — never panic on
   hand-edited config.

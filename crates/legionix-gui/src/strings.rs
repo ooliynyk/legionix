@@ -362,7 +362,7 @@ mod tests {
 
             let app = AppWindow::new().expect("create headless AppWindow");
             app.set_t(text);
-            app.set_page(4);
+            app.set_page(3);
             app.set_settings_active_tab(2);
             app.set_text_scale(1.3);
             app.window().set_size(PhysicalSize::new(780, 700));
