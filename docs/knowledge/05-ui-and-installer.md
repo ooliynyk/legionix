@@ -316,9 +316,11 @@ target before persisting. This prevents values from preset A being written
 into a newly selected preset B.
 
 Selection, editor ownership and active hardware intent are three separate
-states. Selecting a preset only previews its stored values; it never changes
-`Store.active` and never writes hardware. The accented Apply icon in the top
-toolbar sends the complete visible editor state through
+states. Selecting a preset previews both its stored tunables and its stored
+fan curve; it never changes `Store.active`, writes hardware, or emits a
+routine status toast. Entering the page selects the firmware-effective preset
+when one exists. The accented Apply icon in the top toolbar sends the complete
+visible editor state through
 `ApplyProfileState(custom, attrs, verified_curve)`. The daemon re-reads the
 whole requested attribute bundle, exact profile and optional verified curve
 before returning `applied=true`; only that strict response may move
@@ -339,6 +341,13 @@ persisted, currently supported attributes through the same strict transaction
 as the Performance Apply icon. Temporarily unavailable attributes remain in
 the stored preset and can be restored by a later reapply when their firmware
 endpoints return.
+
+Selecting Custom from another platform profile is the same full preset
+operation rather than a bare profile switch: Legionix resolves the last
+explicitly selected preset (or the seeded Default), then applies Custom,
+tunables and its optional verified fan curve atomically. An empty neutral
+Default still establishes and verifies the Custom profile; zero tunables do
+not turn the action into a no-op.
 
 Partial captures expose only known validated attributes and are labelled
 accordingly. Baseline fan RPM/threshold tables are evidence, not editable

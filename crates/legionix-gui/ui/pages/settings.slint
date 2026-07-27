@@ -77,6 +77,7 @@ component SettingsTab inherits Rectangle {
 }
 
 export component SettingsPage inherits VerticalLayout {
+    min-width: 0px;
     in property <UiText> t;
     in-out property <int> active-tab: 0;
 
@@ -124,6 +125,7 @@ export component SettingsPage inherits VerticalLayout {
     in property <int> gpu-mode-index: 0;
     in property <[int]> gpu-mode-options: [];
     in property <[string]> gpu-mode-option-labels: [];
+    in property <[image]> gpu-mode-option-icons: [];
     in property <bool> gpu-mode-applied: true;
     in property <bool> gpu-mode-switching: false;
     in property <string> gpu-mode-detail: "";
@@ -163,6 +165,19 @@ export component SettingsPage inherits VerticalLayout {
         && general-tab.x + general-tab.width <= gpu-tab.x
         && gpu-tab.x + gpu-tab.width <= appearance-tab.x
         && appearance-tab.x + appearance-tab.width <= tabs-shell.width;
+    out property <bool> general-label-fits: general-tab.label-fits;
+    out property <bool> gpu-label-fits: gpu-tab.label-fits;
+    out property <bool> appearance-label-fits: appearance-tab.label-fits;
+    out property <bool> tab-icons-centered:
+        general-tab.icon-centered
+        && gpu-tab.icon-centered
+        && appearance-tab.icon-centered;
+    out property <length> tabs-width: tabs-shell.width;
+    out property <length> general-tab-right: general-tab.x + general-tab.width;
+    out property <length> gpu-tab-x: gpu-tab.x;
+    out property <length> gpu-tab-right: gpu-tab.x + gpu-tab.width;
+    out property <length> appearance-tab-x: appearance-tab.x;
+    out property <length> appearance-tab-right: appearance-tab.x + appearance-tab.width;
 
     // Export the scroll contract for semantic/headless regression tests.
     out property <length> scroll-viewport-y: settings-scroll.viewport-y;
@@ -291,6 +306,7 @@ export component SettingsPage inherits VerticalLayout {
                 gpu-mode-index: root.gpu-mode-index;
                 gpu-mode-options: root.gpu-mode-options;
                 gpu-mode-option-labels: root.gpu-mode-option-labels;
+                gpu-mode-option-icons: root.gpu-mode-option-icons;
                 gpu-mode-applied: root.gpu-mode-applied;
                 gpu-mode-switching: root.gpu-mode-switching;
                 gpu-mode-detail: root.gpu-mode-detail;

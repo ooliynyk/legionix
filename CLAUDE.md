@@ -20,6 +20,7 @@ not changelogs; dated design records go to `docs/plans/`.
 - `crates/legionix` — thin CLI over core.
 - `crates/legionixd` — D-Bus system daemon (`dev.legionix`), polkit-gated writes.
 - `crates/legionix-gui` — Slint desktop app; owns tray lifecycle.
+- `crates/legionix-ui-preview` — hardware-free browser visual lab for the exact GUI tree.
 - `crates/legionix-tray` — standalone SNI tray process (no Slint).
 - `crates/legionix-hal` — session/compositor/GPU tuning helpers.
 - `dist/` — packaging: installer, desktop files, icons, DKMS bridge module.
@@ -40,11 +41,11 @@ writes through `legionixd`.
   hardware-affecting work and `legionix-e2e` for live GUI/daemon/hardware
   validation. These skills implement the standing authorization below; they
   must not narrow it into a no-write or UI-only audit.
-- Never create, open, inspect, or analyze screenshots unless the repository
-  owner explicitly requests a screenshot for the current task. Diagnose and
-  validate GUI behavior through semantic Slint MCP state, geometry/properties,
-  daemon/kernel read-back, and bounded logs. This prohibition applies even
-  when a visual defect appears easier to inspect as an image.
+- Never create, open, inspect, or analyze screenshots. This applies to the
+  primary agent, every subagent, MCP/browser automation and generated preview
+  artifacts; delegation never weakens the rule. Diagnose and validate GUI
+  behavior through semantic Slint/browser accessibility state,
+  geometry/properties, daemon/kernel read-back and bounded logs.
 
 ## Hardware safety (hard rules)
 
@@ -118,6 +119,7 @@ outside that standing authorization.
 - `crates/legionix/AGENTS.md` — CLI surface.
 - `crates/legionixd/AGENTS.md` — D-Bus interface + polkit invariants.
 - `crates/legionix-gui/AGENTS.md` — Slint structure, theming, i18n, layout rules.
+- `crates/legionix-ui-preview/AGENTS.md` — browser fixture and hardware-isolation rules.
 - `crates/legionix-tray/AGENTS.md` — icon styles, pixel rules, preview flow.
 - `crates/legionix-hal/AGENTS.md` — GPU/compositor tuning limits.
 - `AGENTS.md` (root) — discovery shim pointing to this canonical contract.

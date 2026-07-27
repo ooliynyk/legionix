@@ -11,7 +11,11 @@ export component SettingsRow inherits Rectangle {
     border-radius: Theme.card-radius;
     border-width: Theme.border-width;
     border-color: Theme.border;
-    min-height: 72px;
+    // A row may supply a stacked control group (Custom profile + preset).
+    // Let the actual label/control content grow the card instead of forcing
+    // every row into the one-control baseline and painting the second control
+    // over the following card.
+    min-height: max(72px, row-layout.preferred-height);
 
     Rectangle {
         x: 0;
@@ -22,7 +26,7 @@ export component SettingsRow inherits Rectangle {
         background: Theme.settings-row-rail;
     }
 
-    HorizontalLayout {
+    row-layout := HorizontalLayout {
         padding: Theme.card-padding;
         spacing: Theme.control-gap;
         VerticalLayout {

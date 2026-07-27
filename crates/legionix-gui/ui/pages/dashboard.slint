@@ -10,6 +10,7 @@ import { GpuModeSelector } from "../components/gpu-mode-selector.slint";
 import { SolidDropdown } from "../components/solid-dropdown.slint";
 
 export component DashboardPage inherits VerticalLayout {
+    min-width: 0px;
     in property <UiText> t;
     in property <string> cpu-temp;
     in property <string> cpu-freq;
@@ -41,12 +42,14 @@ export component DashboardPage inherits VerticalLayout {
     in property <float> cpu-temp-frac;
     in property <float> fan-frac;
     in property <float> cpu-freq-frac;
+    in property <bool> compact-gpu-cards: false;
     callback open-perf-page;
     callback open-gpu-settings;
     in property <bool> bridge-available: false;
     in property <int> gpu-mode-index: 0;
     in property <[int]> gpu-mode-options: [];
     in property <[string]> gpu-mode-option-labels: [];
+    in property <[image]> gpu-mode-option-icons: [];
     in property <bool> gpu-mode-switching: false;
     in property <string> gpu-mode-detail: "";
     in property <bool> gpu-mode-detail-error: false;
@@ -96,6 +99,7 @@ export component DashboardPage inherits VerticalLayout {
         cpu-freq-frac: root.cpu-freq-frac;
         cpu-temp-frac: root.cpu-temp-frac;
         gpus: root.gpus;
+        compact-gpu-cards: root.compact-gpu-cards;
         fans: root.fans;
         extra-temps: root.extra-temps;
         mem-used: root.mem-used;
@@ -114,7 +118,7 @@ export component DashboardPage inherits VerticalLayout {
         HorizontalLayout {
             padding: 14px;
             spacing: 14px;
-            CenteredIcon { source: @image-url("../../assets/icons/gauge.svg"); tint: Theme.text-secondary; size: 18px; }
+            CenteredIcon { source: @image-url("../../assets/icons/gauge.svg"); tint: Theme.accent; size: 18px; }
             VerticalLayout {
                 spacing: 3px;
                 alignment: center;
@@ -225,8 +229,8 @@ export component DashboardPage inherits VerticalLayout {
         }
     }
 
-    // Firmware GPU policy only. The detailed session, runtime-power and boot
-    // controls remain on Settings > Graphics.
+    // GPU mode only. Detailed session, runtime-power and boot controls remain
+    // on Settings > Graphics.
     if root.bridge-available && root.gpu-mode-options.length > 0 : QuickActionCard {
         gpu-policy-content := VerticalLayout {
             padding: 14px;
@@ -304,6 +308,7 @@ export component DashboardPage inherits VerticalLayout {
                     gpu-mode-index: root.gpu-mode-index;
                     gpu-mode-options: root.gpu-mode-options;
                     gpu-mode-option-labels: root.gpu-mode-option-labels;
+                    gpu-mode-option-icons: root.gpu-mode-option-icons;
                     gpu-mode-switching: root.gpu-mode-switching;
                     gpu-mode-detail: root.gpu-mode-detail;
                     gpu-mode-detail-error: root.gpu-mode-detail-error;

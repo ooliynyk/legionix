@@ -169,7 +169,7 @@ system:
   dgpu_runtime_active: Active (D0)
   dgpu_runtime_suspended: Suspended (D3)
   dgpu_igpu_only_active: "iGPU-only policy is selected, but NVIDIA is still driver-bound and active in this session. Legionix does not poll nvidia-smi in this mode. Disconnect external displays and restart the session or laptop."
-  gpu_mode: Firmware GPU policy
+  gpu_mode: GPU mode
   gpu_mode_desc: "Policy advertised by this laptop's firmware. This is not NVIDIA's current power state. Entering or leaving dGPU-only is queued for the next boot."
   gpu_mode_hybrid: Hybrid
   gpu_mode_igpu_only: iGPU-only
@@ -279,6 +279,11 @@ notification:
   battery_low: "Battery low: %{pct}%"
 
 status:
+  hardware_sync_title: Synchronizing hardware state
+  hardware_sync_probe: Reading firmware, GPU and power state…
+  hardware_sync_tuning: Reading profile limits and fan curve…
+  hardware_sync_presets: Reconciling active preset…
+  hardware_sync_complete: Hardware state synchronized
   fan_curve_changed_by_profile: "Firmware changed the fan curve with this profile. Review the curve before applying further changes."
   applied_partial: "Applied %{total} setting(s), with adjustments: %{detail}"
   no_changes: no changes
@@ -295,6 +300,7 @@ status:
   fan_curve_switched_failed: "Switched to Custom, but the fan curve was not applied: %{detail}"
 
 preset:
+  applied_verified: "Preset '%{name}' activated."
   conflict_title: Preset name already exists
   conflict_message: "A preset named \"%{name}\" already exists. What to do?"
   overwrite: Overwrite

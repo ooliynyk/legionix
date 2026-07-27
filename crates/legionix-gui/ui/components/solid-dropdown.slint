@@ -4,6 +4,8 @@ import { Icon } from "icon.slint";
 
 component DropdownRow inherits Rectangle {
     in property <string> label;
+    in property <image> leading-icon;
+    in property <bool> show-leading-icon: false;
     in property <bool> selected: false;
     in property <bool> reserve-accent: false;
     in property <bool> show-accent: false;
@@ -27,6 +29,16 @@ component DropdownRow inherits Rectangle {
                 height: 10px;
                 border-radius: 5px;
                 background: root.accent;
+            }
+        }
+        if root.show-leading-icon : Rectangle {
+            width: 18px;
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                source: root.leading-icon;
+                tint: root.selected ? Theme.accent : Theme.text-secondary;
+                size: 16px;
             }
         }
         Text {
@@ -62,6 +74,7 @@ component DropdownRow inherits Rectangle {
 // ComboBox align the selected row above the application window.
 export component SolidDropdown inherits Rectangle {
     in property <[string]> model;
+    in property <[image]> leading-icons: [];
     in-out property <int> current-index: 0;
     in property <string> a11y-label;
     in property <bool> enabled: true;
@@ -94,6 +107,18 @@ export component SolidDropdown inherits Rectangle {
         padding-left: 12px;
         padding-right: 10px;
         spacing: 8px;
+        if root.current-index >= 0 && root.current-index < root.leading-icons.length : Rectangle {
+            width: 18px;
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                source: root.leading-icons[root.current-index];
+                tint: root.accented
+                    ? (root.dark-accent-text ? Theme.text-on-light-accent : Theme.text-on-accent)
+                    : Theme.accent;
+                size: 16px;
+            }
+        }
         Text {
             text: root.current-index >= 0 && root.current-index < root.model.length
                 ? root.model[root.current-index]
@@ -180,6 +205,10 @@ export component SolidDropdown inherits Rectangle {
                         visible: index < root.grid-rows;
                         height: self.visible ? Theme.control-height : 0px;
                         label: label;
+                        leading-icon: index < root.leading-icons.length
+                            ? root.leading-icons[index]
+                            : @image-url("");
+                        show-leading-icon: index < root.leading-icons.length;
                         selected: index == root.current-index;
                         reserve-accent: root.accented;
                         show-accent: root.accented && index == root.current-index;
@@ -197,6 +226,10 @@ export component SolidDropdown inherits Rectangle {
                         visible: index >= root.grid-rows && index < root.grid-rows * 2;
                         height: self.visible ? Theme.control-height : 0px;
                         label: label;
+                        leading-icon: index < root.leading-icons.length
+                            ? root.leading-icons[index]
+                            : @image-url("");
+                        show-leading-icon: index < root.leading-icons.length;
                         selected: index == root.current-index;
                         reserve-accent: root.accented;
                         show-accent: root.accented && index == root.current-index;
@@ -214,6 +247,10 @@ export component SolidDropdown inherits Rectangle {
                         visible: index >= root.grid-rows * 2;
                         height: self.visible ? Theme.control-height : 0px;
                         label: label;
+                        leading-icon: index < root.leading-icons.length
+                            ? root.leading-icons[index]
+                            : @image-url("");
+                        show-leading-icon: index < root.leading-icons.length;
                         selected: index == root.current-index;
                         reserve-accent: root.accented;
                         show-accent: root.accented && index == root.current-index;
@@ -232,6 +269,10 @@ export component SolidDropdown inherits Rectangle {
                     spacing: 0px;
                     for label[index] in root.model : DropdownRow {
                         label: label;
+                        leading-icon: index < root.leading-icons.length
+                            ? root.leading-icons[index]
+                            : @image-url("");
+                        show-leading-icon: index < root.leading-icons.length;
                         selected: index == root.current-index;
                         reserve-accent: root.accented;
                         show-accent: root.accented && index == root.current-index;

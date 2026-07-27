@@ -121,14 +121,24 @@ export component FanCurveChart inherits Rectangle {
         }
         for level[j] in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] : Text {
             visible: chart.has-real-data;
-            text: chart.cpu-rpm-for-level(level)
-                + (level == 10 ? " RPM" : "");
+            text: chart.cpu-rpm-for-level(level);
             color: Theme.text-muted;
             font-size: Theme.font-small;
             width: chart.margin-left - Theme.control-gap;
             horizontal-alignment: right;
             x: 0px;
             y: chart.level-y(level) - self.preferred-height / 2;
+        }
+        Text {
+            visible: chart.has-real-data;
+            text: "RPM";
+            color: Theme.text-secondary;
+            font-size: Theme.font-small;
+            font-weight: 700;
+            width: chart.margin-left - Theme.control-gap;
+            horizontal-alignment: right;
+            x: 0px;
+            y: Theme.control-gap / 2;
         }
 
         for point[i] in root.points : Text {
@@ -142,14 +152,16 @@ export component FanCurveChart inherits Rectangle {
         }
         Text {
             visible: chart.has-real-data;
-            text: root.t.cpu + " °C";
+            text: root.t.cpu + " · °C";
             color: Theme.text-secondary;
             font-size: Theme.font-small;
             font-weight: 700;
-            width: chart.margin-left - Theme.control-gap;
-            horizontal-alignment: right;
-            x: 0px;
-            y: chart.height - chart.margin-bottom + Theme.control-gap / 2;
+            width: chart.plot-w;
+            horizontal-alignment: center;
+            x: chart.margin-left;
+            y: chart.height - chart.margin-bottom
+                + Theme.control-gap / 2
+                + Theme.fan-curve-axis-tier;
         }
 
         for point[i] in root.points : Rectangle {

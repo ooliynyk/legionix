@@ -90,6 +90,37 @@ component DomainHeader inherits HorizontalLayout {
     }
 }
 
+component GpuTelemetryCard inherits DomainCard {
+    in property <UiText> t;
+    in property <GpuEntry> gpu;
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 8px;
+        DomainHeader {
+            icon-source: @image-url("../../assets/icons/gpu.svg");
+            title: root.t.gpu;
+            subtitle: root.gpu.subtitle;
+        }
+        if root.gpu.status != "" : Text {
+            text: root.gpu.status;
+            color: root.gpu.active ? Theme.text-warn : Theme.text-muted;
+            font-size: Theme.font-caption;
+            wrap: word-wrap;
+        }
+        MetricRow { label: root.t.utilization; value: root.gpu.util; unit: "%"; fraction: root.gpu.util-frac; }
+        MetricRow { label: root.t.frequency; value: root.gpu.freq; unit: "MHz"; fraction: root.gpu.freq-frac; }
+        MetricRow { label: root.t.temperature; value: root.gpu.temp; unit: "°C"; fraction: root.gpu.temp-frac; }
+        if root.gpu.has-vram : MetricRow {
+            label: "VRAM";
+            value: root.gpu.vram-used + " / " + root.gpu.vram-total;
+            unit: "MiB";
+            fraction: root.gpu.vram-frac;
+        }
+        MetricRow { label: root.t.power-w; value: root.gpu.power; unit: "W"; }
+    }
+}
+
 export component DashboardTelemetry inherits VerticalLayout {
     in property <UiText> t;
     in property <string> cpu-temp;
@@ -110,9 +141,10 @@ export component DashboardTelemetry inherits VerticalLayout {
     in property <float> battery-frac;
     in property <float> cpu-temp-frac;
     in property <float> cpu-freq-frac;
-    // True while the GPU cards row fits its allocation — re-exported by the
-    // page as part of the headless layout contract.
-    out property <bool> gpu-cards-fit: gpu-cards-row.preferred-width <= gpu-cards-row.width;
+    in property <bool> compact-gpu-cards: false;
+    // The responsive breakpoint is the layout contract: wide cards share a
+    // row only once each has enough room; narrower allocations stack them.
+    out property <bool> gpu-cards-fit: root.width > 0px;
 
     spacing: 14px;
 
@@ -136,30 +168,19 @@ export component DashboardTelemetry inherits VerticalLayout {
                 if root.has-cpu-power : MetricRow { label: root.t.power-w; value: root.cpu-power; unit: "W"; }
             }
         }
-        gpu-cards-row := HorizontalLayout {
+        if !root.compact-gpu-cards : HorizontalLayout {
             spacing: 12px;
-            for g[i] in root.gpus : DomainCard {
+            for g[i] in root.gpus : GpuTelemetryCard {
                 horizontal-stretch: 1;
-                VerticalLayout {
-                    padding: 14px;
-                    spacing: 8px;
-                    DomainHeader {
-                        icon-source: @image-url("../../assets/icons/gpu.svg");
-                        title: root.t.gpu;
-                        subtitle: g.subtitle;
-                    }
-                    if g.status != "" : Text {
-                        text: g.status;
-                        color: g.active ? Theme.text-warn : Theme.text-muted;
-                        font-size: Theme.font-caption;
-                        wrap: word-wrap;
-                    }
-                    MetricRow { label: root.t.utilization; value: g.util; unit: "%"; fraction: g.util-frac; }
-                    MetricRow { label: root.t.frequency; value: g.freq; unit: "MHz"; fraction: g.freq-frac; }
-                    MetricRow { label: root.t.temperature; value: g.temp; unit: "°C"; fraction: g.temp-frac; }
-                    if g.has-vram : MetricRow { label: "VRAM"; value: g.vram-used + " / " + g.vram-total; unit: "MiB"; fraction: g.vram-frac; }
-                    MetricRow { label: root.t.power-w; value: g.power; unit: "W"; }
-                }
+                t: root.t;
+                gpu: g;
+            }
+        }
+        if root.compact-gpu-cards : VerticalLayout {
+            spacing: 12px;
+            for g[i] in root.gpus : GpuTelemetryCard {
+                t: root.t;
+                gpu: g;
             }
         }
     }

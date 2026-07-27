@@ -1,0 +1,24 @@
+[package]
+name = "legionix-ui-preview"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+test = false
+
+[dependencies]
+rust-i18n.workspace = true
+slint = "1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+console_error_panic_hook = "0.1"
+wasm-bindgen = "0.2"
+
+[build-dependencies]
+slint-build = "1"
+
+[lints]
+workspace = true

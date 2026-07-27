@@ -49,9 +49,9 @@ request being sent. Treat firmware read-back as authoritative.
 
 ## Safety and efficiency
 
-- Never create, open, inspect, or analyze screenshots unless the repository
-  owner explicitly requests one for the current task. Use semantic element
-  state, geometry, properties, event recording, logs, and hardware read-back.
+- Never create, open, inspect, or analyze screenshots. This applies to every
+  delegated agent and browser/MCP automation path. Use semantic element state,
+  geometry, properties, event recording, logs, and hardware read-back.
 - Do not run a second GUI instance and do not restart the display manager,
   compositor, or user session.
 - GPU-mode and module-lifecycle controls may be tested when advertised by the

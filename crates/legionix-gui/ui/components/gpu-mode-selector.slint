@@ -11,6 +11,7 @@ export component GpuModeSelector inherits VerticalLayout {
     in property <int> gpu-mode-index: 0;
     in property <[int]> gpu-mode-options: [];
     in property <[string]> gpu-mode-option-labels: [];
+    in property <[image]> gpu-mode-option-icons: [];
     in property <bool> gpu-mode-switching: false;
     in property <string> gpu-mode-detail: "";
     in property <bool> gpu-mode-detail-error: false;
@@ -28,6 +29,7 @@ export component GpuModeSelector inherits VerticalLayout {
             width: min(root.control-width, parent.width);
             enabled: root.has-igpu && !root.gpu-mode-switching;
             model: root.gpu-mode-option-labels;
+            leading-icons: root.gpu-mode-option-icons;
             current-index: root.gpu-mode-index;
             selected(_, index) => {
                 if index >= 0 && index < root.gpu-mode-options.length {

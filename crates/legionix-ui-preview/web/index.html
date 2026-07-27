@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="uk">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Legionix UI Visual Lab</title>
+    <style>
+      :root { color-scheme: dark; }
+      * { box-sizing: border-box; }
+      html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #0e0e11; }
+      body { display: grid; place-items: center; }
+      canvas {
+        /*
+         * Slint publishes the Window's preferred size as inline canvas
+         * geometry. The visual lab must still follow the browser viewport so
+         * ResizeObserver can exercise the production minimum and HiDPI
+         * layouts instead of clipping a fixed 980x800 surface.
+         */
+        width: clamp(780px, 100vw, 1180px) !important;
+        height: clamp(600px, 100vh, 900px) !important;
+        outline: 1px solid #2a2a30;
+        box-shadow: 0 24px 80px #000a;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="canvas"></canvas>
+    <script type="module">
+      import init, {
+        audit_set_state,
+        audit_set_settings_tab,
+        audit_state_json,
+      } from "./pkg/legionix_ui_preview.js";
+      init()
+        .catch((error) => {
+          // Slint's WASM event loop may yield through a documented control-flow
+          // exception after the instance and canvas are already initialized.
+          if (!String(error).includes("Using exceptions for control flow")) {
+            console.error(error);
+          }
+        })
+        .then(() => {
+          window.legionixAudit = {
+            setState: audit_set_state,
+            setSettingsTab: audit_set_settings_tab,
+            state: () => JSON.parse(audit_state_json()),
+          };
+        });
+    </script>
+  </body>
+</html>

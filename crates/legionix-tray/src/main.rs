@@ -314,6 +314,7 @@ fn enqueue_manual_target_at_epoch(tray: &mut LegionixTray, target: ProfileTarget
             fan_curve: state.fan_curve,
             kind: RequestKind::Manual,
             manual_epoch: epoch,
+            power_epoch: 0,
         })
         .is_err()
     {
@@ -360,6 +361,9 @@ struct SwitchRequest {
     fan_curve: Option<Vec<u8>>,
     kind: RequestKind,
     manual_epoch: u64,
+    /// Power-source generation captured when this request was ordered.
+    /// The executor drops a queued power request after a newer AC edge.
+    power_epoch: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -368,6 +372,15 @@ enum RequestKind {
     Startup,
     Process,
     Power,
+}
+
+fn automatic_request_is_stale(
+    request: &SwitchRequest,
+    manual_epoch: u64,
+    power_epoch: u64,
+) -> bool {
+    (request.kind != RequestKind::Manual && request.manual_epoch != manual_epoch)
+        || (request.kind == RequestKind::Power && request.power_epoch != power_epoch)
 }
 
 struct SwitchResult {
@@ -390,13 +403,21 @@ struct PowerAutomation {
     observed: Option<bool>,
     pending: Option<ProfileTarget>,
     in_flight: Option<(u64, ProfileTarget)>,
+    settle_ticks: u8,
     retry_failures: u8,
     retry_cooldown_ticks: u8,
 }
 
+// The firmware may publish the new power source before it finishes applying
+// its own platform-profile policy. Wait for three stable three-second tray
+// samples so the explicit Legionix rule is the final transition.
+const POWER_SOURCE_SETTLE_TICKS: u8 = 3;
+
 impl PowerAutomation {
-    fn observe(&mut self, ac: bool, config: &GuiConfig, choices: &[String]) {
-        if self.observed.is_some_and(|previous| previous != ac) {
+    /// Returns true only for a real edge (not the initial baseline sample).
+    fn observe(&mut self, ac: bool, config: &GuiConfig, choices: &[String]) -> bool {
+        let changed = self.observed.is_some_and(|previous| previous != ac);
+        if changed {
             let target = if ac {
                 config.profile_on_ac_target()
             } else {
@@ -404,13 +425,22 @@ impl PowerAutomation {
             };
             self.pending =
                 (target.is_enabled() && choices.contains(&target.profile)).then_some(target);
+            // A newer edge invalidates both a queued request and its eventual
+            // completion. The shared executor independently checks the edge
+            // generation before touching hardware.
+            self.in_flight = None;
+            self.settle_ticks = POWER_SOURCE_SETTLE_TICKS;
             self.reset_retry();
         }
         self.observed = Some(ac);
+        changed
     }
 
     fn request(&mut self, current: &str, request_id: u64) -> Option<ProfileTarget> {
         if self.in_flight.is_some() {
+            return None;
+        }
+        if !self.settled() {
             return None;
         }
         if self
@@ -457,6 +487,9 @@ impl PowerAutomation {
     }
 
     fn take_pending(&mut self) -> Option<ProfileTarget> {
+        if !self.settled() {
+            return None;
+        }
         self.in_flight = None;
         self.reset_retry();
         self.pending.take()
@@ -465,6 +498,7 @@ impl PowerAutomation {
     fn manual_override(&mut self, current_ac: Option<bool>) {
         self.pending = None;
         self.in_flight = None;
+        self.settle_ticks = 0;
         self.reset_retry();
         if let Some(ac) = current_ac {
             // Rebase the edge detector on the sample visible with the manual
@@ -477,6 +511,15 @@ impl PowerAutomation {
     fn reset_retry(&mut self) {
         self.retry_failures = 0;
         self.retry_cooldown_ticks = 0;
+    }
+
+    fn settled(&mut self) -> bool {
+        if self.settle_ticks == 0 {
+            true
+        } else {
+            self.settle_ticks -= 1;
+            false
+        }
     }
 }
 
@@ -946,13 +989,17 @@ fn main() {
         let (switch_tx, switch_rx) = std::sync::mpsc::channel::<SwitchRequest>();
         let (confirm_tx, confirm_rx) = std::sync::mpsc::channel::<SwitchResult>();
         let manual_epoch = Arc::new(AtomicU64::new(0));
+        let power_epoch = Arc::new(AtomicU64::new(0));
         let request_seq = Arc::new(AtomicU64::new(0));
         let executor_epoch = Arc::clone(&manual_epoch);
+        let executor_power_epoch = Arc::clone(&power_epoch);
         std::thread::spawn(move || {
             for req in switch_rx {
-                let outcome = if req.kind != RequestKind::Manual
-                    && req.manual_epoch != executor_epoch.load(Ordering::Acquire)
-                {
+                let outcome = if automatic_request_is_stale(
+                    &req,
+                    executor_epoch.load(Ordering::Acquire),
+                    executor_power_epoch.load(Ordering::Acquire),
+                ) {
                     automation::SwitchOutcome::Cancelled
                 } else {
                     switch_profile(&req)
@@ -1197,6 +1244,7 @@ fn main() {
                                     fan_curve: target_state.fan_curve,
                                     kind: RequestKind::Startup,
                                     manual_epoch: tick_epoch,
+                                    power_epoch: 0,
                                 })
                                 .is_ok()
                             {
@@ -1288,6 +1336,7 @@ fn main() {
                                         fan_curve: target_state.fan_curve,
                                         kind: RequestKind::Process,
                                         manual_epoch: tick_epoch,
+                                        power_epoch: 0,
                                     })
                                     .is_err()
                                 {
@@ -1313,7 +1362,13 @@ fn main() {
             // An engaged app rule outranks it: the AC target then becomes
             // the rule's revert profile instead of an immediate switch.
             if automation_ready && let Some(ac) = snap.ac_online {
-                power_auto.observe(ac, &config, &choices);
+                if power_auto.observe(ac, &config, &choices) {
+                    power_epoch.fetch_add(1, Ordering::AcqRel);
+                    log::info!(
+                        "power-source automation: ac={ac}; waiting {} seconds for firmware settle",
+                        u64::from(POWER_SOURCE_SETTLE_TICKS) * 3
+                    );
+                }
                 if process_auto.engaged() {
                     if let Some(target) = power_auto.take_pending() {
                         log::info!(
@@ -1343,6 +1398,7 @@ fn main() {
                                         fan_curve: target_state.fan_curve,
                                         kind: RequestKind::Power,
                                         manual_epoch: tick_epoch,
+                                        power_epoch: power_epoch.load(Ordering::Acquire),
                                     })
                                     .is_err()
                                 {
@@ -1434,7 +1490,8 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::{
-        GuiConfig, PowerAutomation, ProfileTarget, active_custom_target_from,
+        GuiConfig, POWER_SOURCE_SETTLE_TICKS, PowerAutomation, ProfileTarget, RequestKind,
+        SwitchRequest, active_custom_target_from, automatic_request_is_stale,
         available_preset_attrs, profile_state_outcome, startup_target_satisfied,
         tray_fan_display_label, tray_open_menu_label, tray_preset_menu_label,
         tray_profile_menu_label, tray_stats_line,
@@ -1450,6 +1507,17 @@ mod tests {
             profile_on_battery: "low-power".into(),
             ..GuiConfig::default()
         }
+    }
+
+    fn settled_power_request(
+        automation: &mut PowerAutomation,
+        current: &str,
+        request_id: u64,
+    ) -> Option<ProfileTarget> {
+        for _ in 0..POWER_SOURCE_SETTLE_TICKS {
+            assert_eq!(automation.request(current, request_id), None);
+        }
+        automation.request(current, request_id)
     }
 
     #[test]
@@ -1679,7 +1747,10 @@ mod tests {
         assert_eq!(automation.request("balanced", 1), None);
 
         automation.observe(false, &config(), &choices);
-        assert_eq!(automation.request("balanced", 2), Some("low-power".into()));
+        assert_eq!(
+            settled_power_request(&mut automation, "balanced", 2),
+            Some("low-power".into())
+        );
         automation.confirm(2, SwitchOutcome::Failed);
         assert_eq!(automation.request("balanced", 3), None);
         assert_eq!(automation.request("balanced", 4), Some("low-power".into()));
@@ -1692,7 +1763,7 @@ mod tests {
 
         automation.observe(true, &config(), &choices);
         assert_eq!(
-            automation.request("low-power", 9),
+            settled_power_request(&mut automation, "low-power", 9),
             Some("performance".into())
         );
         automation.manual_override(None);
@@ -1711,7 +1782,7 @@ mod tests {
         automation.observe(false, &config, &choices);
         automation.observe(true, &config, &choices);
         assert_eq!(
-            automation.request("custom", 1),
+            settled_power_request(&mut automation, "custom", 1),
             Some(ProfileTarget::new("custom", "Gaming"))
         );
 
@@ -1722,8 +1793,52 @@ mod tests {
         automation.observe(false, &config, &choices);
         automation.observe(true, &config, &choices);
         assert_eq!(
-            automation.request("custom", 2),
+            settled_power_request(&mut automation, "custom", 2),
             Some(ProfileTarget::new("balanced", ""))
+        );
+    }
+
+    #[test]
+    fn power_target_waits_until_the_firmware_settle_window_ends() {
+        let choices = ["balanced", "custom"].map(String::from).to_vec();
+        let config = GuiConfig {
+            profile_on_ac: "custom".into(),
+            preset_on_ac: "Gaming".into(),
+            ..GuiConfig::default()
+        };
+        let mut automation = PowerAutomation::default();
+        assert!(!automation.observe(false, &config, &choices));
+        assert!(automation.observe(true, &config, &choices));
+
+        // The first observed values may still reflect the profile that the
+        // firmware is about to replace. No request is emitted during this
+        // bounded settle window.
+        assert_eq!(automation.request("custom", 1), None);
+        assert_eq!(automation.request("balanced", 1), None);
+        assert_eq!(automation.request("balanced", 1), None);
+        assert_eq!(
+            automation.request("balanced", 1),
+            Some(ProfileTarget::new("custom", "Gaming"))
+        );
+    }
+
+    #[test]
+    fn app_rule_deferred_power_target_also_waits_for_firmware_settle() {
+        let choices = ["balanced", "custom"].map(String::from).to_vec();
+        let config = GuiConfig {
+            profile_on_ac: "custom".into(),
+            preset_on_ac: "Gaming".into(),
+            ..GuiConfig::default()
+        };
+        let mut automation = PowerAutomation::default();
+        automation.observe(false, &config, &choices);
+        automation.observe(true, &config, &choices);
+        for _ in 0..POWER_SOURCE_SETTLE_TICKS {
+            assert_eq!(automation.take_pending(), None);
+        }
+        assert_eq!(
+            automation.take_pending(),
+            Some(ProfileTarget::new("custom", "Gaming"))
         );
     }
 
@@ -1735,12 +1850,15 @@ mod tests {
         let mut automation = PowerAutomation::default();
         automation.observe(true, &config(), &choices);
         automation.observe(false, &config(), &choices);
-        assert_eq!(automation.request("balanced", 1), Some("low-power".into()));
+        assert_eq!(
+            settled_power_request(&mut automation, "balanced", 1),
+            Some("low-power".into())
+        );
 
         automation.observe(true, &config(), &choices);
         automation.confirm(1, SwitchOutcome::Applied);
         assert_eq!(
-            automation.request("low-power", 2),
+            settled_power_request(&mut automation, "low-power", 2),
             Some("performance".into())
         );
     }
@@ -1768,14 +1886,60 @@ mod tests {
         let mut automation = PowerAutomation::default();
         automation.observe(true, &config(), &choices);
         automation.observe(false, &config(), &choices);
-        assert_eq!(automation.request("balanced", 10), Some("low-power".into()));
+        assert_eq!(
+            settled_power_request(&mut automation, "balanced", 10),
+            Some("low-power".into())
+        );
 
         automation.manual_override(Some(true));
         automation.observe(false, &config(), &choices);
-        assert_eq!(automation.request("balanced", 11), Some("low-power".into()));
+        assert_eq!(
+            settled_power_request(&mut automation, "balanced", 11),
+            Some("low-power".into())
+        );
         automation.confirm(10, SwitchOutcome::Applied);
         assert_eq!(automation.request("balanced", 12), None);
         automation.confirm(11, SwitchOutcome::Applied);
         assert_eq!(automation.request("low-power", 13), None);
+    }
+
+    #[test]
+    fn queued_power_request_is_cancelled_by_newer_edge_or_manual_epoch() {
+        let request = SwitchRequest {
+            request_id: 7,
+            profile: "custom".into(),
+            preset: Some("Gaming".into()),
+            attrs: BTreeMap::new(),
+            fan_curve: None,
+            kind: RequestKind::Power,
+            manual_epoch: 4,
+            power_epoch: 9,
+        };
+        assert!(!automatic_request_is_stale(&request, 4, 9));
+        assert!(automatic_request_is_stale(&request, 4, 10));
+        assert!(automatic_request_is_stale(&request, 5, 9));
+    }
+
+    #[test]
+    fn partial_custom_power_transition_stays_retryable_after_settle() {
+        let choices = ["balanced", "custom"].map(String::from).to_vec();
+        let config = GuiConfig {
+            profile_on_ac: "custom".into(),
+            preset_on_ac: "Gaming".into(),
+            ..GuiConfig::default()
+        };
+        let mut automation = PowerAutomation::default();
+        automation.observe(false, &config, &choices);
+        automation.observe(true, &config, &choices);
+        assert_eq!(
+            settled_power_request(&mut automation, "balanced", 20),
+            Some(ProfileTarget::new("custom", "Gaming"))
+        );
+        automation.confirm(20, SwitchOutcome::ProfileOnly);
+        assert_eq!(automation.request("custom", 21), None);
+        assert_eq!(
+            automation.request("custom", 22),
+            Some(ProfileTarget::new("custom", "Gaming"))
+        );
     }
 }

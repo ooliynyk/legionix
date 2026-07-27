@@ -15,6 +15,7 @@ export component SettingsGpu inherits VerticalLayout {
     in property <int> gpu-mode-index: 0;
     in property <[int]> gpu-mode-options: [];
     in property <[string]> gpu-mode-option-labels: [];
+    in property <[image]> gpu-mode-option-icons: [];
     in property <bool> gpu-mode-applied: true;
     in property <bool> gpu-mode-switching: false;
     in property <string> gpu-mode-detail: "";
@@ -54,6 +55,7 @@ export component SettingsGpu inherits VerticalLayout {
             gpu-mode-index: root.gpu-mode-index;
             gpu-mode-options: root.gpu-mode-options;
             gpu-mode-option-labels: root.gpu-mode-option-labels;
+            gpu-mode-option-icons: root.gpu-mode-option-icons;
             gpu-mode-switching: root.gpu-mode-switching;
             gpu-mode-detail: root.gpu-mode-detail;
             gpu-mode-detail-error: root.gpu-mode-detail-error;

@@ -1,65 +1,105 @@
 import { ScrollView } from "std-widgets.slint";
 import { InfoRow, UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
+import { Tooltip } from "../tooltip.slint";
 import { Icon } from "../components/icon.slint";
-import { ActionButton } from "../components/action-button.slint";
 import { SettingsSystem } from "../components/settings-system.slint";
 
 // Read-only system inventory is a first-class navigation page. It follows
 // Power & Battery below Settings in the rail and is not a configurable tab.
-export component SystemPage inherits VerticalLayout {
+export component SystemPage inherits Rectangle {
+    min-width: 0px;
     in property <UiText> t;
     in property <[InfoRow]> sysinfo;
     callback copy-row(string, string);
     callback copy-all();
 
-    padding: Theme.page-padding;
-    spacing: Theme.page-spacing;
+    // Paint an opaque page-sized surface when this conditional page is
+    // created. Merely changing the parent page index does not guarantee that
+    // every renderer invalidates pixels left by the previous, denser page.
+    background: Theme.bg-app;
 
-    HorizontalLayout {
-        height: 42px;
-        spacing: 12px;
-        Rectangle {
-            width: 38px;
-            height: 38px;
-            border-radius: 11px;
-            background: Theme.settings-tab-icon-bg;
-            Icon {
-                x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
-                source: @image-url("../../assets/icons/info-circle.svg");
-                tint: Theme.accent;
-                size: 20px;
+    VerticalLayout {
+        min-width: 0px;
+        width: parent.width;
+        height: parent.height;
+        padding: Theme.page-padding;
+        spacing: Theme.page-spacing;
+
+        HorizontalLayout {
+            height: 42px;
+            spacing: 12px;
+            Rectangle {
+                width: 38px;
+                height: 38px;
+                border-radius: 11px;
+                background: Theme.settings-tab-icon-bg;
+                Icon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    source: @image-url("../../assets/icons/info-circle.svg");
+                    tint: Theme.accent;
+                    size: 20px;
+                }
             }
+            Text {
+                min-width: 0px;
+                horizontal-stretch: 0;
+                text: root.t.system;
+                color: Theme.text-primary;
+                font-size: Theme.font-heading;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            copy-all-button := Rectangle {
+                width: Theme.system-copy-button-size;
+                height: Theme.system-copy-button-size;
+                border-radius: 8px;
+                border-width: Theme.border-width;
+                border-color: Theme.border;
+                background: copy-all-ta.has-hover ? Theme.bg-hover : transparent;
+                opacity: root.sysinfo.length > 0 ? 1 : 0.5;
+                Icon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    source: @image-url("../../assets/icons/copy.svg");
+                    tint: Theme.text-secondary;
+                    size: 16px;
+                }
+                copy-all-ta := TouchArea {
+                    accessible-role: button;
+                    accessible-label: root.t.system-copy-all;
+                    enabled: root.sysinfo.length > 0;
+                    mouse-cursor: pointer;
+                    clicked => { root.copy-all(); }
+                    changed has-hover => {
+                        if (self.has-hover) {
+                            Tooltip.pending-text = root.t.system-copy-all;
+                            Tooltip.danger = false;
+                            Tooltip.anchor-x = copy-all-button.absolute-position.x;
+                            Tooltip.anchor-y = copy-all-button.absolute-position.y;
+                            Tooltip.anchor-w = copy-all-button.width;
+                            Tooltip.anchor-h = copy-all-button.height;
+                        } else {
+                            Tooltip.pending-text = "";
+                        }
+                    }
+                }
+            }
+            Rectangle { }
         }
-        Text {
-            min-width: 0px;
-            horizontal-stretch: 1;
-            text: root.t.system;
-            color: Theme.text-primary;
-            font-size: Theme.font-heading;
-            font-weight: 700;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        ActionButton {
-            width: Theme.system-copy-button-width;
-            label: root.t.system-copy-all;
-            secondary: true;
-            enabled: root.sysinfo.length > 0;
-            clicked => { root.copy-all(); }
-        }
-    }
 
-    system-scroll := ScrollView {
-        vertical-stretch: 1;
-        horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+        system-scroll := ScrollView {
+            vertical-stretch: 1;
+            horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
 
-        VerticalLayout {
-            width: system-scroll.visible-width;
-            SettingsSystem {
-                sysinfo: root.sysinfo;
-                copy-row(key, value) => { root.copy-row(key, value); }
+            VerticalLayout {
+                width: system-scroll.visible-width;
+                SettingsSystem {
+                    sysinfo: root.sysinfo;
+                    copy-row(key, value) => { root.copy-row(key, value); }
+                }
             }
         }
     }

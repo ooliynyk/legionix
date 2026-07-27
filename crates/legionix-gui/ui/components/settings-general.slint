@@ -181,6 +181,8 @@ export component SettingsGeneral inherits VerticalLayout {
                 remove-area := TouchArea {
                     width: 28px;
                     height: 28px;
+                    accessible-role: button;
+                    accessible-label: root.t.app-rules-remove;
                     clicked => { root.remove-app-rule(i); }
                     Text {
                         text: "✕";
@@ -188,20 +190,23 @@ export component SettingsGeneral inherits VerticalLayout {
                         font-size: Theme.font-body;
                         horizontal-alignment: center;
                         vertical-alignment: center;
-                        accessible-label: root.t.app-rules-remove;
+                        accessible-role: none;
                     }
                 }
             }
             new-rule := LineEdit {
+                accessible-label: root.t.app-rules-placeholder;
                 placeholder-text: root.t.app-rules-placeholder;
             }
             HorizontalLayout {
                 spacing: 12px;
                 new-rule-profile := ComboBox {
+                    accessible-label: root.t.platform-profile;
                     width: Theme.settings-combo-width;
                     model: root.rule-profile-options;
                 }
                 new-rule-preset := ComboBox {
+                    accessible-label: root.t.preset-active;
                     visible: new-rule-profile.current-index + 1
                         == root.custom-profile-option-index
                         && root.automation-preset-options.length > 1;

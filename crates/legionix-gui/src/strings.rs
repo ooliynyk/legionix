@@ -474,6 +474,66 @@ mod tests {
     }
 
     #[test]
+    fn performance_preset_dropdown_selects_and_cancel_restores_committed_value() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = AppWindow::new().expect("create headless AppWindow");
+        app.set_t(ui_text(Lang::En));
+        app.set_page(1);
+        app.set_presets(ModelRc::new(VecModel::from(vec![
+            "Gaming".into(),
+            "Quiet".into(),
+        ])));
+        app.set_selected_preset_index(0);
+        app.set_selected_preset_name("Gaming".into());
+        app.set_editor_preset_name("Gaming".into());
+        app.window().set_size(PhysicalSize::new(980, 700));
+        slint::platform::update_timers_and_animations();
+
+        let selector = || {
+            ElementHandle::find_by_accessible_label(&app, "Selected preset")
+                .find(|element| {
+                    element.accessible_role()
+                        == Some(i_slint_backend_testing::AccessibleRole::Combobox)
+                })
+                .expect("performance preset dropdown")
+        };
+        let choose = |name: &str| {
+            selector().invoke_accessible_default_action();
+            slint::platform::update_timers_and_animations();
+            ElementHandle::find_by_accessible_label(&app, name)
+                .find(|element| {
+                    element.accessible_role()
+                        == Some(i_slint_backend_testing::AccessibleRole::ListItem)
+                })
+                .unwrap_or_else(|| panic!("missing preset dropdown item {name:?}"))
+                .invoke_accessible_default_action();
+            slint::platform::update_timers_and_animations();
+        };
+
+        assert_eq!(selector().accessible_value().as_deref(), Some("Gaming"));
+        choose("Quiet");
+        assert_eq!(app.get_selected_preset_name().as_str(), "Quiet");
+        assert_eq!(app.get_selected_preset_index(), 1);
+        assert_eq!(selector().accessible_value().as_deref(), Some("Quiet"));
+
+        app.set_editor_preset_name("Quiet".into());
+        app.set_has_dirty(true);
+        choose("Gaming");
+        assert!(app.get_preset_leave_dialog_visible());
+        assert_eq!(selector().accessible_value().as_deref(), Some("Gaming"));
+
+        ElementHandle::find_by_accessible_label(&app, "Cancel")
+            .next()
+            .expect("cancel preset leave")
+            .invoke_accessible_default_action();
+        slint::platform::update_timers_and_animations();
+        assert!(!app.get_preset_leave_dialog_visible());
+        assert_eq!(app.get_selected_preset_name().as_str(), "Quiet");
+        assert_eq!(app.get_selected_preset_index(), 1);
+        assert_eq!(selector().accessible_value().as_deref(), Some("Quiet"));
+    }
+
+    #[test]
     fn discarding_preset_changes_reloads_saved_values_and_does_not_nag_again() {
         i_slint_backend_testing::init_no_event_loop();
         let app = AppWindow::new().expect("create headless AppWindow");
@@ -566,6 +626,12 @@ mod tests {
         assert_eq!(app.get_selected_preset_name().as_str(), "Gaming");
         assert_eq!(app.get_selected_preset_index(), 0);
         assert!(previewed.get(), "active preset must be previewed on entry");
+        let selector = ElementHandle::find_by_accessible_label(&app, "Selected preset")
+            .find(|element| {
+                element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Combobox)
+            })
+            .expect("performance preset dropdown");
+        assert_eq!(selector.accessible_value().as_deref(), Some("Gaming"));
     }
 
     #[test]

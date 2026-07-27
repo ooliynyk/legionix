@@ -14,9 +14,10 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
   scale and tray artwork belong to Appearance. Read-only system inventory is a
   separate top-level page placed below Power & Battery, with both pages
   directly following Settings in the navigation.
-  Clicking a system inventory row copies its `Name: value` line; the page
-  header exposes full-inventory copy using the same plain-text format. Both
-  actions report clipboard success or failure through the global toast.
+  Clicking a system inventory row copies its `Name: value` line; a compact
+  icon immediately beside the page title copies the full inventory using the
+  same plain-text format. Both actions report clipboard success or failure
+  through the global toast.
   Dashboard may mirror only the
   capability-gated firmware GPU-policy selector, with a direct link to
   Graphics; session routing and dGPU lifecycle controls stay in Graphics.
@@ -27,8 +28,9 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
   `components/solid-dropdown.slint`. Long fixed catalogs use its bounded
   palette; do not replace them with an unbounded platform ComboBox.
 - Global action feedback is a short-lived content toast. It must never occupy
-  the navigation rail, and automatic loading of the already-active preset is
-  silent.
+  the navigation rail; clicking anywhere on it copies the complete, unelided
+  message, with no separate copy control. Automatic loading of the
+  already-active preset is silent.
 - The header diagnostics action exports one user-owned `.tar.gz` bundle with
   rotated GUI/tray logs, daemon logs, bounded journals, a status snapshot and
   build provenance. Never require user processes to write into `/var/log`.
@@ -51,10 +53,13 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
   portal-driven preference. A new color is added to both palettes at once.
 - **Text never overflows**: any `Text` whose content is dynamic (i18n,
   telemetry, preset names) gets `overflow: elide` and a container that can
-  actually shrink (`min-width: 0` in the flex direction). Verify with the
-  longest locale (Ukrainian) at font scale 1.3.
+  actually shrink (`min-width: 0` in the flex direction). Verify both locales
+  across the shipped `0.7/0.85/1.0/1.2/1.4` text scales, with Ukrainian at
+  `1.4` as the longest-label boundary.
 - **i18n**: no user-visible literals in `.slint` or Rust; keys go through
   `t!` and land in both `en.yml` and `uk.yml`.
+  Keep the universally recognized hardware abbreviations `CPU` and `GPU`
+  unchanged in both locales; do not alternate them with translated initials.
 - **Profile notifications**: translate the firmware profile name and include
   the active preset whenever Custom is active; a preset-only change while
   remaining in Custom is a new notification state.
@@ -115,10 +120,23 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
   explicit batch Apply, and never imply that applying switches the active
   profile.
 - **Preset navigation**: entering Performance selects and previews the
-  currently active preset. The leave dialog guards only real unsaved editor
-  changes or a pending built-in baseline, never a persisted preset merely
-  differing from live firmware. Discard reloads the selected preset from the
-  persisted store before completing the pending navigation.
+  currently active preset, including its stored fan curve, without writing
+  hardware or announcing a preview toast. The leave dialog guards only real
+  unsaved editor changes or a pending built-in baseline, never a persisted
+  preset merely differing from live firmware. Discard reloads the selected
+  preset from the persisted store before completing the pending navigation.
+  An explicit transition to Custom applies the selected preset's profile,
+  tunables and optional fan curve as one verified daemon transaction; even an
+  empty neutral preset must still be allowed to establish Custom.
+- **Startup hardware sync**: GUI startup performs staged read-back of firmware,
+  GPU/power state, tunables, fan curve and effective preset. Show bounded
+  tooltip-style progress while this runs, keep it read-only, and never turn
+  the observed state into persisted user intent.
+- **Browser visual lab**: `legionix-ui-preview` compiles this exact
+  `ui/app.slint` tree to WebAssembly with deterministic mock data. Keep it
+  hardware-free and never fork or copy the production Slint components.
+  Browser-only controls may mirror input properties, but must not introduce
+  product behavior that differs from the native callbacks.
 
 ## Verification
 

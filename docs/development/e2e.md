@@ -8,6 +8,21 @@ the other:
 | Host | Real WMI/EC, kernel drivers, firmware read-back, actual thermals and dGPU state | Repeatable desktop/installer breakage without affecting the working session |
 | KVM guest | GUI layout and interaction, updater/installer, autostart, tray behaviour across supported desktops | Lenovo firmware, EC, WMI, fan or GPU power controls |
 
+For fast pixel-level layout work there is also a hardware-free browser visual
+lab. It compiles the exact production `crates/legionix-gui/ui/app.slint` tree
+to WebAssembly and injects deterministic mock telemetry, profiles, presets and
+settings:
+
+```sh
+./scripts/run-ui-preview.sh
+```
+
+Open `http://127.0.0.1:4173`. This preview is safe for clicking every control
+because it does not link Legionix core, D-Bus, HAL, sysfs or firmware code.
+Use it to inspect canvas rendering at different browser sizes, languages,
+themes and text scales. It complements rather than replaces native MCP
+semantics and host read-back tests.
+
 The host flow is evidence-driven: a UI transition alone is not a pass. Every
 hardware-affecting scenario must confirm the daemon result and authoritative
 kernel/firmware read-back, then restore its initial value.
@@ -63,9 +78,9 @@ session. Two GUI instances would issue real calls to the same daemon and
 firmware.
 
 Use the MCP UI tree, element IDs, properties, clicks and accessibility actions
-as the assertion surface. Never create, open, inspect, or analyze screenshots
-unless the repository owner explicitly requests one for the current task.
-Diagnose paint and layout through semantic geometry and element properties.
+as the assertion surface. Never create, open, inspect, or analyze screenshots;
+this applies equally to subagents and browser automation. Diagnose paint and
+layout through semantic geometry and element properties.
 
 Interactive controls must expose an accessible role and a user-visible label.
 E2E scenarios select controls by that semantic data (or a stable qualified

@@ -7,6 +7,7 @@ import { FanCurveEditor } from "../components/fan-curve-editor.slint";
 import { ActionButton } from "../components/action-button.slint";
 
 export component PerformancePage inherits VerticalLayout {
+    min-width: 0px;
     in property <UiText> t;
     in property <string> profile;
     in property <[AttrRow]> cpu-attrs;
@@ -16,6 +17,7 @@ export component PerformancePage inherits VerticalLayout {
     in property <int> active-preset-index: -1;
     in property <string> active-preset-name;
     in property <int> selected-preset-index: -1;
+    in property <int> preset-selection-sync-revision: 0;
     in property <string> selected-preset-name;
     in property <color> selected-preset-tray-color: Theme.tray-custom-default;
     in property <string> selected-preset-tray-color-hex;
@@ -76,6 +78,7 @@ export component PerformancePage inherits VerticalLayout {
         presets: root.presets;
         preset-source-labels: root.preset-source-labels;
         selected-preset-index: root.selected-preset-index;
+        selection-sync-revision: root.preset-selection-sync-revision;
         selected-preset-name: root.selected-preset-name;
         selected-preset-tray-color: root.selected-preset-tray-color;
         selected-preset-tray-color-hex: root.selected-preset-tray-color-hex;

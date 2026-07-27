@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use slint::{ComponentHandle, Model, Weak};
+use slint::{ComponentHandle, Model, Timer, Weak};
 
 static CHECK_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 /// True after an available update has been announced once this session.
@@ -173,6 +173,15 @@ fn set_fan_curve_levels(app: &AppWindow, levels: &[i32]) -> bool {
     true
 }
 
+fn preset_preview_fan_curve(
+    stored: Option<&[u8]>,
+    verified_fallback: Option<[u8; 10]>,
+) -> Option<[u8; 10]> {
+    stored
+        .and_then(legionix_core::gui_config::valid_custom_fan_curve)
+        .or(verified_fallback)
+}
+
 // ── Import session ────────────────────────────────────────────────────────────
 
 struct ImportSession {
@@ -208,10 +217,6 @@ fn preset_editor_value(attrs: &BTreeMap<String, i64>, name: &str, live: i32) -> 
         .copied()
         .unwrap_or(i64::from(live))
         .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
-}
-
-fn preset_preview_needs_status(previewed: &str, active: &str) -> bool {
-    previewed != active
 }
 
 fn normalized_row_value(row: &crate::AttrRow) -> i64 {
@@ -320,6 +325,7 @@ fn do_apply_preset(
         });
         let _ = weak_after.upgrade_in_event_loop(move |app| {
             app.set_preset_applying(false);
+            app.set_fan_curve_previewing(false);
             let lang = i18n::effective_lang();
             service::refresh_live(&app, lang);
             service::refresh_sensors(&app);
@@ -336,7 +342,10 @@ fn do_apply_preset(
             service::load_presets(&app);
             recompute_state(&app);
             match result {
-                Ok(message) if !save_after => service::status_success(&app, message),
+                Ok(_) if !save_after => service::status_success(
+                    &app,
+                    t!("preset.applied_verified", name = name).into_owned(),
+                ),
                 Ok(_) => {}
                 Err(error) => {
                     use legionix_core::t;
@@ -503,6 +512,10 @@ fn selected_preset_name() -> String {
         .unwrap_or_default()
 }
 
+fn selected_custom_preset(store: &legionix_core::preset::Store) -> Option<Preset> {
+    store.selected().or_else(|| store.presets.first()).cloned()
+}
+
 fn tunable_restore_result(outcomes_json: &str) -> Result<(), String> {
     let outcomes: Vec<serde_json::Value> =
         serde_json::from_str(outcomes_json).map_err(|error| error.to_string())?;
@@ -597,6 +610,52 @@ pub struct AppState {
     pending_preset_apply: Arc<Mutex<Option<PendingPresetApply>>>,
 }
 
+fn schedule_startup_hardware_sync(weak: Weak<AppWindow>, stage: u8) {
+    let delay = if stage == 4 { 700 } else { 20 };
+    Timer::single_shot(std::time::Duration::from_millis(delay), move || {
+        let Some(app) = weak.upgrade() else { return };
+        let lang = i18n::effective_lang();
+        match stage {
+            0 => {
+                app.set_hardware_sync_progress(0.1);
+                app.set_hardware_sync_detail(t!("status.hardware_sync_probe").into_owned().into());
+            }
+            1 => {
+                service::refresh_models(&app);
+                service::refresh_sensors(&app);
+                app.set_hardware_sync_progress(0.45);
+                app.set_hardware_sync_detail(t!("status.hardware_sync_tuning").into_owned().into());
+            }
+            2 => {
+                service::load_attrs(&app, lang);
+                service::load_profile_tunables(&app, lang);
+                app.set_hardware_sync_progress(0.7);
+                app.set_hardware_sync_detail(
+                    t!("status.hardware_sync_presets").into_owned().into(),
+                );
+            }
+            3 => {
+                service::load_presets(&app);
+                let selected = app.get_selected_preset_name().to_string();
+                if !selected.is_empty() {
+                    app.invoke_preview_preset(selected.into());
+                }
+                service::load_sysinfo(&app, lang);
+                app.set_hardware_sync_progress(1.0);
+                app.set_hardware_sync_detail(
+                    t!("status.hardware_sync_complete").into_owned().into(),
+                );
+            }
+            4 => {
+                app.set_hardware_sync_visible(false);
+                return;
+            }
+            _ => return,
+        }
+        schedule_startup_hardware_sync(weak, stage + 1);
+    });
+}
+
 impl AppState {
     pub fn new(weak: Weak<AppWindow>) -> Self {
         Self {
@@ -607,23 +666,12 @@ impl AppState {
     }
 
     pub fn refresh_all(&self, app: &AppWindow) {
-        let lang = i18n::effective_lang();
         // Header shows version + short SHA — separate builds under the
         // same workspace version bump are distinguishable at a glance.
         let sha = env!("GIT_SHA");
         let short = &sha[..sha.len().min(7)];
         app.set_app_version(format!("v{} · {short}", legionix_core::BUILD_VERSION).into());
         i18n::refresh_text(app);
-        service::refresh_models(app);
-        service::refresh_sensors(app);
-        service::load_attrs(app, lang);
-        service::load_profile_tunables(app, lang);
-        service::load_presets(app);
-        let selected = app.get_selected_preset_name().to_string();
-        if !selected.is_empty() {
-            app.invoke_preview_preset(selected.into());
-        }
-        service::load_sysinfo(app, lang);
 
         let cfg = legionix_core::GuiConfig::load();
         app.set_language_index(match cfg.language.as_str() {
@@ -646,8 +694,13 @@ impl AppState {
         }
 
         // Startup is read-back only. Firmware is authoritative after reboot;
-        // load_presets reconciles the effective marker without rewriting
-        // limits from a stale last-selected preset.
+        // the staged event-loop turns make that reconciliation visible while
+        // keeping the window responsive between the heavier probes.
+        app.set_hardware_sync_title(t!("status.hardware_sync_title").into_owned().into());
+        app.set_hardware_sync_detail(t!("status.hardware_sync_probe").into_owned().into());
+        app.set_hardware_sync_progress(0.0);
+        app.set_hardware_sync_visible(true);
+        schedule_startup_hardware_sync(self.weak.clone(), 0);
     }
 
     pub fn wire_callbacks(&self, app: &AppWindow) {
@@ -656,131 +709,88 @@ impl AppState {
             app.on_set_profile(move |profile| {
                 let weak = weak.clone();
                 let profile = profile.to_string();
-                let selected_preset = selected_preset_name();
+                let selected_preset = (profile == "custom").then(|| {
+                    legionix_core::preset::Store::load()
+                        .map_err(|error| error.to_string())
+                        .and_then(|store| {
+                            selected_custom_preset(&store)
+                                .ok_or_else(|| "no preset is available for Custom".to_owned())
+                        })
+                });
                 std::thread::spawn(move || {
                     use legionix_core::t;
-                    // Changing a platform profile can make Legion firmware
-                    // replace the active custom fan table. Capture the
-                    // firmware-visible curve on both sides so the UI never
-                    // silently leaves the user with a different curve.
-                    let curve_before = service::snapshot().fan_curve;
                     let custom_profile = profile == "custom";
-                    // Only an explicitly user-applied, read-back-verified
-                    // curve may be restored. Do not turn a stock profile's
-                    // passively observed table into an override.
-                    let curve_to_restore = custom_profile
-                        .then(|| legionix_core::GuiConfig::load().verified_custom_fan_curve())
-                        .flatten();
-                    let (result, preset_restore_warning, restore_result) = match client::connect() {
-                        Some(proxy) => {
-                            let result = proxy.set_profile(&profile).map_err(|e| e.to_string());
-                            let preset_restore_warning =
-                                if result.is_ok() && custom_profile {
-                                    active_preset_restore_warning(&proxy, &selected_preset)
-                                } else {
-                                    None
-                                };
-                            let restore_result = if result.is_ok() {
-                                curve_to_restore.map(|curve| {
-                                    log::info!(
-                                        "profile switch: restoring verified custom fan curve after profile={profile}; levels={curve:?}"
-                                    );
-                                    proxy
-                                        .set_fan_curve(curve.to_vec())
-                                        .map_err(|e| e.to_string())
-                                })
-                            } else {
-                                None
-                            };
-                            (result, preset_restore_warning, restore_result)
-                        }
-                        None => (
-                            Err(t!("status.daemon_not_running").into_owned()),
-                            None,
-                            None,
-                        ),
-                    };
-                    let curve_after = result
-                        .as_ref()
-                        .ok()
-                        .filter(|_| !matches!(restore_result.as_ref(), Some(Err(_))))
-                        .and_then(|_| service::snapshot().fan_curve);
-                    if result.is_ok()
-                        && preset_restore_warning.is_none()
-                        && !matches!(restore_result.as_ref(), Some(Err(_)))
-                        && (!custom_profile || !selected_preset.is_empty())
-                    {
-                        let preset = custom_profile
-                            .then_some(selected_preset.clone())
-                            .unwrap_or_default();
-                        if let Err(error) =
+                    // Custom is a container for the selected preset, not an
+                    // independently meaningful end state. Restore profile,
+                    // tunables and that preset's curve in one daemon
+                    // transaction so read-back can never expose a bare
+                    // "Custom" after a successful user action.
+                    let result = if let Some(target) = selected_preset {
+                        target.and_then(|target| {
+                            let curve = preset_preview_fan_curve(
+                                target.fan_table.as_deref(),
+                                legionix_core::GuiConfig::load().verified_custom_fan_curve(),
+                            );
+                            service::apply_preset_state(&target.attrs, curve)?;
+                            legionix_core::preset::Store::mark_applied_persisted(&target.name)
+                                .map_err(|error| error.to_string())?;
                             legionix_core::gui_config::persist_manual_profile_target(
                                 &legionix_core::gui_config::ProfileTarget::new(
-                                    profile.clone(),
-                                    preset,
+                                    "custom",
+                                    target.name.clone(),
                                 ),
-                            )
-                        {
-                            log::warn!(
-                                "profile switch applied but manual intent persistence failed: {error}"
-                            );
+                            )?;
+                            Ok(Some(target.name))
+                        })
+                    } else {
+                        match client::connect() {
+                            Some(proxy) => proxy
+                                .set_profile(&profile)
+                                .map_err(|error| error.to_string())
+                                .and_then(|()| {
+                                    legionix_core::gui_config::persist_manual_profile_target(
+                                        &legionix_core::gui_config::ProfileTarget::new(
+                                            profile.clone(),
+                                            "",
+                                        ),
+                                    )
+                                })
+                                .map(|()| None),
+                            None => Err(t!("status.daemon_not_running").into_owned()),
                         }
-                    }
+                    };
                     let _ = weak.upgrade_in_event_loop(move |app| {
                         match result {
-                            Ok(()) => {
+                            Ok(restored_preset) => {
                                 app.set_profile(profile.as_str().into());
-                                service::status_success(
-                                    &app,
-                                    t!("status.profile", name = profile.clone()).into_owned(),
-                                );
-                                if let Some(detail) = preset_restore_warning {
-                                    log::warn!(
-                                        "profile switch: selected preset {selected_preset:?} was not fully restored after profile={profile}: {detail}"
-                                    );
-                                    service::status_warning(
-                                        &app,
-                                        t!(
-                                            "status.profile_preset_restore_warning",
-                                            name = profile.clone(),
-                                            detail = detail
-                                        )
-                                        .into_owned(),
-                                    );
-                                }
-                                if curve_before.is_some()
-                                    && curve_after.is_some()
-                                    && curve_before != curve_after
-                                {
-                                    log::warn!(
-                                        "profile switch changed fan curve: profile={profile}; before={curve_before:?}; after={curve_after:?}"
-                                    );
-                                    service::status_warning(
-                                        &app,
-                                        t!("status.fan_curve_changed_by_profile").into_owned(),
-                                    );
-                                }
-                                if let Some(Err(error)) = restore_result {
-                                    log::warn!(
-                                        "profile switch: verified fan curve restoration failed after profile={profile}: {error}"
-                                    );
-                                    service::status_line(
-                                        &app,
-                                        t!("status.error", detail = error).into_owned(),
-                                    );
-                                } else if curve_to_restore.is_some() {
+                                if let Some(name) = restored_preset {
                                     log::info!(
-                                        "profile switch: verified custom fan curve restored after profile={profile}"
+                                        "profile switch: complete selected preset restored after strict read-back; preset={name:?}"
+                                    );
+                                    service::status_success(
+                                        &app,
+                                        t!("preset.applied_verified", name = name).into_owned(),
+                                    );
+                                } else {
+                                    service::status_success(
+                                        &app,
+                                        t!("status.profile", name = profile.clone()).into_owned(),
                                     );
                                 }
                             }
-                            Err(e) => service::status_line(
-                                &app,
-                                t!("status.error", detail = e).into_owned(),
-                            ),
+                            Err(error) => {
+                                log::warn!(
+                                    "profile switch failed before a complete state was confirmed: profile={profile}; error={error}"
+                                );
+                                service::status_error(
+                                    &app,
+                                    t!("status.error", detail = error).into_owned(),
+                                );
+                            }
                         }
                         if custom_profile {
                             let lang = i18n::effective_lang();
+                            app.set_fan_curve_previewing(false);
                             service::refresh_live(&app, lang);
                             service::load_presets(&app);
                             recompute_state(&app);
@@ -1129,8 +1139,6 @@ impl AppState {
                     return;
                 }
                 let name = name.to_string();
-                let announce_preview =
-                    preset_preview_needs_status(&name, app.get_active_preset_name().as_str());
                 let store = match preset::Store::load() {
                     Ok(s) => s,
                     Err(e) => {
@@ -1184,15 +1192,25 @@ impl AppState {
                         }
                     }
                 }
-                recompute_state(&app);
-                if announce_preview {
-                    service::status_line(
-                        &app,
-                        t!("preset.preview_loaded", name = name.clone()).into_owned(),
-                    );
-                } else {
-                    app.set_status_text("".into());
+                // A preset preview is one coherent editor snapshot. Mirror its
+                // persisted curve (or the same verified fallback Apply would
+                // use) into the graph without touching firmware. Preserve an
+                // in-progress manual curve edit instead of silently replacing
+                // unsaved work.
+                if !app.get_fan_curve_dirty() {
+                    app.set_fan_curve_previewing(false);
+                    if let Some(curve) = preset_preview_fan_curve(
+                        target.fan_table.as_deref(),
+                        legionix_core::GuiConfig::load().verified_custom_fan_curve(),
+                    ) {
+                        let levels = curve.map(i32::from);
+                        if set_fan_curve_levels(&app, &levels) {
+                            app.set_fan_curve_editing(false);
+                            app.set_fan_curve_previewing(true);
+                        }
+                    }
                 }
+                recompute_state(&app);
             });
         }
         {
@@ -1671,6 +1689,7 @@ impl AppState {
                             service::load_presets(&app);
                             recompute_state(&app);
                         }
+                        app.set_fan_curve_previewing(false);
                         service::refresh_sensors(&app);
                     });
                 });
@@ -2281,21 +2300,33 @@ impl AppState {
         {
             let weak = self.weak.clone();
             app.on_set_language(move |index| {
-                if let Err(error) = legionix_core::GuiConfig::update(|cfg| {
+                let result = legionix_core::GuiConfig::update(|cfg| {
                     cfg.language = match index {
                         1 => "en",
                         2 => "uk",
                         _ => "auto",
                     }
                     .to_string();
-                }) {
-                    log::warn!("language persistence failed: {error}");
-                }
-                if let Some(app) = weak.upgrade() {
-                    let lang = i18n::effective_lang();
-                    i18n::refresh_text(&app);
-                    service::load_attrs(&app, lang);
-                    service::load_sysinfo(&app, lang);
+                });
+                match result {
+                    Ok(_) => {
+                        if let Some(app) = weak.upgrade() {
+                            app.set_language_index(index);
+                            let lang = i18n::effective_lang();
+                            i18n::refresh_text(&app);
+                            // Snapshot-backed selector and rule models contain
+                            // localized profile labels. Rebuild them as well
+                            // as the static UiText so a language switch cannot
+                            // leave stale values inside otherwise translated
+                            // dropdowns.
+                            service::refresh_sensors(&app);
+                            service::load_attrs(&app, lang);
+                            service::load_profile_tunables(&app, lang);
+                            service::load_presets(&app);
+                            service::load_sysinfo(&app, lang);
+                        }
+                    }
+                    Err(error) => log::warn!("language persistence failed: {error}"),
                 }
             });
         }
@@ -3180,8 +3211,8 @@ mod tests {
     use super::{
         PendingPresetApply, automation_preset_at, camera_error_is_stable_unsupported,
         installer_reboot_marker, installer_warning_marker, normalized_fan_curve_edit,
-        preset_editor_value, preset_preview_needs_status, sysinfo_clipboard_text,
-        take_pending_preset_apply, tunable_restore_result,
+        preset_editor_value, preset_preview_fan_curve, selected_custom_preset,
+        sysinfo_clipboard_text, take_pending_preset_apply, tunable_restore_result,
     };
 
     #[test]
@@ -3280,9 +3311,46 @@ mod tests {
     }
 
     #[test]
-    fn automatic_active_preset_preview_stays_silent() {
-        assert!(!preset_preview_needs_status("Gaming", "Gaming"));
-        assert!(preset_preview_needs_status("Quiet", "Gaming"));
+    fn preset_preview_prefers_its_curve_and_rejects_invalid_payloads() {
+        let stored = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+        let fallback = [2, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+        assert_eq!(
+            preset_preview_fan_curve(Some(&stored), Some(fallback)),
+            Some(stored)
+        );
+        assert_eq!(
+            preset_preview_fan_curve(Some(&[1, 2, 3]), Some(fallback)),
+            Some(fallback)
+        );
+        assert_eq!(
+            preset_preview_fan_curve(None, Some(fallback)),
+            Some(fallback)
+        );
+    }
+
+    #[test]
+    fn custom_profile_restore_prefers_desired_active_preset() {
+        let preset = |name: &str| legionix_core::preset::Preset {
+            name: name.into(),
+            attrs: BTreeMap::new(),
+            fan_table: None,
+            fan_full_speed: None,
+            tray_color: None,
+        };
+        let mut store = legionix_core::preset::Store {
+            active: Some("Quiet".into()),
+            effective_active: None,
+            presets: vec![preset("Gaming"), preset("Quiet")],
+        };
+        assert_eq!(
+            selected_custom_preset(&store).map(|preset| preset.name),
+            Some("Quiet".into())
+        );
+        store.active = Some("Missing".into());
+        assert_eq!(
+            selected_custom_preset(&store).map(|preset| preset.name),
+            Some("Gaming".into())
+        );
     }
 
     #[test]

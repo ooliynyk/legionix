@@ -170,6 +170,10 @@ therefore keep two markers:
   firmware attributes and, when exposed, the fan curve.
 
 GUI startup is read-back only and never invents intent from firmware state.
+The visible startup synchronizer stages profile/GPU/power, tunable/fan and
+preset read-back across event-loop turns, then hides after exact effective
+state reconciliation; its progress card does not authorize any hardware
+write.
 An exact profile/preset target is persisted only after a manual GUI or tray
 action completes successfully. On a later Linux boot the tray may restore that
 confirmed target once through the daemon's complete profile + tunables + curve

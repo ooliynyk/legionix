@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 
 use legionix_core::firmware::attributes::Attribute;
 use legionix_core::i18n::Lang;
@@ -94,6 +94,17 @@ fn translate_profile(name: &str, lang: Lang) -> String {
     } else {
         translated.into_owned()
     }
+}
+
+fn gpu_mode_icon(mode: u32) -> Image {
+    let svg: &[u8] = match mode {
+        0 => include_bytes!("../assets/icons/refresh-cw.svg"),
+        1 => include_bytes!("../assets/icons/cpu.svg"),
+        2 => include_bytes!("../assets/icons/activity.svg"),
+        3 => include_bytes!("../assets/icons/gpu.svg"),
+        _ => include_bytes!("../assets/icons/info-circle.svg"),
+    };
+    Image::load_from_svg_data(svg).unwrap_or_default()
 }
 
 fn fan_display_label(
@@ -353,6 +364,12 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
             .collect::<Vec<_>>(),
     )));
     app.set_gpu_mode_option_labels(ModelRc::new(VecModel::from(labels)));
+    app.set_gpu_mode_option_icons(ModelRc::new(VecModel::from(
+        snap.gpu_modes
+            .iter()
+            .map(|mode| gpu_mode_icon(*mode))
+            .collect::<Vec<_>>(),
+    )));
     // Set the model first. Slint resets ComboBox selection when its model is
     // replaced; the old order made the card visually select index 0 even
     // while firmware reported a different actual mode.
@@ -377,6 +394,7 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
     if let Some(curve) = &snap.fan_curve
         && !app.get_fan_curve_editing()
         && !app.get_fan_curve_dirty()
+        && !app.get_fan_curve_previewing()
     {
         let presentation = fan_curve_presentation(&snap.fan_tables, curve);
         app.set_fan_curve_points(ModelRc::new(VecModel::from(
@@ -1375,9 +1393,6 @@ pub fn apply_preset_state(
     attrs: &BTreeMap<String, i64>,
     verified_curve: Option<[u8; 10]>,
 ) -> Result<String, String> {
-    if attrs.is_empty() {
-        return Err(t!("status.no_changes").into_owned());
-    }
     let Some(proxy) = client::connect() else {
         return Err(t!("status.daemon_not_running").into_owned());
     };
@@ -1769,6 +1784,20 @@ mod tests {
         })
         .to_string();
         assert!(validate_profile_state_response(&response, &attrs, false).is_ok());
+
+        let empty_attrs = BTreeMap::new();
+        let profile_only_response = serde_json::json!({
+            "applied": true,
+            "profile": "custom",
+            "observed_profile": "custom",
+            "tunables": [],
+            "fan_curve": "not_requested",
+            "rollback": []
+        })
+        .to_string();
+        assert!(
+            validate_profile_state_response(&profile_only_response, &empty_attrs, false).is_ok()
+        );
 
         for broken in [
             serde_json::json!({

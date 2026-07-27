@@ -9,7 +9,7 @@ export component DialogActionGroup inherits Rectangle {
     in property <string> primary-text;
     in property <bool> actions-enabled: true;
     in property <bool> primary-enabled: true;
-    in property <bool> stacked: Theme.text-scale >= 1.5 || root.width < 520px;
+    in property <bool> stacked: Theme.text-scale >= 1.4 || root.width < 520px;
     callback first;
     callback second;
     callback primary;

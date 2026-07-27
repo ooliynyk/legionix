@@ -49,11 +49,23 @@ export component AppWindow inherits Window {
     in property <UiText> t;
     // Page state and geometry exported for headless layout regression tests
     // and Slint MCP. They are intentionally independent from screenshots.
+    out property <length> layout-viewport-width: root.width;
+    out property <length> layout-viewport-height: root.height;
     out property <bool> dashboard-action-layout-ok: true;
     in-out property <int> settings-active-tab: 0;
     out property <bool> settings-gpu-tab-shows-dgpu:
         root.page == 3 && root.settings-active-tab == 1 && root.has-dgpu;
     out property <bool> settings-tab-layout-ok: false;
+    out property <bool> settings-general-label-fits: false;
+    out property <bool> settings-gpu-label-fits: false;
+    out property <bool> settings-appearance-label-fits: false;
+    out property <bool> settings-tab-icons-centered: false;
+    out property <length> settings-tabs-width: 0px;
+    out property <length> settings-general-tab-right: 0px;
+    out property <length> settings-gpu-tab-x: 0px;
+    out property <length> settings-gpu-tab-right: 0px;
+    out property <length> settings-appearance-tab-x: 0px;
+    out property <length> settings-appearance-tab-right: 0px;
     out property <bool> preset-dialog-layout-ok:
         conflict-dialog.layout-ok
         && clamp-dialog.layout-ok
@@ -155,6 +167,10 @@ export component AppWindow inherits Window {
     in property <bool> tray-missing-gnome: false;
     in-out property <string> status-text: "";
     in-out property <int> status-tone: 0; // 0 info, 1 success, 2 warning, 3 error
+    in-out property <bool> hardware-sync-visible: false;
+    in-out property <float> hardware-sync-progress: 0;
+    in-out property <string> hardware-sync-title;
+    in-out property <string> hardware-sync-detail;
     property <bool> status-toast-visible: false;
     changed status-text => {
         status-toast-timer.running = false;
@@ -244,6 +260,7 @@ export component AppWindow inherits Window {
     property <int> preset-leave-pending-page: -1;
     property <string> preset-leave-pending-name;
     property <int> preset-leave-pending-index: -1;
+    property <int> preset-selection-sync-revision: 0;
     property <string> preset-preview-pending-name;
     property <bool> preset-leave-save-needed:
         root.has-dirty || root.preset-baseline-pending;
@@ -260,6 +277,7 @@ export component AppWindow inherits Window {
             if root.active-preset-name != "" {
                 root.selected-preset-name = root.active-preset-name;
                 root.selected-preset-index = root.active-preset-index;
+                root.preset-selection-sync-revision += 1;
                 root.preset-preview-pending-name = "";
                 preset-preview-debounce.running = false;
                 root.preview-preset(root.active-preset-name);
@@ -358,6 +376,7 @@ export component AppWindow inherits Window {
         root.preset-leave-pending-page = -1;
         root.preset-leave-pending-name = "";
         root.preset-leave-pending-index = -1;
+        root.preset-selection-sync-revision += 1;
     }
 
     preset-preview-debounce := Timer {
@@ -473,6 +492,7 @@ export component AppWindow inherits Window {
     in property <int> gpu-mode-index: 0;
     in property <[int]> gpu-mode-options: [];
     in property <[string]> gpu-mode-option-labels: [];
+    in property <[image]> gpu-mode-option-icons: [];
     in property <bool> gpu-mode-applied: true;  // false → dGPU busy, retry
     in property <bool> gpu-mode-switching: false;
     in property <string> gpu-mode-detail: "";
@@ -481,6 +501,7 @@ export component AppWindow inherits Window {
     in property <[FanCurvePoint]> fan-curve-points: [];
     in-out property <bool> fan-curve-editing: false;
     in-out property <bool> fan-curve-dirty: false;
+    in-out property <bool> fan-curve-previewing: false;
     in-out property <bool> fan-curve-applying: false;
     in property <bool> fan-curve-supported: false;
     in property <bool> has-dgpu: false;
@@ -791,6 +812,8 @@ export component AppWindow inherits Window {
 
         // ── content ───────────────────────────────────────────────
         Rectangle {
+            min-width: 0px;
+            horizontal-stretch: 1;
             background: Theme.bg-app;
             VerticalLayout {
                 // shown when no StatusNotifier host is running (no tray icon)
@@ -828,12 +851,25 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
-                Rectangle {
+                page-viewport := Rectangle {
+                    min-width: 0px;
                     vertical-stretch: 1;
-                    clip: false;
+                    // Conditional pages replace one another inside this paint
+                    // boundary. A transparent, unclipped viewport let pixels
+                    // from the removed page survive when the replacement did
+                    // not dirty the same region, so the rail could highlight
+                    // Performance while Settings remained visibly painted.
+                    // Clear the full content surface on every page change and
+                    // keep page children inside it; PopupWindow overlays are
+                    // separate surfaces and are unaffected by this clip.
+                    background: Theme.bg-app;
+                    clip: true;
 
             // Dashboard
             if root.page == 0 : dashboard-page := DashboardPage {
+                init => {
+                    root.dashboard-action-layout-ok = self.action-layout-ok;
+                }
                 changed action-layout-ok => { root.dashboard-action-layout-ok = self.action-layout-ok; }
                 t: root.t;
                 cpu-temp: root.cpu-temp;
@@ -855,6 +891,7 @@ export component AppWindow inherits Window {
                 cpu-temp-frac: root.cpu-temp-frac;
                 fan-frac: root.fan-frac;
                 cpu-freq-frac: root.cpu-freq-frac;
+                compact-gpu-cards: root.width < 864px;
                 open-perf-page => { root.request-page(1); }
                 open-gpu-settings => {
                     root.settings-active-tab = 1;
@@ -885,6 +922,7 @@ export component AppWindow inherits Window {
                 gpu-mode-index: root.gpu-mode-index;
                 gpu-mode-options: root.gpu-mode-options;
                 gpu-mode-option-labels: root.gpu-mode-option-labels;
+                gpu-mode-option-icons: root.gpu-mode-option-icons;
                 gpu-mode-switching: root.gpu-mode-switching;
                 gpu-mode-detail: root.gpu-mode-detail;
                 gpu-mode-detail-error: root.gpu-mode-detail-error;
@@ -901,6 +939,9 @@ export component AppWindow inherits Window {
 
             // Performance
             if root.page == 1 : performance-page := PerformancePage {
+                init => {
+                    root.performance-preset-layout-ok = self.preset-toolbar-layout-ok;
+                }
                 changed preset-toolbar-layout-ok => {
                     root.performance-preset-layout-ok = self.preset-toolbar-layout-ok;
                 }
@@ -919,6 +960,7 @@ export component AppWindow inherits Window {
                 active-preset-index: root.active-preset-index;
                 active-preset-name: root.active-preset-name;
                 selected-preset-index: root.selected-preset-index;
+                preset-selection-sync-revision: root.preset-selection-sync-revision;
                 selected-preset-name: root.selected-preset-name;
                 selected-preset-tray-color: root.selected-preset-tray-color;
                 selected-preset-tray-color-hex: root.selected-preset-tray-color-hex;
@@ -1007,9 +1049,47 @@ export component AppWindow inherits Window {
 
             // Settings
             if root.page == 3 : settings-page := SettingsPage {
-                init => { root.settings-tab-layout-ok = self.tab-layout-ok; }
+                init => {
+                    root.settings-tab-layout-ok = self.tab-layout-ok;
+                    root.settings-general-label-fits = self.general-label-fits;
+                    root.settings-gpu-label-fits = self.gpu-label-fits;
+                    root.settings-appearance-label-fits = self.appearance-label-fits;
+                    root.settings-tab-icons-centered = self.tab-icons-centered;
+                    root.settings-tabs-width = self.tabs-width;
+                    root.settings-general-tab-right = self.general-tab-right;
+                    root.settings-gpu-tab-x = self.gpu-tab-x;
+                    root.settings-gpu-tab-right = self.gpu-tab-right;
+                    root.settings-appearance-tab-x = self.appearance-tab-x;
+                    root.settings-appearance-tab-right = self.appearance-tab-right;
+                }
                 changed tab-layout-ok => {
                     root.settings-tab-layout-ok = self.tab-layout-ok;
+                }
+                changed general-label-fits => {
+                    root.settings-general-label-fits = self.general-label-fits;
+                }
+                changed gpu-label-fits => {
+                    root.settings-gpu-label-fits = self.gpu-label-fits;
+                }
+                changed appearance-label-fits => {
+                    root.settings-appearance-label-fits = self.appearance-label-fits;
+                }
+                changed tab-icons-centered => {
+                    root.settings-tab-icons-centered = self.tab-icons-centered;
+                }
+                changed tabs-width => { root.settings-tabs-width = self.tabs-width; }
+                changed general-tab-right => {
+                    root.settings-general-tab-right = self.general-tab-right;
+                }
+                changed gpu-tab-x => { root.settings-gpu-tab-x = self.gpu-tab-x; }
+                changed gpu-tab-right => {
+                    root.settings-gpu-tab-right = self.gpu-tab-right;
+                }
+                changed appearance-tab-x => {
+                    root.settings-appearance-tab-x = self.appearance-tab-x;
+                }
+                changed appearance-tab-right => {
+                    root.settings-appearance-tab-right = self.appearance-tab-right;
                 }
                 changed scroll-viewport-y => {
                     root.settings-scroll-viewport-y = self.scroll-viewport-y;
@@ -1053,6 +1133,7 @@ export component AppWindow inherits Window {
                 gpu-mode-index: root.gpu-mode-index;
                 gpu-mode-options: root.gpu-mode-options;
                 gpu-mode-option-labels: root.gpu-mode-option-labels;
+                gpu-mode-option-icons: root.gpu-mode-option-icons;
                 gpu-mode-applied: root.gpu-mode-applied;
                 gpu-mode-switching: root.gpu-mode-switching;
                 gpu-mode-detail: root.gpu-mode-detail;
@@ -1101,9 +1182,61 @@ export component AppWindow inherits Window {
     }
     }
 
+    // Startup reconciliation is deliberately visible: the initial dashboard
+    // must never look authoritative while firmware/profile/preset read-back is
+    // still in flight.
+    if root.hardware-sync-visible : Rectangle {
+        width: min(360px, root.width - 2 * Theme.status-toast-margin);
+        height: 92px;
+        x: root.width - self.width - Theme.status-toast-margin;
+        y: root.height - self.height - Theme.status-toast-margin
+            - (root.status-toast-visible ? Theme.status-toast-max-height + Theme.status-toast-margin : 0px);
+        background: Theme.bg-card;
+        border-radius: Theme.card-radius;
+        border-width: Theme.border-width;
+        border-color: Theme.accent;
+        drop-shadow-blur: 14px;
+        drop-shadow-color: Theme.popup-shadow;
+        VerticalLayout {
+            padding: Theme.card-padding;
+            spacing: 7px;
+            Text {
+                text: root.hardware-sync-title;
+                color: Theme.text-primary;
+                font-size: Theme.font-body;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: root.hardware-sync-detail;
+                color: Theme.text-secondary;
+                font-size: Theme.font-small;
+                overflow: elide;
+            }
+            sync-progress := Rectangle {
+                height: 5px;
+                border-radius: 3px;
+                background: Theme.bg-hover;
+                accessible-role: progress-indicator;
+                accessible-label: root.hardware-sync-title;
+                accessible-value: root.hardware-sync-progress;
+                accessible-value-minimum: 0.0;
+                accessible-value-maximum: 1.0;
+                Rectangle {
+                    width: parent.width * root.hardware-sync-progress.clamp(0, 1);
+                    height: parent.height;
+                    border-radius: parent.border-radius;
+                    background: Theme.accent;
+                    animate width { duration: 180ms; easing: ease-in-out; }
+                }
+            }
+        }
+    }
+
     // Short-lived action feedback belongs over the content, never inside the
-    // navigation rail. The explicit action preserves the complete, unelided
-    // message in the clipboard.
+    // navigation rail. The whole toast is the copy target: no secondary icon
+    // competes with the message, while one click still preserves the complete,
+    // unelided text in the clipboard.
     if root.status-toast-visible && root.status-text != "" : Rectangle {
         property <color> tone-color:
             root.status-tone == 3 ? Theme.text-error
@@ -1142,9 +1275,7 @@ export component AppWindow inherits Window {
         status-toast-text := Text {
             x: Theme.card-padding;
             y: Theme.card-padding;
-            width: parent.width
-                - 3 * Theme.card-padding
-                - Theme.status-toast-copy-width;
+            width: parent.width - 2 * Theme.card-padding;
             height: parent.height - 2 * Theme.card-padding;
             text: root.status-text;
             color: Theme.text-primary;
@@ -1153,40 +1284,12 @@ export component AppWindow inherits Window {
             overflow: elide;
             vertical-alignment: center;
         }
-        copy-status-button := Rectangle {
-            property <color> accent-color: parent.tone-color;
-            x: parent.width - self.width - Theme.card-padding;
-            y: (parent.height - self.height) / 2;
-            width: Theme.status-toast-copy-width;
-            height: Theme.control-height;
-            border-radius: Theme.card-radius / 2;
-            border-width: Theme.border-width;
-            border-color: self.accent-color;
-            background: copy-status-ta.has-hover ? Theme.bg-button-hover : Theme.bg-button;
-            Icon {
-                source: @image-url("../assets/icons/copy.svg");
-                tint: Theme.text-primary;
-                size: 16px;
-            }
-            copy-status-ta := TouchArea {
-                accessible-role: button;
-                accessible-label: root.t.status-copy;
-                mouse-cursor: pointer;
-                clicked => { root.copy-status(); }
-                changed has-hover => {
-                    if (self.has-hover) {
-                        Tooltip.pending-text = root.t.status-copy;
-                        Tooltip.accent = parent.accent-color;
-                        Tooltip.danger = false;
-                        Tooltip.anchor-x = parent.absolute-position.x;
-                        Tooltip.anchor-y = parent.absolute-position.y;
-                        Tooltip.anchor-w = parent.width;
-                        Tooltip.anchor-h = parent.height;
-                    } else {
-                        Tooltip.pending-text = "";
-                    }
-                }
-            }
+        TouchArea {
+            accessible-role: button;
+            accessible-label: root.t.status-copy;
+            accessible-action-default => { root.copy-status(); }
+            mouse-cursor: pointer;
+            clicked => { root.copy-status(); }
         }
     }
 

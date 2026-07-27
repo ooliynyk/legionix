@@ -511,7 +511,9 @@ mod polling_tests {
 mod layout_tests {
     use i_slint_backend_testing::ElementHandle;
     use legionix_core::i18n::Lang;
-    use slint::{ComponentHandle, LogicalPosition, Model, ModelRc, PhysicalSize, VecModel};
+    use slint::{
+        ComponentHandle, LogicalPosition, LogicalSize, Model, ModelRc, PhysicalSize, VecModel,
+    };
 
     use crate::{AppWindow, AttrRow, FanCurvePoint, GpuEntry, InfoRow, strings};
 
@@ -532,10 +534,10 @@ mod layout_tests {
             .dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged {
                 scale_factor: case.display_scale,
             });
-        app.window().set_size(PhysicalSize::new(
-            (case.width as f32 * case.display_scale).round() as u32,
-            (case.height as f32 * case.display_scale).round() as u32,
-        ));
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::Resized {
+                size: LogicalSize::new(case.width as f32, case.height as f32),
+            });
         slint::platform::update_timers_and_animations();
 
         assert!(
@@ -560,6 +562,66 @@ mod layout_tests {
             app.get_performance_preset_layout_ok(),
             "performance preset toolbar overflowed for {case:?}"
         );
+    }
+
+    fn assert_shell_pages_fit(app: &AppWindow, case: LayoutCase) {
+        let text = strings::ui_text(case.lang);
+        let page_labels = [
+            text.dashboard.to_string(),
+            text.performance.to_string(),
+            text.battery.to_string(),
+            text.settings.to_string(),
+            text.system.to_string(),
+        ];
+        let settings_labels = [
+            text.settings_general.to_string(),
+            text.settings_gpu.to_string(),
+            text.settings_appearance.to_string(),
+        ];
+        let copy_all = text.system_copy_all.to_string();
+        app.set_t(text);
+        app.set_text_scale(case.text_scale);
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged {
+                scale_factor: case.display_scale,
+            });
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::Resized {
+                size: LogicalSize::new(case.width as f32, case.height as f32),
+            });
+        slint::platform::update_timers_and_animations();
+        assert!(
+            (app.get_layout_viewport_width() - case.width as f32).abs() <= 0.5
+                && (app.get_layout_viewport_height() - case.height as f32).abs() <= 0.5,
+            "testing backend did not apply the requested logical viewport for {case:?}: actual={}x{}",
+            app.get_layout_viewport_width(),
+            app.get_layout_viewport_height(),
+        );
+
+        // App page IDs intentionally keep Battery before Settings for
+        // compatibility, while the visual rail presents Settings first.
+        for (page, label) in [0, 1, 2, 3, 4].into_iter().zip(page_labels) {
+            app.set_page(page);
+            for _ in 0..2 {
+                slint::platform::update_timers_and_animations();
+            }
+            assert_all_elements_horizontally_bounded(app, &label, case.width as f32);
+            if page == 3 {
+                for tab in 0..=2 {
+                    app.set_settings_active_tab(tab);
+                    slint::platform::update_timers_and_animations();
+                    assert!(
+                        app.get_settings_tab_layout_ok(),
+                        "Settings tab layout failed for tab {tab}, {case:?}"
+                    );
+                }
+                for label in &settings_labels {
+                    assert_all_elements_horizontally_bounded(app, label, case.width as f32);
+                }
+            } else if page == 4 {
+                assert_element_horizontally_bounded(app, &copy_all, case.width as f32);
+            }
+        }
     }
 
     fn accessible_element(app: &AppWindow, label: &str) -> i_slint_backend_testing::ElementHandle {
@@ -740,6 +802,76 @@ mod layout_tests {
     }
 
     #[test]
+    fn startup_hardware_sync_progress_is_semantic_and_bounded() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = AppWindow::new().expect("create headless AppWindow");
+        app.set_t(strings::ui_text(Lang::Uk));
+        app.set_text_scale(1.4);
+        app.set_hardware_sync_title("Синхронізація стану обладнання".into());
+        app.set_hardware_sync_detail("Читаємо ліміти профілю та криву кулерів…".into());
+        app.set_hardware_sync_progress(0.7);
+        app.set_hardware_sync_visible(true);
+        app.set_status_text("Додаткове попередження не повинно перекривати прогрес.".into());
+        app.window().set_size(PhysicalSize::new(780, 600));
+        slint::platform::update_timers_and_animations();
+
+        let progress =
+            ElementHandle::find_by_accessible_label(&app, "Синхронізація стану обладнання")
+                .find(|element| {
+                    element.accessible_role()
+                        == Some(i_slint_backend_testing::AccessibleRole::ProgressIndicator)
+                })
+                .expect("startup hardware synchronization progress");
+        assert_eq!(
+            progress.accessible_role(),
+            Some(i_slint_backend_testing::AccessibleRole::ProgressIndicator)
+        );
+        let position = progress.absolute_position();
+        let size = progress.size();
+        assert!(
+            position.x >= 0.0
+                && position.y >= 0.0
+                && position.x + size.width <= 780.5
+                && position.y + size.height <= 600.5,
+            "startup synchronization progress escaped the minimum viewport: position={position:?}, size={size:?}"
+        );
+        let value = progress
+            .accessible_value()
+            .expect("progress accessible value")
+            .parse::<f32>()
+            .expect("numeric progress accessible value");
+        assert!((value - 0.7).abs() < 0.001);
+    }
+
+    #[test]
+    fn status_toast_is_one_click_copy_target() {
+        use std::{cell::Cell, rc::Rc};
+
+        i_slint_backend_testing::init_no_event_loop();
+        let app = AppWindow::new().expect("create headless AppWindow");
+        app.set_t(strings::ui_text(Lang::En));
+        app.set_status_text("Complete diagnostic text".into());
+        let copied = Rc::new(Cell::new(false));
+        let copied_from_callback = Rc::clone(&copied);
+        app.on_copy_status(move || copied_from_callback.set(true));
+        app.show().expect("show headless AppWindow");
+        slint::platform::update_timers_and_animations();
+
+        let copy_targets =
+            ElementHandle::find_by_accessible_label(&app, "Copy").collect::<Vec<_>>();
+        assert_eq!(
+            copy_targets.len(),
+            1,
+            "toast must expose one whole-surface copy target, not a secondary copy control"
+        );
+        copy_targets[0].invoke_accessible_default_action();
+        assert!(
+            copied.get(),
+            "clicking the toast did not request full-text copy"
+        );
+    }
+
+    #[test]
     fn installer_reboot_requirement_uses_system_reboot_actions() {
         i_slint_backend_testing::init_no_event_loop();
         let app = AppWindow::new().expect("create headless AppWindow");
@@ -771,7 +903,7 @@ mod layout_tests {
         let app = AppWindow::new().expect("create headless AppWindow");
         app.set_page(3);
         app.set_t(strings::ui_text(Lang::Uk));
-        app.set_text_scale(1.5);
+        app.set_text_scale(1.4);
         app.set_auto_profile_options(ModelRc::new(VecModel::from(vec![
             "Не перемикати".into(),
             "Збалансований".into(),
@@ -831,7 +963,7 @@ mod layout_tests {
             }
             assert!(
                 app.get_settings_tab_layout_ok(),
-                "Settings tabs clipped or overlapped at Ukrainian 150% text, active tab {tab}"
+                "Settings tabs clipped or overlapped at Ukrainian Extra Large text, active tab {tab}"
             );
         }
         for label in ["Загальні", "Відеокарта", "Оформлення"] {
@@ -898,7 +1030,7 @@ mod layout_tests {
         for _ in 0..6 {
             slint::platform::update_timers_and_animations();
         }
-        assert_all_elements_horizontally_bounded(&app, "Політика GPU у прошивці", 780.0);
+        assert_all_elements_horizontally_bounded(&app, "Режим GPU", 780.0);
         for label in [
             "Прошивка ще підтверджує перемикання режиму; цей навмисно довгий допоміжний текст має переноситися всередині картки.",
             "Інтегрованої GPU не виявлено. Вимкнення дискретної залишило б систему без відображення — контроли заблоковано.",
@@ -918,7 +1050,7 @@ mod layout_tests {
         }
         assert!(
             app.get_preset_dialog_layout_ok(),
-            "preset dialogs escaped the minimum Ukrainian viewport at 150% text"
+            "preset dialogs escaped the minimum Ukrainian viewport at Extra Large text"
         );
         for label in ["Пропустити", "Перейменувати", "Перезаписати", "Скасувати"]
         {
@@ -947,7 +1079,7 @@ mod layout_tests {
         );
         assert!(
             app.get_preset_dialog_layout_ok(),
-            "preset leave dialog escaped the minimum Ukrainian viewport at 150% text"
+            "preset leave dialog escaped the minimum Ukrainian viewport at Extra Large text"
         );
         for label in ["Скасувати", "Відкинути й перейти", "Застосувати й зберегти"]
         {
@@ -1011,7 +1143,7 @@ mod layout_tests {
         set_validated_fan_curve_fixture(&app);
         app.set_firmware_profile_attrs(ModelRc::new(VecModel::from(vec![AttrRow {
             name: "01010300".into(),
-            title: "Продуктивність · Пікове обмеження потужності ЦП (PL3)".into(),
+            title: "Продуктивність · Пікове обмеження потужності CPU (PL3)".into(),
             desc: "Параметр, який прошивка явно дозволяє змінювати.".into(),
             unit: "W".into(),
             value: 80,
@@ -1068,9 +1200,9 @@ mod layout_tests {
         app.window().set_size(PhysicalSize::new(980, 1400));
         slint::platform::update_timers_and_animations();
 
-        ElementHandle::find_by_accessible_label(&app, "Firmware GPU policy")
+        ElementHandle::find_by_accessible_label(&app, "GPU mode")
             .next()
-            .expect("Dashboard did not expose the firmware GPU-policy selector");
+            .expect("Dashboard did not expose the GPU mode selector");
         let gpu_settings = ElementHandle::find_by_accessible_label(&app, "Graphics")
             .next()
             .expect("Dashboard did not expose the Graphics shortcut");
@@ -1084,12 +1216,12 @@ mod layout_tests {
         );
         app.set_page(0);
         app.set_t(strings::ui_text(Lang::Uk));
-        app.set_text_scale(1.5);
+        app.set_text_scale(1.4);
         app.window().set_size(PhysicalSize::new(780, 1600));
         for _ in 0..6 {
             slint::platform::update_timers_and_animations();
         }
-        assert_all_elements_horizontally_bounded(&app, "Політика GPU у прошивці", 780.0);
+        assert_all_elements_horizontally_bounded(&app, "Режим GPU", 780.0);
 
         // Sweep arbitrary logical widths near the supported minimum. This is
         // the cheap boundary search; it is intentionally not just a pair of
@@ -1110,34 +1242,24 @@ mod layout_tests {
         }
 
         // Physical compositor scaling and application text scaling are
-        // independent axes. Pairwise coverage catches fractional rounding
-        // without exploding into a screenshot-sized Cartesian product.
+        // independent axes. Sweep the complete shipped text-size catalogue in
+        // both locales at every representative compositor scale so a selector
+        // rename cannot quietly leave one localized/HiDPI combination outside
+        // the regression boundary.
         for display_scale in [1.0, 1.25, 1.5, 1.75, 2.0, 3.0] {
-            for lang in [Lang::En, Lang::Uk] {
-                assert_dashboard_telemetry_fits(
-                    &app,
-                    LayoutCase {
-                        width: 917,
-                        height: 713,
-                        display_scale,
-                        text_scale: 1.0,
-                        lang,
-                    },
-                );
-            }
-        }
-        for text_scale in [0.85, 1.0, 1.15, 1.3, 1.5] {
-            for lang in [Lang::En, Lang::Uk] {
-                assert_dashboard_telemetry_fits(
-                    &app,
-                    LayoutCase {
-                        width: 853,
-                        height: 641,
-                        display_scale: 1.5,
-                        text_scale,
-                        lang,
-                    },
-                );
+            for text_scale in [0.7, 0.85, 1.0, 1.2, 1.4] {
+                for lang in [Lang::En, Lang::Uk] {
+                    assert_dashboard_telemetry_fits(
+                        &app,
+                        LayoutCase {
+                            width: 917,
+                            height: 713,
+                            display_scale,
+                            text_scale,
+                            lang,
+                        },
+                    );
+                }
             }
         }
         for (width, height) in [(780, 600), (980, 800), (1067, 733), (1280, 960)] {
@@ -1220,23 +1342,25 @@ mod layout_tests {
                 width: 780,
                 height: 600,
                 display_scale: 1.5,
-                text_scale: 1.5,
+                text_scale: 1.4,
                 lang: Lang::Uk,
             },
         );
         app.set_has_dirty(true);
-        for text_scale in [1.0, 1.3, 1.5] {
-            for lang in [Lang::En, Lang::Uk] {
-                assert_performance_toolbar_fits(
-                    &app,
-                    LayoutCase {
-                        width: 780,
-                        height: 600,
-                        display_scale: 1.5,
-                        text_scale,
-                        lang,
-                    },
-                );
+        for display_scale in [1.0, 1.25, 1.5, 1.75, 2.0, 3.0] {
+            for text_scale in [0.7, 0.85, 1.0, 1.2, 1.4] {
+                for lang in [Lang::En, Lang::Uk] {
+                    assert_performance_toolbar_fits(
+                        &app,
+                        LayoutCase {
+                            width: 780,
+                            height: 600,
+                            display_scale,
+                            text_scale,
+                            lang,
+                        },
+                    );
+                }
             }
         }
         let more = accessible_element(&app, "Інші дії з пресетом");
@@ -1252,6 +1376,49 @@ mod layout_tests {
 
         assert_settings_page_scrolls(&app);
         assert_installer_journal_scrolls(&app);
+    }
+
+    #[test]
+    fn every_page_fits_both_locales_and_all_shipped_scales() {
+        i_slint_backend_testing::init_no_event_loop();
+
+        // Native MCP has no window-resize API. Keep its representative live
+        // screenshots, then cover the complete supported locale/text/HiDPI
+        // matrix semantically with the same production component tree. A
+        // backend Resized event is used below because Window::set_size()
+        // correctly respects preferred/minimum negotiation and therefore does
+        // not model a compositor forcing the surface to its declared minimum.
+        for (width, height) in [(780, 600), (980, 800)] {
+            for display_scale in [1.0, 1.25, 1.5, 2.0] {
+                let app = AppWindow::new().expect("create headless AppWindow");
+                app.set_t(strings::ui_text(Lang::En));
+                app.set_sysinfo(ModelRc::new(VecModel::from(vec![InfoRow {
+                    key: "Graphics session".into(),
+                    value: "Wayland · KDE Plasma with a deliberately long compositor label".into(),
+                }])));
+                app.window()
+                    .dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged {
+                        scale_factor: display_scale,
+                    });
+                app.show().expect("show sized headless AppWindow");
+                slint::platform::update_timers_and_animations();
+
+                for text_scale in [0.7, 0.85, 1.0, 1.2, 1.4] {
+                    for lang in [Lang::En, Lang::Uk] {
+                        assert_shell_pages_fit(
+                            &app,
+                            LayoutCase {
+                                width,
+                                height,
+                                display_scale,
+                                text_scale,
+                                lang,
+                            },
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -8,6 +8,7 @@ import { Tooltip } from "../tooltip.slint";
 import { ActionButton } from "action-button.slint";
 import { Icon } from "icon.slint";
 import { PresetTrayColorPicker } from "preset-tray-color-picker.slint";
+import { SolidDropdown } from "solid-dropdown.slint";
 
 component IconButton inherits Rectangle {
     in property <image> source;
@@ -105,6 +106,7 @@ export component PerfPresetToolbar inherits HorizontalLayout {
     in property <[string]> presets;
     in property <[string]> preset-source-labels;
     in property <int> selected-preset-index: -1;
+    in property <int> selection-sync-revision: 0;
     in property <string> selected-preset-name;
     in property <string> active-preset-name;
     in property <color> selected-preset-tray-color: Theme.tray-custom-default;
@@ -158,19 +160,18 @@ export component PerfPresetToolbar inherits HorizontalLayout {
     spacing: 8px;
     alignment: start;
 
-    combo := ComboBox {
-        accessible-label: root.t.preset-selected;
+    changed selection-sync-revision => {
+        combo.current-index =
+            root.selected-preset-index >= 0 ? root.selected-preset-index : 0;
+    }
+
+    combo := SolidDropdown {
+        a11y-label: root.t.preset-selected;
         width: min(280px, max(160px, root.width - 356px));
         model: root.presets;
         current-index: root.selected-preset-index >= 0 ? root.selected-preset-index : 0;
         enabled: !root.preset-applying;
-        selected(value) => {
-            let requested-index = self.current-index;
-            // The owner decides whether this selection is safe. Restore the
-            // committed index until it accepts the request.
-            self.current-index = root.selected-preset-index;
-            root.preset-selected(value, requested-index);
-        }
+        selected(value, index) => { root.preset-selected(value, index); }
     }
 
     if root.presets.length > 0 : apply-btn := IconButton {
