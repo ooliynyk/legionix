@@ -129,7 +129,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libfontconfig1-dev libudev-dev libxkbcommon-dev
       - name: Run clippy checks
-        run: cargo clippy --workspace --all-targets
+        # Match the release artifact surface. `--all-targets` also builds
+        # legionix-ui-preview's test-only inclusion of GUI sources, whose
+        # native testing backend is intentionally a GUI dev-dependency.
+        run: cargo clippy --workspace --lib --bins
 
   audit:
     name: Security audit
