@@ -50,13 +50,12 @@ jobs:
             echo "changed=false" >> "$GITHUB_OUTPUT"
           fi
 
-  # Compile the workspace once. `RUSTC_WORKSPACE_WRAPPER=clippy-driver`
-  # swaps rustc for clippy-driver on our own crates during the build, so
-  # clippy lints run in-line with the actual compile — no separate
-  # `cargo clippy` pass that would rebuild the workspace a second time.
-  # Lint escalation is controlled by `[workspace.lints]` in Cargo.toml.
+  # Keep the release compiler invocation as plain rustc so sccache can reuse
+  # object results. Clippy runs in a parallel check job below; nesting
+  # clippy-driver inside RUSTC_WRAPPER made every workspace compile
+  # non-cacheable and turned the release build into an 8-minute cold build.
   build:
-    name: Build & lint
+    name: Release build
     needs: [version-change]
     if: needs.version-change.outputs.changed == 'true'
     runs-on: ubuntu-latest
@@ -88,9 +87,7 @@ jobs:
         run: |
           v=$(grep -m1 '^version ' Cargo.toml | cut -d'"' -f2)
           echo "version=$v" >> "$GITHUB_OUTPUT"
-      - name: Build release (clippy-driver runs on workspace crates)
-        env:
-          RUSTC_WORKSPACE_WRAPPER: clippy-driver
+      - name: Build release
         run: cargo build --release --workspace
       - name: Upload binaries
         uses: actions/upload-artifact@v7
@@ -107,6 +104,32 @@ jobs:
           # publish; keep a short fallback retention window if that cleanup is
           # interrupted.
           retention-days: 1
+
+  lint:
+    name: Clippy
+    needs: [version-change]
+    if: needs.version-change.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+      RUSTC_WRAPPER: sccache
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: false
+          cache-workspace-crates: true
+      - uses: mozilla-actions/sccache-action@v0.0.10
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libudev-dev libxkbcommon-dev
+      - name: Run clippy checks
+        run: cargo clippy --workspace --all-targets
 
   audit:
     name: Security audit
@@ -127,7 +150,7 @@ jobs:
   # and `metadata.json` (SHA + published_at, consumed by the update-check).
   publish-gist:
     name: Publish to gist
-    needs: [build]
+    needs: [build, lint]
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     env:

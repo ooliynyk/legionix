@@ -17,9 +17,8 @@ license = "GPL-3.0-or-later"
 repository = "https://github.com/ooliynyk/legionix"
 
 # Applied to workspace crates only (opted in via `[lints] workspace = true` in
-# each crate's Cargo.toml). CI runs one release build with
-# `RUSTC_WORKSPACE_WRAPPER=clippy-driver`; the levels below decide what
-# actually breaks the build.
+# each crate's Cargo.toml). CI runs clippy as a parallel check and keeps the
+# release artifact build on plain rustc so its compiler cache remains useful.
 #
 # Only clippy's `correctness` group is escalated to error — those catch real
 # bugs (UB, ownership mistakes, overflow). `suspicious` still surfaces in the
