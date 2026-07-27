@@ -1287,6 +1287,18 @@ fn main() {
             // apply a fallback preset's hardware limits instead of the
             // actually active ones.
             let mut preset_store = preset::Store::load().ok();
+            // The GUI can switch between presets while the firmware profile
+            // remains Custom.  That does not produce a profile/ac edge, so
+            // use the persisted active name as a lightweight reconciliation
+            // signal; otherwise the tray keeps rendering the previous
+            // preset's colour until some unrelated hardware refresh.
+            let stored_active_preset = preset_store
+                .as_ref()
+                .and_then(|store| store.active())
+                .map(|item| item.name.as_str());
+            if stored_active_preset != Some(active_preset.as_str()) {
+                preset_state_dirty = true;
+            }
             let mut preset_readback_confirmed = false;
             if !legionix_core::profile::allows_attribute_writes(&profile) {
                 active_preset.clear();
