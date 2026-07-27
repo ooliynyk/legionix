@@ -198,7 +198,7 @@ pub fn spawn_state_watcher(weak: slint::Weak<crate::AppWindow>) {
                     } else {
                         "notification.ac_disconnected"
                     };
-                    notify("legionix", &t!(key));
+                    notify("legionix", &t!(key, locale = lang.code()));
                 }
                 last_ac = Some(ac);
             }
@@ -209,7 +209,10 @@ pub fn spawn_state_watcher(weak: slint::Weak<crate::AppWindow>) {
                     .map(|t| t.elapsed() > Duration::from_secs(600))
                     .unwrap_or(true)
             {
-                notify("legionix", &t!("notification.battery_low", pct = pct));
+                notify(
+                    "legionix",
+                    &t!("notification.battery_low", locale = lang.code(), pct = pct),
+                );
                 last_low_batt_at = Some(Instant::now());
             }
         }
