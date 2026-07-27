@@ -177,7 +177,7 @@ system:
   gpu_mode_hybrid: Гібридний
   gpu_mode_igpu_only: Тільки iGPU
   gpu_mode_auto: Авто
-  gpu_mode_dgpu_only: Тільки dGPU (Hybrid Off)
+  gpu_mode_dgpu_only: Тільки dGPU
   gpu_mode_pending: "Надсилаємо прошивці запит зміни режиму GPU…"
   gpu_mode_confirmed: "Прошивка прийняла запит: %{mode}. Поточне завантаження може показувати старий маршрут; перезавантаж ноутбук, щоб застосувати й перевірити новий."
   deactivate_dgpu: Вимкнути дискретну GPU

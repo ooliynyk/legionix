@@ -176,7 +176,7 @@ system:
   gpu_mode_hybrid: Hybrid
   gpu_mode_igpu_only: iGPU-only
   gpu_mode_auto: Auto
-  gpu_mode_dgpu_only: dGPU-only (Hybrid Off)
+  gpu_mode_dgpu_only: dGPU-only
   gpu_mode_pending: "Sending the firmware GPU-mode request…"
   gpu_mode_confirmed: "Firmware accepted: %{mode}. The current boot may keep showing the old route; reboot to apply and verify it."
   deactivate_dgpu: Deactivate discrete GPU
