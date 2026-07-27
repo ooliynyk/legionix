@@ -274,7 +274,7 @@ time:
 notification:
   profile_changed: "Профіль: %{name}"
   profile_preset_changed: "Профіль: %{profile}\nПресет: %{preset}"
-  ac_connected: Мережа підключена
+  ac_connected: Живлення підключено
   ac_disconnected: Живлення від батареї
   battery_low: "Низький заряд: %{pct}%"
 
