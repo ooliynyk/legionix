@@ -11,6 +11,7 @@ app:
   open_logs: Export diagnostics bundle
   copy_status: Copy
   dismiss_status: Dismiss notification
+  open_settings: Open Settings
   diagnostics_exported: "Diagnostics saved to %{path}"
 
 card:
@@ -293,6 +294,8 @@ status:
   profile_preset_restore_warning: "Profile %{name} is active, but the preset was only partially restored: %{detail}"
   error: "error: %{detail}"
   errors: "errors: %{detail}"
+  custom_profile_requires_ac: Custom profile requires AC power. Plug in the charger and try again.
+  ac_state_unknown: Cannot determine AC power state. Check the charger connection and try again.
   applied: applied (%{total})
   no_preset: "no preset '%{name}'"
   fan_curve_applied: Fan curve applied and verified.

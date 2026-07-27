@@ -1260,11 +1260,27 @@ enum StatusTone {
 }
 
 fn show_status(app: &AppWindow, text: impl Into<SharedString>, tone: StatusTone) {
-    let text = text.into();
+    let text = localize_error(text.into());
     app.set_status_tone(tone as i32);
+    app.set_status_action_kind(0);
     // Repeated identical messages still need to restart the toast timer.
     app.set_status_text("".into());
     app.set_status_text(text);
+}
+
+fn localize_error(text: SharedString) -> SharedString {
+    let raw = text.as_str();
+    if raw.contains(legionix_core::error_codes::CUSTOM_PROFILE_REQUIRES_AC)
+        || raw.contains("custom profile requires AC power")
+    {
+        return t!("status.custom_profile_requires_ac").into_owned().into();
+    }
+    if raw.contains(legionix_core::error_codes::AC_STATE_UNKNOWN)
+        || raw.contains("cannot confirm AC power for custom profile")
+    {
+        return t!("status.ac_state_unknown").into_owned().into();
+    }
+    text
 }
 
 fn looks_like_localized_error(text: &str) -> bool {
@@ -1279,7 +1295,7 @@ fn looks_like_localized_error(text: &str) -> bool {
 }
 
 pub fn status_line(app: &AppWindow, text: impl Into<SharedString>) {
-    let text = text.into();
+    let text = localize_error(text.into());
     let tone = if looks_like_localized_error(text.as_str()) {
         StatusTone::Error
     } else {

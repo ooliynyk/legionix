@@ -450,7 +450,7 @@ pub struct Snapshot {
 
 /// Narrow, high-frequency sample used by the tray. It intentionally omits
 /// battery, GPU, module and fan-table inventory performed by [`snapshot`].
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TraySample {
     pub cpu_temp_c: Option<i64>,
     pub fans: Vec<i64>,

@@ -167,6 +167,8 @@ export component AppWindow inherits Window {
     in property <bool> tray-missing-gnome: false;
     in-out property <string> status-text: "";
     in-out property <int> status-tone: 0; // 0 info, 1 success, 2 warning, 3 error
+    // 1 = update notification opens Settings; 0 = normal copy-to-clipboard toast.
+    in-out property <int> status-action-kind: 0;
     in-out property <bool> hardware-sync-visible: false;
     in-out property <float> hardware-sync-progress: 0;
     in-out property <string> hardware-sync-title;
@@ -1189,7 +1191,7 @@ export component AppWindow inherits Window {
         width: min(360px, root.width - 2 * Theme.status-toast-margin);
         height: 92px;
         x: root.width - self.width - Theme.status-toast-margin;
-        y: Theme.global-header-height + Theme.status-toast-margin
+        y: Theme.global-header-height + 10px
             + (root.status-toast-visible
                 ? Theme.status-toast-max-height + Theme.control-gap
                 : 0px);
@@ -1259,8 +1261,9 @@ export component AppWindow inherits Window {
             Theme.control-height + 2 * Theme.card-padding
         ), Theme.status-toast-max-height);
         x: root.width - self.width - Theme.status-toast-margin;
-        y: Theme.global-header-height + Theme.status-toast-margin;
+        y: Theme.global-header-height + 10px;
         background: self.tone-background;
+        opacity: 0.96;
         border-radius: Theme.card-radius;
         border-width: Theme.border-width;
         border-color: self.tone-color;
@@ -1290,11 +1293,43 @@ export component AppWindow inherits Window {
         }
         TouchArea {
             width: parent.width - Theme.card-padding - Theme.status-toast-close-size;
+            property <length> swipe-start-x: 0px;
+            property <bool> swiped: false;
             accessible-role: button;
-            accessible-label: root.t.status-copy;
-            accessible-action-default => { root.copy-status(); }
+            accessible-label: root.status-action-kind == 1
+                ? root.t.open-settings
+                : root.t.status-copy;
+            accessible-action-default => {
+                if root.status-action-kind == 1 {
+                    root.settings-active-tab = 0;
+                    root.request-page(3);
+                } else {
+                    root.copy-status();
+                }
+            }
             mouse-cursor: pointer;
-            clicked => { root.copy-status(); }
+            changed pressed => {
+                if self.pressed {
+                    self.swipe-start-x = self.mouse-x;
+                    self.swiped = false;
+                }
+            }
+            moved => {
+                if self.pressed && abs(self.mouse-x - self.swipe-start-x) >= 64px {
+                    self.swiped = true;
+                    root.status-text = "";
+                }
+            }
+            clicked => {
+                if self.swiped {
+                    // Horizontal swipe already dismissed the toast.
+                } else if root.status-action-kind == 1 {
+                    root.settings-active-tab = 0;
+                    root.request-page(3);
+                } else {
+                    root.copy-status();
+                }
+            }
         }
         status-toast-close := Rectangle {
             x: parent.width - self.width - Theme.card-padding;
@@ -1426,6 +1461,7 @@ export component AppWindow inherits Window {
         width: content.preferred-width;
         height: content.preferred-height;
         background: Theme.bg-card;
+        opacity: 0.94;
         border-radius: 8px;
         border-width: 1px;
         border-color: Tooltip.danger ? Theme.text-error : Theme.border;

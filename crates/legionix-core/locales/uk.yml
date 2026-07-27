@@ -11,6 +11,7 @@ app:
   open_logs: Експортувати діагностику
   copy_status: Копіювати
   dismiss_status: Закрити сповіщення
+  open_settings: Відкрити налаштування
   diagnostics_exported: "Діагностику збережено: %{path}"
 
 card:
@@ -294,6 +295,8 @@ status:
   profile_preset_restore_warning: "Профіль %{name} активний, але пресет відновлено лише частково: %{detail}"
   error: "помилка: %{detail}"
   errors: "помилки: %{detail}"
+  custom_profile_requires_ac: Для профілю Custom потрібне живлення від мережі. Підключи зарядний пристрій і спробуй ще раз.
+  ac_state_unknown: Не вдалося визначити стан живлення від мережі. Перевір підключення зарядного пристрою і спробуй ще раз.
   applied: застосовано (%{total})
   no_preset: "немає пресету '%{name}'"
   fan_curve_applied: Криву кулерів застосовано й перевірено.

@@ -3047,6 +3047,7 @@ dependencies = [
  "flexi_logger",
  "i-slint-backend-testing",
  "legionix-core",
+ "libc",
  "log",
  "notify-rust",
  "procfs",
@@ -3056,6 +3057,7 @@ dependencies = [
  "serde_json",
  "slint",
  "slint-build",
+ "udev",
  "ureq",
  "zbus",
 ]

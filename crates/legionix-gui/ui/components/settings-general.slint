@@ -42,6 +42,33 @@ export component SettingsGeneral inherits VerticalLayout {
 
     spacing: Theme.control-gap;
 
+    if root.update-available : Rectangle {
+        background: Theme.settings-warning-bg;
+        border-radius: Theme.card-radius;
+        border-width: Theme.border-width;
+        border-color: Theme.action-attention;
+        VerticalLayout {
+            padding: 18px;
+            spacing: 10px;
+            Text {
+                text: root.t.update-available-label + " " + root.update-version
+                    + (root.update-published != "" ? "\n" + root.update-published : "");
+                color: Theme.text-primary;
+                font-size: Theme.font-nav;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                Rectangle { horizontal-stretch: 1; }
+                ActionButton {
+                    width: min(180px, parent.width);
+                    label: root.t.apply-update;
+                    clicked => { root.apply-update(); }
+                }
+            }
+        }
+    }
+
     SettingsRow {
         title: root.t.language;
         description: root.t.language-desc;
@@ -307,22 +334,6 @@ export component SettingsGeneral inherits VerticalLayout {
             if !root.update-available && root.update-info-text != "" : SettingsNotice {
                 text: root.t.update-none;
                 tone: 0;
-            }
-            if root.update-available : VerticalLayout {
-                spacing: 10px;
-                SettingsNotice {
-                    text: root.t.update-available-label + " " + root.update-version
-                        + (root.update-published != "" ? "\n" + root.update-published : "");
-                    tone: 1;
-                }
-                HorizontalLayout {
-                    Rectangle { horizontal-stretch: 1; }
-                    ActionButton {
-                        width: min(180px, parent.width);
-                        label: root.t.apply-update;
-                        clicked => { root.apply-update(); }
-                    }
-                }
             }
         }
     }

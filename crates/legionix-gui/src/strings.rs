@@ -34,6 +34,7 @@ pub fn ui_text(lang: Lang) -> UiText {
         open_logs_label: s("app.open_logs", lang),
         status_copy: s("app.copy_status", lang),
         status_dismiss: s("app.dismiss_status", lang),
+        open_settings: s("app.open_settings", lang),
         cpu: s("card.cpu", lang),
         gpu: s("card.gpu", lang),
         nvme: s("card.nvme", lang),

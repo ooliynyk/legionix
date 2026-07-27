@@ -11,13 +11,22 @@ use zbus_polkit::policykit1::{AuthorityProxy, CheckAuthorizationFlags, Subject};
 use legionix_core::{attributes, preset, profile::ProfileInterface, profile_tuning, sensors};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 const ACTION_ID: &str = "dev.legionix.manage";
 
 struct Service {
     authority: AuthorityProxy<'static>,
     mutation_lock: Arc<Mutex<()>>,
+    telemetry_cache: Arc<Mutex<TelemetryCache>>,
 }
+
+#[derive(Default)]
+struct TelemetryCache {
+    telemetry: Option<(Instant, sensors::Snapshot)>,
+}
+
+const TELEMETRY_CACHE_TTL: Duration = Duration::from_millis(500);
 
 impl Service {
     async fn authorize(&self, header: &Header<'_>) -> fdo::Result<()> {
@@ -45,6 +54,15 @@ impl Service {
         self.mutation_lock
             .lock()
             .map_err(|_| fdo::Error::Failed("hardware mutation lock poisoned".into()))
+    }
+
+    fn cached_telemetry(&self) -> Option<sensors::Snapshot> {
+        let cache = self.telemetry_cache.lock().ok()?;
+        cache
+            .telemetry
+            .as_ref()
+            .filter(|(at, _)| at.elapsed() < TELEMETRY_CACHE_TTL)
+            .map(|(_, snapshot)| snapshot.clone())
     }
 }
 
@@ -156,8 +174,14 @@ fn confirmed_ac_online() -> Result<(), String> {
         .ac_online
     {
         Some(true) => Ok(()),
-        Some(false) => Err("custom profile requires AC power".into()),
-        None => Err("cannot confirm AC power for custom profile".into()),
+        Some(false) => Err(format!(
+            "{}: custom profile requires AC power",
+            legionix_core::error_codes::CUSTOM_PROFILE_REQUIRES_AC
+        )),
+        None => Err(format!(
+            "{}: cannot confirm AC power for custom profile",
+            legionix_core::error_codes::AC_STATE_UNKNOWN
+        )),
     }
 }
 
@@ -423,8 +447,17 @@ impl Service {
     /// Live dashboard/battery metrics without the full process inventory.
     fn telemetry(&self) -> fdo::Result<String> {
         let _mutation = self.lock_mutations()?;
-        serde_json::to_string(&sensors::telemetry_snapshot().map_err(to_fdo)?)
-            .map_err(|error| fdo::Error::Failed(error.to_string()))
+        let snapshot = if let Some(snapshot) = self.cached_telemetry() {
+            snapshot
+        } else {
+            let snapshot = sensors::telemetry_snapshot().map_err(to_fdo)?;
+            self.telemetry_cache
+                .lock()
+                .map_err(|_| fdo::Error::Failed("telemetry cache poisoned".into()))?
+                .telemetry = Some((Instant::now(), snapshot.clone()));
+            snapshot
+        };
+        serde_json::to_string(&snapshot).map_err(|error| fdo::Error::Failed(error.to_string()))
     }
 
     /// Writable standard-profile tunables advertised by the safe bridge API.
@@ -1026,6 +1059,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Service {
                     authority,
                     mutation_lock: Arc::new(Mutex::new(())),
+                    telemetry_cache: Arc::new(Mutex::new(TelemetryCache::default())),
                 },
             )?
             .build()

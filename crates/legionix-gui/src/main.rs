@@ -868,7 +868,7 @@ mod layout_tests {
         let copy_position = copy_targets[0].absolute_position();
         let copy_size = copy_targets[0].size();
         assert!(
-            (copy_position.y - 68.0).abs() <= 0.5
+            (copy_position.y - 54.0).abs() <= 0.5
                 && copy_position.x >= 136.0
                 && copy_position.x + copy_size.width > 780.0 * 0.75
                 && copy_position.x + copy_size.width <= 780.5,

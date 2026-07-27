@@ -18,6 +18,7 @@ rust_i18n::i18n!("locales");
 pub mod client;
 pub mod diagnostics;
 pub mod error;
+pub mod error_codes;
 pub mod firmware;
 pub mod gui_config;
 pub mod i18n;

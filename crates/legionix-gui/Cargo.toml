@@ -21,6 +21,8 @@ arboard = { version = "3", default-features = false, features = ["wayland-data-c
 notify-rust.workspace = true
 ashpd.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+libc = "0.2"
+udev = "0.9"
 
 [build-dependencies]
 slint-build = "1"

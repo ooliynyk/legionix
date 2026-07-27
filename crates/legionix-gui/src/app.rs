@@ -2948,6 +2948,7 @@ pub(crate) fn run_update_check(weak: slint::Weak<AppWindow>, manual: bool) {
                                 t!("settings.update_available", tag = tag, date = published)
                                     .into_owned(),
                             );
+                            app.set_status_action_kind(1);
                         }
                     } else if manual {
                         let message = t!("settings.update_none").into_owned();

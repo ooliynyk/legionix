@@ -4,6 +4,7 @@
 //! Best-effort — failures are logged but never propagated so the sensor
 //! loop that produced the notification never blocks.
 
+use std::os::fd::AsRawFd;
 use std::time::{Duration, Instant};
 
 use legionix_core::i18n::Lang;
@@ -26,11 +27,13 @@ fn translated_profile(name: &str, lang: Lang) -> String {
     }
 }
 
-fn profile_notice(profile: String) -> ProfileNotice {
+fn profile_notice(profile: String, fallback_preset: Option<&str>) -> ProfileNotice {
     let preset = if legionix_core::profile::allows_attribute_writes(&profile) {
         legionix_core::preset::Store::load()
             .ok()
             .and_then(|store| store.active().map(|preset| preset.name.clone()))
+            .filter(|name| !name.is_empty())
+            .or_else(|| fallback_preset.map(str::to_owned))
             .unwrap_or_default()
     } else {
         String::new()
@@ -74,31 +77,74 @@ pub fn notify(summary: &str, body: &str) {
 
 pub fn spawn_state_watcher(weak: slint::Weak<crate::AppWindow>) {
     std::thread::spawn(move || {
+        let monitor = udev::MonitorBuilder::new()
+            .and_then(|monitor| monitor.match_subsystem("power_supply"))
+            .and_then(|monitor| monitor.match_subsystem("platform-profile"))
+            .and_then(udev::MonitorBuilder::listen);
+        let Ok(monitor) = monitor else {
+            log::warn!("state watcher: could not subscribe to kernel power events");
+            return;
+        };
+        let monitor_fd = monitor.as_raw_fd();
+        let mut first_sample = true;
         let mut last_profile: Option<ProfileNotice> = None;
         let mut last_ac: Option<bool> = None;
         let mut last_low_batt_at: Option<Instant> = None;
-        let mut preset_reconciliation_tick = 0u8;
+        let mut pending_preset_reconciliation: Option<Instant> = None;
         loop {
-            std::thread::sleep(Duration::from_secs(5));
+            let timeout_ms = if first_sample {
+                0
+            } else {
+                pending_preset_reconciliation
+                    .map(|deadline| {
+                        deadline
+                            .saturating_duration_since(Instant::now())
+                            .as_millis()
+                            .min(i32::MAX as u128) as i32
+                    })
+                    .unwrap_or(-1)
+            };
+            let mut pollfd = libc::pollfd {
+                fd: monitor_fd,
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            let poll_result = unsafe { libc::poll(&mut pollfd, 1, timeout_ms) };
+            if poll_result < 0 {
+                if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                log::warn!("state watcher: kernel event wait failed");
+                break;
+            }
+            if poll_result > 0 {
+                // Drain all coalesced power/profile events before one state read.
+                monitor.iter().for_each(|_| {});
+            } else if !first_sample {
+                // A timeout is only used for the one scheduled firmware retry.
+                if pending_preset_reconciliation.is_none() {
+                    continue;
+                }
+            }
+            first_sample = false;
             let snap = crate::service::snapshot();
             let lang = crate::i18n::effective_lang();
 
-            if preset_reconciliation_tick == 0 {
-                let weak = weak.clone();
-                if weak
-                    .upgrade_in_event_loop(|app| {
-                        crate::service::refresh_effective_preset(&app);
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-            preset_reconciliation_tick = (preset_reconciliation_tick + 1) % 6;
-
             let profile = match legionix_core::profile::ProfileInterface::discover() {
                 Ok(iface) => match iface.current() {
-                    Ok(profile) => Some(profile_notice(profile)),
+                    Ok(profile) => {
+                        let config = legionix_core::gui_config::GuiConfig::load();
+                        let fallback = snap.ac_online.and_then(|ac| {
+                            let target = if ac {
+                                config.profile_on_ac_target()
+                            } else {
+                                config.profile_on_battery_target()
+                            };
+                            (target.profile == profile && !target.preset.is_empty())
+                                .then_some(target.preset)
+                        });
+                        Some(profile_notice(profile, fallback.as_deref()))
+                    }
                     Err(e) => {
                         log::debug!("state watcher: read profile failed: {e}");
                         None
@@ -110,7 +156,34 @@ pub fn spawn_state_watcher(weak: slint::Weak<crate::AppWindow>) {
                 }
             };
             use legionix_core::t;
-            if profile.is_some() && profile != last_profile {
+            let profile_changed = profile.is_some() && profile != last_profile;
+            let ac_changed = snap.ac_online.is_some() && snap.ac_online != last_ac;
+            if profile_changed || (ac_changed && last_ac.is_some()) {
+                // One immediate read updates the UI; one retry below catches
+                // firmware that finishes applying the profile asynchronously.
+                if weak
+                    .upgrade_in_event_loop(|app| {
+                        crate::service::refresh_effective_preset(&app);
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+                pending_preset_reconciliation = Some(Instant::now() + Duration::from_secs(30));
+            }
+            if pending_preset_reconciliation.is_some_and(|deadline| Instant::now() >= deadline) {
+                if weak
+                    .upgrade_in_event_loop(|app| {
+                        crate::service::refresh_effective_preset(&app);
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+                pending_preset_reconciliation = None;
+            }
+
+            if profile_changed {
                 if let Some(notice) = &profile {
                     notify("legionix", &profile_notice_body(notice, lang));
                 }

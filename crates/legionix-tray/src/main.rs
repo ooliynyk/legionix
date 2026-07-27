@@ -368,6 +368,24 @@ fn active_custom_target_from(store: &preset::Store) -> Result<ProfileTarget, Str
         .ok_or_else(|| "no active preset is available".into())
 }
 
+fn tray_sample() -> sensors::TraySample {
+    if let Some(proxy) = client::connect()
+        && let Ok(json) = proxy.telemetry()
+        && let Ok(snapshot) = serde_json::from_str::<sensors::Snapshot>(&json)
+    {
+        return sensors::TraySample {
+            cpu_temp_c: snapshot.cpu_temp_c,
+            fans: snapshot.fans,
+            fan_readings: snapshot.fan_readings,
+            fan_max_rpm: snapshot.fan_max_rpm,
+            cpu_freq_mhz: snapshot.cpu_freq_mhz,
+            cpu_power_w: snapshot.cpu_power_w,
+            ac_online: snapshot.ac_online,
+        };
+    }
+    sensors::tray_sample().unwrap_or_default()
+}
+
 /// One profile switch handed to the serialized executor thread.
 struct SwitchRequest {
     request_id: u64,
@@ -1071,7 +1089,9 @@ fn main() {
         }
 
         let mut active_preset = String::new();
-        let mut slow_tick = 0u8;
+        let mut preset_state_dirty = true;
+        let mut last_reconciled_profile = String::new();
+        let mut last_reconciled_ac = None;
         let mut process_auto = automation::ProcessAutomation::default();
         let mut power_auto = PowerAutomation::default();
         let mut process_restore: Option<ProfileState> = None;
@@ -1086,6 +1106,12 @@ fn main() {
             // switch is always compared against state read after it — a
             // stale snapshot can never fake a manual override.
             while let Ok(result) = confirm_rx.try_recv() {
+                if matches!(
+                    result.outcome,
+                    automation::SwitchOutcome::Applied | automation::SwitchOutcome::ProfileOnly
+                ) {
+                    preset_state_dirty = true;
+                }
                 match result.kind {
                     RequestKind::Process => {
                         process_auto.confirm(result.request_id, result.outcome);
@@ -1167,7 +1193,7 @@ fn main() {
                 }
             }
             let tick_epoch = manual_epoch.load(Ordering::Acquire);
-            let snap = sensors::tray_sample().unwrap_or_default();
+            let snap = tray_sample();
             let (profile, choices) = match ProfileInterface::discover() {
                 Ok(iface) => (
                     iface.current().unwrap_or_else(|_| "?".into()),
@@ -1190,7 +1216,14 @@ fn main() {
             let mut preset_readback_confirmed = false;
             if !legionix_core::profile::allows_attribute_writes(&profile) {
                 active_preset.clear();
-            } else if slow_tick == 0 || !startup_restore_checked {
+                preset_state_dirty = false;
+                last_reconciled_profile = profile.clone();
+                last_reconciled_ac = snap.ac_online;
+            } else if preset_state_dirty
+                || profile != last_reconciled_profile
+                || snap.ac_online != last_reconciled_ac
+                || !startup_restore_checked
+            {
                 let live = attributes::list().unwrap_or_default();
                 let fan_curve = legionix_core::wmi_bridge::get_fan_curve().ok();
                 match preset::Store::reconcile_effective_persisted(
@@ -1200,6 +1233,9 @@ fn main() {
                 ) {
                     Ok(store) => {
                         preset_readback_confirmed = true;
+                        preset_state_dirty = false;
+                        last_reconciled_profile = profile.clone();
+                        last_reconciled_ac = snap.ac_online;
                         active_preset = store
                             .active()
                             .map(|preset| preset.name.clone())
@@ -1216,7 +1252,6 @@ fn main() {
                     }
                 }
             }
-            slow_tick = (slow_tick + 1) % 10;
 
             // Restore only an explicitly confirmed Legionix target, once per
             // Linux boot. Custom uses the exact stored preset and verified
