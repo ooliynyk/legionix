@@ -87,7 +87,7 @@ require() {
         command -v "$c" >/dev/null 2>&1 || { echo >&2 "missing: $c"; exit 1; }
     done
 }
-require install sha256sum cut
+require install sha256sum cut runuser xargs
 if [ -z "$LOCAL_PACKAGE" ]; then
     require curl tar base64 zstd
 else
@@ -515,6 +515,7 @@ restart_processes() {
     [ -n "$uid" ] || return 0
     uname=$(getent passwd "$uid" | cut -d: -f1)
     gui_pid=$(pgrep -u "$uid" -x legionix-gui | head -n1 || true)
+    tray_pid=$(pgrep -u "$uid" -x legionix-tray | head -n1 || true)
 
     have_tty=0
     if : > /dev/tty 2>/dev/null; then
@@ -524,6 +525,114 @@ restart_processes() {
         return 0
     fi
 
+    # Emit the active desktop session's launch environment as NUL-delimited
+    # argv entries. pkexec strips Wayland/X11 and session-bus variables, while
+    # `su -` creates a fresh login environment that is not attached to the
+    # already-running desktop. Prefer the user manager and then override it
+    # with an actual compositor/shell process when one is available.
+    session_environment() {
+        runtime_dir="/run/user/$uid"
+        printf 'XDG_RUNTIME_DIR=%s\0' "$runtime_dir"
+        printf 'DBUS_SESSION_BUS_ADDRESS=unix:path=%s/bus\0' "$runtime_dir"
+
+        env \
+            XDG_RUNTIME_DIR="$runtime_dir" \
+            DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime_dir/bus" \
+            runuser -u "$uname" -- systemctl --user show-environment \
+            2>/dev/null |
+            while IFS= read -r entry; do
+                case "$entry" in
+                    DISPLAY=*|WAYLAND_DISPLAY=*|DBUS_SESSION_BUS_ADDRESS=*|\
+                    XDG_RUNTIME_DIR=*|XAUTHORITY=*|XDG_CURRENT_DESKTOP=*|\
+                    XDG_SESSION_DESKTOP=*|XDG_SESSION_TYPE=*)
+                        printf '%s\0' "$entry"
+                        ;;
+                esac
+            done
+
+        session_pid=""
+        for process in \
+            plasmashell gnome-shell cinnamon mate-session xfce4-session \
+            lxqt-session kwin_wayland kwin_x11 sway Hyprland wayfire labwc river; do
+            session_pid=$(pgrep -u "$uid" -x "$process" | head -n1 || true)
+            [ -z "$session_pid" ] || break
+        done
+        [ -n "$session_pid" ] || return 0
+        tr '\0' '\n' < "/proc/$session_pid/environ" 2>/dev/null |
+            while IFS= read -r entry; do
+                case "$entry" in
+                    DISPLAY=*|WAYLAND_DISPLAY=*|DBUS_SESSION_BUS_ADDRESS=*|\
+                    XDG_RUNTIME_DIR=*|XAUTHORITY=*|XDG_CURRENT_DESKTOP=*|\
+                    XDG_SESSION_DESKTOP=*|XDG_SESSION_TYPE=*)
+                        printf '%s\0' "$entry"
+                        ;;
+                esac
+            done
+    }
+
+    launch_gui() {
+        restart_pid=${1:-}
+        session_environment |
+            xargs -0 sh -c '
+                user=$1
+                restart_pid=$2
+                shift 2
+                if [ -n "$restart_pid" ]; then
+                    exec runuser -u "$user" -- env "$@" \
+                        setsid -f /usr/local/bin/legionix-gui \
+                        --restart-after-pid "$restart_pid" </dev/null
+                fi
+                exec runuser -u "$user" -- env "$@" \
+                    setsid -f /usr/local/bin/legionix-gui </dev/null
+            ' sh "$uname" "$restart_pid" >/dev/null 2>&1
+    }
+
+    wait_for_gui() {
+        previous_pid=${1:-}
+        attempt=0
+        while [ "$attempt" -lt 30 ]; do
+            current_pid=$(pgrep -u "$uid" -x legionix-gui | head -n1 || true)
+            if [ -n "$current_pid" ] && [ "$current_pid" != "$previous_pid" ]; then
+                sleep 0.5
+                if kill -0 "$current_pid" 2>/dev/null; then
+                    return 0
+                fi
+            fi
+            attempt=$((attempt + 1))
+            sleep 0.1
+        done
+        return 1
+    }
+
+    wait_for_tray() {
+        previous_pid=${1:-}
+        attempt=0
+        while [ "$attempt" -lt 50 ]; do
+            current_pid=$(pgrep -u "$uid" -x legionix-tray | head -n1 || true)
+            if [ -n "$current_pid" ] && [ "$current_pid" != "$previous_pid" ]; then
+                sleep 0.5
+                if kill -0 "$current_pid" 2>/dev/null; then
+                    return 0
+                fi
+            fi
+            attempt=$((attempt + 1))
+            sleep 0.1
+        done
+        return 1
+    }
+
+    stop_existing_tray() {
+        [ -n "$tray_pid" ] || return 0
+        kill "$tray_pid" 2>/dev/null || true
+        attempt=0
+        while [ "$attempt" -lt 20 ]; do
+            kill -0 "$tray_pid" 2>/dev/null || return 0
+            attempt=$((attempt + 1))
+            sleep 0.1
+        done
+        kill -KILL "$tray_pid" 2>/dev/null || true
+    }
+
     if [ -z "$gui_pid" ]; then
         printf "%s" "-> legionix-gui is not running. Start it? [Y/n] " > /dev/tty
         read -r answer < /dev/tty || answer=y
@@ -531,7 +640,10 @@ restart_processes() {
             n|N|no|No) echo "-> not starting legionix-gui"; return 0 ;;
         esac
         echo "-> starting legionix-gui as $uname"
-        su - "$uname" -c "setsid /usr/local/bin/legionix-gui </dev/null >/dev/null 2>&1 &" || true
+        stop_existing_tray
+        if ! launch_gui "" || ! wait_for_gui "" || ! wait_for_tray "$tray_pid"; then
+            warn "legionix GUI/tray were installed but did not attach to the active graphical session"
+        fi
         return 0
     fi
 
@@ -541,16 +653,14 @@ restart_processes() {
         n|N|no|No) echo "-> leaving legionix-gui running on the old binary"; return 0 ;;
     esac
 
-    # Snapshot the GUI's env so the relaunched process finds the same
-    # Wayland/X11/DBus session — pkexec strips these when it re-execs us
-    # as root, so we can't read them from our own environment.
-    env_str=$(tr '\0' '\n' < "/proc/$gui_pid/environ" \
-        | grep -E '^(DISPLAY|WAYLAND_DISPLAY|DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR)=' \
-        | tr '\n' ' ' || true)
     echo "-> restarting legionix-gui (pid $gui_pid) as $uname"
     kill "$gui_pid" 2>/dev/null || true
     sleep 1
-    su - "$uname" -c "$env_str setsid /usr/local/bin/legionix-gui --restart-after-pid $gui_pid </dev/null >/dev/null 2>&1 &" || true
+    if ! launch_gui "$gui_pid" \
+        || ! wait_for_gui "$gui_pid" \
+        || ! wait_for_tray "$tray_pid"; then
+        warn "legionix GUI/tray were updated but did not restart in the active graphical session"
+    fi
 }
 restart_processes
 
