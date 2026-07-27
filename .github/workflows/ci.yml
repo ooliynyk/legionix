@@ -3,9 +3,9 @@ name: CI
 on:
   push:
     branches: [main]
-    paths: [VERSION]
+    paths: [Cargo.toml]
   pull_request:
-    paths: [VERSION]
+    paths: [Cargo.toml]
   workflow_dispatch:
 
 env:
@@ -37,13 +37,13 @@ jobs:
           if [ "$EVENT_NAME" = "pull_request" ]; then
             base="$PR_BASE"
           fi
-          if [ -z "$base" ] || ! git cat-file -e "$base:VERSION" 2>/dev/null; then
+          if [ -z "$base" ] || ! git cat-file -e "$base:Cargo.toml" 2>/dev/null; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          old_version=$(git show "$base:VERSION" | tr -d '[:space:]')
-          new_version=$(tr -d '[:space:]' < VERSION)
+          old_version=$(git show "$base:Cargo.toml" | sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' | head -n1)
+          new_version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
           if [ -n "$new_version" ] && [ "$old_version" != "$new_version" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
@@ -82,16 +82,13 @@ jobs:
         run: cargo fmt --all --check
       - name: Validate bridge transactions and installer lifecycle
         run: make -C dist/legionix-wmi-bridge test
-      - name: Extract release version
+      - name: Extract workspace version
         id: version
         run: |
-          v=$(tr -d '[:space:]' < VERSION)
+          v=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
           echo "version=$v" >> "$GITHUB_OUTPUT"
       - name: Build release
-        run: >-
-          LEGIONIX_BUILD_VERSION="${{ steps.version.outputs.version }}"
-          cargo build --release
-          -p legionix -p legionixd -p legionix-gui -p legionix-tray
+        run: cargo build --release -p legionix -p legionixd -p legionix-gui -p legionix-tray
       - name: Upload binaries
         uses: actions/upload-artifact@v7
         with:
@@ -162,7 +159,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GIST_ID: a5ee12fa3dec39b36de616b653c109aa
-      VERSION: ${{ needs.build.outputs.version }}
+      RELEASE_VERSION: ${{ needs.build.outputs.version }}
     steps:
       - name: Download build
         uses: actions/download-artifact@v8
@@ -184,7 +181,7 @@ jobs:
           {
             "schema_version": 1,
             "tag": "rolling",
-            "version": "$VERSION",
+            "version": "$RELEASE_VERSION",
             "commit": "$GITHUB_SHA",
             "published_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
             "body": ""

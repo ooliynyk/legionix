@@ -44,14 +44,17 @@ cd "$repo_root"
 # is never safe to install under one version identity.
 workspace_input_digest() {
     git ls-files --cached --others --exclude-standard -z -- \
-        VERSION Cargo.toml Cargo.lock crates dist |
+        Cargo.toml Cargo.lock crates dist |
         sort -z |
         xargs -0 sha256sum |
         sha256sum |
         cut -d' ' -f1
 }
 
-base_version=$(tr -d '[:space:]' < VERSION)
+base_version=$(
+    sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml |
+        head -n1
+)
 sha=$(git rev-parse --short=8 HEAD)
 dirty=""
 [[ -z $(git status --porcelain) ]] || dirty=".dirty"

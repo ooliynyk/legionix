@@ -3023,7 +3023,7 @@ checksum = "7a79a3332a6609480d7d0c9eab957bca6b455b91bb84e66d19f5ff66294b85b8"
 
 [[package]]
 name = "legionix"
-version = "0.4.17"
+version = "0.1.0"
 dependencies = [
  "clap",
  "legionix-core",
@@ -3032,7 +3032,7 @@ dependencies = [
 
 [[package]]
 name = "legionix-core"
-version = "0.4.17"
+version = "0.1.0"
 dependencies = [
  "legionix-hal",
  "libc",
@@ -3050,7 +3050,7 @@ dependencies = [
 
 [[package]]
 name = "legionix-gui"
-version = "0.4.17"
+version = "0.1.0"
 dependencies = [
  "arboard",
  "ashpd 0.13.13",
@@ -3076,7 +3076,7 @@ dependencies = [
 
 [[package]]
 name = "legionix-hal"
-version = "0.4.17"
+version = "0.1.0"
 dependencies = [
  "amdgpu-sysfs",
  "log",
@@ -3086,7 +3086,7 @@ dependencies = [
 
 [[package]]
 name = "legionix-tray"
-version = "0.4.17"
+version = "0.1.0"
 dependencies = [
  "async-io",
  "flexi_logger",
@@ -3102,7 +3102,7 @@ dependencies = [
 
 [[package]]
 name = "legionix-ui-preview"
-version = "0.4.17"
+version = "0.1.0"
 dependencies = [
  "console_error_panic_hook",
  "rust-i18n",
@@ -3113,7 +3113,7 @@ dependencies = [
 
 [[package]]
 name = "legionixd"
-version = "0.4.17"
+version = "0.1.0"
 dependencies = [
  "blocking",
  "flexi_logger",
