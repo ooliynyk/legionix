@@ -3,9 +3,9 @@ name: CI
 on:
   push:
     branches: [main]
-    paths: [Cargo.toml]
+    paths: [VERSION]
   pull_request:
-    paths: [Cargo.toml]
+    paths: [VERSION]
   workflow_dispatch:
 
 env:
@@ -37,13 +37,13 @@ jobs:
           if [ "$EVENT_NAME" = "pull_request" ]; then
             base="$PR_BASE"
           fi
-          if [ -z "$base" ] || ! git cat-file -e "$base:Cargo.toml" 2>/dev/null; then
+          if [ -z "$base" ] || ! git cat-file -e "$base:VERSION" 2>/dev/null; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          old_version=$(git show "$base:Cargo.toml" | sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' | head -n1)
-          new_version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          old_version=$(git show "$base:VERSION" | tr -d '[:space:]')
+          new_version=$(tr -d '[:space:]' < VERSION)
           if [ -n "$new_version" ] && [ "$old_version" != "$new_version" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
@@ -82,13 +82,16 @@ jobs:
         run: cargo fmt --all --check
       - name: Validate bridge transactions and installer lifecycle
         run: make -C dist/legionix-wmi-bridge test
-      - name: Extract workspace version
+      - name: Extract release version
         id: version
         run: |
-          v=$(grep -m1 '^version ' Cargo.toml | cut -d'"' -f2)
+          v=$(tr -d '[:space:]' < VERSION)
           echo "version=$v" >> "$GITHUB_OUTPUT"
       - name: Build release
-        run: cargo build --release --workspace
+        run: >-
+          LEGIONIX_BUILD_VERSION="${{ steps.version.outputs.version }}"
+          cargo build --release
+          -p legionix -p legionixd -p legionix-gui -p legionix-tray
       - name: Upload binaries
         uses: actions/upload-artifact@v7
         with:
@@ -132,7 +135,8 @@ jobs:
         # Match the release artifact surface. `--all-targets` also builds
         # legionix-ui-preview's test-only inclusion of GUI sources, whose
         # native testing backend is intentionally a GUI dev-dependency.
-        run: cargo clippy --workspace --lib --bins
+        run: cargo clippy
+          -p legionix -p legionixd -p legionix-gui -p legionix-tray
 
   audit:
     name: Security audit

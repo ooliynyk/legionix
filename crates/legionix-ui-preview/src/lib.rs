@@ -329,7 +329,7 @@ fn set_mock_localized_content(app: &AppWindow, lang: Lang) {
 }
 
 fn seed_mock_state(app: &AppWindow) {
-    app.set_app_version(format!("v{} · browser", env!("CARGO_PKG_VERSION")).into());
+    app.set_app_version(format!("v{} · browser", env!("LEGIONIX_BUILD_VERSION")).into());
     app.set_device_model("Legion Pro 7 16ARX8H · visual lab".into());
     app.set_tray_available(true);
 

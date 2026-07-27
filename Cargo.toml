@@ -11,6 +11,9 @@ members = [
 ]
 
 [workspace.package]
+# Keep the Cargo package identity stable for incremental/remote compiler
+# caches. The user-facing release identity lives in VERSION and is injected
+# through LEGIONIX_BUILD_VERSION by the build/release workflows.
 version = "0.4.17"
 edition = "2024"
 license = "GPL-3.0-or-later"

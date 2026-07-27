@@ -57,10 +57,8 @@ if [[ "$local_head" != "$remote_head" ]]; then
     exit 1
 fi
 
-current_version=$(
-    sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml |
-        head -n1
-)
+version_file="$repo_root/VERSION"
+current_version=$(tr -d '[:space:]' < "$version_file")
 if [[ ! "$current_version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
     echo "release refused: invalid workspace version: $current_version" >&2
     exit 1
@@ -75,16 +73,15 @@ if (( dry_run )); then
 fi
 
 backup_dir=$(mktemp -d)
-cp Cargo.toml Cargo.lock "$backup_dir/"
+cp VERSION "$backup_dir/"
 committed=0
 
 cleanup() {
     status=$?
     if (( status != 0 && committed == 0 )); then
-        git restore --staged -- Cargo.toml Cargo.lock 2>/dev/null || true
-        cp "$backup_dir/Cargo.toml" Cargo.toml
-        cp "$backup_dir/Cargo.lock" Cargo.lock
-        echo "Release failed before commit; Cargo.toml and Cargo.lock were restored." >&2
+        git restore --staged -- VERSION 2>/dev/null || true
+        cp "$backup_dir/VERSION" VERSION
+        echo "Release failed before commit; VERSION was restored." >&2
     fi
     rm -rf -- "$backup_dir"
     exit "$status"
@@ -92,12 +89,10 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-sed -i \
-    "/^\[workspace.package\]/,/^\[/s/^version = \"$current_version\"$/version = \"$next_version\"/" \
-    Cargo.toml
+printf '%s\n' "$next_version" > VERSION
 
-# Refresh every workspace package entry in Cargo.lock, then run the same local
-# gates expected before the version-triggered GitHub release workflow.
+# Run the same local gates expected before the version-triggered GitHub release
+# workflow. Cargo package versions remain stable; VERSION is the release input.
 cargo metadata --no-deps --format-version 1 >/dev/null
 cargo fmt --all --check
 cargo check --workspace
@@ -106,13 +101,13 @@ make -C dist/legionix-wmi-bridge test
 git diff --check
 
 changed_files=$(git diff --name-only)
-if [[ "$changed_files" != $'Cargo.lock\nCargo.toml' ]]; then
+if [[ "$changed_files" != VERSION ]]; then
     echo "release refused: unexpected changed files after validation:" >&2
     printf '%s\n' "$changed_files" >&2
     exit 1
 fi
 
-git add Cargo.toml Cargo.lock
+git add VERSION
 git commit \
     -m "chore(release): bump version to $next_version" \
     -m "Create the validated patch release checkpoint and trigger the heavy build, audit, and rolling publish jobs."
