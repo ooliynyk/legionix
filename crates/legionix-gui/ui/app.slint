@@ -555,7 +555,7 @@ export component AppWindow inherits Window {
         // never shifts when the right-hand badge's width changes (preset name
         // appearing/disappearing on Custom mode, profile changes, etc.).
         Rectangle {
-            height: 44px;
+            height: Theme.global-header-height;
             background: Theme.bg-nav;
             clip: true;
 
@@ -1189,8 +1189,10 @@ export component AppWindow inherits Window {
         width: min(360px, root.width - 2 * Theme.status-toast-margin);
         height: 92px;
         x: root.width - self.width - Theme.status-toast-margin;
-        y: root.height - self.height - Theme.status-toast-margin
-            - (root.status-toast-visible ? Theme.status-toast-max-height + Theme.status-toast-margin : 0px);
+        y: Theme.global-header-height + Theme.status-toast-margin
+            + (root.status-toast-visible
+                ? Theme.status-toast-max-height + Theme.control-gap
+                : 0px);
         background: Theme.bg-card;
         border-radius: Theme.card-radius;
         border-width: Theme.border-width;
@@ -1234,9 +1236,9 @@ export component AppWindow inherits Window {
     }
 
     // Short-lived action feedback belongs over the content, never inside the
-    // navigation rail. The whole toast is the copy target: no secondary icon
-    // competes with the message, while one click still preserves the complete,
-    // unelided text in the clipboard.
+    // navigation rail. Keep it below the header and away from bottom-page
+    // actions. The message body copies the complete, unelided text; the only
+    // separate control dismisses the notification.
     if root.status-toast-visible && root.status-text != "" : Rectangle {
         property <color> tone-color:
             root.status-tone == 3 ? Theme.text-error
@@ -1257,7 +1259,7 @@ export component AppWindow inherits Window {
             Theme.control-height + 2 * Theme.card-padding
         ), Theme.status-toast-max-height);
         x: root.width - self.width - Theme.status-toast-margin;
-        y: root.height - self.height - Theme.status-toast-margin;
+        y: Theme.global-header-height + Theme.status-toast-margin;
         background: self.tone-background;
         border-radius: Theme.card-radius;
         border-width: Theme.border-width;
@@ -1275,7 +1277,9 @@ export component AppWindow inherits Window {
         status-toast-text := Text {
             x: Theme.card-padding;
             y: Theme.card-padding;
-            width: parent.width - 2 * Theme.card-padding;
+            width: parent.width
+                - 3 * Theme.card-padding
+                - Theme.status-toast-close-size;
             height: parent.height - 2 * Theme.card-padding;
             text: root.status-text;
             color: Theme.text-primary;
@@ -1285,11 +1289,34 @@ export component AppWindow inherits Window {
             vertical-alignment: center;
         }
         TouchArea {
+            width: parent.width - Theme.card-padding - Theme.status-toast-close-size;
             accessible-role: button;
             accessible-label: root.t.status-copy;
             accessible-action-default => { root.copy-status(); }
             mouse-cursor: pointer;
             clicked => { root.copy-status(); }
+        }
+        status-toast-close := Rectangle {
+            x: parent.width - self.width - Theme.card-padding;
+            y: (parent.height - self.height) / 2;
+            width: Theme.status-toast-close-size;
+            height: Theme.status-toast-close-size;
+            border-radius: self.width / 2;
+            background: status-toast-close-ta.has-hover ? Theme.bg-hover : transparent;
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                source: @image-url("../assets/icons/x.svg");
+                tint: Theme.text-secondary;
+                size: 16px;
+            }
+            status-toast-close-ta := TouchArea {
+                accessible-role: button;
+                accessible-label: root.t.status-dismiss;
+                accessible-action-default => { root.status-text = ""; }
+                mouse-cursor: pointer;
+                clicked => { root.status-text = ""; }
+            }
         }
     }
 

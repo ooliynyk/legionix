@@ -60,6 +60,25 @@ struct LegionixTray {
     request_seq: Arc<AtomicU64>,
 }
 
+struct TrayControl {
+    handle: ksni::Handle<LegionixTray>,
+}
+
+#[zbus::interface(name = "dev.legionix.Tray1")]
+impl TrayControl {
+    async fn refresh_icon_style(&self) -> zbus::fdo::Result<String> {
+        let config = GuiConfig::load();
+        let value = config.tray_icon_style;
+        let style = render::IconStyle::from_config(&value);
+        self.handle
+            .update(move |tray| tray.icon_style = style)
+            .await
+            .ok_or_else(|| zbus::fdo::Error::Failed("tray service is shutting down".into()))?;
+        log::info!("tray icon style refreshed from shared config: {value}");
+        Ok(value)
+    }
+}
+
 impl ksni::Tray for LegionixTray {
     fn id(&self) -> String {
         "legionix".into()
@@ -1040,6 +1059,16 @@ fn main() {
                 return;
             }
         };
+        if let Some(connection) = session_bus_guard.as_ref()
+            && let Err(error) = connection.object_server().at(
+                "/dev/legionix/Tray",
+                TrayControl {
+                    handle: handle.clone(),
+                },
+            )
+        {
+            log::warn!("tray control interface unavailable: {error}");
+        }
 
         let mut active_preset = String::new();
         let mut slow_tick = 0u8;

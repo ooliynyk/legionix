@@ -44,7 +44,9 @@ Standalone SNI tray process. No Slint — ksni + tiny-skia, a few MB resident.
   `/proc` scan is UID-filtered and starttime-revalidated against PID reuse;
   names are exe basenames (argv0 fallback) with `comm` kept as an alias.
 - Icon style persists as `tray_icon_style` in core's `GuiConfig`; the tray
-  re-reads it every refresh tick, the context menu writes it.
+  re-reads it every refresh tick, the context menu writes it, and the private
+  `dev.legionix.Tray1.RefreshIconStyle` session-bus method applies a
+  successfully persisted GUI change immediately.
 - Persisted icon identifiers and GUI order come from core's
   `TRAY_ICON_STYLE_VALUES`. Persist strings, never indices. Unknown and
   explicitly retired artwork values degrade to the default `dial`.

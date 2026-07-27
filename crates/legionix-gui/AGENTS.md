@@ -27,10 +27,10 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
 - Branded selectors shared by Dashboard and Appearance use
   `components/solid-dropdown.slint`. Long fixed catalogs use its bounded
   palette; do not replace them with an unbounded platform ComboBox.
-- Global action feedback is a short-lived content toast. It must never occupy
-  the navigation rail; clicking anywhere on it copies the complete, unelided
-  message, with no separate copy control. Automatic loading of the
-  already-active preset is silent.
+- Global action feedback is a short-lived content toast below the header at
+  the top right, away from bottom-page actions. Clicking its message body
+  copies the complete, unelided message; its only separate control dismisses
+  the toast. Automatic loading of the already-active preset is silent.
 - The header diagnostics action exports one user-owned `.tar.gz` bundle with
   rotated GUI/tray logs, daemon logs, bounded journals, a status snapshot and
   build provenance. Never require user processes to write into `/var/log`.
@@ -66,6 +66,10 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
 - **Preset tray colour**: the Performance preset toolbar owns the
   presentation-only colour picker. Palette, manual `#RRGGBB`, and reset update
   only the selected preset metadata; they never apply or switch a profile.
+- **Tray artwork refresh**: after Settings persists a stable tray artwork
+  identifier, it requests an immediate refresh through the tray's private
+  session-bus control interface. Persistence remains authoritative; an absent
+  or older tray still picks up the value through its normal config refresh.
 - **Component size**: a page/component approaching ~400 lines gets split
   along visual-section boundaries into `components/`.
 - **Fan curve evidence**: collapse validated firmware records in Rust into one

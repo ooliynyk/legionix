@@ -10,6 +10,7 @@ nav:
 app:
   open_logs: Експортувати діагностику
   copy_status: Копіювати
+  dismiss_status: Закрити сповіщення
   diagnostics_exported: "Діагностику збережено: %{path}"
 
 card:

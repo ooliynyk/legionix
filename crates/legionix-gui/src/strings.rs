@@ -33,6 +33,7 @@ pub fn ui_text(lang: Lang) -> UiText {
         settings_appearance: s("settings.appearance", lang),
         open_logs_label: s("app.open_logs", lang),
         status_copy: s("app.copy_status", lang),
+        status_dismiss: s("app.dismiss_status", lang),
         cpu: s("card.cpu", lang),
         gpu: s("card.gpu", lang),
         nvme: s("card.nvme", lang),
@@ -362,6 +363,11 @@ mod tests {
             app.set_settings_active_tab(2);
             app.set_text_scale(1.3);
             app.window().set_size(PhysicalSize::new(780, 700));
+            let selected_index = Rc::new(Cell::new(-1));
+            let selected_index_from_callback = Rc::clone(&selected_index);
+            app.on_set_tray_icon_style(move |index| {
+                selected_index_from_callback.set(index);
+            });
             slint::platform::update_timers_and_animations();
 
             for (index, expected) in labels.iter().enumerate() {
@@ -381,6 +387,31 @@ mod tests {
                     lang.code()
                 );
             }
+
+            app.set_tray_icon_style_index(0);
+            slint::platform::update_timers_and_animations();
+            let selector = ElementHandle::find_by_accessible_label(&app, accessible_label.as_str())
+                .find(|element| {
+                    element.accessible_role()
+                        == Some(i_slint_backend_testing::AccessibleRole::Combobox)
+                })
+                .expect("tray theme ComboBox");
+            selector.invoke_accessible_expand_action();
+            slint::platform::update_timers_and_animations();
+            ElementHandle::find_by_accessible_label(&app, labels[1].as_str())
+                .find(|element| {
+                    element.accessible_role()
+                        == Some(i_slint_backend_testing::AccessibleRole::ListItem)
+                })
+                .expect("tray theme popup item")
+                .invoke_accessible_default_action();
+            slint::platform::update_timers_and_animations();
+            assert_eq!(
+                selected_index.get(),
+                1,
+                "tray theme popup selection did not reach the GUI callback in {}",
+                lang.code()
+            );
         }
     }
 

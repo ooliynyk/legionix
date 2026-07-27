@@ -844,13 +844,14 @@ mod layout_tests {
     }
 
     #[test]
-    fn status_toast_is_one_click_copy_target() {
+    fn status_toast_is_top_right_copy_target_with_dismiss_action() {
         use std::{cell::Cell, rc::Rc};
 
         i_slint_backend_testing::init_no_event_loop();
         let app = AppWindow::new().expect("create headless AppWindow");
         app.set_t(strings::ui_text(Lang::En));
         app.set_status_text("Complete diagnostic text".into());
+        app.window().set_size(PhysicalSize::new(780, 600));
         let copied = Rc::new(Cell::new(false));
         let copied_from_callback = Rc::clone(&copied);
         app.on_copy_status(move || copied_from_callback.set(true));
@@ -862,12 +863,34 @@ mod layout_tests {
         assert_eq!(
             copy_targets.len(),
             1,
-            "toast must expose one whole-surface copy target, not a secondary copy control"
+            "toast must expose one message-body copy target, not a secondary copy control"
+        );
+        let copy_position = copy_targets[0].absolute_position();
+        let copy_size = copy_targets[0].size();
+        assert!(
+            (copy_position.y - 68.0).abs() <= 0.5
+                && copy_position.x >= 136.0
+                && copy_position.x + copy_size.width > 780.0 * 0.75
+                && copy_position.x + copy_size.width <= 780.5,
+            "toast did not stay at the top right below the header: position={copy_position:?}, size={copy_size:?}"
         );
         copy_targets[0].invoke_accessible_default_action();
         assert!(
             copied.get(),
             "clicking the toast did not request full-text copy"
+        );
+
+        let dismiss = ElementHandle::find_by_accessible_label(&app, "Dismiss notification")
+            .next()
+            .expect("toast dismiss action");
+        dismiss.invoke_accessible_default_action();
+        slint::platform::update_timers_and_animations();
+        assert_eq!(app.get_status_text().as_str(), "");
+        assert!(
+            ElementHandle::find_by_accessible_label(&app, "Dismiss notification")
+                .next()
+                .is_none(),
+            "dismissed toast remained in the semantic tree"
         );
     }
 

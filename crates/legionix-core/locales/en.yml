@@ -10,6 +10,7 @@ nav:
 app:
   open_logs: Export diagnostics bundle
   copy_status: Copy
+  dismiss_status: Dismiss notification
   diagnostics_exported: "Diagnostics saved to %{path}"
 
 card:

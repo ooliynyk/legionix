@@ -18,6 +18,24 @@ use legionix_core::{baseline, client, t};
 use crate::{AppWindow, autostart, i18n, service};
 use service::Resolution;
 
+const TRAY_CONTROL_PATH: &str = "/dev/legionix/Tray";
+const TRAY_CONTROL_INTERFACE: &str = "dev.legionix.Tray1";
+const TRAY_BUS_NAME: &str = "dev.legionix.Tray";
+
+fn request_tray_icon_style_refresh() -> Result<String, String> {
+    let connection = zbus::blocking::Connection::session().map_err(|error| error.to_string())?;
+    let proxy = zbus::blocking::Proxy::new(
+        &connection,
+        TRAY_BUS_NAME,
+        TRAY_CONTROL_PATH,
+        TRAY_CONTROL_INTERFACE,
+    )
+    .map_err(|error| error.to_string())?;
+    proxy
+        .call("RefreshIconStyle", &())
+        .map_err(|error| error.to_string())
+}
+
 /// Map a power-source-automation ComboBox index back to the raw profile
 /// name; index 0 is the "don't switch" option and clears the setting.
 fn profile_choice_at(app: &AppWindow, index: i32) -> String {
@@ -2378,7 +2396,23 @@ impl AppState {
                     config.tray_icon_style = value.to_string();
                 });
                 let resolved_value = match persisted {
-                    Ok(config) => config.tray_icon_style,
+                    Ok(config) => {
+                        match request_tray_icon_style_refresh() {
+                            Ok(applied) if applied != config.tray_icon_style => {
+                                log::warn!(
+                                    "tray refreshed a different icon style: persisted={}; applied={applied}",
+                                    config.tray_icon_style
+                                );
+                            }
+                            Ok(_) => {}
+                            Err(error) => {
+                                // Older or absent tray processes still pick up
+                                // the persisted value on their normal refresh.
+                                log::warn!("immediate tray icon refresh failed: {error}");
+                            }
+                        }
+                        config.tray_icon_style
+                    }
                     Err(error) => {
                         log::warn!("tray icon style persistence failed: {error}");
                         legionix_core::GuiConfig::load().tray_icon_style
