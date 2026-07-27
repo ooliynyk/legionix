@@ -1412,14 +1412,30 @@ pub fn apply_preset_state(
     let Some(proxy) = client::connect() else {
         return Err(t!("status.daemon_not_running").into_owned());
     };
-    let payload = serde_json::to_string(attrs).map_err(|error| error.to_string())?;
+    // NVIDIA controls disappear from the firmware attribute catalog when the
+    // dGPU is powered down (for example immediately after a GPU-mode request).
+    // They are optional in that state; sending them to the daemon would make
+    // its transactional pre-snapshot fail before the usable part of the
+    // custom preset can be applied.
+    let effective_attrs: BTreeMap<_, _> = match attributes::list() {
+        Ok(live) => attrs
+            .iter()
+            .filter(|(name, _)| {
+                live.iter().any(|candidate| candidate.name == **name)
+                    || !name.starts_with("gpu_nv_")
+            })
+            .map(|(name, value)| (name.clone(), *value))
+            .collect(),
+        Err(_) => attrs.clone(),
+    };
+    let payload = serde_json::to_string(&effective_attrs).map_err(|error| error.to_string())?;
     let curve = verified_curve
         .map(|levels| levels.to_vec())
         .unwrap_or_default();
     let response = proxy
         .apply_profile_state("custom", &payload, curve.clone())
         .map_err(|error| error.to_string())?;
-    validate_profile_state_response(&response, attrs, !curve.is_empty())?;
+    validate_profile_state_response(&response, &effective_attrs, !curve.is_empty())?;
     Ok(t!("status.applied", total = attrs.len()).into_owned())
 }
 

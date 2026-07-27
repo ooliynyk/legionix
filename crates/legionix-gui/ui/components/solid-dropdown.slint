@@ -1,6 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { Icon } from "icon.slint";
+import { Tooltip } from "../tooltip.slint";
 
 component DropdownRow inherits Rectangle {
     in property <string> label;
@@ -41,7 +42,7 @@ component DropdownRow inherits Rectangle {
                 size: 16px;
             }
         }
-        Text {
+        label-text := Text {
             text: root.label;
             color: Theme.text-primary;
             font-size: Theme.font-body;
@@ -66,6 +67,18 @@ component DropdownRow inherits Rectangle {
         accessible-label: root.label;
         accessible-action-default => { root.clicked(); }
         clicked => { root.clicked(); }
+        changed has-hover => {
+            if self.has-hover && label-text.preferred-width > label-text.width {
+                Tooltip.pending-text = root.label;
+                Tooltip.danger = false;
+                Tooltip.anchor-x = self.absolute-position.x;
+                Tooltip.anchor-y = self.absolute-position.y;
+                Tooltip.anchor-w = self.width;
+                Tooltip.anchor-h = self.height;
+            } else if !self.has-hover {
+                Tooltip.pending-text = "";
+            }
+        }
     }
 }
 
@@ -84,11 +97,20 @@ export component SolidDropdown inherits Rectangle {
     // Long, fixed catalogs (for example tray artwork) can expose every item
     // in a compact three-column palette without relying on popup scrolling.
     in property <bool> expanded-grid: false;
+    // Selectors grow to fit their current value until this safe bound. A
+    // caller may still provide an explicit width for a deliberately compact
+    // layout; the overflow tooltip remains available in that case.
+    in property <length> selector-min-width: Theme.dashboard-action-control-width;
+    in property <length> selector-max-width: 420px;
     callback selected(string, int);
     property <bool> grid-mode: root.expanded-grid && root.model.length > 6;
     property <int> grid-rows: (root.model.length + 2) / 3;
 
-    width: Theme.dashboard-action-control-width;
+    property <string> current-label: root.current-index >= 0 && root.current-index < root.model.length
+        ? root.model[root.current-index]
+        : "";
+    property <length> natural-width: current-label-measure.preferred-width + 76px;
+    width: min(root.selector-max-width, max(root.selector-min-width, root.natural-width));
     height: Theme.control-height;
     border-radius: 8px;
     border-width: Theme.border-width;
@@ -119,10 +141,8 @@ export component SolidDropdown inherits Rectangle {
                 size: 16px;
             }
         }
-        Text {
-            text: root.current-index >= 0 && root.current-index < root.model.length
-                ? root.model[root.current-index]
-                : "";
+        current-label-text := Text {
+            text: root.current-label;
             color: root.accented
                 ? (root.dark-accent-text ? Theme.text-on-light-accent : Theme.text-on-accent)
                 : Theme.text-primary;
@@ -143,6 +163,16 @@ export component SolidDropdown inherits Rectangle {
                 size: 14px;
             }
         }
+    }
+
+    // Intrinsic measurement is kept out of the visible layout so the closed
+    // selector can choose a useful width without changing its alignment.
+    current-label-measure := Text {
+        x: -10000px;
+        y: -10000px;
+        text: root.current-label;
+        font-size: Theme.font-body;
+        visible: false;
     }
 
     control-focus := FocusScope {
@@ -179,6 +209,18 @@ export component SolidDropdown inherits Rectangle {
                 control-focus.focus();
                 dropdown.show();
             }
+            changed has-hover => {
+                if self.has-hover && current-label-text.preferred-width > current-label-text.width {
+                    Tooltip.pending-text = root.current-label;
+                    Tooltip.danger = false;
+                    Tooltip.anchor-x = self.absolute-position.x;
+                    Tooltip.anchor-y = self.absolute-position.y;
+                    Tooltip.anchor-w = self.width;
+                    Tooltip.anchor-h = self.height;
+                } else if !self.has-hover {
+                    Tooltip.pending-text = "";
+                }
+            }
         }
     }
 
@@ -186,7 +228,9 @@ export component SolidDropdown inherits Rectangle {
         close-policy: close-on-click-outside;
         x: root.grid-mode ? root.width - self.width : 0px;
         y: root.grid-mode ? -self.height - 4px : root.height + 4px;
-        width: root.grid-mode ? Theme.settings-appearance-palette-width : root.width;
+        width: root.grid-mode
+            ? Theme.settings-appearance-palette-width
+            : min(root.selector-max-width, max(root.width, root.natural-width));
         height: (root.grid-mode ? root.grid-rows : min(root.model.length, 6))
             * Theme.control-height + 8px;
         Rectangle {

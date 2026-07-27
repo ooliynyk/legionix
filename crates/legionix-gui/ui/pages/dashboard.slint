@@ -8,6 +8,7 @@ import { DashboardTelemetry } from "../components/dashboard-telemetry.slint";
 import { DashboardQuickToggles } from "../components/dashboard-quick-toggles.slint";
 import { GpuModeSelector } from "../components/gpu-mode-selector.slint";
 import { SolidDropdown } from "../components/solid-dropdown.slint";
+import { SettingsNotice } from "../components/settings-notice.slint";
 
 export component DashboardPage inherits VerticalLayout {
     min-width: 0px;
@@ -304,6 +305,7 @@ export component DashboardPage inherits VerticalLayout {
                 GpuModeSelector {
                     width: Theme.dashboard-action-control-width;
                     control-width: self.width;
+                    show-status-notice: false;
                     t: root.t;
                     gpu-mode-index: root.gpu-mode-index;
                     gpu-mode-options: root.gpu-mode-options;
@@ -315,6 +317,14 @@ export component DashboardPage inherits VerticalLayout {
                     has-igpu: root.has-igpu;
                     set-gpu-mode(mode) => { root.set-gpu-mode(mode); }
                 }
+            }
+            if root.gpu-mode-switching : SettingsNotice {
+                text: root.t.gpu-mode-pending;
+                tone: 1;
+            }
+            if root.gpu-mode-detail != "" : SettingsNotice {
+                text: root.gpu-mode-detail;
+                tone: root.gpu-mode-detail-error ? 3 : 1;
             }
         }
     }

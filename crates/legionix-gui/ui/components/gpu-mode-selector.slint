@@ -16,6 +16,7 @@ export component GpuModeSelector inherits VerticalLayout {
     in property <string> gpu-mode-detail: "";
     in property <bool> gpu-mode-detail-error: false;
     in property <bool> has-igpu: true;
+    in property <bool> show-status-notice: true;
     in property <length> control-width: 320px;
     callback set-gpu-mode(int);
 
@@ -38,12 +39,12 @@ export component GpuModeSelector inherits VerticalLayout {
             }
         }
     }
-    if root.gpu-mode-switching : SettingsNotice {
+    if root.show-status-notice && root.gpu-mode-switching : SettingsNotice {
         text: root.t.gpu-mode-pending;
-        tone: 0;
+        tone: 1;
     }
-    if root.gpu-mode-detail != "" : SettingsNotice {
+    if root.show-status-notice && root.gpu-mode-detail != "" : SettingsNotice {
         text: root.gpu-mode-detail;
-        tone: root.gpu-mode-detail-error ? 3 : 0;
+        tone: root.gpu-mode-detail-error ? 3 : 1;
     }
 }
