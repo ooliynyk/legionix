@@ -319,7 +319,37 @@ export component FanCurveChart inherits Rectangle {
 
         tooltip := Rectangle {
             visible: chart.tooltip-index >= 0;
-            width: Theme.fan-curve-tooltip-width;
+            property <string> header-text: chart.tooltip-index < 0 ? ""
+                : root.t.fan-curve-temperature + " #"
+                    + root.points[chart.tooltip-index].index
+                    + " · "
+                    + root.t.fan-curve-level
+                    + " "
+                    + root.points[chart.tooltip-index].level;
+            property <string> cpu-text: chart.tooltip-index < 0 ? ""
+                : root.t.cpu
+                    + (root.points[chart.tooltip-index].cpu-temperature > 0
+                        ? " · " + root.points[chart.tooltip-index].cpu-temperature + "°C"
+                        : " · —")
+                    + (chart.cpu-rpm-for-level(root.points[chart.tooltip-index].level) > 0
+                        ? " · " + chart.cpu-rpm-for-level(root.points[chart.tooltip-index].level) + " RPM"
+                        : " · —");
+            property <string> gpu-text: chart.tooltip-index < 0 ? ""
+                : root.t.gpu
+                    + (root.points[chart.tooltip-index].gpu-temperature > 0
+                        ? " · " + root.points[chart.tooltip-index].gpu-temperature + "°C"
+                        : " · —")
+                    + (chart.gpu-rpm-for-level(root.points[chart.tooltip-index].level) > 0
+                        ? " · " + chart.gpu-rpm-for-level(root.points[chart.tooltip-index].level) + " RPM"
+                        : " · —");
+            property <length> natural-width: max(
+                header-measure.preferred-width,
+                max(cpu-measure.preferred-width, gpu-measure.preferred-width),
+            ) + 2 * Theme.fan-curve-tooltip-padding;
+            width: min(
+                Theme.fan-curve-tooltip-max-width,
+                max(Theme.fan-curve-tooltip-min-width, natural-width),
+            );
             height: Theme.fan-curve-tooltip-padding * 2
                 + Theme.fan-curve-tooltip-header-height
                 + 2 * Theme.fan-curve-tooltip-row-height;
@@ -345,18 +375,36 @@ export component FanCurveChart inherits Rectangle {
                 border-width: Theme.border-width;
                 border-color: Theme.accent;
             }
+            header-measure := Text {
+                x: -10000px;
+                y: -10000px;
+                visible: false;
+                text: tooltip.header-text;
+                font-size: Theme.font-body;
+                font-weight: 700;
+            }
+            cpu-measure := Text {
+                x: -10000px;
+                y: -10000px;
+                visible: false;
+                text: tooltip.cpu-text;
+                font-size: Theme.font-small;
+                font-weight: 600;
+            }
+            gpu-measure := Text {
+                x: -10000px;
+                y: -10000px;
+                visible: false;
+                text: tooltip.gpu-text;
+                font-size: Theme.font-small;
+                font-weight: 600;
+            }
             Text {
                 x: Theme.fan-curve-tooltip-padding;
                 y: Theme.fan-curve-tooltip-padding;
                 width: parent.width - 2 * Theme.fan-curve-tooltip-padding;
                 height: Theme.fan-curve-tooltip-header-height;
-                text: chart.tooltip-index < 0 ? ""
-                    : root.t.fan-curve-temperature + " #"
-                        + root.points[chart.tooltip-index].index
-                        + " · "
-                        + root.t.fan-curve-level
-                        + " "
-                        + root.points[chart.tooltip-index].level;
+                text: tooltip.header-text;
                 color: Theme.text-primary;
                 font-size: Theme.font-body;
                 font-weight: 700;
@@ -391,13 +439,7 @@ export component FanCurveChart inherits Rectangle {
                 Text {
                     width: parent.width;
                     height: parent.height;
-                    text: (row == 0 ? root.t.cpu : root.t.gpu)
-                        + (parent.temperature > 0
-                            ? " · " + parent.temperature + "°C"
-                            : " · —")
-                        + (parent.rpm > 0
-                            ? " · " + parent.rpm + " RPM"
-                            : " · —");
+                    text: row == 0 ? tooltip.cpu-text : tooltip.gpu-text;
                     color: Theme.text-primary;
                     font-size: Theme.font-small;
                     font-weight: 600;

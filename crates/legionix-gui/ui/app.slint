@@ -1485,14 +1485,14 @@ export component AppWindow inherits Window {
         width: content.preferred-width;
         height: content.preferred-height;
         background: Theme.bg-card;
-        opacity: 0.86;
+        opacity: Theme.hover-tooltip-opacity;
         border-radius: 8px;
         border-width: 1px;
         border-color: Tooltip.danger ? Theme.text-error : Theme.border;
         drop-shadow-blur: 14px;
         drop-shadow-color: #000000a0;
         content := HorizontalLayout {
-            padding: 12px;
+            padding: Theme.hover-tooltip-padding;
             spacing: 10px;
             if Tooltip.danger : VerticalLayout {
                 alignment: start;
@@ -1508,7 +1508,7 @@ export component AppWindow inherits Window {
                 wrap: word-wrap;
                 font-size: Theme.font-caption;
                 color: Theme.text-primary;
-                max-width: 320px;
+                max-width: Theme.hover-tooltip-max-width;
             }
         }
     }
