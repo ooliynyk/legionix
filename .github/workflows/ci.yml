@@ -78,7 +78,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev
+          sudo apt-get install -y libfontconfig1-dev libudev-dev libxkbcommon-dev
       - name: rustfmt
         run: cargo fmt --all --check
       - name: Validate bridge transactions and installer lifecycle
