@@ -68,11 +68,12 @@ pci=0000:06:00.0
 The systemd user-environment generator
 `99-legionix-gpu-guard` runs on every login. It scans current DRM cards,
 drivers, PCI identities, `boot_vga`, connectors and connected outputs. It does
-not require a saved intent: the integrated card is placed first whenever it is
-a viable display device, while every other connected display owner remains in
-the list. NVIDIA is therefore still available for PRIME/offload and physical
-dGPU outputs. If the iGPU is unavailable, the real connected display owner is
-placed first instead.
+not require a saved intent: every usable DRM card present in this boot remains
+in the compositor list, so a connector hot-plugged after login can still be
+handled by KWin/wlroots. The card marked `boot_vga=1` is placed first; this
+preserves the firmware-selected primary route for Hybrid, Auto, iGPU-only and
+dGPU-only boots. Connector state is diagnostic topology, not a reason to omit
+a card from the list.
 
 The generator emits non-empty device lists for all explicit-device ABIs:
 

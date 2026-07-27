@@ -170,22 +170,33 @@ impl DrmTopology {
         self.cards.iter().filter(|card| card.usable()).collect()
     }
 
+    /// Every DRM card that exists in this boot.  Connector state is deliberately
+    /// not part of this set: outputs may be hot-plugged after the compositor
+    /// starts, while KWin/wlroots only consume this device list at startup.
+    fn usable_cards(&self) -> Vec<&DrmCard> {
+        self.cards.iter().filter(|card| card.usable()).collect()
+    }
+
     pub fn safe_device_order(&self, preferred_pci: Option<&str>) -> Vec<PathBuf> {
-        let mut viable = self.viable_cards();
+        let mut viable = self.usable_cards();
         let preferred_identity_exists = preferred_pci.is_some_and(|pci| {
             viable
                 .iter()
                 .any(|card| card.role == CardRole::Integrated && card.pci == pci)
         });
         viable.sort_by_key(|card| {
+            // Firmware's boot_vga is the primary route selected for this boot.
+            // Do not let a stale user intent or a hot-plugged connector override
+            // an explicit dGPU-only/iGPU-only decision made before Linux starts.
+            let boot_primary = !card.boot_vga;
             let preferred = card.role == CardRole::Integrated
                 && preferred_pci
                     .map(|pci| !preferred_identity_exists || card.pci == pci)
                     .unwrap_or(true);
             (
+                boot_primary,
                 !preferred,
                 !card.internal_panel_connected,
-                !card.boot_vga,
                 card.card.clone(),
             )
         });
@@ -1378,7 +1389,7 @@ mod tests {
     }
 
     #[test]
-    fn stale_card_pin_is_replaced_with_current_display_owner() {
+    fn stale_card_pin_is_replaced_with_all_current_drm_devices() {
         let topology = discrete_topology();
         let intent = GpuPrimaryIntent {
             pci: Some("0000:06:00.0".into()),
@@ -1395,9 +1406,18 @@ mod tests {
         assert_eq!(
             plan.assignments,
             vec![
-                ("KWIN_DRM_DEVICES".into(), "/dev/dri/card1".into()),
-                ("WLR_DRM_DEVICES".into(), "/dev/dri/card1".into()),
-                ("AQ_DRM_DEVICES".into(), "/dev/dri/card1".into()),
+                (
+                    "KWIN_DRM_DEVICES".into(),
+                    "/dev/dri/card1:/dev/dri/card0".into()
+                ),
+                (
+                    "WLR_DRM_DEVICES".into(),
+                    "/dev/dri/card1:/dev/dri/card0".into()
+                ),
+                (
+                    "AQ_DRM_DEVICES".into(),
+                    "/dev/dri/card1:/dev/dri/card0".into()
+                ),
             ]
         );
         assert!(plan.repaired);
@@ -1436,7 +1456,7 @@ mod tests {
     }
 
     #[test]
-    fn automatic_plan_uses_the_only_display_owner_in_discrete_mode() {
+    fn automatic_plan_keeps_non_connected_cards_for_hotplug() {
         let topology = discrete_topology();
         let plan = environment_plan(
             &topology,
@@ -1450,9 +1470,18 @@ mod tests {
         assert_eq!(
             plan.assignments,
             vec![
-                ("KWIN_DRM_DEVICES".into(), "/dev/dri/card1".into()),
-                ("WLR_DRM_DEVICES".into(), "/dev/dri/card1".into()),
-                ("AQ_DRM_DEVICES".into(), "/dev/dri/card1".into()),
+                (
+                    "KWIN_DRM_DEVICES".into(),
+                    "/dev/dri/card1:/dev/dri/card0".into()
+                ),
+                (
+                    "WLR_DRM_DEVICES".into(),
+                    "/dev/dri/card1:/dev/dri/card0".into()
+                ),
+                (
+                    "AQ_DRM_DEVICES".into(),
+                    "/dev/dri/card1:/dev/dri/card0".into()
+                ),
             ]
         );
         assert!(!plan.repaired);
@@ -1499,6 +1528,16 @@ mod tests {
             ]
         );
         assert!(!plan.repaired);
+    }
+
+    #[test]
+    fn d_gpu_boot_route_wins_over_integrated_intent() {
+        let topology = discrete_topology();
+        let intent = GpuPrimaryIntent {
+            pci: Some("0000:06:00.0".into()),
+        };
+        let plan = environment_plan(&topology, Some(&intent), &[]);
+        assert_eq!(plan.assignments[0].1, "/dev/dri/card1:/dev/dri/card0");
     }
 
     #[test]
@@ -1551,7 +1590,7 @@ mod tests {
                 .iter()
                 .find(|(key, _)| key == "WLR_DRM_DEVICES")
                 .map(|(_, value)| value.as_str()),
-            Some("/dev/dri/card1")
+            Some("/dev/dri/card1:/dev/dri/card0")
         );
         assert!(plan.repaired);
     }

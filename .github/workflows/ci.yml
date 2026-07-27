@@ -103,6 +103,10 @@ jobs:
             target/release/legionix-tray
             dist/**
           if-no-files-found: error
+          # The rolling publish job removes older copies after a successful
+          # publish; keep a short fallback retention window if that cleanup is
+          # interrupted.
+          retention-days: 1
 
   audit:
     name: Security audit
@@ -175,3 +179,30 @@ jobs:
           retry gh gist edit "$GIST_ID" --add legionix-latest-x86_64/dist/install.sh
           retry gh gist edit "$GIST_ID" --add legionix-latest-x86_64.tar.zst.b64
           retry gh gist edit "$GIST_ID" --add metadata.json
+
+  cleanup-rolling-artifacts:
+    name: Delete previous rolling build artifacts
+    needs: [publish-gist]
+    if: needs.publish-gist.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Delete older rolling artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh api --paginate \
+            "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.name == "legionix-linux-x86_64") | [.id, .workflow_run.id] | @tsv' |
+            while IFS=$'\t' read -r artifact_id run_id; do
+              if [ "$run_id" = "$CURRENT_RUN_ID" ]; then
+                continue
+              fi
+              echo "Deleting rolling artifact $artifact_id from workflow run $run_id"
+              gh api --method DELETE \
+                "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id"
+            done
