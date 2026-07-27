@@ -7,8 +7,8 @@ Standalone SNI tray process. No Slint — ksni + tiny-skia, a few MB resident.
 - `render.rs` — "digits" style: full-height temperature digits +
   profile-coloured fan underline; `IconStyle` enum + dispatch for every style.
 - `dial.rs` — default "dial" style: digits inside a flat fan-speed ring.
-- `collection.rs` — five original instrument styles: Wasteland Terminal, Nixie
-  Bank, Cyberdeck, Blueprint and Industrial Stencil. Each owns a distinct
+- `collection.rs` — the remaining instrument styles: Cyberdeck and Industrial
+  Stencil. Each owns a distinct
   silhouette and fan vocabulary.
 - `segdigits.rs` — shared glyph drawing (7-segment + integer pixel font).
 - `automation.rs` — process-triggered rules (`app_profile_rules`), evaluated

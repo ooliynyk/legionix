@@ -8,6 +8,7 @@ license.workspace = true
 legionix-core = { path = "../legionix-core", features = ["client"] }
 ksni = { version = "0.3", default-features = false, features = ["async-io"] }
 async-io = "2"
+libc.workspace = true
 tiny-skia = "0.12"
 zbus = { workspace = true, features = ["blocking-api"] }
 log.workspace = true

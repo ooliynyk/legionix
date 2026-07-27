@@ -66,7 +66,6 @@ impl ThemeState {
 #[derive(Clone, Copy)]
 enum DigitFace {
     Tech,
-    Round,
     Pixel,
 }
 
@@ -81,10 +80,7 @@ pub(crate) fn render_pixmap_with_custom(
 ) -> Pixmap {
     let state = ThemeState::new(size, temp, fan_frac, profile, light_scheme, custom_color);
     match style {
-        IconStyle::WastelandTerminal => wasteland_terminal(state),
-        IconStyle::NixieBank => nixie_bank(state),
         IconStyle::Cyberdeck => cyberdeck(state),
-        IconStyle::Blueprint => blueprint(state),
         IconStyle::IndustrialStencil => industrial_stencil(state),
         IconStyle::Digits | IconStyle::Dial => {
             unreachable!("legacy styles are rendered by their owning modules")
@@ -159,30 +155,6 @@ fn fill_rect(pixmap: &mut PixmapMut, x: f32, y: f32, w: f32, h: f32, color: Colo
     pixmap.fill_rect(rect, &paint(color, false), Transform::identity(), None);
 }
 
-fn fill_oval(pixmap: &mut PixmapMut, x: f32, y: f32, w: f32, h: f32, color: Color) {
-    let Some(rect) = Rect::from_xywh(x, y, w.max(1.0), h.max(1.0)) else {
-        return;
-    };
-    let mut builder = PathBuilder::new();
-    builder.push_oval(rect);
-    fill_path(pixmap, &builder.finish().expect("theme oval"), color);
-}
-
-fn stroke_oval(pixmap: &mut PixmapMut, x: f32, y: f32, w: f32, h: f32, color: Color, width: f32) {
-    let Some(rect) = Rect::from_xywh(x, y, w.max(1.0), h.max(1.0)) else {
-        return;
-    };
-    let mut builder = PathBuilder::new();
-    builder.push_oval(rect);
-    stroke_path(pixmap, &builder.finish().expect("theme oval"), color, width);
-}
-
-fn fill_circle(pixmap: &mut PixmapMut, x: f32, y: f32, radius: f32, color: Color) {
-    let mut builder = PathBuilder::new();
-    builder.push_circle(x, y, radius.max(0.5));
-    fill_path(pixmap, &builder.finish().expect("theme circle"), color);
-}
-
 fn draw_number(
     pixmap: &mut PixmapMut,
     state: ThemeState,
@@ -210,28 +182,13 @@ fn draw_number(
             );
             segdigits::draw_pixel_number(pixmap, state.temp, cx, cy, pixel, state.signal);
         }
-        DigitFace::Tech | DigitFace::Round => {
-            let (width_ratio, gap_ratio, stroke_ratio) = match face {
-                DigitFace::Tech => (0.50, 0.13, 0.32),
-                DigitFace::Round => (0.46, 0.18, 0.28),
-                DigitFace::Pixel => unreachable!(),
-            };
+        DigitFace::Tech => {
+            let (width_ratio, gap_ratio, stroke_ratio) = (0.50, 0.13, 0.32);
             let count = state.temp.to_string().len() as f32;
             let width_per_h = count * width_ratio + (count - 1.0) * width_ratio * gap_ratio;
             let height = maximum_height.min(available_width / width_per_h);
             let draw = |pixmap: &mut PixmapMut, x, y, color| match face {
                 DigitFace::Tech => segdigits::draw_number_tech(
-                    pixmap,
-                    state.temp,
-                    x,
-                    y,
-                    height,
-                    color,
-                    width_ratio,
-                    gap_ratio,
-                    stroke_ratio,
-                ),
-                DigitFace::Round => segdigits::draw_number_styled(
                     pixmap,
                     state.temp,
                     x,
@@ -263,35 +220,6 @@ fn active_cells(fan: f32, count: usize) -> usize {
     }
 }
 
-fn horizontal_cells(
-    pixmap: &mut PixmapMut,
-    state: ThemeState,
-    count: usize,
-    x: f32,
-    y: f32,
-    total_width: f32,
-    height: f32,
-) {
-    let gap = (state.s * 0.025).round().max(1.0);
-    let cell_width = (total_width - gap * (count - 1) as f32) / count as f32;
-    let active = active_cells(state.fan, count);
-    for index in 0..count {
-        let color = if index < active {
-            state.signal
-        } else {
-            state.track()
-        };
-        fill_rect(
-            pixmap,
-            x + index as f32 * (cell_width + gap),
-            y,
-            cell_width,
-            height,
-            color,
-        );
-    }
-}
-
 fn vertical_cells(
     pixmap: &mut PixmapMut,
     state: ThemeState,
@@ -320,142 +248,6 @@ fn vertical_cells(
             color,
         );
     }
-}
-
-/// Rugged, cut-corner phosphor terminal with a vertical cooling vent.
-fn wasteland_terminal(state: ThemeState) -> Pixmap {
-    let mut pixmap = Pixmap::new(state.size, state.size).expect("wasteland terminal pixmap");
-    let s = state.s;
-    let housing = polygon(&[
-        (s * 0.05, s * 0.16),
-        (s * 0.72, s * 0.05),
-        (s * 0.95, s * 0.24),
-        (s * 0.89, s * 0.91),
-        (s * 0.22, s * 0.97),
-        (s * 0.04, s * 0.76),
-    ]);
-    let olive = if state.light {
-        rgba(0x55, 0x5A, 0x3B, 242)
-    } else {
-        rgba(0x32, 0x37, 0x27, 246)
-    };
-    let edge = if state.light {
-        rgba(0x3F, 0x47, 0x2B, 255)
-    } else {
-        rgba(0x8F, 0x98, 0x5C, 255)
-    };
-    fill_path(&mut pixmap.as_mut(), &housing, olive);
-    stroke_path(&mut pixmap.as_mut(), &housing, edge, state.stroke());
-    let screen = polygon(&[
-        (s * 0.12, s * 0.22),
-        (s * 0.73, s * 0.16),
-        (s * 0.78, s * 0.70),
-        (s * 0.15, s * 0.75),
-    ]);
-    fill_path(&mut pixmap.as_mut(), &screen, rgba(0x0F, 0x18, 0x13, 245));
-    stroke_path(
-        &mut pixmap.as_mut(),
-        &screen,
-        rgba(0x8A, 0x92, 0x68, 180),
-        state.stroke(),
-    );
-    draw_number(
-        &mut pixmap.as_mut(),
-        state,
-        DigitFace::Tech,
-        s * 0.45,
-        s * 0.46,
-        s * 0.57,
-        s * 0.42,
-    );
-    vertical_cells(
-        &mut pixmap.as_mut(),
-        state,
-        5,
-        s * 0.82,
-        s * 0.29,
-        s * 0.08,
-        s * 0.48,
-    );
-    fill_circle(
-        &mut pixmap.as_mut(),
-        s * 0.17,
-        s * 0.86,
-        (s * 0.028).max(0.6),
-        edge,
-    );
-    pixmap
-}
-
-/// Warm tube-bank chassis; tube cages vary with the temperature digit count.
-fn nixie_bank(state: ThemeState) -> Pixmap {
-    let mut pixmap = Pixmap::new(state.size, state.size).expect("nixie bank pixmap");
-    let s = state.s;
-    let chassis = polygon(&[
-        (s * 0.10, s * 0.12),
-        (s * 0.90, s * 0.12),
-        (s * 0.97, s * 0.24),
-        (s * 0.93, s * 0.91),
-        (s * 0.07, s * 0.91),
-        (s * 0.03, s * 0.24),
-    ]);
-    let metal = if state.light {
-        rgba(0x3A, 0x2B, 0x27, 246)
-    } else {
-        rgba(0x1E, 0x18, 0x19, 248)
-    };
-    let warm = if state.light {
-        rgba(0xA5, 0x57, 0x32, 255)
-    } else {
-        rgba(0xCF, 0x78, 0x46, 255)
-    };
-    fill_path(&mut pixmap.as_mut(), &chassis, metal);
-    stroke_path(&mut pixmap.as_mut(), &chassis, warm, state.stroke());
-
-    let count = state.temp.to_string().len();
-    let gap = s * 0.025;
-    let bank_width = s * 0.72;
-    let tube_width = (bank_width - gap * (count - 1) as f32) / count as f32;
-    let start_x = (s - bank_width) / 2.0;
-    for index in 0..count {
-        let x = start_x + index as f32 * (tube_width + gap);
-        fill_oval(
-            &mut pixmap.as_mut(),
-            x,
-            s * 0.18,
-            tube_width,
-            s * 0.52,
-            rgba(0x0C, 0x0B, 0x0E, 230),
-        );
-        stroke_oval(
-            &mut pixmap.as_mut(),
-            x,
-            s * 0.18,
-            tube_width,
-            s * 0.52,
-            rgba(0xB2, 0x69, 0x42, 155),
-            state.stroke(),
-        );
-    }
-    draw_number(
-        &mut pixmap.as_mut(),
-        state,
-        DigitFace::Round,
-        s * 0.50,
-        s * 0.44,
-        s * 0.66,
-        s * 0.42,
-    );
-    horizontal_cells(
-        &mut pixmap.as_mut(),
-        state,
-        4,
-        s * 0.25,
-        s * 0.79,
-        s * 0.50,
-        s * 0.07,
-    );
-    pixmap
 }
 
 /// Open asymmetric HUD: large left readout and a right-hand telemetry rail.
@@ -531,77 +323,6 @@ fn cyberdeck(state: ThemeState) -> Pixmap {
         s * 0.13,
         s * 0.06,
         state.signal,
-    );
-    pixmap
-}
-
-/// Drafting-grid icon with dimension ticks instead of a conventional gauge.
-fn blueprint(state: ThemeState) -> Pixmap {
-    let mut pixmap = Pixmap::new(state.size, state.size).expect("blueprint pixmap");
-    let s = state.s;
-    let paper = if state.light {
-        rgba(0xE6, 0xED, 0xE9, 205)
-    } else {
-        rgba(0x16, 0x2D, 0x39, 218)
-    };
-    let ink = if state.light {
-        rgba(0x3B, 0x64, 0x72, 210)
-    } else {
-        rgba(0x8B, 0xAF, 0xB6, 210)
-    };
-    let border = polygon(&[
-        (s * 0.04, s * 0.04),
-        (s * 0.96, s * 0.04),
-        (s * 0.96, s * 0.83),
-        (s * 0.83, s * 0.96),
-        (s * 0.04, s * 0.96),
-    ]);
-    fill_path(&mut pixmap.as_mut(), &border, paper);
-    stroke_path(&mut pixmap.as_mut(), &border, ink, state.stroke());
-    for fraction in [0.28_f32, 0.50, 0.72] {
-        stroke_path(
-            &mut pixmap.as_mut(),
-            &polyline(&[(s * fraction, s * 0.10), (s * fraction, s * 0.78)]),
-            rgba(
-                if state.light { 0x46 } else { 0x81 },
-                if state.light { 0x70 } else { 0xA5 },
-                if state.light { 0x7C } else { 0xAE },
-                82,
-            ),
-            state.stroke(),
-        );
-    }
-    for fraction in [0.32_f32, 0.56] {
-        stroke_path(
-            &mut pixmap.as_mut(),
-            &polyline(&[(s * 0.10, s * fraction), (s * 0.90, s * fraction)]),
-            ink,
-            state.stroke(),
-        );
-    }
-    draw_number(
-        &mut pixmap.as_mut(),
-        state,
-        DigitFace::Pixel,
-        s * 0.50,
-        s * 0.45,
-        s * 0.82,
-        s * 0.48,
-    );
-    horizontal_cells(
-        &mut pixmap.as_mut(),
-        state,
-        7,
-        s * 0.10,
-        s * 0.84,
-        s * 0.70,
-        s * 0.07,
-    );
-    stroke_path(
-        &mut pixmap.as_mut(),
-        &polyline(&[(s * 0.84, s * 0.86), (s * 0.92, s * 0.78)]),
-        state.signal,
-        state.stroke(),
     );
     pixmap
 }

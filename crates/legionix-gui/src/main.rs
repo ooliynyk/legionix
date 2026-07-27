@@ -448,12 +448,19 @@ fn main() -> Result<(), slint::PlatformError> {
     restart_update_timer(cfg.effective_update_interval_min());
     {
         let restart = restart_update_timer.clone();
+        let weak = app.as_weak();
         app.on_set_update_check_interval(move |minutes| {
             let cfg = legionix_core::GuiConfig::update(|cfg| {
                 cfg.update_check_interval_min = minutes;
             });
             match cfg {
-                Ok(cfg) => restart(cfg.effective_update_interval_min()),
+                Ok(cfg) => {
+                    let effective = cfg.effective_update_interval_min();
+                    if let Some(app) = weak.upgrade() {
+                        app.set_update_check_interval_min(effective);
+                    }
+                    restart(effective);
+                }
                 Err(error) => log::warn!("update interval persistence failed: {error}"),
             }
         });
@@ -868,7 +875,7 @@ mod layout_tests {
         let copy_position = copy_targets[0].absolute_position();
         let copy_size = copy_targets[0].size();
         assert!(
-            (copy_position.y - 54.0).abs() <= 0.5
+            (copy_position.y - 48.0).abs() <= 0.5
                 && copy_position.x >= 136.0
                 && copy_position.x + copy_size.width > 780.0 * 0.75
                 && copy_position.x + copy_size.width <= 780.5,

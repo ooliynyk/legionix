@@ -26,21 +26,15 @@ pub enum IconStyle {
     #[default]
     Dial,
     Digits,
-    WastelandTerminal,
-    NixieBank,
     Cyberdeck,
-    Blueprint,
     IndustrialStencil,
 }
 
 impl IconStyle {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 4] = [
         Self::Dial,
         Self::Digits,
-        Self::WastelandTerminal,
-        Self::NixieBank,
         Self::Cyberdeck,
-        Self::Blueprint,
         Self::IndustrialStencil,
     ];
 
@@ -48,10 +42,7 @@ impl IconStyle {
         match value {
             "digits" => Self::Digits,
             "dial" => Self::Dial,
-            "wasteland-terminal" => Self::WastelandTerminal,
-            "nixie-bank" => Self::NixieBank,
             "cyberdeck" => Self::Cyberdeck,
-            "blueprint" => Self::Blueprint,
             "industrial-stencil" => Self::IndustrialStencil,
             _ => Self::Dial,
         }
@@ -61,10 +52,7 @@ impl IconStyle {
         match self {
             Self::Digits => "digits",
             Self::Dial => "dial",
-            Self::WastelandTerminal => "wasteland-terminal",
-            Self::NixieBank => "nixie-bank",
             Self::Cyberdeck => "cyberdeck",
-            Self::Blueprint => "blueprint",
             Self::IndustrialStencil => "industrial-stencil",
         }
     }
@@ -73,10 +61,7 @@ impl IconStyle {
         match self {
             Self::Digits => "tray.icon_style_digits",
             Self::Dial => "tray.icon_style_dial",
-            Self::WastelandTerminal => "tray.icon_style_wasteland_terminal",
-            Self::NixieBank => "tray.icon_style_nixie_bank",
             Self::Cyberdeck => "tray.icon_style_cyberdeck",
-            Self::Blueprint => "tray.icon_style_blueprint",
             Self::IndustrialStencil => "tray.icon_style_industrial_stencil",
         }
     }

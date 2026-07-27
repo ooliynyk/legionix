@@ -163,15 +163,7 @@ pub const DEFAULT_TRAY_ICON_STYLE: &str = "dial";
 ///
 /// Persist the stable string, never the index. Explicitly retired artwork is
 /// removed from this visible list and resolves through the default fallback.
-pub const TRAY_ICON_STYLE_VALUES: [&str; 7] = [
-    "dial",
-    "digits",
-    "wasteland-terminal",
-    "nixie-bank",
-    "cyberdeck",
-    "blueprint",
-    "industrial-stencil",
-];
+pub const TRAY_ICON_STYLE_VALUES: [&str; 4] = ["dial", "digits", "cyberdeck", "industrial-stencil"];
 
 /// Resolve a persisted value for UI selection. Hand-edited unknown and
 /// explicitly retired strings degrade to the temperature dial.

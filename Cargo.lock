@@ -3035,6 +3035,7 @@ name = "legionix-core"
 version = "0.4.12"
 dependencies = [
  "legionix-hal",
+ "libc",
  "libmedium",
  "log",
  "procfs",
@@ -3091,6 +3092,7 @@ dependencies = [
  "flexi_logger",
  "ksni",
  "legionix-core",
+ "libc",
  "log",
  "rust-i18n",
  "serde_json",

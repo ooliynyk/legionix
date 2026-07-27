@@ -176,6 +176,9 @@ export component AppWindow inherits Window {
     property <bool> status-toast-visible: false;
     changed status-text => {
         status-toast-timer.running = false;
+        // Recreate the conditional toast for every message so a new
+        // notification never inherits the previous swipe offset/state.
+        root.status-toast-visible = false;
         root.status-toast-visible = root.status-text != "";
         status-toast-timer.running = root.status-text != "";
     }
@@ -1241,7 +1244,11 @@ export component AppWindow inherits Window {
     // navigation rail. Keep it below the header and away from bottom-page
     // actions. The message body copies the complete, unelided text; the only
     // separate control dismisses the notification.
-    if root.status-toast-visible && root.status-text != "" : Rectangle {
+    if root.status-toast-visible && root.status-text != "" : status-toast := Rectangle {
+        property <length> swipe-start-x: 0px;
+        property <length> swipe-offset-x: 0px;
+        property <bool> swipe-dragging: false;
+        property <bool> swipe-dismissed: false;
         property <color> tone-color:
             root.status-tone == 3 ? Theme.text-error
             : root.status-tone == 2 ? Theme.action-attention
@@ -1260,10 +1267,10 @@ export component AppWindow inherits Window {
             status-toast-text.preferred-height + 2 * Theme.card-padding,
             Theme.control-height + 2 * Theme.card-padding
         ), Theme.status-toast-max-height);
-        x: root.width - self.width - Theme.status-toast-margin;
-        y: Theme.global-header-height + 10px;
+        x: root.width - self.width - Theme.status-toast-margin + self.swipe-offset-x;
+        y: Theme.global-header-height + 4px;
         background: self.tone-background;
-        opacity: 0.96;
+        opacity: 0.90;
         border-radius: Theme.card-radius;
         border-width: Theme.border-width;
         border-color: self.tone-color;
@@ -1293,8 +1300,6 @@ export component AppWindow inherits Window {
         }
         TouchArea {
             width: parent.width - Theme.card-padding - Theme.status-toast-close-size;
-            property <length> swipe-start-x: 0px;
-            property <bool> swiped: false;
             accessible-role: button;
             accessible-label: root.status-action-kind == 1
                 ? root.t.open-settings
@@ -1310,19 +1315,33 @@ export component AppWindow inherits Window {
             mouse-cursor: pointer;
             changed pressed => {
                 if self.pressed {
-                    self.swipe-start-x = self.mouse-x;
-                    self.swiped = false;
+                    status-toast.swipe-start-x = self.mouse-x;
+                    status-toast.swipe-dragging = false;
+                    status-toast.swipe-dismissed = false;
+                }
+                else if status-toast.swipe-dragging {
+                    if abs(status-toast.swipe-offset-x) >= 80px {
+                        status-toast.swipe-dismissed = true;
+                        root.status-text = "";
+                    } else {
+                        status-toast.swipe-offset-x = 0px;
+                    }
+                    status-toast.swipe-dragging = false;
                 }
             }
             moved => {
-                if self.pressed && abs(self.mouse-x - self.swipe-start-x) >= 64px {
-                    self.swiped = true;
-                    root.status-text = "";
+                if self.pressed {
+                    let delta = self.mouse-x - status-toast.swipe-start-x;
+                    if abs(delta) >= 12px {
+                        status-toast.swipe-dragging = true;
+                        status-toast.swipe-offset-x = delta.clamp(-status-toast.width, status-toast.width);
+                    }
                 }
             }
             clicked => {
-                if self.swiped {
+                if status-toast.swipe-dragging || status-toast.swipe-dismissed {
                     // Horizontal swipe already dismissed the toast.
+                    status-toast.swipe-dismissed = false;
                 } else if root.status-action-kind == 1 {
                     root.settings-active-tab = 0;
                     root.request-page(3);
@@ -1457,11 +1476,13 @@ export component AppWindow inherits Window {
         // slider hover. Bind size to the inner layout's preferred dimensions
         // so it becomes a self-sized pill.
         x: clamp(self.ideal-x, 8px, root.width - self.width - 8px);
-        y: min(Tooltip.anchor-y + Tooltip.anchor-h + 6px, root.height - self.height - 8px);
+        y: Tooltip.anchor-y >= self.height + 14px
+            ? Tooltip.anchor-y - self.height - 6px
+            : min(Tooltip.anchor-y + Tooltip.anchor-h + 6px, root.height - self.height - 8px);
         width: content.preferred-width;
         height: content.preferred-height;
         background: Theme.bg-card;
-        opacity: 0.94;
+        opacity: 0.86;
         border-radius: 8px;
         border-width: 1px;
         border-color: Tooltip.danger ? Theme.text-error : Theme.border;

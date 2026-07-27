@@ -139,7 +139,7 @@ and arc glow; do not loosen it into a visual/tuned width factor.
 `tray_icon_style` persists a stable string identifier; selector indices are
 never stored. Core owns the canonical Settings order:
 
-`dial`, `digits`, `wasteland-terminal`, `nixie-bank`, `cyberdeck`, `blueprint`,
+`dial`, `digits`, `cyberdeck`,
 `industrial-stencil`.
 
 `dial` is the default. Unknown, hand-edited, and explicitly retired artwork

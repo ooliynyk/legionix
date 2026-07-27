@@ -52,3 +52,4 @@ libmedium = "0.13"
 notify-rust = { version = "4", default-features = false, features = ["z"] }
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "background"] }
 blocking = "1"
+libc = "0.2"

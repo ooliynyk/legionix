@@ -69,6 +69,81 @@ export component SettingsGeneral inherits VerticalLayout {
         }
     }
 
+    Rectangle {
+        background: Theme.bg-card;
+        border-radius: Theme.card-radius;
+        border-width: Theme.border-width;
+        border-color: Theme.border;
+        VerticalLayout {
+            padding: 18px;
+            spacing: 10px;
+            Text { text: root.t.updates; color: Theme.text-primary; font-size: Theme.font-nav; overflow: elide; }
+            Text { text: root.t.updates-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
+            HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    spacing: 2px;
+                    alignment: center;
+                    Text { text: root.t.auto-update; color: Theme.text-primary; font-size: Theme.font-body; overflow: elide; }
+                }
+                Switch { accessible-label: root.t.auto-update; checked: root.auto-update; toggled => { root.set-auto-update(self.checked); } }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    spacing: 2px;
+                    alignment: center;
+                    Text { text: root.t.update-interval; color: Theme.text-primary; font-size: Theme.font-body; overflow: elide; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                ComboBox {
+                    accessible-label: root.t.update-interval;
+                    width: 180px;
+                    enabled: root.auto-update;
+                    model: [
+                        "15 " + root.t.time-min,
+                        "30 " + root.t.time-min,
+                        "1 " + root.t.time-hour,
+                        "3 " + root.t.time-hour,
+                        "6 " + root.t.time-hour,
+                        "12 " + root.t.time-hour,
+                        "24 " + root.t.time-hour,
+                    ];
+                    current-index: root.update-check-interval-min == 15  ? 0
+                                 : root.update-check-interval-min == 30  ? 1
+                                 : root.update-check-interval-min == 60  ? 2
+                                 : root.update-check-interval-min == 180 ? 3
+                                 : root.update-check-interval-min == 360 ? 4
+                                 : root.update-check-interval-min == 720 ? 5
+                                 : 6;
+                    selected(v) => {
+                        root.set-update-check-interval(
+                            self.current-index == 0 ? 15
+                          : self.current-index == 1 ? 30
+                          : self.current-index == 2 ? 60
+                          : self.current-index == 3 ? 180
+                          : self.current-index == 4 ? 360
+                          : self.current-index == 5 ? 720
+                          : 1440);
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                ActionButton {
+                    width: 180px;
+                    label: root.t.check-now;
+                    clicked => { root.check-updates(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            if !root.update-available && root.update-info-text != "" : SettingsNotice {
+                text: root.t.update-none;
+                tone: 0;
+            }
+        }
+    }
+
     SettingsRow {
         title: root.t.language;
         description: root.t.language-desc;
@@ -260,82 +335,6 @@ export component SettingsGeneral inherits VerticalLayout {
         title: root.t.start-on-login;
         description: root.t.start-desc;
         Switch { accessible-label: root.t.start-on-login; checked: root.autostart; toggled => { root.set-autostart(self.checked); } }
-    }
-
-    Rectangle {
-        background: Theme.bg-card;
-        border-radius: Theme.card-radius;
-        border-width: Theme.border-width;
-        border-color: Theme.border;
-        VerticalLayout {
-            padding: 18px;
-            spacing: 10px;
-            Text { text: root.t.updates; color: Theme.text-primary; font-size: Theme.font-nav; overflow: elide; }
-            Text { text: root.t.updates-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
-
-            HorizontalLayout {
-                spacing: 12px;
-                VerticalLayout {
-                    spacing: 2px;
-                    alignment: center;
-                    Text { text: root.t.auto-update; color: Theme.text-primary; font-size: Theme.font-body; overflow: elide; }
-                }
-                Switch { accessible-label: root.t.auto-update; checked: root.auto-update; toggled => { root.set-auto-update(self.checked); } }
-            }
-            HorizontalLayout {
-                spacing: 12px;
-                VerticalLayout {
-                    spacing: 2px;
-                    alignment: center;
-                    Text { text: root.t.update-interval; color: Theme.text-primary; font-size: Theme.font-body; overflow: elide; }
-                }
-                Rectangle { horizontal-stretch: 1; }
-                ComboBox {
-                    accessible-label: root.t.update-interval;
-                    width: 180px;
-                    enabled: root.auto-update;
-                    model: [
-                        "15 " + root.t.time-min,
-                        "30 " + root.t.time-min,
-                        "1 " + root.t.time-hour,
-                        "3 " + root.t.time-hour,
-                        "6 " + root.t.time-hour,
-                        "12 " + root.t.time-hour,
-                        "24 " + root.t.time-hour,
-                    ];
-                    current-index: root.update-check-interval-min == 15  ? 0
-                                 : root.update-check-interval-min == 30  ? 1
-                                 : root.update-check-interval-min == 60  ? 2
-                                 : root.update-check-interval-min == 180 ? 3
-                                 : root.update-check-interval-min == 360 ? 4
-                                 : root.update-check-interval-min == 720 ? 5
-                                 : 6;
-                    selected(v) => {
-                        root.set-update-check-interval(
-                            self.current-index == 0 ? 15
-                          : self.current-index == 1 ? 30
-                          : self.current-index == 2 ? 60
-                          : self.current-index == 3 ? 180
-                          : self.current-index == 4 ? 360
-                          : self.current-index == 5 ? 720
-                          : 1440);
-                    }
-                }
-            }
-            HorizontalLayout {
-                spacing: 8px;
-                ActionButton {
-                    width: 180px;
-                    label: root.t.check-now;
-                    clicked => { root.check-updates(); }
-                }
-                Rectangle { horizontal-stretch: 1; }
-            }
-            if !root.update-available && root.update-info-text != "" : SettingsNotice {
-                text: root.t.update-none;
-                tone: 0;
-            }
-        }
     }
 
     Rectangle { }

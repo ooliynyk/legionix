@@ -247,10 +247,7 @@ tray:
   icon_style: Стиль іконки
   icon_style_digits: Велика температура
   icon_style_dial: Температура в кільці
-  icon_style_wasteland_terminal: Термінал пустки
-  icon_style_nixie_bank: Банк Ніксі
   icon_style_cyberdeck: Кібердека
-  icon_style_blueprint: Креслення
   icon_style_industrial_stencil: Промисловий трафарет
   no_host_gnome: 'Системний трей не виявлено. Встановіть розширення GNOME «AppIndicator and KStatusNotifierItem Support», щоб бачити іконку в треї.'
   no_host_generic: Системний трей не виявлено — іконка трею недоступна у цьому середовищі.

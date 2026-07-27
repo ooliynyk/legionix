@@ -166,10 +166,7 @@ pub fn ui_text(lang: Lang) -> UiText {
         tray_icon_style_desc: s("settings.tray_icon_style_desc", lang),
         tray_icon_digits: s("tray.icon_style_digits", lang),
         tray_icon_dial: s("tray.icon_style_dial", lang),
-        tray_icon_wasteland_terminal: s("tray.icon_style_wasteland_terminal", lang),
-        tray_icon_nixie_bank: s("tray.icon_style_nixie_bank", lang),
         tray_icon_cyberdeck: s("tray.icon_style_cyberdeck", lang),
-        tray_icon_blueprint: s("tray.icon_style_blueprint", lang),
         tray_icon_industrial_stencil: s("tray.icon_style_industrial_stencil", lang),
         auto_profile_desc: s("settings.auto_profile_desc", lang),
         auto_profile_ac: s("settings.auto_profile_ac", lang),
@@ -333,10 +330,7 @@ mod tests {
             let labels = [
                 text.tray_icon_dial.to_string(),
                 text.tray_icon_digits.to_string(),
-                text.tray_icon_wasteland_terminal.to_string(),
-                text.tray_icon_nixie_bank.to_string(),
                 text.tray_icon_cyberdeck.to_string(),
-                text.tray_icon_blueprint.to_string(),
                 text.tray_icon_industrial_stencil.to_string(),
             ];
             assert_eq!(

@@ -15,15 +15,18 @@ mod segdigits;
 mod single_instance;
 mod theme;
 
-use std::time::Duration;
 use std::{
     collections::BTreeMap,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
+        mpsc::Sender,
     },
+    thread,
+    time::Duration,
 };
 
+use legionix_core::firmware::events::{EventSource, FirmwareEvent};
 use legionix_core::i18n::Lang;
 use legionix_core::t;
 use legionix_core::{
@@ -428,6 +431,35 @@ struct SwitchResult {
     outcome: automation::SwitchOutcome,
 }
 
+/// Subscribe to the normalized firmware event stream. Raw sysfs/WMI parsing
+/// lives in legionix-core; this process only consumes typed events.
+fn spawn_firmware_event_listener(events: Sender<FirmwareEvent>) {
+    thread::Builder::new()
+        .name("legionix-profile-events".into())
+        .spawn(move || {
+            let mut source = match EventSource::open() {
+                Ok(source) => source,
+                Err(error) => {
+                    log::debug!("platform-profile event listener unavailable: {error}");
+                    return;
+                }
+            };
+            loop {
+                let event = match source.next() {
+                    Ok(event) => event,
+                    Err(error) => {
+                        log::debug!("firmware event source stopped: {error}");
+                        return;
+                    }
+                };
+                if events.send(event).is_err() {
+                    return;
+                }
+            }
+        })
+        .ok();
+}
+
 #[derive(Clone)]
 struct ProfileState {
     profile: String,
@@ -440,17 +472,22 @@ struct PowerAutomation {
     observed: Option<bool>,
     pending: Option<ProfileTarget>,
     in_flight: Option<(u64, ProfileTarget)>,
-    settle_ticks: u8,
+    firmware_profile_before_edge: Option<String>,
+    awaiting_firmware_profile: bool,
+    firmware_wait_ticks: u8,
     retry_failures: u8,
     retry_cooldown_ticks: u8,
 }
 
-// The firmware may publish the new power source before it finishes applying
-// its own platform-profile policy. Wait for three stable three-second tray
-// samples so the explicit Legionix rule is the final transition.
-const POWER_SOURCE_SETTLE_TICKS: u8 = 3;
+const POWER_SOURCE_FIRMWARE_WAIT_TICKS: u8 = 10;
 
 impl PowerAutomation {
+    fn on_firmware_event(&mut self, event: &FirmwareEvent) {
+        if let Some(profile) = event.platform_profile() {
+            self.observe_firmware_profile(profile);
+        }
+    }
+
     /// Returns true only for a real edge (not the initial baseline sample).
     fn observe(&mut self, ac: bool, config: &GuiConfig, choices: &[String]) -> bool {
         let changed = self.observed.is_some_and(|previous| previous != ac);
@@ -466,19 +503,51 @@ impl PowerAutomation {
             // completion. The shared executor independently checks the edge
             // generation before touching hardware.
             self.in_flight = None;
-            self.settle_ticks = POWER_SOURCE_SETTLE_TICKS;
             self.reset_retry();
         }
         self.observed = Some(ac);
         changed
     }
 
+    /// Arm the power transition behind the profile that was visible before
+    /// the AC edge. The firmware owns the first profile change; Legionix must
+    /// not overwrite it with a fixed sleep-based guess.
+    fn wait_for_firmware_profile(&mut self, before_profile: &str) {
+        self.firmware_profile_before_edge = Some(before_profile.to_owned());
+        self.awaiting_firmware_profile = true;
+        self.firmware_wait_ticks = POWER_SOURCE_FIRMWARE_WAIT_TICKS;
+    }
+
+    fn observe_firmware_profile(&mut self, current_profile: &str) {
+        if self.awaiting_firmware_profile
+            && !current_profile.is_empty()
+            && current_profile != "?"
+            && self
+                .firmware_profile_before_edge
+                .as_deref()
+                .is_some_and(|before| before != current_profile)
+        {
+            self.awaiting_firmware_profile = false;
+            self.firmware_profile_before_edge = None;
+            self.firmware_wait_ticks = 0;
+            self.reset_retry();
+        }
+    }
+
     fn request(&mut self, current: &str, request_id: u64) -> Option<ProfileTarget> {
         if self.in_flight.is_some() {
             return None;
         }
-        if !self.settled() {
-            return None;
+        if self.awaiting_firmware_profile {
+            if self.firmware_wait_ticks > 0 {
+                self.firmware_wait_ticks -= 1;
+                return None;
+            }
+            // Firmware did not publish a distinct platform profile within
+            // the bounded window. Do not strand power automation forever;
+            // proceed with the configured Legionix target once.
+            self.awaiting_firmware_profile = false;
+            self.firmware_profile_before_edge = None;
         }
         if self
             .pending
@@ -524,7 +593,7 @@ impl PowerAutomation {
     }
 
     fn take_pending(&mut self) -> Option<ProfileTarget> {
-        if !self.settled() {
+        if self.awaiting_firmware_profile {
             return None;
         }
         self.in_flight = None;
@@ -535,7 +604,9 @@ impl PowerAutomation {
     fn manual_override(&mut self, current_ac: Option<bool>) {
         self.pending = None;
         self.in_flight = None;
-        self.settle_ticks = 0;
+        self.firmware_profile_before_edge = None;
+        self.awaiting_firmware_profile = false;
+        self.firmware_wait_ticks = 0;
         self.reset_retry();
         if let Some(ac) = current_ac {
             // Rebase the edge detector on the sample visible with the manual
@@ -548,15 +619,6 @@ impl PowerAutomation {
     fn reset_retry(&mut self) {
         self.retry_failures = 0;
         self.retry_cooldown_ticks = 0;
-    }
-
-    fn settled(&mut self) -> bool {
-        if self.settle_ticks == 0 {
-            true
-        } else {
-            self.settle_ticks -= 1;
-            false
-        }
     }
 }
 
@@ -1025,6 +1087,8 @@ fn main() {
         // tick is cancelled, including one queued after the click.
         let (switch_tx, switch_rx) = std::sync::mpsc::channel::<SwitchRequest>();
         let (confirm_tx, confirm_rx) = std::sync::mpsc::channel::<SwitchResult>();
+        let (firmware_event_tx, firmware_event_rx) = std::sync::mpsc::channel::<FirmwareEvent>();
+        spawn_firmware_event_listener(firmware_event_tx);
         let manual_epoch = Arc::new(AtomicU64::new(0));
         let power_epoch = Arc::new(AtomicU64::new(0));
         let request_seq = Arc::new(AtomicU64::new(0));
@@ -1095,6 +1159,7 @@ fn main() {
         let mut process_auto = automation::ProcessAutomation::default();
         let mut power_auto = PowerAutomation::default();
         let mut process_restore: Option<ProfileState> = None;
+        let mut last_profile_snapshot: Option<String> = None;
         let mut seen_manual_epoch = 0;
         let boot_id = legionix_core::gui_config::current_boot_id();
         let mut startup_restore_checked = false;
@@ -1201,6 +1266,15 @@ fn main() {
                 ),
                 Err(_) => ("?".into(), vec![]),
             };
+            // A driver-backed sysfs notification is the fast path. Several
+            // firmware changes can arrive before this tray pass, so consume
+            // every queued value and keep the newest one as the baseline.
+            for event in firmware_event_rx.try_iter() {
+                power_auto.on_firmware_event(&event);
+                if let Some(event_profile) = event.platform_profile() {
+                    last_profile_snapshot = Some(event_profile.to_owned());
+                }
+            }
             // One config read per tick feeds language and icon style; the
             // GUI writes the same gui.json, so external changes land within
             // one refresh interval.
@@ -1428,11 +1502,14 @@ fn main() {
             if automation_ready && let Some(ac) = snap.ac_online {
                 if power_auto.observe(ac, &config, &choices) {
                     power_epoch.fetch_add(1, Ordering::AcqRel);
+                    power_auto.wait_for_firmware_profile(
+                        last_profile_snapshot.as_deref().unwrap_or(&profile),
+                    );
                     log::info!(
-                        "power-source automation: ac={ac}; waiting {} seconds for firmware settle",
-                        u64::from(POWER_SOURCE_SETTLE_TICKS) * 3
+                        "power-source automation: ac={ac}; waiting for firmware profile change before applying Legionix target"
                     );
                 }
+                power_auto.observe_firmware_profile(&profile);
                 if process_auto.engaged() {
                     if let Some(target) = power_auto.take_pending() {
                         log::info!(
@@ -1483,6 +1560,7 @@ fn main() {
                     }
                 }
             }
+            last_profile_snapshot = Some(profile.clone());
             let profile_for_update = profile.clone();
             let choices_for_update = choices.clone();
             let active_preset_for_update = active_preset.clone();
@@ -1554,11 +1632,10 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::{
-        GuiConfig, POWER_SOURCE_SETTLE_TICKS, PowerAutomation, ProfileTarget, RequestKind,
-        SwitchRequest, active_custom_target_from, automatic_request_is_stale,
-        available_preset_attrs, profile_state_outcome, startup_target_satisfied,
-        tray_fan_display_label, tray_open_menu_label, tray_preset_menu_label,
-        tray_profile_menu_label, tray_stats_line,
+        GuiConfig, PowerAutomation, ProfileTarget, RequestKind, SwitchRequest,
+        active_custom_target_from, automatic_request_is_stale, available_preset_attrs,
+        profile_state_outcome, startup_target_satisfied, tray_fan_display_label,
+        tray_open_menu_label, tray_preset_menu_label, tray_profile_menu_label, tray_stats_line,
     };
     use crate::automation::SwitchOutcome;
     use legionix_core::attributes::Attribute;
@@ -1573,14 +1650,11 @@ mod tests {
         }
     }
 
-    fn settled_power_request(
+    fn power_request(
         automation: &mut PowerAutomation,
         current: &str,
         request_id: u64,
     ) -> Option<ProfileTarget> {
-        for _ in 0..POWER_SOURCE_SETTLE_TICKS {
-            assert_eq!(automation.request(current, request_id), None);
-        }
         automation.request(current, request_id)
     }
 
@@ -1812,7 +1886,7 @@ mod tests {
 
         automation.observe(false, &config(), &choices);
         assert_eq!(
-            settled_power_request(&mut automation, "balanced", 2),
+            power_request(&mut automation, "balanced", 2),
             Some("low-power".into())
         );
         automation.confirm(2, SwitchOutcome::Failed);
@@ -1827,7 +1901,7 @@ mod tests {
 
         automation.observe(true, &config(), &choices);
         assert_eq!(
-            settled_power_request(&mut automation, "low-power", 9),
+            power_request(&mut automation, "low-power", 9),
             Some("performance".into())
         );
         automation.manual_override(None);
@@ -1846,7 +1920,7 @@ mod tests {
         automation.observe(false, &config, &choices);
         automation.observe(true, &config, &choices);
         assert_eq!(
-            settled_power_request(&mut automation, "custom", 1),
+            power_request(&mut automation, "custom", 1),
             Some(ProfileTarget::new("custom", "Gaming"))
         );
 
@@ -1857,13 +1931,13 @@ mod tests {
         automation.observe(false, &config, &choices);
         automation.observe(true, &config, &choices);
         assert_eq!(
-            settled_power_request(&mut automation, "custom", 2),
+            power_request(&mut automation, "custom", 2),
             Some(ProfileTarget::new("balanced", ""))
         );
     }
 
     #[test]
-    fn power_target_waits_until_the_firmware_settle_window_ends() {
+    fn power_target_waits_for_firmware_profile_change() {
         let choices = ["balanced", "custom"].map(String::from).to_vec();
         let config = GuiConfig {
             profile_on_ac: "custom".into(),
@@ -1873,21 +1947,17 @@ mod tests {
         let mut automation = PowerAutomation::default();
         assert!(!automation.observe(false, &config, &choices));
         assert!(automation.observe(true, &config, &choices));
-
-        // The first observed values may still reflect the profile that the
-        // firmware is about to replace. No request is emitted during this
-        // bounded settle window.
-        assert_eq!(automation.request("custom", 1), None);
+        automation.wait_for_firmware_profile("balanced");
         assert_eq!(automation.request("balanced", 1), None);
-        assert_eq!(automation.request("balanced", 1), None);
+        automation.observe_firmware_profile("performance");
         assert_eq!(
-            automation.request("balanced", 1),
+            automation.request("performance", 1),
             Some(ProfileTarget::new("custom", "Gaming"))
         );
     }
 
     #[test]
-    fn app_rule_deferred_power_target_also_waits_for_firmware_settle() {
+    fn app_rule_deferred_power_target_waits_for_firmware_event() {
         let choices = ["balanced", "custom"].map(String::from).to_vec();
         let config = GuiConfig {
             profile_on_ac: "custom".into(),
@@ -1897,12 +1967,73 @@ mod tests {
         let mut automation = PowerAutomation::default();
         automation.observe(false, &config, &choices);
         automation.observe(true, &config, &choices);
-        for _ in 0..POWER_SOURCE_SETTLE_TICKS {
-            assert_eq!(automation.take_pending(), None);
-        }
+        automation.wait_for_firmware_profile("balanced");
+        assert_eq!(automation.take_pending(), None);
+        automation.observe_firmware_profile("performance");
         assert_eq!(
             automation.take_pending(),
             Some(ProfileTarget::new("custom", "Gaming"))
+        );
+    }
+
+    #[test]
+    fn power_target_falls_back_after_bounded_firmware_wait() {
+        let choices = ["balanced", "performance"].map(String::from).to_vec();
+        let mut automation = PowerAutomation::default();
+        automation.observe(false, &config(), &choices);
+        automation.observe(true, &config(), &choices);
+        automation.wait_for_firmware_profile("balanced");
+        for request_id in 1..=10 {
+            assert_eq!(automation.request("balanced", request_id), None);
+        }
+        assert_eq!(
+            automation.request("balanced", 11),
+            Some(ProfileTarget::new("performance", ""))
+        );
+    }
+
+    #[test]
+    fn firmware_event_seen_before_next_tray_sample_releases_wait() {
+        let choices = ["balanced", "performance", "custom"]
+            .map(String::from)
+            .to_vec();
+        let config = GuiConfig {
+            profile_on_ac: "custom".into(),
+            ..GuiConfig::default()
+        };
+        let mut automation = PowerAutomation::default();
+        automation.observe(false, &config, &choices);
+        automation.observe(true, &config, &choices);
+        automation.wait_for_firmware_profile("balanced");
+        automation.observe_firmware_profile("performance");
+        assert_eq!(
+            automation.request("performance", 1),
+            Some(ProfileTarget::new("custom", ""))
+        );
+    }
+
+    #[test]
+    fn rapid_power_edges_cancel_old_wait_and_ignore_same_profile_events() {
+        let choices = ["low-power", "balanced", "performance"]
+            .map(String::from)
+            .to_vec();
+        let mut automation = PowerAutomation::default();
+        let config = config();
+        automation.observe(false, &config, &choices);
+        automation.observe(true, &config, &choices);
+        automation.wait_for_firmware_profile("balanced");
+        automation.observe_firmware_profile("performance");
+
+        // The cable is removed again before Legionix can submit anything.
+        // The new edge replaces the old target and baseline completely.
+        automation.observe(false, &config, &choices);
+        automation.wait_for_firmware_profile("performance");
+        automation.observe_firmware_profile("performance");
+        assert_eq!(automation.request("performance", 1), None);
+        automation.observe_firmware_profile("low-power");
+        assert_eq!(
+            automation.request("balanced", 2),
+            Some(ProfileTarget::new("low-power", ""))
         );
     }
 
@@ -1915,14 +2046,14 @@ mod tests {
         automation.observe(true, &config(), &choices);
         automation.observe(false, &config(), &choices);
         assert_eq!(
-            settled_power_request(&mut automation, "balanced", 1),
+            power_request(&mut automation, "balanced", 1),
             Some("low-power".into())
         );
 
         automation.observe(true, &config(), &choices);
         automation.confirm(1, SwitchOutcome::Applied);
         assert_eq!(
-            settled_power_request(&mut automation, "low-power", 2),
+            power_request(&mut automation, "low-power", 2),
             Some("performance".into())
         );
     }
@@ -1951,14 +2082,14 @@ mod tests {
         automation.observe(true, &config(), &choices);
         automation.observe(false, &config(), &choices);
         assert_eq!(
-            settled_power_request(&mut automation, "balanced", 10),
+            power_request(&mut automation, "balanced", 10),
             Some("low-power".into())
         );
 
         automation.manual_override(Some(true));
         automation.observe(false, &config(), &choices);
         assert_eq!(
-            settled_power_request(&mut automation, "balanced", 11),
+            power_request(&mut automation, "balanced", 11),
             Some("low-power".into())
         );
         automation.confirm(10, SwitchOutcome::Applied);
@@ -1996,7 +2127,7 @@ mod tests {
         automation.observe(false, &config, &choices);
         automation.observe(true, &config, &choices);
         assert_eq!(
-            settled_power_request(&mut automation, "balanced", 20),
+            power_request(&mut automation, "balanced", 20),
             Some(ProfileTarget::new("custom", "Gaming"))
         );
         automation.confirm(20, SwitchOutcome::ProfileOnly);

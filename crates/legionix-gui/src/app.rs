@@ -2943,12 +2943,9 @@ pub(crate) fn run_update_check(weak: slint::Weak<AppWindow>, manual: bool) {
                         app.set_update_info_text("".into());
                         let first_announcement = !UPDATE_TOAST_SHOWN.swap(true, Ordering::SeqCst);
                         if manual || first_announcement {
-                            service::status_warning(
-                                &app,
-                                t!("settings.update_available", tag = tag, date = published)
-                                    .into_owned(),
-                            );
-                            app.set_status_action_kind(1);
+                            // An available update is an explicit modal action,
+                            // not a transient tooltip/toast.
+                            app.set_install_update_shown(true);
                         }
                     } else if manual {
                         let message = t!("settings.update_none").into_owned();
