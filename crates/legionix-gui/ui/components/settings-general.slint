@@ -145,6 +145,12 @@ export component SettingsGeneral inherits VerticalLayout {
     }
 
     SettingsRow {
+        title: root.t.start-on-login;
+        description: root.t.start-desc;
+        Switch { accessible-label: root.t.start-on-login; checked: root.autostart; toggled => { root.set-autostart(self.checked); } }
+    }
+
+    SettingsRow {
         title: root.t.language;
         description: root.t.language-desc;
         ComboBox {
@@ -329,12 +335,6 @@ export component SettingsGeneral inherits VerticalLayout {
                 }
             }
         }
-    }
-
-    SettingsRow {
-        title: root.t.start-on-login;
-        description: root.t.start-desc;
-        Switch { accessible-label: root.t.start-on-login; checked: root.autostart; toggled => { root.set-autostart(self.checked); } }
     }
 
     Rectangle { }
