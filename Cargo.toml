@@ -46,7 +46,7 @@ rust-i18n = "4"
 rfd = { version = "0.16", default-features = false, features = ["xdg-portal", "async-std"] }
 starship-battery = "0.10"
 sysinfo = { version = "0.36", default-features = false, features = ["component", "system"] }
-procfs = { version = "0.17", default-features = false }
+procfs = { version = "0.18", default-features = false }
 amdgpu-sysfs = "0.21"
 libmedium = "0.12"
 notify-rust = { version = "4", default-features = false, features = ["z"] }
