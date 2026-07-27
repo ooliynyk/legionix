@@ -48,7 +48,7 @@ starship-battery = "0.11"
 sysinfo = { version = "0.39", default-features = false, features = ["component", "system"] }
 procfs = { version = "0.17", default-features = false }
 amdgpu-sysfs = "0.21"
-libmedium = "0.12"
+libmedium = "0.13"
 notify-rust = { version = "4", default-features = false, features = ["z"] }
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "background"] }
 blocking = "1"
