@@ -50,11 +50,22 @@ fi
 git fetch --quiet origin main
 local_head=$(git rev-parse HEAD)
 remote_head=$(git rev-parse refs/remotes/origin/main)
-if [[ "$local_head" != "$remote_head" ]]; then
-    echo "release refused: local main and origin/main differ" >&2
+# Being ahead of origin is the normal case: work is committed locally, then the
+# release commit goes on top and the whole thing is pushed once. What must be
+# refused is divergence — releasing onto a history the remote does not contain
+# would produce a tag nobody else can reach. So require that origin/main is an
+# ancestor of HEAD rather than equal to it.
+if [[ "$local_head" != "$remote_head" ]] &&
+    ! git merge-base --is-ancestor "$remote_head" "$local_head"; then
+    echo "release refused: local main has diverged from origin/main" >&2
     echo "local:  $local_head" >&2
     echo "remote: $remote_head" >&2
+    echo "rebase or reset onto origin/main before releasing" >&2
     exit 1
+fi
+if [[ "$local_head" != "$remote_head" ]]; then
+    ahead=$(git rev-list --count "$remote_head..$local_head")
+    echo "note: releasing $ahead unpushed commit(s) together with the bump"
 fi
 
 current_version=$(
