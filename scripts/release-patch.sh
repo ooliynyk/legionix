@@ -79,7 +79,11 @@ fi
 next_version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))"
 
 echo "Legionix patch release: $current_version -> $next_version"
-echo "Source: $local_head (main == origin/main)"
+if [[ "$local_head" == "$remote_head" ]]; then
+    echo "Source: $local_head (main == origin/main)"
+else
+    echo "Source: $local_head ($ahead commit(s) ahead of origin/main)"
+fi
 if (( dry_run )); then
     echo "Dry run complete; no files changed."
     exit 0
