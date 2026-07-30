@@ -416,7 +416,7 @@ diagnostic proof, not the fix.
 
 ### `ExecStartPre` and mixed-build failure signature
 
-`legionixd --gpu-guard-boot` is a bounded one-shot command. It runs the boot
+`legionixd --gpu-reconcile-boot` is a bounded one-shot command. It runs the boot
 guard, logs the result, and must return before startup inventory, D-Bus name
 acquisition, telemetry, or the daemon's pending loop. The system unit wraps it
 in a 12-second `timeout` with a one-second forced-kill grace and ignores a
@@ -431,7 +431,7 @@ One local update exposed this exact sequence:
 2. Another session added the one-shot argument branch after that artifact's
    timestamp but before package staging.
 3. The package combined the old daemon with the new
-   `ExecStartPre=/usr/local/bin/legionixd --gpu-guard-boot` unit.
+   `ExecStartPre=/usr/local/bin/legionixd --gpu-reconcile-boot` unit.
 4. The old binary ignored the argument, entered the normal daemon loop, and
    systemd killed it at `TimeoutStartSec=15s`.
 5. Because the installer restarts the daemon before its DKMS phase, the update

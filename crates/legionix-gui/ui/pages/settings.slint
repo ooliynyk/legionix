@@ -3,7 +3,6 @@ import { AppRuleRow, UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { Icon } from "../components/icon.slint";
 import { SettingsGeneral } from "../components/settings-general.slint";
-import { SettingsGpu } from "../components/settings-gpu.slint";
 import { SettingsAppearance } from "../components/settings-appearance.slint";
 
 component SettingsTab inherits Rectangle {
@@ -120,62 +119,21 @@ export component SettingsPage inherits VerticalLayout {
     callback check-updates();
     callback apply-update();
 
-    in property <bool> bridge-available: false;
-    in property <int> gpu-mode: 0;
-    in property <int> gpu-mode-index: 0;
-    in property <[int]> gpu-mode-options: [];
-    in property <[string]> gpu-mode-option-labels: [];
-    in property <[image]> gpu-mode-option-icons: [];
-    in property <bool> gpu-mode-applied: true;
-    in property <bool> gpu-mode-switching: false;
-    in property <string> gpu-mode-detail: "";
-    in property <bool> gpu-mode-detail-error: false;
-    in property <string> dgpu-consumers-text: "";
-    in property <bool> has-dgpu-consumers: false;
-    in property <bool> dgpu-consumers-many: false;
-    in property <bool> system-dgpu-consumers-many: false;
-    in-out property <bool> dgpu-consumers-expanded: false;
-    in property <string> system-dgpu-consumers-text: "";
-    in property <bool> has-system-dgpu-consumers: false;
-    in property <bool> has-dgpu: false;
-    in property <bool> dgpu-runtime-active: false;
-    in property <bool> dgpu-runtime-known: false;
-    in property <bool> has-nvidia-dgpu: false;
-    in property <bool> nvidia-loaded: true;
-    in property <bool> nvidia-switching: false;
-    in property <bool> nvidia-unload-blocked: false;
-    in property <bool> nvidia-boot-blacklisted: false;
-    in property <bool> dgpu-deactivation-supported: false;
-    in property <bool> has-igpu: true;
-    callback set-gpu-mode(int);
-    callback deactivate-dgpu();
-    callback request-dgpu-action(int);
-    callback set-nvidia-loaded(bool);
-    callback set-nvidia-boot-blacklisted(bool);
     out property <bool> tab-layout-ok:
         general-tab.label-fits
-        && gpu-tab.label-fits
         && appearance-tab.label-fits
         && general-tab.icon-centered
-        && gpu-tab.icon-centered
         && appearance-tab.icon-centered
-        && general-tab.tab-icon-x == gpu-tab.tab-icon-x
-        && gpu-tab.tab-icon-x == appearance-tab.tab-icon-x
+        && general-tab.tab-icon-x == appearance-tab.tab-icon-x
         && general-tab.x >= 0px
-        && general-tab.x + general-tab.width <= gpu-tab.x
-        && gpu-tab.x + gpu-tab.width <= appearance-tab.x
+        && general-tab.x + general-tab.width <= appearance-tab.x
         && appearance-tab.x + appearance-tab.width <= tabs-shell.width;
     out property <bool> general-label-fits: general-tab.label-fits;
-    out property <bool> gpu-label-fits: gpu-tab.label-fits;
     out property <bool> appearance-label-fits: appearance-tab.label-fits;
     out property <bool> tab-icons-centered:
-        general-tab.icon-centered
-        && gpu-tab.icon-centered
-        && appearance-tab.icon-centered;
+        general-tab.icon-centered && appearance-tab.icon-centered;
     out property <length> tabs-width: tabs-shell.width;
     out property <length> general-tab-right: general-tab.x + general-tab.width;
-    out property <length> gpu-tab-x: gpu-tab.x;
-    out property <length> gpu-tab-right: gpu-tab.x + gpu-tab.width;
     out property <length> appearance-tab-x: appearance-tab.x;
     out property <length> appearance-tab-right: appearance-tab.x + appearance-tab.width;
 
@@ -238,17 +196,11 @@ export component SettingsPage inherits VerticalLayout {
                 selected: root.active-tab == 0;
                 clicked => { root.active-tab = 0; }
             }
-            gpu-tab := SettingsTab {
-                label: root.t.settings-gpu;
-                icon-source: @image-url("../../assets/icons/gpu.svg");
-                selected: root.active-tab == 1;
-                clicked => { root.active-tab = 1; }
-            }
             appearance-tab := SettingsTab {
                 label: root.t.settings-appearance;
                 icon-source: @image-url("../../assets/icons/palette.svg");
-                selected: root.active-tab == 2;
-                clicked => { root.active-tab = 2; }
+                selected: root.active-tab == 1;
+                clicked => { root.active-tab = 1; }
             }
         }
     }
@@ -299,43 +251,7 @@ export component SettingsPage inherits VerticalLayout {
                 apply-update => { root.apply-update(); }
             }
 
-            if root.active-tab == 1 : SettingsGpu {
-                t: root.t;
-                bridge-available: root.bridge-available;
-                gpu-mode: root.gpu-mode;
-                gpu-mode-index: root.gpu-mode-index;
-                gpu-mode-options: root.gpu-mode-options;
-                gpu-mode-option-labels: root.gpu-mode-option-labels;
-                gpu-mode-option-icons: root.gpu-mode-option-icons;
-                gpu-mode-applied: root.gpu-mode-applied;
-                gpu-mode-switching: root.gpu-mode-switching;
-                gpu-mode-detail: root.gpu-mode-detail;
-                gpu-mode-detail-error: root.gpu-mode-detail-error;
-                dgpu-consumers-text: root.dgpu-consumers-text;
-                has-dgpu-consumers: root.has-dgpu-consumers;
-                dgpu-consumers-many: root.dgpu-consumers-many;
-                system-dgpu-consumers-many: root.system-dgpu-consumers-many;
-                dgpu-consumers-expanded <=> root.dgpu-consumers-expanded;
-                system-dgpu-consumers-text: root.system-dgpu-consumers-text;
-                has-system-dgpu-consumers: root.has-system-dgpu-consumers;
-                has-dgpu: root.has-dgpu;
-                dgpu-runtime-active: root.dgpu-runtime-active;
-                dgpu-runtime-known: root.dgpu-runtime-known;
-                has-nvidia-dgpu: root.has-nvidia-dgpu;
-                nvidia-loaded: root.nvidia-loaded;
-                nvidia-switching: root.nvidia-switching;
-                nvidia-unload-blocked: root.nvidia-unload-blocked;
-                nvidia-boot-blacklisted: root.nvidia-boot-blacklisted;
-                dgpu-deactivation-supported: root.dgpu-deactivation-supported;
-                has-igpu: root.has-igpu;
-                set-gpu-mode(v) => { root.set-gpu-mode(v); }
-                deactivate-dgpu => { root.deactivate-dgpu(); }
-                request-dgpu-action(action) => { root.request-dgpu-action(action); }
-                set-nvidia-loaded(v) => { root.set-nvidia-loaded(v); }
-                set-nvidia-boot-blacklisted(v) => { root.set-nvidia-boot-blacklisted(v); }
-            }
-
-            if root.active-tab == 2 : SettingsAppearance {
+            if root.active-tab == 1 : SettingsAppearance {
                 t: root.t;
                 font-scale-index: root.font-scale-index;
                 theme-index: root.theme-index;

@@ -487,10 +487,239 @@ no real output. Removing files could not rewrite that live X server. Session
 termination/relogin was left to the user; the agent never restarted SDDM,
 KWin, Xorg or the user session.
 
-The product bug is broader than one stale path: DRM card numbers are
-boot-dependent and must not be persisted as identity. Persistent pins need
-PCI-stable resolution plus validation against the current connector owner,
-and Discrete mode must disable incompatible iGPU-primary pins before reboot.
+The product bug was broader than one stale path: DRM card numbers are
+boot-dependent and must never be persisted as identity. The 2026-07-30 rewrite
+resolved it by deleting the feature — no pin, no Xorg policy, no environment
+generator, and `gpu/hygiene.rs` removes the files earlier versions installed.
+The section above is kept as the reason that decision is not up for
+re-litigation.
+
+## Hybrid HDMI hotplug leaves the external display frozen
+
+Observed 2026-07-30 22:41 on this chassis, Hybrid mode, KDE Wayland, kernel
+7.1.2-3, NVIDIA open 610.43.02. The user connected a dock carrying the 1440p
+HDMI monitor while NVIDIA sat in D3. The card woke and the mode was set, but
+the external display held a frozen frame and the internal panel lost
+everything except the Plasma panels.
+
+Both layers below the compositor agree that this should work:
+
+```text
+card1-HDMI-A-1  status=connected  enabled=enabled  mode=2560x1440   (NVIDIA)
+card2-eDP-2     status=connected  enabled=enabled  mode=2880x1800   (AMD)
+kscreen-doctor: both outputs enabled, HDMI 2560x1440@143.97 at +1859+0
+nvidia 0000:01:00.0: [drm] fb1: nvidia-drmdrmfb frame buffer device
+0000:01:00.0  power_state=D0  runtime_status=active  driver=nvidia
+```
+
+So the kernel programmed the CRTC and KScreen holds a valid configuration. The
+failure is above both, in the render path:
+
+```text
+22:41:04  amdgpu 0000:06:00.0: [drm] REG_WAIT timeout 1us * 100 tries -
+          dcn31_program_compbuf_size line:141
+22:41:04  plasmashell: requesting unexisting screen available rect -1
+22:41:10  plasmashell: No QSGTexture provided from updateSampledImage().   (×13)
+22:43:11  kwin_wayland: Could not delete render time query because no context
+          is current
+```
+
+Two independent faults land in the same second. `dcn31_program_compbuf_size`
+is a DCN 3.1.4 hubbub WARN — `DCHUBBUB_COMPBUF_CTRL` never reports the
+compression-buffer size back, so AMD's display core finishes the commit with an
+inconsistent plane configuration. It is chronic on this silicon: the same trace
+appears at fbcon takeover and at framebuffer teardown in every boot, with the
+call site alternating between `fbcon_register_existing_fbs`,
+`drm_mode_rmfb_work_fn` and `amdgpu_dm_atomic_commit_tail`. Meanwhile
+plasmashell's `No QSGTexture` burst is its scene graph failing to obtain
+textures at all, which is what leaves a desktop of panels over a black
+background.
+
+Presenting on this HDMI port in Hybrid means kwin renders on AMD and hands the
+result to the *proprietary* NVIDIA driver every frame. There is no shared
+allocator between them, so that path is the fragile one, and a dock
+re-enumeration during the transition (the same second logged a VIA Labs hub, a
+USB Billboard device and a Razer keyboard appearing) is enough to leave it
+half-built.
+
+### The actual cause: KWin's session-active flag desynced from logind
+
+The render errors above are symptoms. The cause was found by asking KWin to
+apply a configuration it already had — setting `eDP-2` scale to its current
+`1.55`, a pure no-op on the *internal* panel:
+
+```text
+$ kscreen-doctor output.eDP-2.scale.1.55
+applying config failed! The session is not active
+```
+
+Every apply was refused, so the refusal had nothing to do with HDMI or with the
+second GPU. Meanwhile logind disagreed:
+
+```text
+session 2  seat0  tty2  Type=wayland  Class=user  Active=yes  State=active
+seat0: ActiveSession=2          /sys/class/tty/tty0/active = tty2
+KWin 6.7.2 supportInformation: Compositing is active; OpenGL; radeonsi
+  Atomic Mode Setting on GPU 0: true   on GPU 1: true
+  Screen 0: eDP-2     0,0,1858x1161    scale 1.55  120001 mHz  Enabled: 1
+  Screen 1: HDMI-A-1  1859,0,2560x1440 scale 1     143972 mHz  Enabled: 1
+```
+
+KWin's model of both outputs was correct and its compositor was running; only
+its belief about session activity was stale. A compositor in that state keeps
+presenting on outputs it already programmed but refuses every modeset, which
+explains all of it at once: the external kept the last frame it was given,
+`Win+P` did nothing because it routes through the same rejected apply, and
+restarting `plasmashell` could not help — the shell cannot program outputs.
+
+Recovery is a VT round-trip, which makes logind re-run the full
+Activate/PauseDevice/ResumeDevice sequence so KWin recomputes the flag and does
+a fresh modeset. It needs no root: `org.freedesktop.login1.chvt` is granted to
+an active local session, so the seat interface can be called directly.
+
+```sh
+SEAT=/org/freedesktop/login1/seat/seat0
+gdbus call --system --dest org.freedesktop.login1 --object-path $SEAT \
+      --method org.freedesktop.login1.Seat.SwitchTo 3
+sleep 3
+gdbus call --system --dest org.freedesktop.login1 --object-path $SEAT \
+      --method org.freedesktop.login1.Seat.SwitchTo 2
+```
+
+Verified 2026-07-30 23:12: both displays came back, the no-op apply then exited
+`0` silently, and `No QSGTexture` stopped entirely. KWin logged
+`Applying output configuration failed!` twice during the return and nothing
+after — transient re-establishment, not residual damage. `Ctrl+Alt+F3` followed
+by `Ctrl+Alt+F2` does the same thing from the keyboard.
+
+### Unplugging leaves the output programmed, and only a new compositor clears it
+
+A second, unrelated defect, reproduced deterministically on 2026-07-31: unplug
+the HDMI display and the connector reports `status=disconnected` while
+`enabled=enabled` stays. The discrete GPU then never reaches runtime D3 —
+`runtime_suspended_time` freezes to the millisecond — until the compositor
+process is replaced. KWin has already forgotten the output by then
+(`kscreen-doctor`: `Output with name or uuid HDMI-A-1 not found`), so nothing can
+ask it to disable what it no longer knows about.
+
+Everything below was measured here, in this state, with the cable out:
+
+| Attempt | Result |
+|---|---|
+| logind `Seat.SwitchTo` round-trip | connector unchanged, no suspend |
+| detach `fbcon` via `/sys/class/vtconsole/vtcon1/bind` | unchanged after 40s |
+| `org.kde.KWin.reconfigure` | unchanged |
+| `kscreen-doctor --dpms off` then `on` | unchanged |
+| `kscreen-doctor output.HDMI-A-1.disable` | impossible — output unknown to KWin |
+| `udevadm trigger --action=remove` on render node `renderD128` | unchanged |
+| ... and on the KMS node `card1` | unchanged |
+| **`SIGTERM` to the `kwin_wayland` child** | **cleared in 5s; `D3cold` 16s later** |
+
+Two notes on the negative results. `fbcon` is not `fbdev`: unbinding the console
+leaves the framebuffer *device* registered, so that test rules out the console
+and not the framebuffer.
+
+The udev route deserves more than "it did not work", because it is the one the
+KWin maintainer recommends in
+[bug 521814](https://bugs.kde.org/show_bug.cgi?id=521814) — "send a `remove` udev
+event for the GPU, then KWin will release all resources related to it". It was
+verified to have been *delivered*, not merely attempted:
+
+```text
+$ udevadm trigger --dry-run --verbose --action=remove --subsystem-match=drm \
+      --sysname-match=renderD128 --sysname-match=card1
+/sys/devices/pci0000:00/0000:00:01.1/0000:01:00.0/drm/card1
+/sys/devices/pci0000:00/0000:00:01.1/0000:01:00.0/drm/renderD128
+
+# udevadm monitor --udev --subsystem-match=drm, during the real trigger:
+UDEV [11269.235433] remove /…/0000:01:00.0/drm/renderD128 (drm)
+  ACTION=remove  SUBSYSTEM=drm  DEVNAME=/dev/dri/renderD128
+UDEV [11269.235630] remove /…/0000:01:00.0/drm/card1 (drm)
+  ACTION=remove  SUBSYSTEM=drm  DEVNAME=/dev/dri/card1
+```
+
+The events landed on the same netlink socket the compositor reads, with the
+right action and device name, and KWin logged nothing and changed nothing. So
+this is "arrived and had no effect", not "was never sent" — which is worth
+recording, because the reporter in that bug could not reproduce the maintainer's
+result either. Note also that `udevadm trigger` synthesises an event without
+removing the device: `/dev/dri/card1` and `/dev/dri/renderD128` stayed present
+the whole time, so nothing here tests what a genuine device removal would do.
+
+The framebuffer is ruled out separately, and more simply: `fb1`
+(`nvidia-drmdrmfb`) is still registered right now while the card sits in
+`D3cold`. An `options nvidia_drm fbdev=0` setting was built for this and then
+deleted, because the thing it would have removed is demonstrably not the thing
+holding the GPU. A user in the same bug chain also tried
+`nvidia-drm.modeset=1 nvidia-drm.fbdev=0` and reported no improvement.
+
+### The compositor's VRAM is not evidence, and asking for it changes the answer
+
+`nvidia-smi` attributes ~7 MiB to `kwin_wayland` as a `C+G` client. That is
+[bug 521814](https://bugs.kde.org/show_bug.cgi?id=521814) (dupes 521914, 522032),
+a Plasma 6.7 regression where `GpuManager::scanForRenderDevices()` opens every
+render node and enumerates Vulkan devices; KDE resolved it UPSTREAM against the
+vendor driver. The KWin maintainer states that the descriptors, `EGLDisplay` and
+`VkDevice` do **not** hold the GPU awake — and that `nvidia-smi` itself wakes it,
+so the tool falsifies the measurement it is used for.
+
+Confirmed here from both directions: the card reaches `D3cold` and accumulates
+suspend time *while* that 7 MiB is attributed to a live compositor. So the
+holder list is not a power verdict. Read `power/runtime_status`,
+`power_state` and `power/runtime_suspended_time`; they cost nothing and cannot
+wake the device.
+
+`KWIN_RENDER_NODES` lands upstream in Plasma 6.7.4 to bound which render nodes
+KWin opens, and its own commit message says Vulkan may still open others
+internally. Neither that nor anything else in that bug chain mentions the stale
+connector above.
+
+Rules this establishes:
+
+- Do not read a lit CRTC as a working display. `enabled`, a mode and a
+  registered `fb1` prove that the kernel accepted the commit, nothing more —
+  the same distinction the product already makes between a successful write and
+  a verified state.
+- Never let a vendor query be the instrument for a power question. `nvidia-smi`
+  wakes the device, so a reading taken through it can only ever say "awake".
+- Before blaming the multi-GPU present path, ask the compositor to apply a
+  no-op on the *integrated* output. A refusal there proves the fault is a
+  session/seat state problem, not cross-GPU buffer sharing. Diagnosing from the
+  render errors alone pointed at the wrong layer.
+
+- **That no-op apply is the only detector, and it is safe to use as one.**
+  Nothing else in the system reports the state. KWin's entire D-Bus surface was
+  enumerated while wedged: `/KWin` exposes only window and desktop methods,
+  `/Session` is session save/restore, and `/Compositor` reported
+  `active=true  compositingPossible=true  openGLIsBroken=false
+  compositingNotPossibleReason=""`. `kscreen-doctor` has no read-only
+  diagnostic mode and its `-o` printed a perfectly healthy configuration.
+  logind reported `Active=yes`. The flag lives in the compositor's memory only.
+
+  Measured on a *healthy* KWin 6.7.2: three consecutive
+  `kscreen-doctor output.eDP-2.scale.1.55` probes (the value it already had)
+  each exited `0`, left the reported configuration byte-identical, and produced
+  no kernel, DRM or compositor log activity — no modeset, no flicker. So the
+  probe costs nothing when things work and is decisive when they do not:
+
+  ```text
+  probe accepted → compositor healthy, do nothing
+  probe refused  → session state wedged, a VT round-trip clears it
+  ```
+
+  Keep it protocol-capability-shaped rather than desktop-named: KWin answers
+  through `kde-output-management-v2`, wlroots through
+  `zwlr_output_management_v1`, and Mutter has a genuinely read-only equivalent
+  in `ApplyMonitorsConfig` with the VERIFY method. Detecting which protocol a
+  compositor advertises is capability detection, which the cross-DE rule
+  permits; branching on `XDG_CURRENT_DESKTOP` is not.
+- The product observes this and must not act on it. There is no display-routing
+  repair to offer and no compositor to restart. `HdmiOnDiscrete` already says
+  the port belongs to the discrete GPU, which is the fact the user needs.
+- A VT round-trip is not a restart of the compositor, display manager or
+  session, so it does not fall under the root prohibition. It does make the
+  vendor driver drop and re-acquire DRM master, which on a driver with the
+  `nvidia_modeset` fault above is not risk-free — say so before running it.
 
 ## Kernel endpoint design and route ownership
 
@@ -694,7 +923,7 @@ readlink -f /lib/modules/"$(uname -r)"/updates/dkms/legionix-wmi-bridge.ko*
 
 A second partial-update mechanism was reproduced while several development
 sessions shared the worktree. `target/release/legionixd` was timestamped
-21:55:11, while the source branch that makes `--gpu-guard-boot` exit after the
+21:55:11, while the source branch that makes `--gpu-reconcile-boot` exit after the
 one-shot guard was written at 21:55:42. The local packager subsequently copied
 the older executable together with the newer systemd unit. At boot-guard
 pre-start the old executable ignored the argument, logged the complete hardware

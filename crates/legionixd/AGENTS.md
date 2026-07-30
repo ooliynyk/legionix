@@ -12,14 +12,30 @@ an active local session to manage settings without passwords.
   added or renamed means all three change in the same commit.
 - Never block the bus loop on hardware: slow firmware calls get their own
   thread/timeouts.
-- Interface changes are breaking for installed CLIs/GUIs; keep methods
-  backward compatible or version them.
+- The interface may change freely with a release — the repository owns every
+  consumer — but a rename or removal updates the D-Bus surface, both dist
+  policy files and every in-repo caller in the same commit.
 - `Status` is the explicit full snapshot and may inventory dGPU holders.
   `Telemetry` is the high-frequency read surface and must not walk
   `/proc/*/fd`; mutations still run their own fresh fail-closed preflight.
 - `ProfileTunables` is read-only. `ApplyProfileTunables` uses the existing
   manage action, runs off the bus loop under the global mutation lock, and
   must preserve core's all-record prevalidation and rollback semantics.
+- GPU methods are a thin mapping over `legionix_core::gpu`: `GpuState`
+  returns the domain snapshot as JSON, `RequestGpuMode` returns the outcome
+  (`already_active` / `applied` / `reboot_required`), `ReconcileGpu` reports
+  repairs, `ReprobeGpuDevices` re-probes the bus additively. The daemon adds
+  no safety gate of its own — the domain owns gates and firmware owns whether
+  a mode transition is accepted.
+- `--gpu-reconcile-boot` is the only reconciliation entry point and runs from
+  `ExecStartPre`, before the display manager; the GUI may also request it
+  through `ReconcileGpu`. Do not delete that `ExecStartPre` as redundant — the
+  daemon's own start does not reconcile. It removes only files earlier versions
+  installed and judges an earlier mode request; it never writes display
+  routing.
+- `GpuState` holds the mutation lock like every other GPU method: an
+  unsynchronized snapshot can pair pre-mutation topology with post-mutation
+  module state, and the GUI derives control availability from that pairing.
 
 ## Verification
 

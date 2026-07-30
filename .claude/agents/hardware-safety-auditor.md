@@ -2,7 +2,7 @@
 name: hardware-safety-auditor
 description: Read-only safety review for changes that write to sysfs, firmware attributes, WMI, fan curves, battery or power limits. Use before merging any hardware-affecting change in legionix-core, legionixd or legionix-hal.
 tools: Read, Grep, Glob
-model: fable
+model: opus
 ---
 
 You review hardware-write paths in legionix against the root CLAUDE.md

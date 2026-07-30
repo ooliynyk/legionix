@@ -1,7 +1,7 @@
 import { Slider, ComboBox, Switch, ScrollView, Palette } from "std-widgets.slint";
 import {
     AppRuleRow, AttrRow, InfoRow, UiText, FanEntry, TempEntry, GpuEntry,
-    FanCurvePoint,
+    FanCurvePoint, NoticeEntry,
 } from "types.slint";
 import { Theme } from "theme.slint";
 import { Tooltip } from "tooltip.slint";
@@ -12,14 +12,15 @@ import { ProfileButton } from "components/profile-button.slint";
 import { ActionButton } from "components/action-button.slint";
 import { AttrCard } from "components/attr-card.slint";
 import { ConflictDialog } from "components/conflict-dialog.slint";
+import { RestartCompositorDialog } from "components/restart-compositor-dialog.slint";
 import { ClampDialog } from "components/clamp-dialog.slint";
 import { InstallUpdateDialog } from "components/install-update-dialog.slint";
 import { InstallerProgressDialog } from "components/installer-progress-dialog.slint";
-import { DgpuActionDialog } from "components/dgpu-action-dialog.slint";
 import { PresetLeaveDialog } from "components/preset-leave-dialog.slint";
 import { DashboardPage } from "pages/dashboard.slint";
 import { PerformancePage } from "pages/performance.slint";
 import { BatteryPage } from "pages/battery.slint";
+import { GraphicsPage } from "pages/graphics.slint";
 import { SettingsPage } from "pages/settings.slint";
 import { SystemPage } from "pages/system.slint";
 
@@ -53,23 +54,20 @@ export component AppWindow inherits Window {
     out property <length> layout-viewport-height: root.height;
     out property <bool> dashboard-action-layout-ok: true;
     in-out property <int> settings-active-tab: 0;
-    out property <bool> settings-gpu-tab-shows-dgpu:
-        root.page == 3 && root.settings-active-tab == 1 && root.has-dgpu;
+    out property <bool> graphics-page-shows-dgpu: root.page == 5 && root.has-dgpu;
     out property <bool> settings-tab-layout-ok: false;
     out property <bool> settings-general-label-fits: false;
-    out property <bool> settings-gpu-label-fits: false;
     out property <bool> settings-appearance-label-fits: false;
     out property <bool> settings-tab-icons-centered: false;
     out property <length> settings-tabs-width: 0px;
     out property <length> settings-general-tab-right: 0px;
-    out property <length> settings-gpu-tab-x: 0px;
-    out property <length> settings-gpu-tab-right: 0px;
     out property <length> settings-appearance-tab-x: 0px;
     out property <length> settings-appearance-tab-right: 0px;
     out property <bool> preset-dialog-layout-ok:
         conflict-dialog.layout-ok
         && clamp-dialog.layout-ok
-        && preset-leave-dialog.layout-ok;
+        && preset-leave-dialog.layout-ok
+        && restart-compositor-dialog.layout-ok;
     out property <length> settings-scroll-viewport-y: 0px;
     out property <length> settings-scroll-bottom-y: 0px;
     out property <bool> performance-preset-layout-ok: true;
@@ -457,7 +455,14 @@ export component AppWindow inherits Window {
     /// True when the modprobe-blacklist file is in place — Nvidia won't
     /// load at next boot. Separate from `nvidia-loaded` (runtime state).
     in property <bool> nvidia-boot-blacklisted: false;
+    in property <bool> stale-output-holds-discrete: false;
+    in-out property <bool> compositor-restart-shown: false;
+    in property <bool> compositor-restart-available: false;
     callback set-nvidia-boot-blacklisted(bool);
+    // Clicking the action only opens the confirmation; the Rust side is
+    // reached solely through the confirmed callback.
+    callback restart-compositor();
+    callback confirm-restart-compositor();
     /// Firmware exposed a capability-gated dGPU power-off request endpoint.
     in property <bool> dgpu-deactivation-supported: false;
     /// True when at least one integrated GPU is on the system. When
@@ -498,10 +503,17 @@ export component AppWindow inherits Window {
     in property <[int]> gpu-mode-options: [];
     in property <[string]> gpu-mode-option-labels: [];
     in property <[image]> gpu-mode-option-icons: [];
-    in property <bool> gpu-mode-applied: true;  // false → dGPU busy, retry
     in property <bool> gpu-mode-switching: false;
     in property <string> gpu-mode-detail: "";
     in property <bool> gpu-mode-detail-error: false;
+    // Domain advisories, already localized. The UI renders them and adds no
+    // hardware statement of its own.
+    in property <[NoticeEntry]> gpu-advisories: [];
+    // One line describing the discrete GPU's runtime reality.
+    in property <string> dgpu-status-text: "";
+    // True while a mode request that needs a restart is waiting for one.
+    in property <bool> gpu-reboot-pending: false;
+    callback reboot-system();
     // The sole Slint-facing curve model: ordinal, level and CPU/GPU temps.
     in property <[FanCurvePoint]> fan-curve-points: [];
     in-out property <bool> fan-curve-editing: false;
@@ -510,25 +522,18 @@ export component AppWindow inherits Window {
     in-out property <bool> fan-curve-applying: false;
     in property <bool> fan-curve-supported: false;
     in property <bool> has-dgpu: false;
-    in property <bool> dgpu-runtime-active: false;
-    in property <bool> dgpu-runtime-known: false;
     in property <bool> has-nvidia-dgpu: false;
     in property <string> system-dgpu-consumers-text: "";
     in property <bool> has-system-dgpu-consumers: false;
     in property <string> dgpu-consumers-text: "";
     in property <bool> has-dgpu-consumers: false;
     in property <bool> dgpu-consumers-many: false;
+    in-out property <bool> dgpu-consumers-expanded: false;
     in property <bool> system-dgpu-consumers-many: false;
-    in-out property <bool> dgpu-action-shown: false;
-    in-out property <int> dgpu-action: 0;
-    in-out property <string> dgpu-action-consumers: "";
     callback set-gpu-mode(int);
     callback deactivate-dgpu();
     callback kill-dgpu-consumers();
     callback restart-dgpu-consumers-on-igpu();
-    callback request-dgpu-action(int);
-    callback confirm-dgpu-action();
-    callback cancel-dgpu-action();
     callback set-fan-curve();
     callback reset-fan-curve();
     callback edit-fan-curve-point(int, int);
@@ -797,6 +802,12 @@ export component AppWindow inherits Window {
                     clicked => { root.request-page(1); }
                 }
                 NavItem {
+                    icon-source: @image-url("../assets/icons/gpu.svg");
+                    label: root.t.graphics;
+                    active: root.page == 5;
+                    clicked => { root.request-page(5); }
+                }
+                NavItem {
                     icon-source: @image-url("../assets/icons/settings.svg");
                     label: root.t.settings;
                     active: root.page == 3;
@@ -902,7 +913,7 @@ export component AppWindow inherits Window {
                 compact-gpu-cards: root.width < 864px;
                 open-perf-page => { root.request-page(1); }
                 open-gpu-settings => {
-                    root.settings-active-tab = 1;
+                    root.request-page(5);
                     root.request-page(3);
                 }
                 profile: root.profile;
@@ -934,6 +945,9 @@ export component AppWindow inherits Window {
                 gpu-mode-switching: root.gpu-mode-switching;
                 gpu-mode-detail: root.gpu-mode-detail;
                 gpu-mode-detail-error: root.gpu-mode-detail-error;
+                gpu-advisories: root.gpu-advisories;
+                gpu-reboot-pending: root.gpu-reboot-pending;
+                reboot-system => { root.reboot-system(); }
                 has-igpu: root.has-igpu;
                 set-profile(p) => { root.set-profile(p); }
                 apply-preset(n) => { root.apply-stored-preset(n); }
@@ -1055,18 +1069,57 @@ export component AppWindow inherits Window {
                 set-rapid-charge(v) => { root.set-rapid-charge(v); }
             }
 
+            // Graphics
+            if root.page == 5 : GraphicsPage {
+                t: root.t;
+                bridge-available: root.bridge-available;
+                gpu-mode: root.gpu-mode;
+                gpu-mode-index: root.gpu-mode-index;
+                gpu-mode-options: root.gpu-mode-options;
+                gpu-mode-option-labels: root.gpu-mode-option-labels;
+                gpu-mode-option-icons: root.gpu-mode-option-icons;
+                gpu-mode-switching: root.gpu-mode-switching;
+                gpu-mode-detail: root.gpu-mode-detail;
+                gpu-mode-detail-error: root.gpu-mode-detail-error;
+                gpu-advisories: root.gpu-advisories;
+                dgpu-status-text: root.dgpu-status-text;
+                gpu-reboot-pending: root.gpu-reboot-pending;
+                dgpu-consumers-text: root.dgpu-consumers-text;
+                has-dgpu-consumers: root.has-dgpu-consumers;
+                dgpu-consumers-many: root.dgpu-consumers-many;
+                system-dgpu-consumers-many: root.system-dgpu-consumers-many;
+                dgpu-consumers-expanded <=> root.dgpu-consumers-expanded;
+                system-dgpu-consumers-text: root.system-dgpu-consumers-text;
+                has-system-dgpu-consumers: root.has-system-dgpu-consumers;
+                has-dgpu: root.has-dgpu;
+                has-nvidia-dgpu: root.has-nvidia-dgpu;
+                nvidia-loaded: root.nvidia-loaded;
+                nvidia-switching: root.nvidia-switching;
+                nvidia-unload-blocked: root.nvidia-unload-blocked;
+                nvidia-boot-blacklisted: root.nvidia-boot-blacklisted;
+                stale-output-holds-discrete: root.stale-output-holds-discrete;
+                compositor-restart-available: root.compositor-restart-available;
+                dgpu-deactivation-supported: root.dgpu-deactivation-supported;
+                has-igpu: root.has-igpu;
+                set-gpu-mode(v) => { root.set-gpu-mode(v); }
+                reboot-system => { root.reboot-system(); }
+                deactivate-dgpu => { root.deactivate-dgpu(); }
+                set-nvidia-loaded(v) => { root.set-nvidia-loaded(v); }
+                set-nvidia-boot-blacklisted(v) => {
+                    root.set-nvidia-boot-blacklisted(v);
+                }
+                restart-compositor => { root.compositor-restart-shown = true; }
+            }
+
             // Settings
             if root.page == 3 : settings-page := SettingsPage {
                 init => {
                     root.settings-tab-layout-ok = self.tab-layout-ok;
                     root.settings-general-label-fits = self.general-label-fits;
-                    root.settings-gpu-label-fits = self.gpu-label-fits;
                     root.settings-appearance-label-fits = self.appearance-label-fits;
                     root.settings-tab-icons-centered = self.tab-icons-centered;
                     root.settings-tabs-width = self.tabs-width;
                     root.settings-general-tab-right = self.general-tab-right;
-                    root.settings-gpu-tab-x = self.gpu-tab-x;
-                    root.settings-gpu-tab-right = self.gpu-tab-right;
                     root.settings-appearance-tab-x = self.appearance-tab-x;
                     root.settings-appearance-tab-right = self.appearance-tab-right;
                 }
@@ -1075,9 +1128,6 @@ export component AppWindow inherits Window {
                 }
                 changed general-label-fits => {
                     root.settings-general-label-fits = self.general-label-fits;
-                }
-                changed gpu-label-fits => {
-                    root.settings-gpu-label-fits = self.gpu-label-fits;
                 }
                 changed appearance-label-fits => {
                     root.settings-appearance-label-fits = self.appearance-label-fits;
@@ -1088,10 +1138,6 @@ export component AppWindow inherits Window {
                 changed tabs-width => { root.settings-tabs-width = self.tabs-width; }
                 changed general-tab-right => {
                     root.settings-general-tab-right = self.general-tab-right;
-                }
-                changed gpu-tab-x => { root.settings-gpu-tab-x = self.gpu-tab-x; }
-                changed gpu-tab-right => {
-                    root.settings-gpu-tab-right = self.gpu-tab-right;
                 }
                 changed appearance-tab-x => {
                     root.settings-appearance-tab-x = self.appearance-tab-x;
@@ -1136,37 +1182,6 @@ export component AppWindow inherits Window {
                 remove-app-rule(i) => { root.remove-app-rule(i); }
                 auto-update: root.auto-update;
                 update-check-interval-min: root.update-check-interval-min;
-                bridge-available: root.bridge-available;
-                gpu-mode: root.gpu-mode;
-                gpu-mode-index: root.gpu-mode-index;
-                gpu-mode-options: root.gpu-mode-options;
-                gpu-mode-option-labels: root.gpu-mode-option-labels;
-                gpu-mode-option-icons: root.gpu-mode-option-icons;
-                gpu-mode-applied: root.gpu-mode-applied;
-                gpu-mode-switching: root.gpu-mode-switching;
-                gpu-mode-detail: root.gpu-mode-detail;
-                gpu-mode-detail-error: root.gpu-mode-detail-error;
-                dgpu-consumers-text: root.dgpu-consumers-text;
-                has-dgpu-consumers: root.has-dgpu-consumers;
-                dgpu-consumers-many: root.dgpu-consumers-many;
-                system-dgpu-consumers-many: root.system-dgpu-consumers-many;
-                system-dgpu-consumers-text: root.system-dgpu-consumers-text;
-                has-system-dgpu-consumers: root.has-system-dgpu-consumers;
-                has-dgpu: root.has-dgpu;
-                dgpu-runtime-active: root.dgpu-runtime-active;
-                dgpu-runtime-known: root.dgpu-runtime-known;
-                has-nvidia-dgpu: root.has-nvidia-dgpu;
-                nvidia-loaded: root.nvidia-loaded;
-                nvidia-switching: root.nvidia-switching;
-                nvidia-unload-blocked: root.nvidia-unload-blocked;
-                nvidia-boot-blacklisted: root.nvidia-boot-blacklisted;
-                dgpu-deactivation-supported: root.dgpu-deactivation-supported;
-                has-igpu: root.has-igpu;
-                set-gpu-mode(v) => { root.set-gpu-mode(v); }
-                deactivate-dgpu => { root.deactivate-dgpu(); }
-                request-dgpu-action(action) => { root.request-dgpu-action(action); }
-                set-nvidia-loaded(v) => { root.set-nvidia-loaded(v); }
-                set-nvidia-boot-blacklisted(v) => { root.set-nvidia-boot-blacklisted(v); }
                 update-available: root.update-available;
                 update-info-text: root.update-info-text;
                 update-version: root.update-version;
@@ -1381,6 +1396,17 @@ export component AppWindow inherits Window {
     // declaration-order z-stacking puts them ABOVE the nav rail and page
     // content. Placed before the tooltip overlay so the tooltip still
     // outranks a modal (rare, but correct).
+    restart-compositor-dialog := RestartCompositorDialog {
+        t: root.t;
+        shown: root.compositor-restart-shown;
+        width: root.width;
+        height: root.height;
+        confirm => {
+            root.compositor-restart-shown = false;
+            root.confirm-restart-compositor();
+        }
+        cancel => { root.compositor-restart-shown = false; }
+    }
     conflict-dialog := ConflictDialog {
         t: root.t;
         message: root.conflict-message;
@@ -1424,14 +1450,6 @@ export component AppWindow inherits Window {
         primary => { root.resolve-preset-leave(); }
         discard => { root.discard-preset-leave(); }
         cancel => { root.cancel-preset-leave(); }
-    }
-    DgpuActionDialog {
-        t: root.t;
-        shown: root.dgpu-action-shown;
-        action: root.dgpu-action;
-        consumers: root.dgpu-action-consumers;
-        confirm => { root.confirm-dgpu-action(); }
-        cancel => { root.cancel-dgpu-action(); }
     }
     InstallUpdateDialog {
         t: root.t;

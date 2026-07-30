@@ -3119,6 +3119,7 @@ dependencies = [
  "flexi_logger",
  "legionix-core",
  "log",
+ "serde",
  "serde_json",
  "zbus",
  "zbus_polkit",

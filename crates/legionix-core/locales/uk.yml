@@ -5,6 +5,7 @@ nav:
   performance: Продуктивність
   battery: Живлення і батарея
   system: Система
+  graphics: Відеокарта
   settings: Налаштування
 
 app:
@@ -20,8 +21,6 @@ card:
   gpu_active: Активна (D0)
   gpu_suspended: Призупинена (D3)
   gpu_state_unknown: Runtime-стан змінюється або недоступний
-  gpu_igpu_only: Драйвер NVIDIA не прив’язаний до цієї GPU
-  gpu_igpu_only_active: "Активна зараз — обрано policy «Тільки iGPU»"
   nvme: NVMe
   power: Живлення
   charge: Заряд
@@ -106,7 +105,6 @@ battery:
 
 settings:
   general: Загальні
-  gpu: Відеокарта
   appearance: Оформлення
   language: Мова
   language_desc: Мова інтерфейсу.
@@ -149,7 +147,6 @@ settings:
   update_interval: Інтервал перевірки
   dashboard_refresh_interval: Частота оновлення Dashboard
   dashboard_refresh_interval_desc: Як часто оновлювати показники на Dashboard.
-  auto_apply_preset_desc: "Коли перемикаєте профіль на Custom — автоматично повторно застосовує активний пресет. Firmware іноді скидає лімити при виході з Custom; цей перемикач їх відновлює без ручного натискання Apply. Кожен перехід у Custom викликає polkit-запит."
   check_now: Перевірити зараз
   update_available: "Доступне оновлення: %{tag} (%{date})"
   update_available_label: "Доступне оновлення:"
@@ -168,33 +165,39 @@ system:
   copied_row: "Скопійовано: %{name}"
   copied_all: Системну інформацію скопійовано
   dgpu_group: Дискретна GPU
-  dgpu_group_desc: "Окремо показує policy firmware і фактичний runtime-стан дискретної GPU."
-  dgpu_runtime_active: Активна (D0)
-  dgpu_runtime_suspended: Призупинена (D3)
-  dgpu_igpu_only_active: "Policy «Тільки iGPU» обрано, але NVIDIA досі прив’язана до драйвера й активна в цій сесії. Legionix не опитує nvidia-smi в цьому режимі. Від’єднай зовнішні дисплеї та перезапусти сесію або ноутбук."
+  dgpu_group_desc: "Прив’язка драйвера і стан живлення PCI дискретної GPU — одним станом."
   gpu_mode: Режим GPU
-  gpu_mode_desc: "Політика, яку прошивка оголосила для цього ноутбука. Це не поточний стан живлення NVIDIA. Вхід у режим «Тільки dGPU» і вихід із нього ставляться в чергу на наступне завантаження."
+  gpu_mode_desc: "Політика, яку прошивка оголосила для цього ноутбука. «Гібридний» і «Авто» діють одразу; вхід у «Тільки iGPU» чи «Тільки dGPU» і вихід із них потребують перезавантаження."
+  gpu_mode_sending: "Надсилаємо прошивці запит зміни режиму GPU…"
+  gpu_mode_already_active: "Режим «%{mode}» уже активний; нічого не записувалось."
+  gpu_mode_applied_now: "Прошивка прийняла «%{mode}»; режим діє в цьому завантаженні."
+  gpu_mode_needs_reboot: "Прошивка прийняла «%{mode}». Режим подіє після перезавантаження."
+  dgpu_reboot_action: Перезавантажити
+  dgpu_absent: Дискретної GPU немає
+  dgpu_state_active: Активна (D0)
+  dgpu_state_suspended: Призупинена (D3)
+  dgpu_state_driverless: "Під живленням, драйвер не прив’язаний"
+  dgpu_state_off_by_policy: "Вимкнена — політика «Тільки iGPU»"
+  dgpu_state_awaiting_restart: "Повернеться після перезавантаження"
+  dgpu_state_unknown: Стан змінюється або недоступний
+  gpu_advisory_reboot_required: "Режим «%{mode}» записано в прошивку; перезавантаж, щоб маршрут дисплеїв змінився."
+  gpu_advisory_driver_unbound: "Дискретна GPU має живлення, але без драйвера — її виходи не працюють. Перезавантаження це виправляє."
+  gpu_advisory_discrete_off_by_policy: "Дискретна GPU не використовується, бо активний режим «%{mode}». Так цей режим і має працювати."
+  gpu_advisory_hdmi_on_discrete: "HDMI розведений на дискретну GPU. У режимі «Тільки iGPU» підключай зовнішній монітор через USB-C."
+  gpu_advisory_desktop_on_discrete: "Прошивка зробила дискретну GPU основною для завантаження, тож робочий стіл рендериться на ній."
+  gpu_advisory_blacklist_conflict: "Режим «%{mode}» потребує драйвера NVIDIA, але він заблокований для наступних завантажень."
+  gpu_advisory_expectation_unmet: "Запитували «%{requested}», але після перезавантаження прошивка повідомляє «%{actual}»."
+  gpu_reconcile_met: "Запитаний режим GPU тепер активний: %{mode}."
   gpu_mode_hybrid: Гібридний
   gpu_mode_igpu_only: Тільки iGPU
   gpu_mode_auto: Авто
   gpu_mode_dgpu_only: Тільки dGPU
-  gpu_mode_pending: "Надсилаємо прошивці запит зміни режиму GPU…"
-  gpu_mode_confirmed: "Прошивка прийняла запит: %{mode}. Поточне завантаження може показувати старий маршрут; перезавантаж ноутбук, щоб застосувати й перевірити новий."
   deactivate_dgpu: Вимкнути дискретну GPU
-  deactivate_dgpu_desc: "Попросити BIOS вимкнути дискретну GPU якщо зараз ніхто її не використовує."
-  deactivate_dgpu_action: Вимкнути зараз
-  dgpu_deactivation_requested: "Прошивка отримала запит на деактивацію dGPU. Фактичне вимкнення живлення залежить від активних драйверів і програм."
   dgpu_consumers: Додатки що юзають dGPU
   dgpu_system_consumers: "Системні/сесійні утримувачі (їх небезпечно закривати тут)"
   dgpu_no_consumers: Наразі жоден додаток не тримає dGPU відкритою.
   dgpu_show_all: Показати всі
   dgpu_show_less: Згорнути
-  dgpu_kill: Закрити додатки
-  dgpu_restart_on_igpu: Перезапустити на iGPU
-  dgpu_deactivate_menu: "Попросити firmware вимкнути dGPU ▾"
-  dgpu_deactivate_plain: Надіслати запит firmware
-  dgpu_deactivate_kill: Закрити додатки й надіслати запит
-  dgpu_deactivate_restart: Перезапустити на iGPU й надіслати запит
   dgpu_driver: Драйвер NVIDIA
   dgpu_driver_desc: "Керування драйвером NVIDIA у поточній сесії та під час наступних завантажень."
   dgpu_power: Поточна сесія
@@ -206,12 +209,11 @@ system:
   dgpu_blacklist_desc: "Не завантажувати драйвер NVIDIA після наступних перезапусків. Створює blacklist у /etc/modprobe.d; вимкнення перемикача знову дозволить завантаження драйвера під час наступного старту."
   dgpu_blacklist_needs_reboot: "Увімкнено — перезавантажся щоб застосувати."
   dgpu_no_igpu_warning: "Інтегрованої GPU не виявлено. Вимкнення дискретної залишило б систему без відображення — контроли заблоковано."
-  dgpu_already_off: "Дискретна GPU вже вимкнена — нічого деактивовувати."
-  dgpu_confirm_title: "Закрити додатки, що використовують dGPU?"
-  dgpu_confirm_close_message: "Надішле SIGTERM кореневим процесам зі списку, а потім попросить BIOS вимкнути dGPU. Незбережені дані можуть бути втрачені."
-  dgpu_confirm_restart_message: "Закриє кореневі процеси зі списку, спробує перезапустити їх без NVIDIA PRIME-змінних, а потім попросить BIOS вимкнути dGPU. Незбережені дані можуть бути втрачені; перезапуск не гарантований."
-  dgpu_confirm_close: "Закрити й вимкнути"
-  dgpu_confirm_restart: "Перезапустити на iGPU й вимкнути"
+  gpu_stale_output: "Зовнішній екран на %{outputs} відключено, але сеанс робочого стола досі тримає цей вихід відкритим. Дискретна відеокарта лишається під живленням до перезапуску сеансу."
+  gpu_restart_compositor: Перезапустити стіл
+  gpu_restart_compositor_confirm: "Перезапускає оболонку робочого стола, щоб звільнити дискретну відеокарту. Заміряно на цьому столі: більшість програм KDE та Qt перепідключаються й продовжують працювати, панелі повертаються самі за кілька секунд, а вікно Legionix закривається й відкривається знову. Програми, що працюють через Xwayland, таки закриваються — тож спершу збережи незбережене. Сам сеанс і вхід у систему лишаються недоторканими."
+  gpu_restart_compositor_done: "Робочий стіл перезапущено; дискретна відеокарта знову може знімати живлення."
+  gpu_restart_compositor_unavailable: "Цей стіл не тримає композитор під наглядачем, тому його перезапуск завершив би сеанс."
 installer:
   title: Застосовуємо оновлення
   step_of: "Крок %{n} з %{total}"

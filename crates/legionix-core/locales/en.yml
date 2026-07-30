@@ -5,6 +5,7 @@ nav:
   performance: Performance
   battery: Power & Battery
   system: System
+  graphics: Graphics
   settings: Settings
 
 app:
@@ -20,8 +21,6 @@ card:
   gpu_active: Active (D0)
   gpu_suspended: Suspended (D3)
   gpu_state_unknown: Runtime state changing or unavailable
-  gpu_igpu_only: NVIDIA driver is not bound to this GPU
-  gpu_igpu_only_active: "Active now — iGPU-only policy selected"
   nvme: NVMe
   power: Power
   charge: Charge
@@ -106,7 +105,6 @@ battery:
 
 settings:
   general: General
-  gpu: Graphics
   appearance: Appearance
   language: Language
   language_desc: Interface language.
@@ -167,33 +165,39 @@ system:
   copied_row: "Copied: %{name}"
   copied_all: System information copied
   dgpu_group: Discrete GPU
-  dgpu_group_desc: "Shows firmware policy and the discrete GPU's actual runtime state separately."
-  dgpu_runtime_active: Active (D0)
-  dgpu_runtime_suspended: Suspended (D3)
-  dgpu_igpu_only_active: "iGPU-only policy is selected, but NVIDIA is still driver-bound and active in this session. Legionix does not poll nvidia-smi in this mode. Disconnect external displays and restart the session or laptop."
+  dgpu_group_desc: "Driver binding and PCI power state of the discrete GPU, reported as one state."
   gpu_mode: GPU mode
-  gpu_mode_desc: "Policy advertised by this laptop's firmware. This is not NVIDIA's current power state. Entering or leaving dGPU-only is queued for the next boot."
+  gpu_mode_desc: "Policy advertised by this laptop's firmware. Hybrid and Auto take effect immediately; entering or leaving iGPU-only or dGPU-only needs a restart."
+  gpu_mode_sending: "Sending the firmware GPU-mode request…"
+  gpu_mode_already_active: "%{mode} is already the active GPU mode; nothing was written."
+  gpu_mode_applied_now: "Firmware accepted %{mode}; it is in effect for this boot."
+  gpu_mode_needs_reboot: "Firmware accepted %{mode}. It takes effect after a restart."
+  dgpu_reboot_action: Restart now
+  dgpu_absent: No discrete GPU present
+  dgpu_state_active: Active (D0)
+  dgpu_state_suspended: Suspended (D3)
+  dgpu_state_driverless: "Powered, no driver bound"
+  dgpu_state_off_by_policy: "Off — iGPU-only policy"
+  dgpu_state_awaiting_restart: "Returns after a restart"
+  dgpu_state_unknown: State changing or unavailable
+  gpu_advisory_reboot_required: "%{mode} is written to firmware; restart to switch the display route."
+  gpu_advisory_driver_unbound: "The discrete GPU has power but no driver, so its outputs stay dark. A restart restores it."
+  gpu_advisory_discrete_off_by_policy: "The discrete GPU is unused because %{mode} is active. That is this mode working as intended."
+  gpu_advisory_hdmi_on_discrete: "HDMI is wired to the discrete GPU. In iGPU-only mode use USB-C for an external display."
+  gpu_advisory_desktop_on_discrete: "Firmware made the discrete GPU the boot display, so the desktop renders on it."
+  gpu_advisory_blacklist_conflict: "%{mode} needs the NVIDIA driver, but it is blocked for future boots."
+  gpu_advisory_expectation_unmet: "%{requested} was requested, but firmware reports %{actual} after the restart."
+  gpu_reconcile_met: "The requested GPU mode is now active: %{mode}."
   gpu_mode_hybrid: Hybrid
   gpu_mode_igpu_only: iGPU-only
   gpu_mode_auto: Auto
   gpu_mode_dgpu_only: dGPU-only
-  gpu_mode_pending: "Sending the firmware GPU-mode request…"
-  gpu_mode_confirmed: "Firmware accepted: %{mode}. The current boot may keep showing the old route; reboot to apply and verify it."
   deactivate_dgpu: Deactivate discrete GPU
-  deactivate_dgpu_desc: "Ask BIOS to power down the discrete GPU if nothing is using it right now."
-  deactivate_dgpu_action: Deactivate now
-  dgpu_deactivation_requested: "Firmware received the dGPU deactivation request. Actual power-off depends on active drivers and applications."
   dgpu_consumers: Apps using dGPU
   dgpu_system_consumers: "System/session holders (not safe to close here)"
   dgpu_no_consumers: No application currently holds the dGPU open.
   dgpu_show_all: Show all
   dgpu_show_less: Show less
-  dgpu_kill: Kill apps
-  dgpu_restart_on_igpu: Restart on iGPU
-  dgpu_deactivate_menu: "Ask firmware to power off dGPU ▾"
-  dgpu_deactivate_plain: Send firmware request
-  dgpu_deactivate_kill: Close apps + send request
-  dgpu_deactivate_restart: Restart on iGPU + send request
   dgpu_driver: NVIDIA driver
   dgpu_driver_desc: "Control the NVIDIA driver for the current session and future boots."
   dgpu_power: Current session
@@ -205,12 +209,11 @@ system:
   dgpu_blacklist_desc: "Keep the NVIDIA driver unloaded after future boots. This writes a blacklist in /etc/modprobe.d; turning the switch off permits loading again on the next boot."
   dgpu_blacklist_needs_reboot: "Enabled — reboot to take effect."
   dgpu_no_igpu_warning: "No integrated GPU detected. Disabling the discrete GPU would leave no display device — controls are locked."
-  dgpu_already_off: "Discrete GPU is already off — nothing to deactivate."
-  dgpu_confirm_title: "Close apps using the dGPU?"
-  dgpu_confirm_close_message: "This sends SIGTERM to the listed app roots, then asks BIOS to deactivate the dGPU. Unsaved work may be lost."
-  dgpu_confirm_restart_message: "This closes the listed app roots, attempts to relaunch them without NVIDIA PRIME variables, then asks BIOS to deactivate the dGPU. Unsaved work may be lost; relaunch is best-effort."
-  dgpu_confirm_close: "Close apps and deactivate"
-  dgpu_confirm_restart: "Restart on iGPU and deactivate"
+  gpu_stale_output: "The external display on %{outputs} was unplugged, but the desktop session still holds that output open. The discrete GPU stays powered until the session restarts."
+  gpu_restart_compositor: Restart the desktop
+  gpu_restart_compositor_confirm: "Restarts the desktop shell to release the discrete GPU. Measured on this desktop: most KDE and Qt applications reconnect and keep running, the panels come back by themselves within seconds, and the Legionix window closes and reopens. Applications running through Xwayland do close, so save unsaved work first. The session itself and your login are untouched."
+  gpu_restart_compositor_done: "Desktop restarted; the discrete GPU can power down again."
+  gpu_restart_compositor_unavailable: "This desktop does not run its compositor under a supervisor, so restarting it would end the session."
 installer:
   title: Applying update
   step_of: "Step %{n} of %{total}"

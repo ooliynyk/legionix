@@ -1,0 +1,137 @@
+import { ScrollView } from "std-widgets.slint";
+import { NoticeEntry, UiText } from "../types.slint";
+import { Theme } from "../theme.slint";
+import { Icon } from "../components/icon.slint";
+import { SettingsGpu } from "../components/settings-gpu.slint";
+
+// Graphics is a first-class navigation page directly below Performance: GPU
+// mode, discrete-GPU state and driver lifecycle are hardware controls, not
+// application preferences, so they no longer live behind a Settings tab.
+export component GraphicsPage inherits Rectangle {
+    min-width: 0px;
+    in property <UiText> t;
+
+    in property <bool> bridge-available: false;
+    in property <int> gpu-mode: 0;
+    in property <int> gpu-mode-index: 0;
+    in property <[int]> gpu-mode-options: [];
+    in property <[string]> gpu-mode-option-labels: [];
+    in property <[image]> gpu-mode-option-icons: [];
+    in property <bool> gpu-mode-switching: false;
+    in property <string> gpu-mode-detail: "";
+    in property <bool> gpu-mode-detail-error: false;
+    in property <[NoticeEntry]> gpu-advisories: [];
+    in property <string> dgpu-status-text: "";
+    in property <bool> gpu-reboot-pending: false;
+    in property <string> dgpu-consumers-text: "";
+    in property <bool> has-dgpu-consumers: false;
+    in property <bool> dgpu-consumers-many: false;
+    in property <bool> system-dgpu-consumers-many: false;
+    in-out property <bool> dgpu-consumers-expanded: false;
+    in property <string> system-dgpu-consumers-text: "";
+    in property <bool> has-system-dgpu-consumers: false;
+    in property <bool> has-dgpu: false;
+    in property <bool> has-nvidia-dgpu: false;
+    in property <bool> nvidia-loaded: true;
+    in property <bool> nvidia-switching: false;
+    in property <bool> nvidia-unload-blocked: false;
+    in property <bool> nvidia-boot-blacklisted: false;
+    in property <bool> stale-output-holds-discrete: false;
+    in property <bool> compositor-restart-available: false;
+    in property <bool> dgpu-deactivation-supported: false;
+    in property <bool> has-igpu: true;
+    callback set-gpu-mode(int);
+    callback reboot-system();
+    callback deactivate-dgpu();
+    callback set-nvidia-loaded(bool);
+    callback set-nvidia-boot-blacklisted(bool);
+    callback restart-compositor();
+
+    // Paint an opaque page-sized surface: switching the page index alone does
+    // not guarantee every renderer invalidates the previous page's pixels.
+    background: Theme.bg-app;
+
+    VerticalLayout {
+        min-width: 0px;
+        width: parent.width;
+        height: parent.height;
+        padding: Theme.page-padding;
+        spacing: Theme.page-spacing;
+
+        HorizontalLayout {
+            height: 42px;
+            spacing: 12px;
+            Rectangle {
+                width: 38px;
+                height: 38px;
+                border-radius: 11px;
+                background: Theme.settings-tab-icon-bg;
+                Icon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    source: @image-url("../../assets/icons/gpu.svg");
+                    tint: Theme.accent;
+                    size: 20px;
+                }
+            }
+            Text {
+                min-width: 0px;
+                horizontal-stretch: 1;
+                text: root.t.graphics;
+                color: Theme.text-primary;
+                font-size: Theme.font-heading;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                min-width: 0px;
+                spacing: Theme.control-gap;
+                SettingsGpu {
+                    t: root.t;
+                    bridge-available: root.bridge-available;
+                    gpu-mode: root.gpu-mode;
+                    gpu-mode-index: root.gpu-mode-index;
+                    gpu-mode-options: root.gpu-mode-options;
+                    gpu-mode-option-labels: root.gpu-mode-option-labels;
+                    gpu-mode-option-icons: root.gpu-mode-option-icons;
+                    gpu-mode-switching: root.gpu-mode-switching;
+                    gpu-mode-detail: root.gpu-mode-detail;
+                    gpu-mode-detail-error: root.gpu-mode-detail-error;
+                    gpu-advisories: root.gpu-advisories;
+                    dgpu-status-text: root.dgpu-status-text;
+                    gpu-reboot-pending: root.gpu-reboot-pending;
+                    dgpu-consumers-text: root.dgpu-consumers-text;
+                    has-dgpu-consumers: root.has-dgpu-consumers;
+                    dgpu-consumers-many: root.dgpu-consumers-many;
+                    system-dgpu-consumers-many: root.system-dgpu-consumers-many;
+                    dgpu-consumers-expanded <=> root.dgpu-consumers-expanded;
+                    system-dgpu-consumers-text: root.system-dgpu-consumers-text;
+                    has-system-dgpu-consumers: root.has-system-dgpu-consumers;
+                    has-dgpu: root.has-dgpu;
+                    has-nvidia-dgpu: root.has-nvidia-dgpu;
+                    nvidia-loaded: root.nvidia-loaded;
+                    nvidia-switching: root.nvidia-switching;
+                    nvidia-unload-blocked: root.nvidia-unload-blocked;
+                    nvidia-boot-blacklisted: root.nvidia-boot-blacklisted;
+                    stale-output-holds-discrete: root.stale-output-holds-discrete;
+                    compositor-restart-available: root.compositor-restart-available;
+                    dgpu-deactivation-supported: root.dgpu-deactivation-supported;
+                    has-igpu: root.has-igpu;
+                    set-gpu-mode(mode) => { root.set-gpu-mode(mode); }
+                    reboot-system => { root.reboot-system(); }
+                    deactivate-dgpu => { root.deactivate-dgpu(); }
+                    set-nvidia-loaded(v) => { root.set-nvidia-loaded(v); }
+                    set-nvidia-boot-blacklisted(v) => {
+                        root.set-nvidia-boot-blacklisted(v);
+                    }
+                    restart-compositor => { root.restart-compositor(); }
+                }
+            }
+        }
+    }
+}

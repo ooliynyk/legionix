@@ -432,8 +432,19 @@ fn seed_mock_state(app: &AppWindow) {
     app.set_has_igpu(true);
     app.set_has_dgpu(true);
     app.set_has_nvidia_dgpu(true);
-    app.set_dgpu_runtime_known(true);
-    app.set_dgpu_runtime_active(true);
+    app.set_dgpu_status_text("Active (D0)".into());
+    // One advisory of each tone, so the browser lab shows how the domain's
+    // statements render without inventing hardware facts.
+    app.set_gpu_advisories(ModelRc::new(VecModel::from(vec![
+        NoticeEntry {
+            text: "HDMI is wired to the discrete GPU. In iGPU-only mode use USB-C for an external display.".into(),
+            tone: 1,
+        },
+        NoticeEntry {
+            text: "The discrete GPU has power but no driver, so its outputs stay dark. A restart restores it.".into(),
+            tone: 2,
+        },
+    ])));
     app.set_nvidia_loaded(true);
     app.set_nvidia_unload_blocked(true);
     app.set_dgpu_consumers_text("• firefox\n• gamescope".into());
@@ -589,7 +600,7 @@ pub fn audit_set_state(page: i32, language_index: i32, font_index: i32) {
 pub fn audit_set_settings_tab(tab: i32) {
     PREVIEW_APP.with(|slot| {
         if let Some(app) = slot.borrow().as_ref().and_then(slint::Weak::upgrade) {
-            app.set_settings_active_tab(tab.clamp(0, 2));
+            app.set_settings_active_tab(tab.clamp(0, 1));
             slint::platform::update_timers_and_animations();
             app.window().request_redraw();
         }
@@ -617,13 +628,10 @@ pub fn audit_state_json() -> String {
             app.get_performance_preset_layout_ok(),
             app.get_settings_tab_layout_ok(),
             app.get_settings_general_label_fits(),
-            app.get_settings_gpu_label_fits(),
             app.get_settings_appearance_label_fits(),
             app.get_settings_tab_icons_centered(),
             app.get_settings_tabs_width(),
             app.get_settings_general_tab_right(),
-            app.get_settings_gpu_tab_x(),
-            app.get_settings_gpu_tab_right(),
             app.get_settings_appearance_tab_x(),
             app.get_settings_appearance_tab_right(),
             app.get_preset_dialog_layout_ok(),

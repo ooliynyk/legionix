@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use legionix_core::firmware::attributes::Attribute;
 use legionix_core::i18n::Lang;
@@ -94,17 +94,6 @@ fn translate_profile(name: &str, lang: Lang) -> String {
     } else {
         translated.into_owned()
     }
-}
-
-fn gpu_mode_icon(mode: u32) -> Image {
-    let svg: &[u8] = match mode {
-        0 => include_bytes!("../assets/icons/refresh-cw.svg"),
-        1 => include_bytes!("../assets/icons/cpu.svg"),
-        2 => include_bytes!("../assets/icons/activity.svg"),
-        3 => include_bytes!("../assets/icons/gpu.svg"),
-        _ => include_bytes!("../assets/icons/info-circle.svg"),
-    };
-    Image::load_from_svg_data(svg).unwrap_or_default()
 }
 
 fn fan_display_label(
@@ -229,164 +218,10 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
         app.get_camera_privacy_enabled(),
     ));
 
-    // ── legionix-wmi-bridge fields ──────────────────────────────────
-    // A GPU selector exists only when the firmware itself returned a
-    // non-empty capability list. Fan controls may still use the bridge on a
-    // machine that has no GPU-mode endpoint.
-    let bridge = !snap.gpu_modes.is_empty() || snap.fan_curve.is_some();
-    app.set_bridge_available(bridge);
-    // dGPU consumers: unique process names, comma-joined. Compositors,
-    // display managers, and nvidia-powerd hold /dev/nvidia* by design —
-    // listing them would tempt the user into killing their session, so
-    // hide them from the UI (they're also silently skipped by the
-    // Kill/Restart actions on the daemon side for the same reason).
-    if snap.dgpu_consumers_scan_requested && snap.dgpu_consumers_scan_complete {
-        let hide = |name: &str| {
-            matches!(
-                name,
-                "nvidia-powerd"
-                    | "kwin_wayland"
-                    | "kwin_x11"
-                    | "kwin"
-                    | "plasmashell"
-                    | "mutter"
-                    | "gnome-shell"
-                    | "sway"
-                    | "hyprland"
-                    | "Xorg"
-                    | "Xwayland"
-                    | "sddm"
-                    | "sddm-greeter"
-                    | "gdm"
-            )
-        };
-        let consumer_name = |c: &legionix_core::gpu::DGpuConsumer| {
-            if c.name.is_empty() {
-                format!("pid {}", c.pid)
-            } else {
-                c.name.clone()
-            }
-        };
-        let mut consumer_names: Vec<String> = snap
-            .dgpu_consumers
-            .iter()
-            .filter(|c| !hide(&c.name))
-            .map(consumer_name)
-            .collect();
-        consumer_names.sort();
-        consumer_names.dedup();
-        app.set_has_dgpu_consumers(!consumer_names.is_empty());
-        app.set_dgpu_consumers_many(consumer_names.len() > 2);
-        app.set_dgpu_consumers_text(
-            consumer_names
-                .iter()
-                .map(|name| format!("• {name}"))
-                .collect::<Vec<_>>()
-                .join("\n")
-                .into(),
-        );
-        let mut system_consumer_names: Vec<String> = snap
-            .dgpu_consumers
-            .iter()
-            .filter(|c| hide(&c.name))
-            .map(consumer_name)
-            .collect();
-        system_consumer_names.sort();
-        system_consumer_names.dedup();
-        app.set_has_system_dgpu_consumers(!system_consumer_names.is_empty());
-        app.set_system_dgpu_consumers_many(system_consumer_names.len() > 2);
-        app.set_system_dgpu_consumers_text(
-            system_consumer_names
-                .iter()
-                .map(|name| format!("• {name}"))
-                .collect::<Vec<_>>()
-                .join("\n")
-                .into(),
-        );
-    }
-    let has_dgpu = snap.gpus.iter().any(|gpu| gpu.kind == "Discrete");
-    let dgpu_states: Vec<GpuRuntimeState> = snap
-        .gpus
-        .iter()
-        .filter(|gpu| gpu.kind == "Discrete")
-        .map(gpu_runtime_state)
-        .collect();
-    let dgpu_runtime_state = if dgpu_states.contains(&GpuRuntimeState::Active) {
-        GpuRuntimeState::Active
-    } else if !dgpu_states.is_empty()
-        && dgpu_states
-            .iter()
-            .all(|state| *state == GpuRuntimeState::Suspended)
-    {
-        GpuRuntimeState::Suspended
-    } else {
-        GpuRuntimeState::Unknown
-    };
-    let dgpu_runtime_active = dgpu_runtime_state != GpuRuntimeState::Suspended;
-    let has_nvidia_dgpu = snap
-        .gpus
-        .iter()
-        .any(|gpu| gpu.kind == "Discrete" && gpu.vendor.eq_ignore_ascii_case("NVIDIA"));
-    app.set_has_dgpu(has_dgpu);
-    app.set_dgpu_runtime_active(dgpu_runtime_active);
-    app.set_dgpu_runtime_known(dgpu_runtime_state != GpuRuntimeState::Unknown);
-    app.set_has_nvidia_dgpu(has_nvidia_dgpu);
-    app.set_dgpu_deactivation_supported(snap.dgpu_deactivation_supported);
-    if snap.dgpu_consumers_scan_requested {
-        app.set_nvidia_unload_blocked(
-            !snap.dgpu_consumers_scan_complete
-                || snap.nvidia_active_display.unwrap_or(true)
-                || !snap.dgpu_consumers.is_empty(),
-        );
-    }
-    let lang = crate::i18n::effective_lang();
-    let labels: Vec<SharedString> = snap
-        .gpu_modes
-        .iter()
-        .map(|mode| {
-            match mode {
-                0 => t!("system.gpu_mode_hybrid", locale = lang.code()),
-                1 => t!("system.gpu_mode_igpu_only", locale = lang.code()),
-                2 => t!("system.gpu_mode_auto", locale = lang.code()),
-                3 => t!("system.gpu_mode_dgpu_only", locale = lang.code()),
-                // Defensive: unknown modes never reach the bridge contract, but
-                // keeping a label makes a future daemon/client mismatch visible.
-                other => format!("Unknown ({other})").into(),
-            }
-            .as_ref()
-            .into()
-        })
-        .collect();
-    app.set_gpu_mode_options(ModelRc::new(VecModel::from(
-        snap.gpu_modes
-            .iter()
-            .map(|mode| *mode as i32)
-            .collect::<Vec<_>>(),
-    )));
-    app.set_gpu_mode_option_labels(ModelRc::new(VecModel::from(labels)));
-    app.set_gpu_mode_option_icons(ModelRc::new(VecModel::from(
-        snap.gpu_modes
-            .iter()
-            .map(|mode| gpu_mode_icon(*mode))
-            .collect::<Vec<_>>(),
-    )));
-    // Set the model first. Slint resets ComboBox selection when its model is
-    // replaced; the old order made the card visually select index 0 even
-    // while firmware reported a different actual mode.
-    if let Some(m) = snap.gpu_mode {
-        app.set_gpu_mode(m as i32);
-    }
-    app.set_gpu_mode_index(
-        snap.gpu_mode
-            .and_then(|current| snap.gpu_modes.iter().position(|mode| *mode == current))
-            .unwrap_or(0) as i32,
-    );
-    // A successful mode read-back is the only portable apply confirmation.
-    // The legacy `gpu_mode_status` bit can be 0 for a confirmed Auto mode.
-    app.set_gpu_mode_applied(snap.gpu_mode.is_some());
-    app.set_nvidia_loaded(snap.nvidia_loaded);
-    app.set_nvidia_boot_blacklisted(snap.nvidia_boot_blacklisted);
-    app.set_has_igpu(snap.has_igpu);
+    // GPU control state is not telemetry: it arrives through the domain
+    // snapshot in `gpu_view`, which is also the only writer of
+    // `bridge_available`. Two asynchronous writers made the mode selector
+    // appear and disappear depending on which refresh finished last.
     app.set_fan_curve_supported(snap.fan_curve.is_some());
     // Slint receives one complete ten-row model, never the three firmware
     // tables. Preserve the local model while dragging or while unapplied edits
@@ -606,15 +441,15 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
                 .unwrap_or_else(|| format!("{} {}", g.vendor, g.kind));
             let runtime_state = gpu_runtime_state(g);
             let active = runtime_state == GpuRuntimeState::Active;
-            let is_nvidia_dgpu = g.kind == "Discrete" && g.vendor.eq_ignore_ascii_case("NVIDIA");
-            // Firmware policy, driver binding and runtime PM are independent.
-            // Never infer availability from optional nvidia-smi metrics: the
-            // query can fail transiently and is intentionally skipped in
-            // iGPU-only mode because it can keep the card awake.
-            let status = if is_nvidia_dgpu && !g.vendor_driver_bound {
-                t!("card.gpu_igpu_only", locale = lang.code()).into_owned()
-            } else if is_nvidia_dgpu && snap.gpu_mode == Some(1) && active {
-                t!("card.gpu_igpu_only_active", locale = lang.code()).into_owned()
+            // The reason a GPU is or is not usable is the domain's verdict,
+            // published as `dgpu_status_text`. Telemetry must not invent a
+            // second explanation from driver binding: that produced cards
+            // saying "driver not bound" when the real reason was the active
+            // firmware mode. Integrated GPUs have no such policy, so their
+            // runtime state is the whole story.
+            let domain_status = app.get_dgpu_status_text().to_string();
+            let status = if g.kind == "Discrete" && !domain_status.is_empty() {
+                domain_status
             } else if active {
                 t!("card.gpu_active", locale = lang.code()).into_owned()
             } else if runtime_state == GpuRuntimeState::Suspended {

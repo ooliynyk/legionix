@@ -2,7 +2,7 @@
 // runtime controls. Keeping each concern in its own section makes long
 // localized explanations readable and avoids a card-within-card hierarchy.
 import { Switch, Button } from "std-widgets.slint";
-import { UiText } from "../types.slint";
+import { NoticeEntry, UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { GpuModeSelector } from "gpu-mode-selector.slint";
 import { GraphicsSection, SectionRule } from "settings-graphics-section.slint";
@@ -16,10 +16,12 @@ export component SettingsGpu inherits VerticalLayout {
     in property <[int]> gpu-mode-options: [];
     in property <[string]> gpu-mode-option-labels: [];
     in property <[image]> gpu-mode-option-icons: [];
-    in property <bool> gpu-mode-applied: true;
     in property <bool> gpu-mode-switching: false;
     in property <string> gpu-mode-detail: "";
     in property <bool> gpu-mode-detail-error: false;
+    in property <[NoticeEntry]> gpu-advisories: [];
+    in property <string> dgpu-status-text: "";
+    in property <bool> gpu-reboot-pending: false;
     in property <string> dgpu-consumers-text: "";
     in property <bool> has-dgpu-consumers: false;
     in property <bool> dgpu-consumers-many: false;
@@ -28,20 +30,23 @@ export component SettingsGpu inherits VerticalLayout {
     in property <string> system-dgpu-consumers-text: "";
     in property <bool> has-system-dgpu-consumers: false;
     in property <bool> has-dgpu: false;
-    in property <bool> dgpu-runtime-active: false;
-    in property <bool> dgpu-runtime-known: false;
     in property <bool> has-nvidia-dgpu: false;
     in property <bool> nvidia-loaded: true;
     in property <bool> nvidia-switching: false;
     in property <bool> nvidia-unload-blocked: false;
     in property <bool> nvidia-boot-blacklisted: false;
+    // True while the domain reports an output the compositor left programmed on
+    // a connector the kernel calls disconnected.
+    in property <bool> stale-output-holds-discrete: false;
+    in property <bool> compositor-restart-available: false;
     in property <bool> dgpu-deactivation-supported: false;
     in property <bool> has-igpu: true;
     callback set-gpu-mode(int);
+    callback reboot-system();
     callback deactivate-dgpu();
-    callback request-dgpu-action(int);
     callback set-nvidia-loaded(bool);
     callback set-nvidia-boot-blacklisted(bool);
+    callback restart-compositor();
 
     spacing: Theme.control-gap;
     min-width: 0px;
@@ -59,11 +64,15 @@ export component SettingsGpu inherits VerticalLayout {
             gpu-mode-switching: root.gpu-mode-switching;
             gpu-mode-detail: root.gpu-mode-detail;
             gpu-mode-detail-error: root.gpu-mode-detail-error;
+            gpu-advisories: root.gpu-advisories;
+            gpu-reboot-pending: root.gpu-reboot-pending;
             has-igpu: root.has-igpu;
+            reboot-system => { root.reboot-system(); }
             set-gpu-mode(mode) => {
                 root.set-gpu-mode(mode);
             }
         }
+
     }
 
     if root.has-dgpu : GraphicsSection {
@@ -71,18 +80,17 @@ export component SettingsGpu inherits VerticalLayout {
         description: root.t.dgpu-group-desc;
 
         HorizontalLayout {
-            alignment: end;
             Text {
-                text: !root.dgpu-runtime-known
-                    ? root.t.gpu-state-unknown
-                    : (root.dgpu-runtime-active
-                        ? root.t.dgpu-runtime-active
-                        : root.t.dgpu-runtime-suspended);
-                color: root.dgpu-runtime-known && root.dgpu-runtime-active
-                    ? Theme.text-success
-                    : Theme.text-muted;
+                // Stretch instead of `alignment: end`: a child sized to its
+                // preferred width can never elide, and the longest Ukrainian
+                // state sentence would leave the card at text scale 1.4.
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: root.dgpu-status-text;
+                color: Theme.text-secondary;
                 font-size: Theme.font-small;
                 font-weight: 700;
+                horizontal-alignment: right;
                 vertical-alignment: center;
                 overflow: elide;
             }
@@ -146,115 +154,25 @@ export component SettingsGpu inherits VerticalLayout {
             }
         }
 
-        if root.dgpu-deactivation-supported : deactivate-button := Rectangle {
-            height: Theme.control-height;
-            property <bool> dgpu-off:
-                !root.has-dgpu
-                || (root.dgpu-runtime-known && !root.dgpu-runtime-active);
-            property <bool> no-safe-fallback:
-                !root.has-igpu || root.gpu-mode == 3;
-            property <bool> action-enabled:
-                root.gpu-mode-applied
-                && !deactivate-button.dgpu-off
-                && !deactivate-button.no-safe-fallback
-                && !root.gpu-mode-switching;
-            border-radius: Theme.card-radius / 2;
-            border-width: Theme.border-width;
-            border-color: deactivate-button.action-enabled
-                ? Theme.border
-                : Theme.bg-disabled;
-            background: !deactivate-button.action-enabled
-                ? Theme.bg-disabled
-                : (deactivate-touch.has-hover
-                    ? Theme.bg-button-hover
-                    : Theme.bg-button);
-            Text {
-                width: parent.width;
-                text: root.t.dgpu-deactivate-menu;
-                color: deactivate-button.action-enabled
-                    ? Theme.text-primary
-                    : Theme.text-muted;
-                font-size: Theme.font-small;
-                font-weight: 600;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-            deactivate-touch := TouchArea {
-                accessible-role: button;
-                accessible-label: root.t.dgpu-deactivate-menu;
-                accessible-enabled: deactivate-button.action-enabled;
-                clicked => {
-                    if (deactivate-button.action-enabled) {
-                        deactivate-menu.show();
-                    }
-                }
-            }
-            deactivate-menu := PopupWindow {
-                close-policy: close-on-click-outside;
-                x: 0;
-                y: parent.height + Theme.control-gap / 3;
-                width: root.width;
-                height: 3 * Theme.menu-row-height + 2 * Theme.card-radius;
-                Rectangle {
-                    background: Theme.bg-card;
-                    border-radius: Theme.card-radius;
-                    border-width: Theme.border-width;
-                    border-color: Theme.border;
-                    VerticalLayout {
-                        padding: Theme.card-radius / 2;
-                        spacing: Theme.control-gap / 6;
-                        for option[i] in [
-                            { label: root.t.dgpu-deactivate-plain, act: 0 },
-                            { label: root.t.dgpu-deactivate-kill, act: 1 },
-                            { label: root.t.dgpu-deactivate-restart, act: 2 },
-                        ] : Rectangle {
-                            height: Theme.menu-row-height;
-                            border-radius: Theme.card-radius / 3;
-                            background: option-touch.has-hover
-                                ? Theme.bg-hover
-                                : transparent;
-                            Text {
-                                x: Theme.control-gap;
-                                width: parent.width - 2 * Theme.control-gap;
-                                text: option.label;
-                                color: Theme.text-primary;
-                                font-size: Theme.font-body;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                            option-touch := TouchArea {
-                                accessible-role: button;
-                                accessible-label: option.label;
-                                accessible-enabled:
-                                    option.act == 0
-                                    || root.has-dgpu-consumers;
-                                clicked => {
-                                    if (option.act == 0) {
-                                        root.deactivate-dgpu();
-                                    } else if (root.has-dgpu-consumers) {
-                                        root.request-dgpu-action(option.act);
-                                    }
-                                    deactivate-menu.close();
-                                }
-                            }
-                        }
-                    }
-                }
+        if root.dgpu-deactivation-supported : HorizontalLayout {
+            alignment: end;
+            Button {
+                max-width: parent.width;
+                text: root.t.deactivate-dgpu;
+                accessible-label: self.text;
+                // Firmware refuses while anything holds the card, so the
+                // button stays available and the outcome is reported.
+                enabled: root.has-dgpu
+                    && root.has-igpu
+                    && root.gpu-mode != 3
+                    && !root.gpu-mode-switching;
+                clicked => { root.deactivate-dgpu(); }
             }
         }
 
-        if root.gpu-mode == 1 && root.dgpu-runtime-active : SettingsNotice {
-            text: root.t.dgpu-igpu-only-active;
-            tone: 2;
-        }
         if !root.has-igpu : SettingsNotice {
             text: root.t.dgpu-no-igpu-warning;
             tone: 3;
-        }
-        if root.has-igpu && !root.dgpu-runtime-active : SettingsNotice {
-            text: root.t.dgpu-already-off;
-            tone: 0;
         }
     }
 
@@ -288,8 +206,7 @@ export component SettingsGpu inherits VerticalLayout {
                     enabled: !root.gpu-mode-switching
                         && !root.nvidia-switching
                         && (!root.nvidia-loaded
-                            || (root.gpu-mode-applied
-                                && root.has-igpu
+                            || (root.has-igpu
                                 && root.gpu-mode != 3
                                 && !root.nvidia-unload-blocked));
                     clicked => { root.set-nvidia-loaded(!root.nvidia-loaded); }
@@ -325,9 +242,7 @@ export component SettingsGpu inherits VerticalLayout {
                     checked: root.nvidia-boot-blacklisted;
                     enabled: !root.gpu-mode-switching
                         && (root.nvidia-boot-blacklisted
-                            || (root.gpu-mode-applied
-                                && root.has-igpu
-                                && root.gpu-mode != 3));
+                            || (root.has-igpu && root.gpu-mode != 3));
                     toggled => {
                         root.set-nvidia-boot-blacklisted(self.checked);
                     }
@@ -337,6 +252,18 @@ export component SettingsGpu inherits VerticalLayout {
         if root.nvidia-boot-blacklisted : SettingsNotice {
             text: root.t.dgpu-blacklist-needs-reboot;
             tone: 1;
+        }
+        // The advisory list already states what is stuck; this adds only the
+        // action, and only where a supervisor exists to bring the compositor
+        // back. Everything about the cost belongs in the confirmation.
+        if root.stale-output-holds-discrete && root.compositor-restart-available
+            : HorizontalLayout {
+            alignment: end;
+            Button {
+                text: root.t.gpu-restart-compositor;
+                accessible-label: self.text;
+                clicked => { root.restart-compositor(); }
+            }
         }
     }
 }

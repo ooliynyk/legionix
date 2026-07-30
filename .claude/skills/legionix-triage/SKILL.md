@@ -8,10 +8,9 @@ Use this for a concrete Legionix bug before changing code:
 1. Identify the UI, D-Bus, daemon, HAL, kernel, firmware, installer, or
    desktop-session layers involved.
 2. Delegate an independent read-only evidence pass when it materially helps:
-   `legionix_spark_scout` for bounded symbol/diff/test inventory,
-   `legionix_explorer` for ambiguous code/log paths,
-   `linux_gui_platform_auditor` for DE/WM, `firmware_safety_auditor` for
-   Rust/kernel/firmware, or `release_provenance_auditor` for updater/version
+   `Explore` for bounded symbol/diff/test inventory and ambiguous code or log
+   paths, `hardware-safety-auditor` for firmware/sysfs write paths,
+   `slint-ui-auditor` for GUI work
    reports.
 3. Read the existing detailed logs and run the smallest capability probe.
 4. Reproduce only the named safe action; record before/requested/read-back/after.

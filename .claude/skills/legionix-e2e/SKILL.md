@@ -20,7 +20,7 @@ UI-only audit or ask for per-run permission.
 2. Confirm that the current Codex session has the `legionix-ui` MCP enabled.
    If it is unavailable, preserve the current work in the handoff and start a
    fresh session with
-   `codex --config 'mcp_servers.legionix-ui.enabled=true'`; do not enable it
+   the tool's own MCP configuration; do not enable it
    globally.
 3. Ensure no installed `legionix-gui` or non-companion tray is running. This
    repository's owner authorizes stopping exact Legionix GUI/tray processes

@@ -1,30 +1,42 @@
 # legionix-hal — contract
 
-Session-level hardware helpers that don't belong in core: GPU discovery,
-compositor primary-GPU pinning.
+Mechanical access to GPU and platform hardware surfaces. One module per
+kernel or firmware surface, no policy of any kind.
 
 ## Local contracts
 
-- Session/compositor helpers must be reversible by deleting the file/flag
-  they wrote. Firmware writes are allowed only through a capability-shaped
-  bridge endpoint that owns exact read-back and rollback.
+- **No decisions here.** These modules read, write and verify; they never
+  gate an action, compose a user-facing sentence or infer a role. Rules live
+  in `legionix-core::gpu` (domain) and reach hardware through its ports.
+- `gpu/firmware.rs` passes working-mode requests to the bridge unchanged.
+  Firmware owns acceptance: never add a refusal of your own here.
+- `gpu/pci.rs`, `gpu/drm.rs` report exactly what sysfs states. A read failure
+  is an error, never a value — the domain must be able to tell an absent
+  driver from an unreadable one.
+- `gpu/modules.rs` performs module changes and verifies them by read-back,
+  rolling back its own partial work. Whether removing the driver is safe is
+  the domain's call.
+- `gpu/hygiene.rs` removes exactly one class: files earlier versions of this
+  product installed to steer the compositor. It never reads, moves or rewrites
+  configuration written by anyone else. An earlier version quarantined whole
+  user files whose device pin named a `cardN` missing from the current boot —
+  but `cardN` is per-boot and this product's own iGPU-only mode legitimately
+  removes a card, so that could rename a login profile.
+- `gpu/consumers.rs` is read-only. The product never signals another process:
+  matching a compositor by name is case- and truncation-sensitive, and getting
+  it wrong once meant SIGTERM to the session.
+- **Nothing imposes display routing.** No `KWIN_DRM_DEVICES`, no Xorg
+  `PrimaryGPU` policy, no Mutter udev tags. Firmware's `boot_vga` already
+  tells every compositor which GPU to prefer; the product observes and
+  reports instead.
+- Firmware writes are allowed only through a capability-shaped bridge
+  endpoint that owns exact read-back and rollback.
 - Standard-profile tuning consumes only the bridge's `profile_tunables`
   inventory; never promote the truncated diagnostic `capdata01` page into
   write authority.
-- Pre-session routing prefers a viable iGPU as primary but keeps every
-  connected display owner in the compositor device list. It must never hide
-  NVIDIA merely to avoid a session holder, and it never restarts a
-  compositor, display manager or session.
-- Legacy explicit iGPU-primary intent and applied state remain separate facts;
-  the automatic login policy does not require that intent to exist.
-- GPU discovery is read-only; keep it robust to iGPU-only machines (e.g.
-  Legion Slim AMD variants have no dGPU at all).
-- Firmware GPU-mode mutation repeats fail-closed topology evidence immediately
-  before writing: iGPU-only requires an iGPU-owned boot panel plus no active
-  NVIDIA display. Current-session compositor holders may delay runtime power
-  off until logout, but do not block the firmware policy request; dGPU-only
-  requires a bound NVIDIA display function, its boot-capable modules, and no
-  NVIDIA boot blacklist.
+- `gpu/telemetry.rs` is presentation-only per-GPU metrics. Its VRAM-based
+  `GpuKind` is never authority for a mutation.
+- Never restart a compositor, display manager or session.
 
 ## Verification
 

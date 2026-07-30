@@ -5,9 +5,8 @@ description: Trace Legionix release and updater provenance across workspace sour
 
 # Legionix Release Provenance
 
-Delegate the read-only evidence pass to `release_provenance_auditor` when it is
-independent of implementation. Establish one version/provenance chain in this
-order:
+Gather the evidence read-only yourself. Establish one version/provenance chain
+in this order:
 
 1. Source: workspace `Cargo.toml`, HEAD commit, and the unpublished version
    bump relative to `@{upstream}`.

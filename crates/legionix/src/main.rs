@@ -54,11 +54,9 @@ enum Command {
         /// `on` or `off` (omit to print the current state)
         state: Option<String>,
     },
-    /// Inspect or generate early-session GPU recovery policy
-    GpuGuard {
-        #[command(subcommand)]
-        action: GpuGuardAction,
-    },
+    /// Show the GPU state the product acts on: modes, devices, outputs and
+    /// advisories
+    Gpu,
 }
 
 #[derive(Subcommand)]
@@ -81,14 +79,6 @@ enum BaselineAction {
     Show,
 }
 
-#[derive(Subcommand)]
-enum GpuGuardAction {
-    /// Emit systemd user-environment generator assignments
-    Environment,
-    /// Read current topology and report boot repairs without applying them
-    Check,
-}
-
 fn main() {
     let cli = Cli::parse();
     if let Err(err) = run(cli) {
@@ -106,33 +96,20 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::Baseline { action } => baseline_cmd(action, cli.json),
         Command::Import { path } => import_cmd(&path),
         Command::Battery { state } => battery_cmd(state),
-        Command::GpuGuard { action } => gpu_guard_cmd(action),
+        Command::Gpu => gpu_cmd(),
     }
 }
 
-fn gpu_guard_cmd(action: GpuGuardAction) -> Result<(), Box<dyn std::error::Error>> {
-    match action {
-        GpuGuardAction::Environment => {
-            let home = std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .ok_or("HOME is unavailable")?;
-            let plan = legionix_core::gpu_guard::run_user_environment_generator(&home)?;
-            eprintln!("legionix gpu guard: {}", plan.detail);
-            print!("{}", plan.render());
-        }
-        GpuGuardAction::Check => {
-            let report = legionix_core::gpu_guard::run_boot_guard(true)?;
-            if report.actions.is_empty() && report.warnings.is_empty() {
-                println!("GPU configuration is coherent with current DRM topology");
-            }
-            for action in report.actions {
-                println!("{action}");
-            }
-            for warning in report.warnings {
-                eprintln!("warning: {warning}");
-            }
-        }
-    }
+/// Print the domain's GPU snapshot. Read-only: the same evidence the GUI and
+/// the daemon act on, so a support report and the UI can never disagree.
+fn gpu_cmd() -> Result<(), Box<dyn std::error::Error>> {
+    // Consumer inventory needs root to walk other users' file descriptors,
+    // and an incomplete scan must never look like "nothing holds the GPU".
+    // The CLI therefore reports without it; the daemon owns that scan.
+    let snapshot = legionix_core::gpu::system_service()
+        .observe(false)
+        .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
+    println!("{}", serde_json::to_string_pretty(&snapshot)?);
     Ok(())
 }
 

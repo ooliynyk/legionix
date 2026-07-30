@@ -54,9 +54,11 @@ Rust workspace, ~10 crates. Compiles to four binaries:
 - `legionix` — CLI (rare, mostly for debugging + attribute writes).
 - `legionixd` — root-side D-Bus service on `dev.legionix` (zbus + polkit)
   that owns every privileged write: firmware attributes, kernel-module
-  requests, `/etc/modprobe.d/legionix-nvidia-blacklist.conf`, xorg config.
-- `legionix-gui` — Slint 1.17 desktop app. Talks to `legionixd` via D-Bus,
-  reads sensors directly from sysfs, drives compositor pinning.
+  requests and `/etc/modprobe.d/legionix-nvidia-blacklist.conf`. It writes no
+  display routing of any kind.
+- `legionix-gui` — Slint 1.17 desktop app. Talks to `legionixd` via D-Bus and
+  reads sensors directly from sysfs. It observes the display topology and
+  never steers it.
 - `legionix-tray` — separate binary. StatusNotifier tray via `ksni 0.3`.
   Dynamic RPM/temperature icon has native pixel-fitted recipes for every
   advertised SNI size (16..256px); finished bitmaps are never scaled.

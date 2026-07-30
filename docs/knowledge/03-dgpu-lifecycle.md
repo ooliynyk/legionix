@@ -28,16 +28,10 @@ compositor, and userspace consumers.
 | Session compositor (kwin_wayland/mutter/wlroots/Xorg)      |
 |   Some hold /dev/nvidia* even when displaying on iGPU      |
 +-----------------------------------------------------------+
-| iGPU-primary session pinning                               |
-|   ~/.config/environment.d/50-legionix-*.conf               |
-|   /etc/X11/xorg.conf.d/20-legionix-*.conf                  |
-+-----------------------------------------------------------+
 ```
 
-The iGPU-primary env file is desired state, not proof that an already-running
-compositor loaded it. The GUI compares the file modification time with the
-current login-session leader start time: a newer file is pending relogin; a
-file that predates the session is reported as applied.
+There is no iGPU-primary pinning layer any more: the product does not route
+displays (see doc 04). Firmware's `boot_vga` is what every compositor uses.
 
 You need coordinated action across ALL of these to actually turn the
 card off. Skip any layer and dGPU stays powered (silently — no error,
@@ -100,17 +94,17 @@ The unload succeeds only if:
   (Mutter with `__NV_PRIME_RENDER_OFFLOAD=1` is a common blocker even
   when the visible display is on iGPU).
 
-Our HAL runs a **pre-flight compositor blocker check** before attempting
-unload — if `lsof /dev/nvidia*` shows the compositor PID, we bail with
-a clear error message rather than attempting a doomed rmmod.
-
-The module action never closes applications implicitly. The user-facing
-control is an explicit **Unload NVIDIA kernel modules** button, enabled only
-after applications, the compositor, active NVIDIA display outputs and
-`nvidia-powerd` have released the device. DRM, `/proc` holder and
-`/proc/modules` scan failures block unload. If a later `rmmod` fails after an
-earlier dependency was removed, HAL reloads the removed modules, verifies the
-exact pre-operation module set, and reports any incomplete rollback.
+The domain decides whether unload is possible and publishes the verdict as
+`driver_removal_block`, so the daemon's refusal and the button's disabled state
+come from one function (`core::gpu::service::driver_removal_block`). It refuses
+when the panel has no integrated owner, when the binding could not be read, when
+the discrete GPU may drive a connected output — an unreadable `enabled`
+attribute counts as lit — or when any holder remains, the compositor included.
+The product never signals a holder; it lists them so the user can close them.
+If a later `rmmod` fails after an earlier dependency was removed, HAL reloads
+exactly the removed modules with their original parameters (`nvidia_drm` comes
+back with `modeset=1`) and verifies by set comparison, reporting any incomplete
+rollback.
 
 After successful unload:
 
@@ -158,16 +152,10 @@ restores whatever `gpu_mode` says.
 
 The endpoint exposes no authoritative synchronous completion result. A
 successful write means the request was delivered, not that the card reached
-D3cold. The GUI implements three strategies around consumer cleanup:
-
-1. **Just deactivate** — try the WMI method, surface refusal to user.
-2. **Close apps + deactivate** — kill dGPU consumers (see below), then
-   deactivate.
-3. **Restart on iGPU + deactivate** — respawn consumers with iGPU env
-   vars (`DRI_PRIME=1` etc.), then deactivate.
-
-The three strategies live under one popover; the button label reads
-"Deactivate ▾" with the strategies as menu items.
+D3cold. There is one action — ask firmware — gated only by our own rule that the
+internal panel must have an integrated owner; firmware refuses on its own while
+anything holds the card. On the audited 82Y5 the capability is not even
+advertised (`deactivation_supported: false`), so the control is hidden there.
 
 ## dGPU consumer discovery
 
@@ -306,21 +294,64 @@ Button disables with `Theme.text-muted` hint "Discrete GPU is already
 off — nothing to deactivate." The `has_igpu=false` warning takes
 precedence when present.
 
+## Live iGPU-only switch tears down the dGPU and never rebinds (observed 2026-07-28)
+
+Method-65 lifecycle on 82Y5/MACN38WW, consistent with the bridge contract
+(method 65 = current-boot policy with method-64 read-back; only the
+method-42 dGPU-only crossing is next-boot): a `SetGpuMode IGpuOnly`
+accepted while the session runs acts on this boot. ~2 s after the WMI
+read-back confirmed, the kernel logged `[nvidia-drm] Removing device` /
+`Unloading driver` and `NVRM: Attempting to remove device 0000:01:00.0
+with non-zero usage count!`; `/dev/dri/card1` vanished. No pciehp/ACPI
+hotplug lines and no userspace remove were found; Legionix has no
+unbind/rebind code, so the teardown is firmware/driver-initiated.
+
+Switching back to Hybrid/Auto in the same boot is accepted and read back
+immediately, and the PCI function returns to D0 — but **zero** kernel
+re-probe follows: no rescan, no nvidia rebind, GPU driverless until
+reboot. Product surfaces: dashboard "driver not bound" card state
+(`SuspendedNvidiaGpu`), Graphics D0-but-unbound warning. A live rebind
+via `/sys/bus/pci/drivers/nvidia/bind` was deliberately not attempted
+after the dirty `non-zero usage count` unload.
+
+Product response: the firmware write is no longer gated or queued. The daemon
+writes the requested mode, reports `reboot_required` for any transition that
+enters or leaves iGPU-only or dGPU-only, records the request in
+`/var/lib/legionix/gpu-expectation` (`version=1`, `mode`, `boot_id`) purely as
+post-boot evidence, and the pre-display-manager reconciliation judges that
+record once and clears it. Nothing re-applies anything, and nothing unloads a
+driver to make a mode write possible.
+
+Attribution caution from the same incident: the external HDMI display was
+already dark **before** that switch. In the working hybrid boot the
+NVIDIA fb existed from driver load (`fb1: nvidia-drmdrmfb`); in the broken
+hybrid boot nvidia-drm logged `Cannot find any crtc or sizes` at 10:37:00
+and no card1-HDMI hotplug event ever arrived — the monitor was not
+electrically visible at driver init. The GPU boot guard performed
+identical actions in both boots and is exonerated for that symptom; the
+no-HPD-at-boot root cause (monitor standby at POST plus RTD3-missed
+hotplug is the leading theory) is unresolved.
+
+The iGPU-only preflight (`nvidia_active_display_connected`) passes right
+after login when no NVIDIA output is connected+enabled yet — with the
+external display dark, the guard has nothing to refuse on.
+
 ## Order of operations for a full "kill dGPU forever" flow
 
-Real-world sequence a user might do:
+Two independent switches, and no session pinning step any more:
 
-1. Enable iGPU-primary session (writes environment.d + xorg.conf.d).
-2. Log out, log back in — session now on iGPU by default.
-3. Toggle "Disable on boot" ON (writes modprobe.d blacklist).
-4. Reboot.
-5. Nvidia driver never loads → PCI stays at D3cold → laptop runs cool
-   and quiet.
+1. Set GPU mode to **iGPU-only**. Firmware accepts it and the product reports
+   `reboot_required`.
+2. Reboot. The card is absent from the bus's display inventory; the mode's own
+   advisory explains the discrete GPU is off by policy, not broken.
+3. Optionally toggle **Disable on boot** as well, so the driver never loads even
+   if the mode is changed back. Refused while dGPU-only is the active or the
+   queued mode, because that route needs the driver.
 
 To go back:
 
-1. Toggle "Disable on boot" OFF (removes modprobe.d file).
-2. Click **Load NVIDIA kernel modules** if you want it this session.
-3. Set GPU mode to Hybrid if firmware was in iGPU-only.
-4. Optionally disable iGPU-primary session pinning.
-5. Reboot to be clean.
+1. Toggle **Disable on boot** off, if it was on.
+2. Set GPU mode to **Hybrid** (or Auto). Reported as `reboot_required`.
+3. Reboot. Reconciliation judges the request and the driver binds again.
+
+Hybrid ↔ Auto needs no reboot: it changes policy only, and the product says so.

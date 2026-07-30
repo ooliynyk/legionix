@@ -1,0 +1,26 @@
+//! GPU domain: firmware working modes, device and display facts, and the
+//! statements the product makes about them.
+//!
+//! Nothing in this module touches sysfs, spawns a process or knows a kernel
+//! module name. All hardware access arrives through [`ports`], implemented by
+//! adapters in `legionix-hal`. That is what makes the rules testable and what
+//! keeps hardware reasoning out of the UI.
+
+pub mod adapters;
+pub mod advisor;
+pub mod mode;
+pub mod model;
+pub mod ports;
+pub mod service;
+
+#[cfg(test)]
+mod service_tests;
+
+pub use adapters::{SystemGpuService, system_service};
+pub use mode::{GpuMode, TransitionEffect, transition_effect};
+pub use model::{
+    Advisory, DisplayOutput, DriverBinding, DriverRemovalBlock, DriverStatus, ExpectationVerdict,
+    GpuConsumer, GpuDevice, GpuRole, GpuSnapshot, HygieneAction, ModeExpectation, ModeRequest,
+    OutputKind, OutputState, PowerState, ReconcileReport,
+};
+pub use service::GpuService;

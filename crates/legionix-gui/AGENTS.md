@@ -9,18 +9,18 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
 - `pages/` — one file per top-level page (dashboard, performance, settings,
   battery, system).
 - `components/` — reusable widgets; a widget used by 2+ pages lives here.
-- Settings has three stable tabs: General, Graphics and Appearance.
-  GPU policy and dGPU lifecycle controls belong to Graphics; app theme, font
-  scale and tray artwork belong to Appearance. Read-only system inventory is a
-  separate top-level page placed below Power & Battery, with both pages
-  directly following Settings in the navigation.
+- Graphics is a top-level page (index 5) directly below Performance in the
+  rail: GPU mode, discrete-GPU state and driver lifecycle are hardware
+  controls, not application preferences. Settings keeps two stable tabs,
+  General and Appearance; app theme, font scale and tray artwork belong to
+  Appearance. Read-only system inventory is a separate top-level page placed
+  below Power & Battery.
   Clicking a system inventory row copies its `Name: value` line; a compact
   icon immediately beside the page title copies the full inventory using the
   same plain-text format. Both actions report clipboard success or failure
   through the global toast.
-  Dashboard may mirror only the
-  capability-gated firmware GPU-policy selector, with a direct link to
-  Graphics; session routing and dGPU lifecycle controls stay in Graphics.
+  Dashboard may mirror only the capability-gated firmware GPU-policy selector,
+  with a direct link to the Graphics page; dGPU lifecycle controls stay there.
 - Settings owns one page-level `ScrollView` with a `VerticalLayout` viewport;
   tab components must not be direct conditional children of the scroll view,
   and switching tabs resets the document offset to the top.
@@ -34,11 +34,24 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
 - The header diagnostics action exports one user-owned `.tar.gz` bundle with
   rotated GUI/tray logs, daemon logs, bounded journals, a status snapshot and
   build provenance. Never require user processes to write into `/var/log`.
-- Graphics is a vertical list of policy/runtime cards: firmware mode,
+- The Graphics page is a vertical list of policy/runtime cards: firmware mode,
   dGPU status/consumers, and NVIDIA driver lifecycle. Runtime module control
   and the next-boot blacklist share one driver card with explicit
   current-session/future-boots labels. Manual iGPU session pinning is not
-  exposed; the login guard owns display-owner repair.
+  exposed and no display-owner repair is advertised.
+- GPU state has exactly one author: `gpu_view` maps the daemon's domain
+  snapshot into properties and localizes its advisory codes. Neither
+  `service.rs` nor any `.slint` file may compose a hardware verdict from
+  telemetry — that is what once made two pages describe the same PCI function
+  differently. A mode request reports only what the daemon answered
+  (`already_active` / `applied` / `reboot_required`); the restart affordance
+  lives in the shared selector and follows the pending-reboot advisory, so it
+  survives a GUI restart.
+- Say the cause, not the mechanism. An unbound discrete GPU is reported as
+  "off by the active mode", "returns after a restart" or a genuine anomaly —
+  never as "driver not bound", which describes plumbing rather than a reason.
+  The per-GPU dashboard card takes the discrete verdict from that same domain
+  line and only reports runtime state for the integrated GPU.
 - The installer journal declares its viewport height from wrapped log content.
   Manual review suspends bottom-follow until the reader scrolls back down.
 - `theme.slint` — ALL design tokens: colors, radii, spacing, typography.
@@ -106,9 +119,10 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
   structured driver role, preserve arbitrary driver labels, and number
   auxiliary fans separately with their firmware capability ID when known.
   Never infer a role from display order.
-- **Session routing**: no manual iGPU-primary control is exposed. The
-  pre-session guard owns automatic GPU ordering and the GUI must not imply
-  that a live compositor was rerouted.
+- **Session routing**: the product never routes displays — no manual
+  iGPU-primary control, no compositor device pin, no environment generator.
+  Firmware `boot_vga` decides and Legionix observes; the GUI must never imply
+  that anything was rerouted.
 - **Installer verdicts**: an exit-zero installer may still emit a structured
   degraded-result warning (for example, optional DKMS was skipped). Keep the
   restart action available, but never render that outcome as full success.

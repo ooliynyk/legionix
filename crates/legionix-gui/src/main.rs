@@ -5,6 +5,8 @@ mod app;
 mod autostart;
 mod background;
 mod diagnostics_bundle;
+mod display_session;
+mod gpu_view;
 mod i18n;
 mod notify;
 mod service;
@@ -340,6 +342,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let state = app::AppState::new(app.as_weak());
     state.wire_callbacks(&app);
     notify::spawn_state_watcher(app.as_weak());
+    display_session::spawn_watcher();
     state.refresh_all(&app);
     theme::init(&app);
 
@@ -365,6 +368,11 @@ fn main() -> Result<(), slint::PlatformError> {
                         && app.window().is_visible()
                     {
                         service::refresh_telemetry(&app);
+                        // Firmware mode and driver binding can change outside
+                        // this GUI (CLI, another session, a live teardown), so
+                        // the domain snapshot follows the same cadence. The
+                        // expensive consumer scan stays off this path.
+                        gpu_view::refresh(app.as_weak(), false);
                     }
                 },
             );
@@ -385,10 +393,15 @@ fn main() -> Result<(), slint::PlatformError> {
             // the timer — no reason to redraw scalar strings under a
             // static Performance / Settings screen.
             restart(sensor_poll_interval_ms(page, dashboard_interval_ms.get()).unwrap_or(0));
-            if page == 3
-                && let Some(app) = weak.upgrade()
-            {
-                service::refresh_sensors(&app);
+            if let Some(app) = weak.upgrade() {
+                if page == 3 {
+                    service::refresh_sensors(&app);
+                }
+                // Entering Graphics is an explicit action, so it may pay for
+                // the dGPU holder inventory that page shows.
+                if page == 5 {
+                    gpu_view::refresh(app.as_weak(), true);
+                }
             }
             // Clear the stale "up to date" / update-available banner when
             // navigating away from Settings (page 3) so it doesn't linger
@@ -522,7 +535,7 @@ mod layout_tests {
         ComponentHandle, LogicalPosition, LogicalSize, Model, ModelRc, PhysicalSize, VecModel,
     };
 
-    use crate::{AppWindow, AttrRow, FanCurvePoint, GpuEntry, InfoRow, strings};
+    use crate::{AppWindow, AttrRow, FanCurvePoint, GpuEntry, InfoRow, NoticeEntry, strings};
 
     #[derive(Clone, Copy, Debug)]
     struct LayoutCase {
@@ -577,12 +590,12 @@ mod layout_tests {
             text.dashboard.to_string(),
             text.performance.to_string(),
             text.battery.to_string(),
+            text.graphics.to_string(),
             text.settings.to_string(),
             text.system.to_string(),
         ];
         let settings_labels = [
             text.settings_general.to_string(),
-            text.settings_gpu.to_string(),
             text.settings_appearance.to_string(),
         ];
         let copy_all = text.system_copy_all.to_string();
@@ -614,7 +627,7 @@ mod layout_tests {
             }
             assert_all_elements_horizontally_bounded(app, &label, case.width as f32);
             if page == 3 {
-                for tab in 0..=2 {
+                for tab in 0..=1 {
                     app.set_settings_active_tab(tab);
                     slint::platform::update_timers_and_animations();
                     assert!(
@@ -781,7 +794,7 @@ mod layout_tests {
             "settings wheel did not move its viewport: viewport={scrolled}, bottom={bottom}, position={position:?}"
         );
 
-        app.set_settings_active_tab(2);
+        app.set_settings_active_tab(1);
         slint::platform::update_timers_and_animations();
         assert!(
             app.get_settings_scroll_viewport_y().abs() < 1.0,
@@ -956,8 +969,15 @@ mod layout_tests {
         app.set_has_dgpu(true);
         app.set_has_nvidia_dgpu(true);
         app.set_has_igpu(false);
-        app.set_dgpu_runtime_known(true);
-        app.set_dgpu_runtime_active(true);
+        app.set_dgpu_status_text("Активна (D0)".into());
+        // The longest advisory in Ukrainian is the layout boundary for the
+        // notice list, so seed one here instead of a boolean flag.
+        app.set_gpu_advisories(ModelRc::new(VecModel::from(vec![NoticeEntry {
+            text: "HDMI розведений на дискретну GPU. У режимі «Тільки iGPU» \
+                   підключай зовнішній монітор через USB-C."
+                .into(),
+            tone: 1,
+        }])));
         app.set_gpu_mode(1);
         app.set_gpu_mode_switching(true);
         app.set_gpu_mode_detail(
@@ -986,7 +1006,7 @@ mod layout_tests {
         app.window().set_size(PhysicalSize::new(780, 600));
         app.show().expect("show headless AppWindow");
 
-        for tab in 0..=2 {
+        for tab in 0..=1 {
             app.set_settings_active_tab(tab);
             for _ in 0..6 {
                 slint::platform::update_timers_and_animations();
@@ -1056,7 +1076,9 @@ mod layout_tests {
             780.0,
         );
 
-        app.set_settings_active_tab(1);
+        // Graphics is its own page; its widest localized notices are the
+        // boundary case for the minimum window width.
+        app.set_page(5);
         for _ in 0..6 {
             slint::platform::update_timers_and_animations();
         }
@@ -1067,6 +1089,7 @@ mod layout_tests {
         ] {
             assert_element_horizontally_bounded(&app, label, 780.0);
         }
+        app.set_page(3);
 
         app.set_conflict_message(
             "Пресет із дуже довгою локалізованою назвою вже існує; оберіть безпечну дію.".into(),
@@ -1156,8 +1179,7 @@ mod layout_tests {
         app.set_has_igpu(true);
         app.set_has_dgpu(true);
         app.set_has_nvidia_dgpu(true);
-        app.set_dgpu_runtime_active(true);
-        app.set_dgpu_runtime_known(true);
+        app.set_dgpu_status_text("Active (D0)".into());
         app.set_dgpu_deactivation_supported(true);
         app.set_has_dgpu_consumers(true);
         app.set_dgpu_consumers_many(true);
@@ -1238,16 +1260,16 @@ mod layout_tests {
             .expect("Dashboard did not expose the Graphics shortcut");
         gpu_settings.invoke_accessible_default_action();
         slint::platform::update_timers_and_animations();
-        assert_eq!(app.get_page(), 3, "GPU shortcut did not open Settings");
         assert_eq!(
-            app.get_settings_active_tab(),
-            1,
-            "GPU shortcut did not select the Graphics tab"
+            app.get_page(),
+            5,
+            "GPU shortcut did not open the Graphics page"
         );
         app.set_page(0);
         app.set_t(strings::ui_text(Lang::Uk));
         app.set_text_scale(1.4);
         app.window().set_size(PhysicalSize::new(780, 1600));
+        app.set_page(5);
         for _ in 0..6 {
             slint::platform::update_timers_and_animations();
         }
@@ -1306,20 +1328,17 @@ mod layout_tests {
         }
 
         // A dGPU and its consumers remain useful even when firmware withholds
-        // the working-mode endpoint. Detailed GPU configuration stays in
-        // Settings, and the capability-independent dGPU group remains visible.
+        // the working-mode endpoint: the Graphics page must still show the
+        // capability-independent dGPU group.
         app.set_gpu_mode_options(ModelRc::new(VecModel::default()));
         app.set_gpu_mode_option_labels(ModelRc::new(VecModel::default()));
-        app.set_page(3);
-        app.set_settings_active_tab(1);
+        app.set_page(5);
         for _ in 0..4 {
             slint::platform::update_timers_and_animations();
         }
         assert!(
-            app.get_settings_gpu_tab_shows_dgpu(),
-            "detected dGPU disappeared from Settings with an empty firmware mode list: \
-             active_tab={}",
-            app.get_settings_active_tab()
+            app.get_graphics_page_shows_dgpu(),
+            "detected dGPU disappeared from the Graphics page with an empty firmware mode list"
         );
 
         // Exercise the densest preset-toolbar state: active presets, stock

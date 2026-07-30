@@ -1,5 +1,5 @@
 import { ScrollView } from "std-widgets.slint";
-import { UiText, FanEntry, TempEntry, GpuEntry } from "../types.slint";
+import { UiText, FanEntry, TempEntry, GpuEntry, NoticeEntry } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { Tooltip } from "../tooltip.slint";
 import { Icon } from "../components/icon.slint";
@@ -54,6 +54,8 @@ export component DashboardPage inherits VerticalLayout {
     in property <bool> gpu-mode-switching: false;
     in property <string> gpu-mode-detail: "";
     in property <bool> gpu-mode-detail-error: false;
+    in property <[NoticeEntry]> gpu-advisories: [];
+    in property <bool> gpu-reboot-pending: false;
     in property <bool> has-igpu: true;
     in property <bool> conservation;
     in property <bool> has-rapid-charge;
@@ -70,6 +72,7 @@ export component DashboardPage inherits VerticalLayout {
     callback set-profile(string);
     callback apply-preset(string);
     callback set-gpu-mode(int);
+    callback reboot-system();
     callback set-conservation(bool);
     callback set-rapid-charge(bool);
     callback set-fn-lock(bool);
@@ -280,12 +283,12 @@ export component DashboardPage inherits VerticalLayout {
                         }
                         gpu-settings-ta := TouchArea {
                             accessible-role: button;
-                            accessible-label: root.t.settings-gpu;
+                            accessible-label: root.t.graphics;
                             accessible-action-default => { root.open-gpu-settings(); }
                             clicked => { root.open-gpu-settings(); }
                             changed has-hover => {
-                                if (self.has-hover && root.t.settings-gpu != "") {
-                                    Tooltip.pending-text = root.t.settings-gpu;
+                                if (self.has-hover && root.t.graphics != "") {
+                                    Tooltip.pending-text = root.t.graphics;
                                     Tooltip.danger = false;
                                     Tooltip.anchor-x = gpu-settings-btn.absolute-position.x;
                                     Tooltip.anchor-y = gpu-settings-btn.absolute-position.y;
@@ -314,17 +317,23 @@ export component DashboardPage inherits VerticalLayout {
                     gpu-mode-switching: root.gpu-mode-switching;
                     gpu-mode-detail: root.gpu-mode-detail;
                     gpu-mode-detail-error: root.gpu-mode-detail-error;
+                    gpu-reboot-pending: root.gpu-reboot-pending;
                     has-igpu: root.has-igpu;
+                    reboot-system => { root.reboot-system(); }
                     set-gpu-mode(mode) => { root.set-gpu-mode(mode); }
                 }
             }
             if root.gpu-mode-switching : SettingsNotice {
-                text: root.t.gpu-mode-pending;
+                text: root.t.gpu-mode-sending;
                 tone: 1;
             }
             if root.gpu-mode-detail != "" : SettingsNotice {
                 text: root.gpu-mode-detail;
                 tone: root.gpu-mode-detail-error ? 3 : 1;
+            }
+            for advisory in root.gpu-advisories : SettingsNotice {
+                text: advisory.text;
+                tone: advisory.tone;
             }
         }
     }

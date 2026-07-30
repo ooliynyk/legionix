@@ -9,7 +9,7 @@ Type=simple
 # Recovery is best-effort and must never hold the display manager in a restart
 # loop. The daemon also has an early-return one-shot contract for this mode;
 # timeout is the outer process-tree bound for modprobe/udevadm failures.
-ExecStartPre=-/usr/bin/timeout --signal=TERM --kill-after=1s 12s /usr/local/bin/legionixd --gpu-guard-boot
+ExecStartPre=-/usr/bin/timeout --signal=TERM --kill-after=1s 12s /usr/local/bin/legionixd --gpu-reconcile-boot
 ExecStart=/usr/local/bin/legionixd
 Restart=on-failure
 TimeoutStartSec=15s

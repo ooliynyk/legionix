@@ -22,25 +22,37 @@ not changelogs; dated design records go to `docs/plans/`.
 - `crates/legionix-gui` — Slint desktop app; owns tray lifecycle.
 - `crates/legionix-ui-preview` — hardware-free browser visual lab for the exact GUI tree.
 - `crates/legionix-tray` — standalone SNI tray process (no Slint).
-- `crates/legionix-hal` — session/compositor/GPU tuning helpers.
+- `crates/legionix-hal` — mechanical GPU/firmware/sysfs surfaces, no policy.
 - `dist/` — packaging: installer, desktop files, icons, DKMS bridge module.
 
 Dependency rule: UI crates depend on core; core depends only on hal; hal
 depends on nothing in-repo. Never the reverse. Cross-crate features route
 writes through `legionixd`.
 
+One authority per hardware fact. Exactly one module composes each verdict the
+user can read; every other layer forwards it verbatim. Telemetry is
+presentation and never becomes a verdict — two pages once described the same
+PCI function differently because each derived its own.
+
 ## Agent workflow
 
-- Read the relevant `docs/knowledge/` page and nearby code before changing
-  behavior.
-- Use `legionix-triage` before fixing a reported bug,
-  `legionix-deliberate-workflow` for ambiguous/cross-module work,
-  `legionix-release-provenance` for installed or published artifact reports,
-  and `legionix-rust-validation` after implementation.
-- Use `legionix-hardware-safety` as the execution protocol for
-  hardware-affecting work and `legionix-e2e` for live GUI/daemon/hardware
-  validation. These skills implement the standing authorization below; they
-  must not narrow it into a no-write or UI-only audit.
+- Read the nearest `docs/knowledge/` page and the code around your change
+  before changing behavior. `00-index.md` maps symptom to page. Read the
+  `## Local contracts` of every crate you touch; its `## Owns` / `## Layout`
+  sections are reference, not a required read for a local fix.
+- Playbooks live in `.claude/skills/` (`.codex/skills` symlinks to them, so
+  both tools load the same files): `legionix-triage` before fixing a reported
+  bug, `legionix-deliberate-workflow` for ambiguous cross-module work,
+  `legionix-hardware-safety` before any hardware-affecting path,
+  `legionix-e2e` for live validation, `legionix-rust-validation` after
+  implementation, `legionix-release-provenance` for installed or published
+  artifact reports. They implement the standing authorization below and must
+  not narrow it into a no-write or UI-only audit.
+- `.claude/agents/*.md` frontmatter uses `model: opus` for review needing
+  judgement and `model: sonnet` for narrow read-only sweeps. Never `fable`: its
+  quota is exhausted and a pinned agent dies mid-run with a limit error while
+  the session model looks healthy. When a subagent fails that way, read its
+  definition before blaming the session.
 - Never create, open, inspect, or analyze screenshots. This applies to the
   primary agent, every subagent, MCP/browser automation and generated preview
   artifacts; delegation never weakens the rule. Diagnose and validate GUI
@@ -55,12 +67,43 @@ writes through `legionixd`.
   `no hardware writes` policy or require fresh per-run approval; they should
   exercise relevant advertised profiles, tunables, fan curves, GPU controls
   and reapply flows through the product.
+- Fan curves may be written only through the product's validated levels-`1..10`
+  path (`ApplyProfileState` → `set_fan_curve`, which verifies by read-back and
+  restores on mismatch). A hand-built `Fan_Set_Table` write and commit, EC RAM
+  or `/dev/mem` writes, `acpi_call` fan writes and `SetSmartFanMode` / `FLBT`
+  fan commits are banned permanently — those, not the product path, caused five
+  hard power-offs on this exact BIOS. Reads of any of those surfaces are fine.
 - Every firmware/sysfs write: clamp to the firmware-reported range, verify by
   read-back, stay reversible, and restore the captured initial state after the
   scenario. These are test acceptance requirements, not reasons to omit
   hardware-affecting E2E. No guessed WMI/EC methods or buffers, ever.
+- A successful write is not evidence. `Ok(())` from D-Bus, exit code 0, or a
+  sysfs store that did not error proves only that the call was accepted. Proof
+  is an independent read-back of the authoritative surface afterwards
+  (firmware attribute, `gpu_working_mode`, hwmon, `/proc/modules`,
+  `/proc/<pid>/exe`) plus the daemon log line for the request. Report the first
+  layer that disagrees; never reconcile the disagreement in the UI.
 - Never restart the display manager, compositor, or user session from code,
-  tests, or shell commands.
+  tests, or shell commands. The product never routes displays either: no
+  compositor device pin, no Xorg primary-GPU policy, no Mutter udev tags.
+
+## Reference hardware
+
+Development and E2E happen on the owner's machine: DMI `82Y5`, Legion Slim 5
+14APH8, BIOS `MACN38WW`, EC 1.31, CachyOS, KDE/Wayland, AMD `0000:06:00.0`
+(`boot_vga=1`) plus NVIDIA `0000:01:00.0`. It is one chassis, not the fleet:
+never generalize a capability, unit or offset from it, and gate by explicit DMI
+product or BIOS-family identifier rather than by inspecting a runtime value.
+Other tested chassis live in `docs/knowledge/models/`.
+
+## User-visible text
+
+Say the cause, not the mechanism. Every sentence the user reads names why the
+state exists ("off by the active mode", "returns after a restart", a real
+anomaly), never the plumbing that revealed it ("driver not bound", "attribute
+missing", "D-Bus error 32"). One test per advisory family asserts this in the
+module that composes the sentence — see
+`gpu_view::an_unbound_gpu_names_its_cause_rather_than_the_mechanism`.
 
 ## Cross-DE rule
 
@@ -78,8 +121,10 @@ after measuring real disk pressure and reporting the exact proposed targets.
 
 GitHub Actions build, audit, and publish jobs run only for an actual workspace
 version bump or explicit manual dispatch; intermediate commits stay local.
-For an ordinary patch release from a clean synchronized `main`, use
-`./scripts/release-patch.sh`; it bumps, validates, commits, and pushes.
+For an ordinary patch release from a clean synchronized `main`, the owner runs
+`./scripts/release-patch.sh`; it bumps, validates, commits and pushes. Agents
+may run it only with `--dry-run` or `--no-push` — the push is always the
+owner's step.
 Local system builds use `./scripts/install-local-build.sh <label>` and always
 carry a `-local.` prerelease identity. DKMS updates preserve the last working
 registration. A stale resident bridge may be replaced only by the tested,
@@ -121,5 +166,5 @@ outside that standing authorization.
 - `crates/legionix-gui/AGENTS.md` — Slint structure, theming, i18n, layout rules.
 - `crates/legionix-ui-preview/AGENTS.md` — browser fixture and hardware-isolation rules.
 - `crates/legionix-tray/AGENTS.md` — icon styles, pixel rules, preview flow.
-- `crates/legionix-hal/AGENTS.md` — GPU/compositor tuning limits.
+- `crates/legionix-hal/AGENTS.md` — mechanical hardware surfaces, no decisions.
 - `AGENTS.md` (root) — discovery shim pointing to this canonical contract.

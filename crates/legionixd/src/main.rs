@@ -405,25 +405,17 @@ fn apply_profile_state_locked(
     }
     Ok(response)
 }
+fn gpu_service() -> legionix_core::gpu::SystemGpuService {
+    legionix_core::gpu::system_service()
+}
 
-fn set_gpu_mode_locked(
-    mutation_lock: Arc<Mutex<()>>,
-    mode: legionix_core::wmi_bridge::GpuMode,
-) -> fdo::Result<()> {
-    let _mutation = mutation_lock
-        .lock()
-        .map_err(|_| fdo::Error::Failed("hardware mutation lock poisoned".into()))?;
-    log::info!("D-Bus SetGpuMode request: mode={mode:?}");
-    match legionix_core::wmi_bridge::set_gpu_mode(mode) {
-        Ok(()) => {
-            log::info!("D-Bus SetGpuMode result: mode={mode:?}; applied=true");
-            Ok(())
-        }
-        Err(error) => {
-            log::warn!("D-Bus SetGpuMode result: mode={mode:?}; applied=false; error={error}");
-            Err(to_fdo(error))
-        }
-    }
+fn gpu_error(error: String) -> fdo::Error {
+    fdo::Error::Failed(error)
+}
+
+fn gpu_json<T: serde::Serialize>(value: &T) -> fdo::Result<String> {
+    serde_json::to_string(value)
+        .map_err(|error| fdo::Error::Failed(format!("GPU state serialization failed: {error}")))
 }
 
 #[interface(name = "dev.legionix.Manager1")]
@@ -671,142 +663,201 @@ impl Service {
         result
     }
 
-    /// Firmware-probed GPU working-mode switch (0=Hybrid, 1=iGPU-only,
-    /// 2=Auto, 3=dGPU-only). The HAL rejects values not advertised by the
-    /// current firmware; this is intentionally not a model-specific list.
-    async fn set_gpu_mode(&self, #[zbus(header)] header: Header<'_>, mode: u32) -> fdo::Result<()> {
-        self.authorize(&header).await?;
-        let m = legionix_core::wmi_bridge::GpuMode::from_raw(mode)
-            .ok_or_else(|| fdo::Error::InvalidArgs(format!("bad gpu_mode {mode}")))?;
-        log::info!("D-Bus SetGpuMode accepted: raw={mode}; mode={m:?}");
+    /// Complete GPU state as JSON: advertised modes, active mode, devices,
+    /// outputs, driver status, consumers and domain advisories.
+    ///
+    /// `scan_consumers` opts into the expensive `/proc/*/fd` inventory; the
+    /// high-frequency path must leave it false.
+    async fn gpu_state(&self, scan_consumers: bool) -> fdo::Result<String> {
+        // Hold the mutation lock: without it a snapshot taken during an unload
+        // can pair pre-unload topology with a post-unload module list, and the
+        // GUI derives button state from exactly that pairing.
         let mutation_lock = Arc::clone(&self.mutation_lock);
-        blocking::unblock(move || set_gpu_mode_locked(mutation_lock, m)).await
+        let snapshot = blocking::unblock(move || {
+            let _mutation = mutation_lock
+                .lock()
+                .map_err(|_| "hardware mutation lock poisoned".to_string())?;
+            gpu_service().observe(scan_consumers)
+        })
+        .await
+        .map_err(gpu_error)?;
+        gpu_json(&snapshot)
     }
 
-    /// Fire the firmware "deactivate discrete GPU" hint — BIOS suspends
-    /// the dGPU if nothing is using it right now. Idempotent.
+    /// Ask firmware for a working mode (0=Hybrid, 1=iGPU-only, 2=Auto,
+    /// 3=dGPU-only) and report the outcome as JSON.
+    ///
+    /// The daemon adds no safety gate here: firmware decides what it accepts,
+    /// and a transition that only takes effect after a restart is reported as
+    /// such instead of being blocked or queued.
+    async fn request_gpu_mode(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        mode: u32,
+    ) -> fdo::Result<String> {
+        self.authorize(&header).await?;
+        let requested = legionix_core::gpu::GpuMode::from_raw(mode)
+            .ok_or_else(|| fdo::Error::InvalidArgs(format!("bad gpu_mode {mode}")))?;
+        log::info!("D-Bus RequestGpuMode accepted: raw={mode}; mode={requested:?}");
+        let mutation_lock = Arc::clone(&self.mutation_lock);
+        let outcome = blocking::unblock(move || {
+            let _mutation = mutation_lock
+                .lock()
+                .map_err(|_| "hardware mutation lock poisoned".to_string())?;
+            gpu_service().request_mode(requested)
+        })
+        .await;
+        match &outcome {
+            Ok(outcome) => log::info!("D-Bus RequestGpuMode result: {outcome:?}"),
+            Err(error) => {
+                log::warn!("D-Bus RequestGpuMode result: mode={requested:?}; refused; {error}")
+            }
+        }
+        gpu_json(&outcome.map_err(gpu_error)?)
+    }
+
+    /// Reconcile GPU configuration against the running boot and report what
+    /// was repaired. Safe to call repeatedly; an unchanged system reports
+    /// nothing.
+    async fn reconcile_gpu(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<String> {
+        self.authorize(&header).await?;
+        let mutation_lock = Arc::clone(&self.mutation_lock);
+        let report = blocking::unblock(move || {
+            let _mutation = mutation_lock
+                .lock()
+                .map_err(|_| "hardware mutation lock poisoned".to_string())?;
+            Ok::<_, String>(gpu_service().reconcile_boot())
+        })
+        .await
+        .map_err(gpu_error)?;
+        log::info!(
+            "D-Bus ReconcileGpu result: actions={}; warnings={}",
+            report.actions.len(),
+            report.warnings.len()
+        );
+        gpu_json(&report)
+    }
+
+    /// Re-probe the PCI bus so a powered-up discrete GPU can bind its driver
+    /// again without a restart. Additive: it never unbinds anything.
+    async fn reprobe_gpu_devices(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<String> {
+        self.authorize(&header).await?;
+        let mutation_lock = Arc::clone(&self.mutation_lock);
+        log::info!("D-Bus ReprobeGpuDevices request");
+        let result = blocking::unblock(move || {
+            let _mutation = mutation_lock
+                .lock()
+                .map_err(|_| "hardware mutation lock poisoned".to_string())?;
+            gpu_service().reprobe_devices()
+        })
+        .await;
+        match &result {
+            Ok(detail) => log::info!("D-Bus ReprobeGpuDevices result: {detail}"),
+            Err(error) => log::warn!("D-Bus ReprobeGpuDevices result: failed; {error}"),
+        }
+        result.map_err(gpu_error)
+    }
+
+    /// Ask firmware to power the discrete GPU down when nothing uses it.
+    ///
+    /// A hint, not a command: firmware refuses while anything holds the card.
+    /// Routed through the domain so the capability check and the panel
+    /// evidence live in one place.
     async fn deactivate_dgpu(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
         self.authorize(&header).await?;
-        let _mutation = self.lock_mutations()?;
+        let mutation_lock = Arc::clone(&self.mutation_lock);
         log::info!("D-Bus DeactivateDgpu request");
-        let result = legionix_core::wmi_bridge::deactivate_dgpu().map_err(to_fdo);
+        let result = blocking::unblock(move || {
+            let _mutation = mutation_lock
+                .lock()
+                .map_err(|_| "hardware mutation lock poisoned".to_string())?;
+            gpu_service().deactivate_discrete()
+        })
+        .await;
         match &result {
-            Ok(()) => log::info!("D-Bus DeactivateDgpu result: WMI request delivered"),
-            Err(e) => log::warn!("D-Bus DeactivateDgpu result: failed; error={e}"),
+            Ok(()) => log::info!("D-Bus DeactivateDgpu result: firmware hint delivered"),
+            Err(error) => log::warn!("D-Bus DeactivateDgpu result: refused; {error}"),
         }
-        result
+        result.map_err(gpu_error)
     }
 
-    /// Store/remove system iGPU-primary intent, then reconcile Xorg and
-    /// Mutter/GDM policy against the current display topology.
-    async fn set_xorg_igpu_primary(
-        &self,
-        #[zbus(header)] header: Header<'_>,
-        enabled: bool,
-    ) -> fdo::Result<()> {
-        self.authorize(&header).await?;
-        let _mutation = self.lock_mutations()?;
-        log::info!("D-Bus SetXorgIgpuPrimary request: enabled={enabled}");
-        let result = legionix_core::compositor::set_xorg_igpu_primary(enabled)
-            .map_err(|e| fdo::Error::Failed(e.to_string()));
-        match &result {
-            Ok(()) => {
-                log::info!("D-Bus SetXorgIgpuPrimary result: enabled={enabled}; applied=true")
-            }
-            Err(e) => log::warn!(
-                "D-Bus SetXorgIgpuPrimary result: enabled={enabled}; applied=false; error={e}"
-            ),
-        }
-        result
-    }
+    /// Free the discrete GPU from user applications by terminating them.
+    /// Session and system holders are never signalled; only a logout releases
+    /// those. Returns the PIDs actually signalled.
 
-    /// Send SIGTERM to every process holding an fd on `/dev/nvidia*`.
-    /// Returns the PIDs actually signalled. Callers typically pair this
-    /// with `deactivate_dgpu` — BIOS refuses to power the dGPU down while
-    /// consumers exist, so we clear the blockers first.
-    async fn kill_dgpu_consumers(
-        &self,
-        #[zbus(header)] header: Header<'_>,
-    ) -> fdo::Result<Vec<u32>> {
-        self.authorize(&header).await?;
-        let _mutation = self.lock_mutations()?;
-        log::info!("D-Bus KillDgpuConsumers request");
-        let pids = legionix_core::gpu::kill_dgpu_consumers();
-        log::info!("D-Bus KillDgpuConsumers result: signalled_pids={pids:?}");
-        Ok(pids)
-    }
+    /// Terminate the discrete GPU's user applications and relaunch them with
+    /// the vendor offload variables stripped, so they return on the integrated
+    /// GPU. The relaunch is best-effort; the release is not.
 
-    /// Physically remove the NVIDIA driver from the kernel — the
-    /// hardest form of "deactivate", makes /dev/nvidia* disappear so
-    /// no app can even open the device. Runtime, no reboot; reverse
-    /// via `load_nvidia_modules`. Refuses if rmmod hits EBUSY (a
-    /// consumer we couldn't kill still holds an fd).
+    /// Remove the vendor driver from the running kernel so the device closes
+    /// entirely. Gated by the domain: it refuses while the driver owns a lit
+    /// display, while anything holds the device, or when the internal panel
+    /// has no integrated owner.
     async fn unload_nvidia_modules(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
         self.authorize(&header).await?;
-        let _mutation = self.lock_mutations()?;
+        let mutation_lock = Arc::clone(&self.mutation_lock);
         log::info!("D-Bus UnloadNvidiaModules request");
-        let result = legionix_core::gpu::unload_nvidia_modules()
-            .map_err(|e| fdo::Error::Failed(e.to_string()));
+        let result = blocking::unblock(move || {
+            let _mutation = mutation_lock
+                .lock()
+                .map_err(|_| "hardware mutation lock poisoned".to_string())?;
+            gpu_service().set_driver_loaded(false)
+        })
+        .await;
         match &result {
             Ok(()) => log::info!("D-Bus UnloadNvidiaModules result: applied=true"),
-            Err(e) => log::warn!("D-Bus UnloadNvidiaModules result: applied=false; error={e}"),
+            Err(error) => log::warn!("D-Bus UnloadNvidiaModules result: applied=false; {error}"),
         }
-        result
+        result.map_err(gpu_error)
     }
 
+    /// Load the vendor driver for this session. Additive, so it carries no
+    /// gate of its own.
     async fn load_nvidia_modules(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
         self.authorize(&header).await?;
-        let _mutation = self.lock_mutations()?;
+        let mutation_lock = Arc::clone(&self.mutation_lock);
         log::info!("D-Bus LoadNvidiaModules request");
-        let result = legionix_core::gpu::load_nvidia_modules()
-            .map_err(|e| fdo::Error::Failed(e.to_string()));
+        let result = blocking::unblock(move || {
+            let _mutation = mutation_lock
+                .lock()
+                .map_err(|_| "hardware mutation lock poisoned".to_string())?;
+            gpu_service().set_driver_loaded(true)
+        })
+        .await;
         match &result {
             Ok(()) => log::info!("D-Bus LoadNvidiaModules result: applied=true"),
-            Err(e) => log::warn!("D-Bus LoadNvidiaModules result: applied=false; error={e}"),
+            Err(error) => log::warn!("D-Bus LoadNvidiaModules result: applied=false; {error}"),
         }
-        result
+        result.map_err(gpu_error)
     }
 
-    /// Persistent, DE-agnostic Nvidia disable via
-    /// `/etc/modprobe.d/legionix-nvidia-blacklist.conf`. On next boot
-    /// the driver never loads, PCIe root port stays in D3cold from the
-    /// start — no compositor probes, no cef_server holders, nothing.
-    /// Effective only after reboot; runtime state unchanged.
+    /// Block or unblock the vendor driver for future boots through
+    /// `/etc/modprobe.d`. Blocking is gated the same way unloading is: the
+    /// next boot must still have a display.
     async fn set_nvidia_boot_blacklisted(
         &self,
         #[zbus(header)] header: Header<'_>,
         enabled: bool,
     ) -> fdo::Result<()> {
         self.authorize(&header).await?;
-        let _mutation = self.lock_mutations()?;
+        let mutation_lock = Arc::clone(&self.mutation_lock);
         log::info!("D-Bus SetNvidiaBootBlacklisted request: enabled={enabled}");
-        let result = legionix_core::gpu::set_nvidia_boot_blacklisted(enabled)
-            .map_err(|e| fdo::Error::Failed(e.to_string()));
+        let result = blocking::unblock(move || {
+            let _mutation = mutation_lock
+                .lock()
+                .map_err(|_| "hardware mutation lock poisoned".to_string())?;
+            gpu_service().set_driver_blocked_at_boot(enabled)
+        })
+        .await;
         match &result {
             Ok(()) => {
                 log::info!("D-Bus SetNvidiaBootBlacklisted result: enabled={enabled}; applied=true")
             }
-            Err(e) => log::warn!(
-                "D-Bus SetNvidiaBootBlacklisted result: enabled={enabled}; applied=false; error={e}"
+            Err(error) => log::warn!(
+                "D-Bus SetNvidiaBootBlacklisted result: enabled={enabled}; applied=false; {error}"
             ),
         }
-        result
-    }
-
-    /// Respawn every dGPU consumer on the iGPU (SIGTERM + relaunch with
-    /// NVIDIA PRIME env stripped). Less destructive than a raw kill —
-    /// apps come back on the iGPU instead of just going away — but the
-    /// respawn is best-effort (wrapper scripts and cwd may not survive).
-    async fn restart_dgpu_consumers_on_igpu(
-        &self,
-        #[zbus(header)] header: Header<'_>,
-    ) -> fdo::Result<Vec<u32>> {
-        self.authorize(&header).await?;
-        let _mutation = self.lock_mutations()?;
-        log::info!("D-Bus RestartDgpuConsumersOnIgpu request");
-        let pids = legionix_core::gpu::restart_dgpu_consumers_on_igpu();
-        log::info!("D-Bus RestartDgpuConsumersOnIgpu result: signalled_pids={pids:?}");
-        Ok(pids)
+        result.map_err(gpu_error)
     }
 
     /// Write the 10-point fan curve (levels 1..10) while the exact Custom
@@ -1014,30 +1065,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     init_logging();
 
     match std::env::args().nth(1).as_deref() {
-        Some("--gpu-guard-boot") => {
-            let report = legionix_core::gpu_guard::run_boot_guard(false)?;
+        Some("--gpu-reconcile-boot") => {
+            let report = gpu_service().reconcile_boot();
             for action in &report.actions {
-                log::warn!("GPU boot guard repaired configuration: {action}");
+                log::warn!(
+                    "GPU reconciliation repaired configuration: {}",
+                    action.detail
+                );
             }
             for warning in &report.warnings {
-                log::warn!("GPU boot guard degraded: {warning}");
+                log::warn!("GPU reconciliation degraded: {warning}");
+            }
+            if let Some(verdict) = &report.expectation {
+                log::info!("GPU reconciliation mode verdict: {verdict:?}");
             }
             log::info!(
-                "GPU boot guard complete: changed={}; actions={}; warnings={}",
-                report.changed(),
+                "GPU reconciliation complete: actions={}; warnings={}",
                 report.actions.len(),
                 report.warnings.len()
             );
-            return Ok(());
-        }
-        Some("--gpu-guard-check") => {
-            let report = legionix_core::gpu_guard::run_boot_guard(true)?;
-            for action in &report.actions {
-                println!("{action}");
-            }
-            for warning in &report.warnings {
-                eprintln!("warning: {warning}");
-            }
             return Ok(());
         }
         Some(argument) => {

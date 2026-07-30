@@ -27,7 +27,7 @@ or hardware scenarios.
    or firmware.
 
 Before a non-trivial kernel/firmware implementation change, request
-`firmware_safety_auditor` for an independent read-only safety memo. The
+the `hardware-safety-auditor` subagent for an independent read-only memo. The
 primary agent owns the safety scope and final decision, but an explicitly
 assigned E2E executor may perform the standing-authorized product writes and
 restoration inside that scope. Do not downgrade such an audit to UI-only

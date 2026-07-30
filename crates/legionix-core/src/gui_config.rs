@@ -81,6 +81,15 @@ pub struct GuiConfig {
     /// external Fn+Q changes from becoming a continuous enforcement loop.
     #[serde(default)]
     pub last_profile_restore_boot_id: String,
+    /// Whether to clear a wedged display session without asking.
+    ///
+    /// Off by default because the recovery briefly switches the seat to another
+    /// virtual console and back, which makes the vendor driver drop and
+    /// re-acquire DRM master. It never runs on a guess: the compositor is asked
+    /// to re-apply a configuration it already has, and only a refusal — the one
+    /// state no kernel, DRM or logind surface reports — triggers it.
+    #[serde(default)]
+    pub auto_recover_display: bool,
 }
 
 /// One "when this app runs, use this profile" automation rule.
@@ -253,6 +262,7 @@ impl Default for GuiConfig {
             last_manual_profile: String::new(),
             last_manual_preset: String::new(),
             last_profile_restore_boot_id: String::new(),
+            auto_recover_display: false,
         }
     }
 }

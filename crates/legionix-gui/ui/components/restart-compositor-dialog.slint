@@ -1,0 +1,68 @@
+// Confirmation for replacing the running compositor.
+//
+// This is the one product action that closes the user's open applications, so
+// it never happens on a single click: the dialog states the cost in the same
+// sentence as the benefit, and the destructive button is not the default focus.
+import { Button } from "std-widgets.slint";
+import { UiText } from "../types.slint";
+import { Theme } from "../theme.slint";
+
+export component RestartCompositorDialog inherits Rectangle {
+    in property <UiText> t;
+    in property <bool> shown: false;
+    callback confirm;
+    callback cancel;
+    out property <bool> layout-ok:
+        dialog-card.x >= 0px
+        && dialog-card.y >= 0px
+        && dialog-card.x + dialog-card.width <= root.width
+        && dialog-card.y + dialog-card.height <= root.height;
+
+    visible: root.shown;
+    background: #00000080;
+
+    dialog-card := Rectangle {
+        width: min(600px, parent.width - 48px);
+        height: dialog-content.preferred-height + 40px;
+        border-radius: 12px;
+        background: Theme.bg-card;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+
+        dialog-content := VerticalLayout {
+            x: 20px;
+            y: 20px;
+            width: parent.width - 40px;
+            spacing: 12px;
+
+            Text {
+                text: root.t.gpu-restart-compositor;
+                color: Theme.text-primary;
+                font-size: Theme.font-heading;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.t.gpu-restart-compositor-confirm;
+                color: Theme.text-secondary;
+                font-size: Theme.font-body;
+                wrap: word-wrap;
+            }
+            Rectangle { height: 8px; }
+            HorizontalLayout {
+                alignment: end;
+                spacing: Theme.control-gap;
+                Button {
+                    text: root.t.preset-cancel;
+                    accessible-label: self.text;
+                    clicked => { root.cancel(); }
+                }
+                Button {
+                    text: root.t.gpu-restart-compositor;
+                    accessible-label: self.text;
+                    clicked => { root.confirm(); }
+                }
+            }
+        }
+    }
+}

@@ -15,6 +15,7 @@ static UPDATE_TOAST_SHOWN: AtomicBool = AtomicBool::new(false);
 use legionix_core::preset::Preset;
 use legionix_core::{baseline, client, t};
 
+use crate::gpu_view;
 use crate::{AppWindow, autostart, i18n, service};
 use service::Resolution;
 
@@ -144,6 +145,76 @@ fn preset_source_key_at(app: &AppWindow, index: i32) -> String {
 fn clear_preset_baseline_source(app: &AppWindow) {
     app.set_preset_baseline_source("".into());
     app.set_preset_baseline_target("".into());
+}
+
+/// Reconcile GPU configuration once at startup, then show the snapshot.
+///
+/// The report is only surfaced when it has something to say: a mode request
+/// from an earlier boot that firmware honoured, or one it did not.
+fn reconcile_gpu_at_startup(weak: slint::Weak<AppWindow>) {
+    std::thread::spawn(move || match gpu_view::reconcile() {
+        Ok(report) => {
+            for action in &report.actions {
+                log::info!("GPU reconciliation: {}", action.detail);
+            }
+            for warning in &report.warnings {
+                log::warn!("GPU reconciliation degraded: {warning}");
+            }
+            let lang = crate::i18n::effective_lang();
+            let summary = gpu_view::reconcile_text(&report, lang);
+            let _ = weak.upgrade_in_event_loop(move |app| {
+                if let Some(summary) = summary {
+                    app.set_gpu_mode_detail(summary.into());
+                    app.set_gpu_mode_detail_error(false);
+                }
+                gpu_view::refresh(app.as_weak(), true);
+            });
+        }
+        Err(error) => {
+            log::warn!("GPU reconciliation unavailable: {error}");
+            let _ = weak.upgrade_in_event_loop(|app| gpu_view::refresh(app.as_weak(), true));
+        }
+    });
+}
+
+/// Ask the daemon for a GPU mode and report exactly what it answered.
+///
+/// The GUI adds no lifecycle reasoning of its own: `ModeRequest` already says
+/// whether the transition took effect now or needs a restart, and every other
+/// statement about graphics comes from the domain advisories.
+fn submit_gpu_mode(weak: slint::Weak<AppWindow>, raw: i32) {
+    use legionix_core::t;
+    let Some(mode) = legionix_core::gpu::GpuMode::from_raw(raw as u32) else {
+        log::warn!("UI RequestGpuMode ignored: unknown raw mode {raw}");
+        return;
+    };
+    std::thread::spawn(move || {
+        log::info!("UI RequestGpuMode request: {mode:?}");
+        let result = gpu_view::request_mode(mode);
+        let _ = weak.upgrade_in_event_loop(move |app| {
+            app.set_gpu_mode_switching(false);
+            let lang = crate::i18n::effective_lang();
+            match result {
+                Ok(outcome) => {
+                    log::info!("UI RequestGpuMode result: {outcome:?}");
+                    app.set_gpu_mode_detail(gpu_view::outcome_text(&outcome, lang).into());
+                    app.set_gpu_mode_detail_error(false);
+                    app.set_gpu_reboot_pending(gpu_view::outcome_offers_reboot(&outcome));
+                }
+                Err(error) => {
+                    log::warn!("UI RequestGpuMode failed: {error}");
+                    service::status_line(
+                        &app,
+                        t!("status.error", detail = error.clone()).into_owned(),
+                    );
+                    app.set_gpu_mode_detail(error.into());
+                    app.set_gpu_mode_detail_error(true);
+                }
+            }
+            // Firmware read-back is the authority for what the selector shows.
+            gpu_view::refresh(app.as_weak(), false);
+        });
+    });
 }
 
 fn camera_error_is_stable_unsupported(error: &str) -> bool {
@@ -706,6 +777,10 @@ impl AppState {
         if !camera_privacy_enabled {
             app.set_camera_privacy(false);
         }
+        // Reconcile once at startup so leftovers from earlier versions are
+        // gone and an earlier mode request gets its verdict; then show the
+        // domain snapshot.
+        reconcile_gpu_at_startup(self.weak.clone());
 
         if cfg.auto_update_check {
             run_update_check(self.weak.clone(), false);
@@ -1312,100 +1387,27 @@ impl AppState {
         {
             let weak = self.weak.clone();
             app.on_set_gpu_mode(move |mode| {
-                use legionix_core::t;
                 let weak = weak.clone();
                 if let Some(app) = weak.upgrade() {
-                    // Do not allow a second selection to race the daemon;
-                    // the combo returns to the firmware read-back afterward.
+                    // Do not let a second selection race the daemon; the
+                    // selector returns to the firmware read-back afterwards.
                     app.set_gpu_mode_switching(true);
                     app.set_gpu_mode_detail("".into());
                     app.set_gpu_mode_detail_error(false);
                 }
-                std::thread::spawn(move || {
-                    log::info!("UI SetGpuMode request: raw={mode}");
-                    let result = match client::connect() {
-                        Some(proxy) => proxy.set_gpu_mode(mode as u32).map_err(|e| e.to_string()),
-                        None => Err(t!("status.daemon_not_running").into_owned()),
-                    };
-                    let _ = weak.upgrade_in_event_loop(move |app| {
-                        app.set_gpu_mode_switching(false);
-                        match result {
-                            Ok(()) => {
-                                log::info!(
-                                    "UI SetGpuMode result: raw={mode}; firmware request accepted"
-                                );
-                                let label = match mode {
-                                    0 => t!("system.gpu_mode_hybrid").into_owned(),
-                                    1 => t!("system.gpu_mode_igpu_only").into_owned(),
-                                    2 => t!("system.gpu_mode_auto").into_owned(),
-                                    3 => t!("system.gpu_mode_dgpu_only").into_owned(),
-                                    _ => format!("Unknown ({mode})"),
-                                };
-                                app.set_gpu_mode_detail(
-                                    t!("system.gpu_mode_confirmed", mode = label)
-                                        .into_owned()
-                                        .into(),
-                                );
-                                app.set_gpu_mode_detail_error(false);
-                            }
-                            Err(e) => {
-                                log::warn!("UI SetGpuMode result: raw={mode}; failed: {e}");
-                                service::status_line(
-                                    &app,
-                                    t!("status.error", detail = e).into_owned(),
-                                );
-                                app.set_gpu_mode_detail(e.into());
-                                app.set_gpu_mode_detail_error(true);
-                            }
-                        }
-                        service::refresh_sensors(&app);
-                    });
-                });
+                submit_gpu_mode(weak, mode);
             });
         }
         {
             let weak = self.weak.clone();
-            app.on_request_dgpu_action(move |action| {
-                let Some(app) = weak.upgrade() else { return };
-                // Action 0 is the non-destructive firmware hint. Actions 1
-                // and 2 terminate user applications, so a compact popup item
-                // is deliberately not enough consent.
-                if action == 0 {
-                    app.invoke_deactivate_dgpu();
-                    return;
-                }
-                log::info!(
-                    "UI dGPU destructive action confirmation requested: action={action}; consumers={}",
-                    app.get_dgpu_consumers_text()
-                );
-                app.set_dgpu_action(action);
-                app.set_dgpu_action_consumers(app.get_dgpu_consumers_text());
-                app.set_dgpu_action_shown(true);
-            });
-        }
-        {
-            let weak = self.weak.clone();
-            app.on_confirm_dgpu_action(move || {
-                let Some(app) = weak.upgrade() else { return };
-                let action = app.get_dgpu_action();
-                app.set_dgpu_action_shown(false);
-                log::warn!("UI dGPU destructive action confirmed: action={action}");
-                match action {
-                    1 => app.invoke_kill_dgpu_consumers(),
-                    2 => app.invoke_restart_dgpu_consumers_on_igpu(),
-                    _ => log::warn!("UI dGPU destructive confirmation has invalid action={action}"),
-                }
-            });
-        }
-        {
-            let weak = self.weak.clone();
-            app.on_cancel_dgpu_action(move || {
-                if let Some(app) = weak.upgrade() {
-                    log::info!(
-                        "UI dGPU destructive action cancelled: action={}",
-                        app.get_dgpu_action()
-                    );
-                    app.set_dgpu_action_shown(false);
+            app.on_reboot_system(move || {
+                use legionix_core::t;
+                log::info!("UI system reboot requested for a pending GPU mode");
+                if let Err(error) = perform_system_reboot()
+                    && let Some(app) = weak.upgrade()
+                {
+                    log::warn!("UI system reboot failed: {error}");
+                    service::status_line(&app, t!("status.error", detail = error).into_owned());
                 }
             });
         }
@@ -1442,66 +1444,6 @@ impl AppState {
                                 app.set_gpu_mode_detail(e.into());
                                 app.set_gpu_mode_detail_error(true);
                             }
-                        }
-                        service::refresh_sensors(&app);
-                    });
-                });
-            });
-        }
-        {
-            let weak = self.weak.clone();
-            app.on_kill_dgpu_consumers(move || {
-                use legionix_core::t;
-                let weak = weak.clone();
-                std::thread::spawn(move || {
-                    let result = match client::connect() {
-                        Some(proxy) => proxy
-                            .kill_dgpu_consumers()
-                            .and_then(|pids| proxy.deactivate_dgpu().map(|()| pids))
-                            .map_err(|e| e.to_string()),
-                        None => Err(t!("status.daemon_not_running").into_owned()),
-                    };
-                    let _ = weak.upgrade_in_event_loop(move |app| {
-                        match result {
-                            Ok(pids) => log::info!(
-                                "UI close-apps + deactivate result: signalled {} pid(s); firmware hint delivered",
-                                pids.len()
-                            ),
-                            Err(e) => service::status_line(
-                                &app,
-                                t!("status.error", detail = e).into_owned(),
-                            ),
-                        }
-                        service::refresh_sensors(&app);
-                    });
-                });
-            });
-        }
-        {
-            let weak = self.weak.clone();
-            app.on_restart_dgpu_consumers_on_igpu(move || {
-                use legionix_core::t;
-                let weak = weak.clone();
-                std::thread::spawn(move || {
-                    let result = match client::connect() {
-                        Some(proxy) => proxy
-                            .restart_dgpu_consumers_on_igpu()
-                            .and_then(|pids| proxy.deactivate_dgpu().map(|()| pids))
-                            .map_err(|e| e.to_string()),
-                        None => Err(t!("status.daemon_not_running").into_owned()),
-                    };
-                    let _ = weak.upgrade_in_event_loop(move |app| {
-                        match result {
-                            Ok(pids) => {
-                                log::info!(
-                                    "UI restart-on-iGPU + deactivate result: signalled {} pid(s); firmware hint delivered",
-                                    pids.len()
-                                )
-                            }
-                            Err(e) => service::status_line(
-                                &app,
-                                t!("status.error", detail = e).into_owned(),
-                            ),
                         }
                         service::refresh_sensors(&app);
                     });
@@ -2588,6 +2530,40 @@ impl AppState {
                         if let Err(e) = result {
                             service::status_line(&app, t!("status.error", detail = e).into_owned());
                         }
+                        service::refresh_sensors(&app);
+                    });
+                });
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_confirm_restart_compositor(move || {
+                use legionix_core::t;
+                let weak = weak.clone();
+                // Off the UI thread: the supervisor needs seconds to put the
+                // replacement in place, and this window is one of the clients
+                // that does not survive the handover.
+                std::thread::spawn(move || {
+                    let result = zbus::blocking::Connection::session()
+                        .map_err(|error| format!("session bus: {error}"))
+                        .and_then(|connection| {
+                            let compositor =
+                                crate::display_session::supervised_compositor(&connection)?;
+                            crate::display_session::restart_compositor(&connection, &compositor)
+                        });
+                    let message = match result {
+                        Ok(pid) => {
+                            log::info!("UI compositor restart complete; new pid {pid}");
+                            t!("system.gpu_restart_compositor_done").into_owned()
+                        }
+                        Err(error) => {
+                            log::warn!("UI compositor restart failed: {error}");
+                            t!("status.error", detail = error).into_owned()
+                        }
+                    };
+                    // Best effort: this process may already be gone.
+                    let _ = weak.upgrade_in_event_loop(move |app| {
+                        service::status_line(&app, message);
                         service::refresh_sensors(&app);
                     });
                 });

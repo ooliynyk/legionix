@@ -374,26 +374,6 @@ pub struct Snapshot {
     /// Always-on USB charging (ideapad `usb_charging`); `None` when absent.
     #[serde(default)]
     pub usb_charging: Option<bool>,
-    /// Configured firmware GPU working mode (0=Hybrid, 1=iGPU-only, 2=Auto,
-    /// 3=dGPU-only). A BIOS display-route change may require reboot before
-    /// live DRM topology matches this value. `None` means the bridge or
-    /// protocol is unavailable.
-    #[serde(default)]
-    pub gpu_mode: Option<u32>,
-    /// Firmware-advertised GPU working modes for this exact machine and boot.
-    /// Empty means "do not render a selector", never "assume three modes".
-    #[serde(default)]
-    pub gpu_modes: Vec<u32>,
-    /// Legacy firmware status bit, retained solely for diagnostics. It is
-    /// not a reliable cross-model indication that a mode write succeeded;
-    /// consumers must use `gpu_mode` read-back as the configured-state source
-    /// of truth, and live DRM topology for the currently booted route.
-    #[serde(default)]
-    pub gpu_mode_applied: Option<bool>,
-    /// The bridge exposed its independently capability-gated, write-only
-    /// firmware dGPU deactivation endpoint.
-    #[serde(default)]
-    pub dgpu_deactivation_supported: bool,
     /// 10 fan levels (1..10) forming the active fan curve. Read from the
     /// same firmware WMI method Vantage uses; None when the bridge isn't
     /// loaded.
@@ -408,44 +388,10 @@ pub struct Snapshot {
     /// assumed to match hwmon channel indices.
     #[serde(default)]
     pub fan_max_rpm: Vec<i64>,
-    /// Userspace processes currently holding the dGPU open — the reason
-    /// BIOS may refuse a deactivate-dGPU / iGPU-only switch.
-    #[serde(default)]
-    pub dgpu_consumers: Vec<legionix_hal::gpu::DGpuConsumer>,
-    /// True only when this snapshot explicitly requested the expensive
-    /// `/proc/*/fd` inventory. Periodic telemetry leaves the previous UI
-    /// inventory untouched; an explicitly requested failed scan fails closed.
-    #[serde(default)]
-    pub dgpu_consumers_scan_requested: bool,
-    /// False when the `/proc`/DRM holder scan was incomplete. Unload controls
-    /// must fail closed because an unobserved compositor may own the device.
-    #[serde(default)]
-    pub dgpu_consumers_scan_complete: bool,
     /// Extra temperatures (chassis, Wi-Fi module, SSDs) that don't have
     /// their own big card. Rendered as compact rows in the Cooling widget.
     #[serde(default)]
     pub extra_temps: Vec<TempEntry>,
-    /// True when at least one NVIDIA kernel module is currently loaded.
-    /// This is driver state, independent of firmware policy and PCI power.
-    #[serde(default)]
-    pub nvidia_loaded: bool,
-    /// Exact NVIDIA kernel-module set observed in `/proc/modules`.
-    #[serde(default)]
-    pub nvidia_modules: Vec<String>,
-    /// Whether NVIDIA currently owns an enabled connected DRM output.
-    /// `None` means the DRM scan was incomplete; safety controls fail closed.
-    #[serde(default)]
-    pub nvidia_active_display: Option<bool>,
-    /// True when a modprobe-blacklist file forbids nvidia from loading
-    /// at boot — the persistent, DE-agnostic "off" switch.
-    #[serde(default)]
-    pub nvidia_boot_blacklisted: bool,
-    /// True when at least one integrated GPU is present. When false, the
-    /// discrete GPU is the only display device and disabling it would
-    /// leave the user with a black screen — every dGPU-off control has
-    /// to be grayed out.
-    #[serde(default)]
-    pub has_igpu: bool,
 }
 
 /// Narrow, high-frequency sample used by the tray. It intentionally omits
@@ -1145,15 +1091,40 @@ pub fn tray_sample() -> Result<TraySample> {
 }
 
 fn should_query_nvidia_metrics(
-    gpu_mode: Option<u32>,
+    gpu_mode: Option<crate::gpu::GpuMode>,
     has_workload: bool,
     active_display: bool,
 ) -> bool {
-    matches!(gpu_mode, Some(mode) if mode != 1) && (has_workload || active_display)
+    // Decode by the domain's documented mode table, never by a raw firmware
+    // number written twice.
+    gpu_mode.is_some_and(|mode| mode.keeps_discrete()) && (has_workload || active_display)
 }
 
 fn is_nvidia_metrics_observer(name: &str) -> bool {
     name == "nvidia-smi"
+}
+
+/// Whether a connector on an NVIDIA card currently drives a display.
+///
+/// Used only to decide whether querying vendor metrics can wake the card;
+/// an unreadable topology answers "no" so telemetry never wakes it on a guess.
+fn nvidia_owns_enabled_display() -> bool {
+    let Ok((cards, connectors)) = legionix_hal::gpu::drm::topology() else {
+        return false;
+    };
+    let Ok(functions) = legionix_hal::gpu::pci::display_functions() else {
+        return false;
+    };
+    connectors.iter().any(|connector| {
+        connector.state == legionix_hal::gpu::drm::ConnectorState::Connected
+            && connector.enabled == Some(true)
+            && cards.iter().any(|card| {
+                card.name == connector.card
+                    && functions.iter().any(|function| {
+                        function.address == card.pci_address && function.is_nvidia()
+                    })
+            })
+    })
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1232,49 +1203,9 @@ fn snapshot_with_scope(scope: SnapshotScope) -> Result<Snapshot> {
         crate::firmware::ideapad::usb_charging(),
     );
 
-    snap.dgpu_consumers_scan_requested = scope.includes_dgpu_consumers();
-    if snap.dgpu_consumers_scan_requested {
-        match legionix_hal::gpu::dgpu_consumers_checked() {
-            Ok(consumers) => {
-                snap.dgpu_consumers = consumers;
-                snap.dgpu_consumers_scan_complete = true;
-            }
-            Err(error) => log::warn!("NVIDIA consumer scan unavailable: {error}"),
-        }
-    }
     snap.extra_temps = sample_extra_temps(&hwmons);
-    snap.nvidia_modules = legionix_hal::gpu::nvidia_loaded_modules();
-    snap.nvidia_loaded = !snap.nvidia_modules.is_empty();
-    snap.nvidia_active_display = legionix_hal::gpu::nvidia_active_display_connected()
-        .inspect_err(|error| log::warn!("NVIDIA display ownership unavailable: {error}"))
-        .ok();
-    snap.nvidia_boot_blacklisted = legionix_hal::gpu::nvidia_boot_blacklisted();
 
     if crate::firmware::wmi_bridge::available() {
-        snap.gpu_modes = observe_firmware_probe(
-            "wmi_bridge.gpu_working_modes",
-            crate::firmware::wmi_bridge::supported_gpu_modes(),
-        )
-        .map(|modes| modes.into_iter().map(|mode| mode as u32).collect())
-        .unwrap_or_default();
-        snap.gpu_mode = observe_firmware_probe(
-            "wmi_bridge.gpu_working_mode",
-            crate::firmware::wmi_bridge::get_gpu_mode(),
-        )
-        .map(|m| m as u32);
-        snap.dgpu_deactivation_supported =
-            crate::firmware::wmi_bridge::dgpu_deactivation_available();
-        // This legacy diagnostic bit is optional and is not an apply verdict.
-        // Do not emit a warning on every snapshot when capability discovery
-        // intentionally withheld the endpoint.
-        snap.gpu_mode_applied = crate::firmware::wmi_bridge::gpu_mode_status_available()
-            .then(|| {
-                observe_firmware_probe(
-                    "wmi_bridge.gpu_mode_status",
-                    crate::firmware::wmi_bridge::get_gpu_mode_status(),
-                )
-            })
-            .flatten();
         snap.fan_curve = observe_firmware_probe(
             "wmi_bridge.fan_curve",
             crate::firmware::wmi_bridge::get_fan_curve(),
@@ -1307,23 +1238,29 @@ fn snapshot_with_scope(scope: SnapshotScope) -> Result<Snapshot> {
     }
 
     // `nvidia-smi` wakes an Optimus dGPU or prolongs its D0 residency. Query
-    // vendor metrics only when a real workload already holds NVIDIA or it
-    // owns an active display, and the firmware policy is not iGPU-only.
-    // Driver-owned bookkeeping and an existing nvidia-smi observer are not
-    // workload evidence: spawning our own query for either would only prolong
-    // D0 residency. Runtime/D-state and binding remain observable through
-    // non-waking sysfs fields in every snapshot.
-    let has_nvidia_workload = snap.dgpu_consumers.iter().any(|consumer| {
-        !legionix_hal::gpu::is_system_dgpu_holder(&consumer.name)
-            && !is_nvidia_metrics_observer(&consumer.name)
-    });
+    // vendor metrics only when a real workload already holds NVIDIA or it owns
+    // an active display, and the firmware policy is not iGPU-only. Driver
+    // bookkeeping and an existing nvidia-smi observer are not workload
+    // evidence. Runtime/D-state and binding stay observable through non-waking
+    // sysfs in every snapshot.
+    let has_nvidia_workload = scope.includes_dgpu_consumers()
+        && legionix_hal::gpu::consumers::dgpu_consumers_checked()
+            .inspect_err(|error| log::warn!("NVIDIA consumer scan unavailable: {error}"))
+            .map(|consumers| {
+                consumers.iter().any(|consumer| {
+                    !legionix_hal::gpu::consumers::is_system_dgpu_holder(&consumer.name)
+                        && !is_nvidia_metrics_observer(&consumer.name)
+                })
+            })
+            .unwrap_or(false);
     let query_nvidia_metrics = should_query_nvidia_metrics(
-        snap.gpu_mode,
+        legionix_hal::gpu::firmware::active_mode()
+            .ok()
+            .and_then(crate::gpu::GpuMode::from_raw),
         has_nvidia_workload,
-        snap.nvidia_active_display == Some(true),
+        nvidia_owns_enabled_display(),
     );
     snap.gpus = sample_gpus(query_nvidia_metrics);
-    snap.has_igpu = snap.gpus.iter().any(|g| g.kind == "Integrated");
 
     Ok(snap)
 }
@@ -1490,15 +1427,39 @@ mod tray_cache_tests {
 
     #[test]
     fn nvidia_metrics_never_override_igpu_only_policy() {
-        assert!(!should_query_nvidia_metrics(Some(1), true, true));
-        assert!(!should_query_nvidia_metrics(Some(1), true, false));
+        use crate::gpu::GpuMode;
+        // Named through the domain's mode table, not a raw firmware number.
+        assert!(!should_query_nvidia_metrics(
+            Some(GpuMode::IGpuOnly),
+            true,
+            true
+        ));
+        assert!(!should_query_nvidia_metrics(
+            Some(GpuMode::IGpuOnly),
+            true,
+            false
+        ));
     }
 
     #[test]
     fn nvidia_metrics_require_preexisting_runtime_use() {
-        assert!(!should_query_nvidia_metrics(Some(0), false, false));
-        assert!(should_query_nvidia_metrics(Some(0), true, false));
-        assert!(should_query_nvidia_metrics(Some(0), false, true));
+        use crate::gpu::GpuMode;
+        assert!(!should_query_nvidia_metrics(
+            Some(GpuMode::Hybrid),
+            false,
+            false
+        ));
+        assert!(should_query_nvidia_metrics(
+            Some(GpuMode::Hybrid),
+            true,
+            false
+        ));
+        assert!(should_query_nvidia_metrics(
+            Some(GpuMode::Hybrid),
+            false,
+            true
+        ));
+        // An unreadable mode is not evidence for waking the card.
         assert!(!should_query_nvidia_metrics(None, true, true));
     }
 

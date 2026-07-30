@@ -43,9 +43,14 @@ cd "$repo_root"
 # relevant untracked build input before and after the build; a mixed snapshot
 # is never safe to install under one version identity.
 workspace_input_digest() {
+    # A tracked-but-deleted path still appears in the index, so skip anything
+    # that no longer exists on disk instead of failing the digest.
     git ls-files --cached --others --exclude-standard -z -- \
         Cargo.toml Cargo.lock crates dist |
         sort -z |
+        while IFS= read -r -d '' path; do
+            [[ -f "$path" ]] && printf '%s\0' "$path"
+        done |
         xargs -0 sha256sum |
         sha256sum |
         cut -d' ' -f1

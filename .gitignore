@@ -21,4 +21,5 @@ docs/superpowers/
 /local-data/
 .claude/*
 !.claude/agents/
+!.claude/skills/
 /legionix.iml

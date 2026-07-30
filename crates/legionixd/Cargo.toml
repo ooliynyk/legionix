@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 legionix-core = { path = "../legionix-core" }
+serde.workspace = true
 serde_json.workspace = true
 zbus.workspace = true
 zbus_polkit.workspace = true

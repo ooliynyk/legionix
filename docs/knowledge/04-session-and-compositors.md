@@ -52,197 +52,127 @@ if let Ok(dpy) = env::var("WAYLAND_DISPLAY") {
 Users on KDE+SDDM will hit this the first time a Wayland session fails.
 Do NOT skip this probe — the crash is user-facing and terrifying.
 
-## Automatic GPU-primary routing and pre-session recovery
+## The product does not route displays (rewritten 2026-07-30)
 
-Legionix never persists `/dev/dri/cardN` as desired state. DRM numbering
-changes when a GPU disappears, a driver fails to bind, or an eGPU changes
-enumeration order. A legacy explicit intent is still accepted as stable role
-plus PCI identity:
+Legionix once wrote an iGPU-primary policy for Xorg, tagged the integrated card
+`mutter-device-preferred-primary` for Mutter, and exported
+`KWIN_DRM_DEVICES`/`WLR_DRM_DEVICES`/`AQ_DRM_DEVICES` from a systemd
+user-environment generator on every login. All of that is deleted.
 
-```
-version=1
-role=integrated
-pci=0000:06:00.0
-```
+Why it went: firmware already publishes the answer. `boot_vga` marks the
+function it chose to drive the boot display, and every compositor derives its
+primary GPU from that natively — verified on 82Y5, where a Hybrid boot has
+`0000:06:00.0` (AMD) `boot_vga=1` and the kernel selects `amdgpudrmfb` without
+any help from us. The pin therefore duplicated the firmware's decision while
+re-introducing the hardcoded-`cardN` failure it was created to repair, and it
+had to be recomputed correctly on every login or the session would not start.
 
-The systemd user-environment generator
-`99-legionix-gpu-guard` runs on every login. It scans current DRM cards,
-drivers, PCI identities, `boot_vga`, connectors and connected outputs. It does
-not require a saved intent: every usable DRM card present in this boot remains
-in the compositor list, so a connector hot-plugged after login can still be
-handled by KWin/wlroots. The card marked `boot_vga=1` is placed first; this
-preserves the firmware-selected primary route for Hybrid, Auto, iGPU-only and
-dGPU-only boots. Connector state is diagnostic topology, not a reason to omit
-a card from the list.
+What remains is removal only: `legionixd --gpu-reconcile-boot` deletes the
+files listed in `legionix-hal/src/gpu/hygiene.rs` — the Xorg policy and its
+quarantined copies, the udev rules, the environment generator and the persisted
+iGPU-primary intent. It reads no third-party configuration. An earlier version
+also quarantined whole user files whose device pin named a `cardN` absent from
+the current boot; that was removed too, because `cardN` numbering is per-boot
+and this product's own iGPU-only mode legitimately removes a card, so the check
+could rename `~/.zprofile` or a compositor config on a perfectly valid system.
 
-The generator emits non-empty device lists for all explicit-device ABIs:
+If a compositor picks a GPU the user does not want, the product reports it (the
+`DesktopOnDiscrete` advisory) and changes nothing.
 
-- KWin: `KWIN_DRM_DEVICES`
-- wlroots (Sway, river, Wayfire, labwc, Cage, Phosh):
-  `WLR_DRM_DEVICES`
-- Aquamarine (Hyprland): `AQ_DRM_DEVICES`
+## Why a live compositor could never be rerouted anyway
 
-Hyprland is not classified as wlroots: current Hyprland uses Aquamarine.
-An unset explicit-device variable means native probing. An explicitly empty
-`WLR_DRM_DEVICES` is not a safe fallback because wlroots treats presence of
-the variable as a request for an explicit device list.
+`systemctl --user set-environment K=V` updates the user manager's environment
+map, so processes started afterwards inherit it — but **already-running
+processes never do**, the compositor included. KDE can restart Plasma without
+restarting KWin; `swaymsg reload` and `hyprctl reload` re-read config but keep
+their DRM device; Mutter cannot be refreshed without a full logout.
 
-Before resolving the effective environment, the login guard neutralizes a
-standalone assignment in active user `environment.d`, shell profile, Plasma
-environment, UWSM, Hyprland, Sway or river configuration when it names a
-missing node, omits a connected display owner, or places the dGPU ahead of an
-available iGPU. It preserves the rest of the file and creates an in-place
-`.legionix-disabled-unsafe-gpu-override-*` backup. Disabled and backup files
-are never rewritten.
+That is the second reason the pin was pointless: even when it was correct, it
+only ever applied to the *next* session. Kept here because it is the standing
+answer to "can we just re-route the running session" — no, and the product no
+longer tries.
 
-The legacy
-`~/.config/environment.d/50-legionix-igpu-primary.conf` is migrated once to
-the role + PCI intent and quarantined. This is migration of desired state,
-not blind reuse of its stale `cardN`.
+## A compositor holds its DRM devices for the whole session
 
-### Wayland — GNOME / Mutter
+The device list is fixed when the compositor starts, and there is no runtime
+"release this GPU" API. A KWin or wlroots session given the NVIDIA node keeps
+an open file descriptor on it for the session's lifetime, even with no output on
+that GPU. Consequences:
 
-Mutter has no `MUTTER_DRM_DEVICES` equivalent. It uses udev tags before its
-builtin-panel, platform-device and boot-VGA heuristics:
+- a clean `rmmod` of the vendor driver is impossible in that session, which is
+  why the product reports the holders instead of trying to free them;
+- only a logout, or a boot in a mode where the card is absent, releases it.
 
-- `mutter-device-ignore`
-- `mutter-device-preferred-primary`
+The product never signals a holder. An earlier version terminated them and even
+relaunched them as another user; that path could hit the compositor itself
+through a case-sensitive name match, and is deleted.
 
-The root boot guard runs before GDM. It removes an ignore tag from every
-currently viable display card, clears an obsolete preferred-primary tag, and
-applies preferred-primary to the integrated GPU whenever it has a connected
-output. It does not tag NVIDIA as ignored. Rules live in `/run/udev/rules.d`,
-so a stale `cardN` cannot persist across reboot. The same path covers GNOME
-Shell and GDM without restarting either.
+## Closing that descriptor can wedge the whole shutdown (nvidia 610.43.02)
 
-GNOME therefore participates in self-healing, but through udev rather than
-KWin/wlroots environment variables.
-
-### X11 — Xorg
-
-`/etc/X11/xorg.conf.d/20-legionix-igpu-primary.conf`:
+Observed 2026-07-30 on 82Y5/MACN38WW, kernel 7.1.2-3-cachyos, NVIDIA open
+610.43.02, KDE Wayland, Hybrid mode. Logging out oopsed the compositor inside
+the vendor driver and cost the machine a four-minute reboot:
 
 ```
-Section "OutputClass"
-    Identifier "legionix-igpu-primary"
-    MatchDriver "amdgpu|i915|xe|radeon"
-    Option "PrimaryGPU" "true"
-EndSection
+22:29:31  BUG: kernel NULL pointer dereference, address: 0x9b
+          RIP: nvKmsKapiFreeSemaphoreSurface+0x31/0x70 [nvidia_modeset]
+          __nv_drm_semsurf_fence_ctx_destroy   [nvidia_drm]
+          drm_gem_object_release_handle → drm_file_free → drm_release
+          __fput → close()      Comm: kwin_wayland  PID 3767  UID 1000
+22:29:41  plasma-kwin_wayland.service: State 'stop-sigterm' timed out. Killing.
+22:31:41  user@1000.service: Processes still around after final SIGKILL.
+          Entering failed mode.  Failed with result 'timeout'.
+22:31:42  Unmounting /boot /home /root /srv /tmp /var/cache /var/tmp …
 ```
 
-Xorg picks its primary GPU at startup via OutputClass matching. `PrimaryGPU`
-selects the iGPU without hiding NVIDIA, so PRIME/offload and dGPU-connected
-outputs remain available.
+Read that chain in one direction only. The compositor died *in kernel mode*
+while releasing its NVIDIA DRM GEM handles, so the task could never be reaped —
+`SIGKILL` does nothing to a thread that already faulted inside a driver. Two
+minutes later systemd gave up on the user manager, and every mount then failed
+at once: on the stock CachyOS layout `/`, `/home`, `/root`, `/srv`, `/var/cache`,
+`/var/log` and `/var/tmp` are btrfs subvolumes of the *same* LUKS device, so a
+single wedged process holding one path produces a screenful of
+"Failed unmounting". A pile of unmount errors is one stuck task, not a storage
+problem.
 
-This applies to every X11 desktop and WM: GNOME, Plasma, Cinnamon, XFCE,
-i3, bspwm, Openbox and others all consume the same Xorg device policy.
-The file is materialized only while the integrated GPU has a connected
-display. In dGPU-only routing it is quarantined before the display manager
-starts.
+**This is not a Legionix regression, and the timing invites that conclusion.**
+The same boot had accepted a `RequestGpuMode` → `RebootRequired { Hybrid }` two
+hours earlier, so the crash looks like the mode change coming home. It is not:
+`legionixd` wrote only `gpu_working_mode` and firmware attributes, touched no
+kernel module, and stopped cleanly (`Deactivated successfully`) *after* the
+oops. Before blaming the product for a bad shutdown, grep the previous boot for
+a `nvidia_*` frame — the driver's fault is legible in the trace.
 
-### Early root guard
+Diagnostic recipe for the next time a reboot hangs:
 
-`legionixd.service` orders its guard before display managers and
-`systemd-user-sessions.service`. The guard:
+```sh
+journalctl -b -1 -k -p warning | grep -iE "BUG:|Oops|nvidia|amdgpu"
+journalctl -b -1 | grep -iE "still around after final SIGKILL|stop-sigterm"
+```
 
-1. derives the required driver from firmware display mode and live topology;
-2. quarantines only Xorg `IgnoreDevice` or modprobe policies whose combined
-   effect blocks every required display driver;
-3. reports kernel-command-line blacklists, which cannot be safely rewritten
-   at runtime;
-4. loads and verifies NVIDIA modules when discrete display routing requires
-   them;
-5. reconciles automatic iGPU-primary Xorg and Mutter/GDM policies without
-   hiding any viable display GPU.
+What follows from it:
 
-Repairs are recoverable in-place renames with the boot ID in the suffix.
-The guard never restarts a display manager, compositor or user session.
+- Only Hybrid, Auto and dGPU-only expose the compositor to this path at all; in
+  iGPU-only the card is absent, so no session ever opens it. That is a property
+  of the modes, not a reason for the product to prefer one.
+- The mitigation is a driver update, which is the machine owner's call. Nothing
+  in this repository can work around a fault inside `nvidia_modeset`, and the
+  product must not "help" by shortening stop timeouts or killing session
+  processes — see `06-alternatives-tried.md`.
 
-`legionix gpu-guard check` and `legionixd --gpu-guard-check` provide a
-read-only report for the current boot.
+## Session detection code — where it lives
 
-### Desired state versus firmware-effective state
+`crates/legionix-gui/src/main.rs` owns the stale-`WAYLAND_DISPLAY` probe above.
+`crates/legionix-hal/src/gpu/` owns the read-only hardware surfaces
+(`drm.rs` cards and connectors, `pci.rs` functions and `boot_vga`,
+`consumers.rs` holders) and `hygiene.rs`, which only deletes files earlier
+versions installed.
 
-Legionix must not turn a stale saved value into hardware truth. Presets
-therefore keep two markers:
-
-- `active` is the last explicit user selection (desired state);
-- `effective_active` is recomputed from the current platform profile,
-  firmware attributes and, when exposed, the fan curve.
-
-GUI startup is read-back only and never invents intent from firmware state.
-The visible startup synchronizer stages profile/GPU/power, tunable/fan and
-preset read-back across event-loop turns, then hides after exact effective
-state reconciliation; its progress card does not authorize any hardware
-write.
-An exact profile/preset target is persisted only after a manual GUI or tray
-action completes successfully. On a later Linux boot the tray may restore that
-confirmed target once through the daemon's complete profile + tunables + curve
-transaction. A failed restore takes the daemon's verified rollback path and is
-not retried continuously. GUI and tray reconcile the effective marker
-periodically and on normal refreshes. Attribute targets are normalized to the
-firmware range and increment, then compared exactly; the previous fuzzy
-percentage match is not accepted as proof that a preset is active. Leaving
-Custom clears only `effective_active`, so an explicit later request to enter
-Custom can still apply the user's selected intent.
-
-`presets.json` reconciliation is a locked atomic read-modify-write. This matters
-because GUI and tray are independent processes: background read-back must not
-overwrite a concurrent preset edit.
-
-Firmware GPU selectors can describe a route queued for the next boot while the
-current DRM graph still owns the live panel. For launch safety, the boot guard
-treats connected DRM outputs as effective-now and the selector as pending; on
-the next boot it evaluates the newly settled topology again.
-
-### Why PCI by-path is not persisted in the environment
-
-`/dev/dri/by-path/pci-0000:06:00.0-card` looks stable, but the colon is also
-the device-list separator used by KWin, wlroots and Aquamarine. Persisting
-that value produces multiple invalid path fragments. Legionix stores the PCI
-BDF as data and resolves it to the current concrete DRM node immediately
-before session startup.
-
-## Runtime environment refresh does not reroute a live compositor
-
-`systemctl --user set-environment K=V` updates the user manager's env
-map. Subsequently spawned processes inherit the new value. **Already-
-running apps do NOT pick it up** — including the compositor itself.
-
-The automatic guard therefore resolves GPU order before each new login. The
-legacy `set_igpu_primary(true)` compatibility API also refreshes the user
-manager environment, but cannot rotate a compositor that is already running:
-
-- **KDE:** `systemctl --user restart plasma-plasmashell.service` restarts
-  Plasma but does NOT restart KWin. KWin restart on KDE 5/6:
-  `kwin_wayland --replace &` from a bash spawn — this respawns KWin
-  in-place, which is what actually re-reads `KWIN_DRM_DEVICES`.
-- **wlroots:** `sway` supports `swaymsg reload`. `Hyprland` has
-  `hyprctl reload`. Both re-read config but do NOT restart the
-  compositor — the DRM device is fixed at startup.
-- **GNOME:** No way to refresh Mutter without full logout.
-
-**In practice, we do NOT auto-refresh the compositor.** A current session
-keeps its existing DRM graph; the next login receives the reconciled order.
-
-## Compositor detection code — where it lives
-
-`crates/legionix-hal/src/compositor.rs` and `gpu_guard.rs`:
-
-- `CompositorKind` and `detect_compositor()` select the known ABI family.
-- `set_igpu_primary(bool)` is the legacy compatibility API for explicit user
-  role + PCI intent.
-- `xorg_conf_body()` returns the X11 conf string.
-- `set_xorg_igpu_primary(bool)` retains compatibility with explicit system
-  intent and reconciles Xorg plus Mutter.
-- `igpu_primary_supported()` — compatibility capability check.
-- `run_boot_guard()` — early root recovery.
-- `run_user_environment_generator()` — login-time node resolution and user
-  override repair.
-
-The legacy env-var runtime refresh (`systemctl --user set-environment`) is
-called inline from `set_igpu_primary`; normal operation relies on the login
-generator instead.
+`compositor.rs` and `gpu_guard.rs` no longer exist: `CompositorKind`,
+`detect_compositor`, `set_igpu_primary`, `xorg_conf_body`,
+`set_xorg_igpu_primary`, `igpu_primary_supported`, `run_boot_guard` and
+`run_user_environment_generator` were all deleted with the routing feature. The
+only DE-specific code left in the product is tray-host capability detection.
 
 ## What XDG session vars actually resolve to
 

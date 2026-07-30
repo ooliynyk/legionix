@@ -5,9 +5,9 @@ description: Select and run the smallest trustworthy Legionix Rust validation fo
 
 # Legionix Rust Validation
 
-Ask `legionix_spark_scout` for an independent command ladder when the affected
-crate or feature boundary is unclear. Keep that pass to Cargo metadata,
-existing tests, and exact changed paths; the primary agent owns the final
+When the affected crate or feature boundary is unclear, scope it first with a
+read-only search (`Explore`, or `cargo metadata`/`git diff`), keeping that pass
+to metadata, existing tests and the exact changed paths. You own the final
 validation choice. Then validate in this order:
 
 1. Run `cargo fmt --check` for Rust changes.

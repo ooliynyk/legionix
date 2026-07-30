@@ -20,6 +20,7 @@ pub mod diagnostics;
 pub mod error;
 pub mod error_codes;
 pub mod firmware;
+pub mod gpu;
 pub mod gui_config;
 pub mod i18n;
 pub mod labels;
@@ -32,10 +33,7 @@ pub use error::{Error, Result};
 
 pub use firmware::attributes;
 pub use firmware::battery;
-pub use firmware::compositor;
 pub use firmware::cpufreq;
-pub use firmware::gpu;
-pub use firmware::gpu_guard;
 pub use firmware::ideapad;
 pub use firmware::profile;
 pub use firmware::wmi_bridge;

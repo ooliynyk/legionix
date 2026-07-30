@@ -1,7 +1,8 @@
 // Shared firmware GPU-policy selector. Settings and Dashboard provide their
 // own section chrome, while this component keeps capability state, mutation
 // gating and read-back feedback identical.
-import { UiText } from "../types.slint";
+import { NoticeEntry, UiText } from "../types.slint";
+import { Button } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { SettingsNotice } from "settings-notice.slint";
 import { SolidDropdown } from "solid-dropdown.slint";
@@ -15,10 +16,14 @@ export component GpuModeSelector inherits VerticalLayout {
     in property <bool> gpu-mode-switching: false;
     in property <string> gpu-mode-detail: "";
     in property <bool> gpu-mode-detail-error: false;
+    in property <[NoticeEntry]> gpu-advisories: [];
     in property <bool> has-igpu: true;
+    // True while firmware holds a mode that only a restart can put in effect.
+    in property <bool> gpu-reboot-pending: false;
     in property <bool> show-status-notice: true;
     in property <length> control-width: 320px;
     callback set-gpu-mode(int);
+    callback reboot-system();
 
     spacing: Theme.control-gap;
     min-width: 0px;
@@ -28,7 +33,10 @@ export component GpuModeSelector inherits VerticalLayout {
         SolidDropdown {
             a11y-label: root.t.gpu-mode;
             width: min(root.control-width, parent.width);
-            enabled: root.has-igpu && !root.gpu-mode-switching;
+            // Never gate the selector on topology: firmware decides whether a
+            // transition is accepted, and a dGPU-only boot that hides the iGPU
+            // must still offer the transition back.
+            enabled: !root.gpu-mode-switching;
             model: root.gpu-mode-option-labels;
             leading-icons: root.gpu-mode-option-icons;
             current-index: root.gpu-mode-index;
@@ -40,11 +48,30 @@ export component GpuModeSelector inherits VerticalLayout {
         }
     }
     if root.show-status-notice && root.gpu-mode-switching : SettingsNotice {
-        text: root.t.gpu-mode-pending;
+        text: root.t.gpu-mode-sending;
         tone: 1;
     }
     if root.show-status-notice && root.gpu-mode-detail != "" : SettingsNotice {
         text: root.gpu-mode-detail;
         tone: root.gpu-mode-detail-error ? 3 : 1;
+    }
+    // Everything else the user is told about graphics comes from the domain.
+    if root.show-status-notice : VerticalLayout {
+        spacing: Theme.control-gap;
+        for advisory in root.gpu-advisories : SettingsNotice {
+            text: advisory.text;
+            tone: advisory.tone;
+        }
+    }
+    // The restart is the only way to complete such a request, so offer it next
+    // to the statement that asks for it.
+    if root.gpu-reboot-pending : HorizontalLayout {
+        alignment: end;
+        Button {
+            text: root.t.dgpu-reboot-action;
+            accessible-label: self.text;
+            primary: true;
+            clicked => { root.reboot-system(); }
+        }
     }
 }

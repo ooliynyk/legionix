@@ -39,7 +39,9 @@ Sysfs/firmware access layer + shared state. No UI, no D-Bus service code
   absent values degrade to the tray's Custom-profile default and never affect
   the hardware payload.
 - **Locales**: every new key lands in BOTH `locales/en.yml` and
-  `locales/uk.yml` in the same change. Keep `build.rs` locale dependencies
+  `locales/uk.yml` in the same change, proven by the key-set equality test in
+  `i18n.rs` — prose alone already let `auto_apply_preset_desc` survive in
+  `uk.yml` with no `en` counterpart and no caller. Keep `build.rs` locale dependencies
   complete so editing either translation invalidates Cargo's generated i18n
   output without requiring a clean build.
 - **No process assumptions**: core is linked into CLI, daemon, GUI and tray —
@@ -57,6 +59,17 @@ Sysfs/firmware access layer + shared state. No UI, no D-Bus service code
   legacy RPM array for wire compatibility, but never derive CPU/GPU from its
   position. Prefer an explicit driver role; the compatibility bridge may use
   only exact capability-backed IDs `0x04030001/02` for CPU/GPU.
+- **GPU domain**: `gpu/` holds pure logic over the ports in `gpu/ports.rs`;
+  `gpu/adapters.rs` is the only place those ports meet sysfs. The domain owns
+  three rules: firmware decides whether a working-mode transition is accepted
+  (no product gate before a write), gates exist only for actions the product
+  performs itself (driver unload, boot blacklist), and every user-visible
+  statement is an `Advisory` derived from observed evidence in
+  `gpu/advisor.rs`. Transition effects come from the documented firmware
+  table in `gpu/mode.rs`, never from runtime guessing. A mode request that
+  needs a restart records `/var/lib/legionix/gpu-expectation`
+  (`version=1`, additive fields only) purely as post-boot evidence; it never
+  re-applies anything.
 - **Learned capabilities persist**: verified stable write-support verdicts
   belong in `GuiConfig.learned_capabilities`; transient transport/daemon
   failures must not become permanent unsupported flags.

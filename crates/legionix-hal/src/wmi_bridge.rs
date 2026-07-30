@@ -207,11 +207,8 @@ fn set_bios_graphics_mode(mode: BiosGraphicsMode) -> Result<()> {
     if before == mode {
         return Ok(());
     }
-    crate::gpu::preflight_bios_graphics_mode_transition(mode).map_err(|error| {
-        Error::NotSupported(format!(
-            "BIOS graphics-route safety preflight failed: {error}"
-        ))
-    })?;
+    // Firmware owns whether a display-route change is acceptable; this
+    // endpoint only performs the transaction and verifies its read-back.
     write_str(&path("bios_graphics_mode"), &(mode as u32).to_string())?;
     let after = get_bios_graphics_mode()?;
     if after != mode {
@@ -299,13 +296,9 @@ fn set_wmi_gpu_mode(mode: GpuMode) -> Result<()> {
     // firmware it remains 0 even after a mode read-back has changed (for
     // example Auto on the 14APH8). The only cross-generation confirmation
     // is the value we can read back from the mode endpoint itself.
-    let consumers = crate::gpu::dgpu_consumers()
-        .into_iter()
-        .map(|c| format!("{}:{}", c.pid, c.name))
-        .collect::<Vec<_>>();
     let legacy_status = get_gpu_mode_status();
     let detail = format!(
-        "requested={mode:?}; read_back={after:?}; attempts={READBACK_ATTEMPTS}; legacy_status={legacy_status:?}; dGPU consumers={consumers:?}"
+        "requested={mode:?}; read_back={after:?}; attempts={READBACK_ATTEMPTS}; legacy_status={legacy_status:?}"
     );
     log::warn!(
         "legionix-wmi-bridge: GPU working-mode write did not read back as requested; {detail}; firmware queue or a driver/display holder may block it. Legionix will not restart the compositor or kill session processes."
@@ -325,9 +318,9 @@ pub fn set_gpu_mode(mode: GpuMode) -> Result<()> {
         log::info!("legionix-wmi-bridge: GPU working-mode request={mode:?}; already applied");
         return Ok(());
     }
-    crate::gpu::preflight_gpu_mode_transition(mode).map_err(|error| {
-        Error::NotSupported(format!("GPU working-mode safety preflight failed: {error}"))
-    })?;
+    // No safety preflight here by design: firmware owns whether a working-mode
+    // transition is acceptable. Gates belong to actions this product performs
+    // itself, which the domain layer enforces.
     log::info!(
         "legionix-wmi-bridge: composed GPU working-mode request={mode:?}; before={before:?}; supported={supported:?}"
     );
@@ -420,12 +413,9 @@ fn ensure_deactivation_safe(mode: GpuMode) -> Result<()> {
 }
 
 pub fn deactivate_dgpu() -> Result<()> {
-    if !crate::gpu::integrated_display_fallback_present() {
-        return Err(Error::NotSupported(
-            "refusing dGPU deactivation because no safe internal-display fallback was identified"
-                .into(),
-        ));
-    }
+    // The display-fallback evidence lives in the domain layer, which owns the
+    // DRM topology. This endpoint keeps only the firmware-state check that the
+    // bridge itself can answer.
     ensure_deactivation_safe(get_gpu_mode()?)?;
     log::info!("legionix-wmi-bridge: request dGPU deactivation");
     write_str(&path("deactivate_dgpu"), "1")?;
