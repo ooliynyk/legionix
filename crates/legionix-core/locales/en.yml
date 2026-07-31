@@ -21,15 +21,7 @@ card:
   gpu_active: Active (D0)
   gpu_suspended: Suspended (D3)
   gpu_state_unknown: Runtime state changing or unavailable
-  gpu_display_route: Display route
-  gpu_display_route_boot: Boot display owner
-  gpu_display_route_secondary: Secondary display device
-  gpu_pcie_link: PCIe link
-  gpu_app_usage: Per-app GPU usage
-  gpu_runtime_residency: Runtime residency
-  gpu_app_usage_available: Available through DRM
-  gpu_app_usage_unsupported: Unsupported by this driver
-  gpu_app_usage_unavailable: Not collected
+  gpu_boot_vga: Boot VGA
   nvme: NVMe
   power: Power
   charge: Charge

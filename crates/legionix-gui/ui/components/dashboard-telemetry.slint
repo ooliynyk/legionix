@@ -64,6 +64,7 @@ component DomainHeader inherits HorizontalLayout {
     in property <image> icon-source;
     in property <string> title;
     in property <string> subtitle;
+    in property <string> badge: "";
 
     spacing: 8px;
     VerticalLayout {
@@ -78,6 +79,25 @@ component DomainHeader inherits HorizontalLayout {
         font-weight: 700;
         vertical-alignment: center;
         overflow: elide;
+    }
+    if root.badge != "" : Rectangle {
+        height: Theme.success-badge-height;
+        border-width: Theme.border-width;
+        border-color: Theme.text-success;
+        border-radius: Theme.success-badge-height / 2;
+        background: Theme.settings-success-bg;
+        HorizontalLayout {
+            padding-left: Theme.success-badge-padding;
+            padding-right: Theme.success-badge-padding;
+            Text {
+                text: root.badge;
+                color: Theme.text-success;
+                font-size: Theme.font-small;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
     }
     Rectangle { horizontal-stretch: 1; }
     Text {
@@ -101,6 +121,7 @@ export component GpuTelemetryCard inherits DomainCard {
             icon-source: @image-url("../../assets/icons/gpu.svg");
             title: root.t.gpu;
             subtitle: root.gpu.subtitle;
+            badge: root.gpu.boot-vga ? root.t.gpu-boot-vga : "";
         }
         if root.gpu.status != "" : Text {
             text: root.gpu.status;
@@ -117,10 +138,6 @@ export component GpuTelemetryCard inherits DomainCard {
             unit: "MiB";
             fraction: root.gpu.vram-frac;
         }
-        MetricRow { label: root.t.gpu-display-route; value: root.gpu.display-route; unit: ""; }
-        MetricRow { label: root.t.gpu-pcie-link; value: root.gpu.pcie-link; unit: ""; }
-        MetricRow { label: root.t.gpu-app-usage; value: root.gpu.app-usage; unit: ""; }
-        MetricRow { label: root.t.gpu-runtime-residency; value: root.gpu.runtime-residency; unit: ""; }
         MetricRow { label: root.t.power-w; value: root.gpu.power; unit: "W"; }
     }
 }

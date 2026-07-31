@@ -21,15 +21,7 @@ card:
   gpu_active: Активна (D0)
   gpu_suspended: Призупинена (D3)
   gpu_state_unknown: Runtime-стан змінюється або недоступний
-  gpu_display_route: Маршрут дисплея
-  gpu_display_route_boot: Основна GPU завантаження
-  gpu_display_route_secondary: Вторинна GPU дисплея
-  gpu_pcie_link: Лінія PCIe
-  gpu_app_usage: Використання GPU програмами
-  gpu_runtime_residency: Час у станах живлення
-  gpu_app_usage_available: Доступне через DRM
-  gpu_app_usage_unsupported: Не підтримується цим драйвером
-  gpu_app_usage_unavailable: Не збирається
+  gpu_boot_vga: Boot VGA
   nvme: NVMe
   power: Живлення
   charge: Заряд

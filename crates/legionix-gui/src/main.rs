@@ -1223,10 +1223,11 @@ mod layout_tests {
         assert_eq!(app.get_fan_curve_visible_point_count(), 10);
         app.set_dgpu_consumers_text("browser compositor IDE compute-worker video-encoder".into());
         app.set_system_dgpu_consumers_text("display-manager compositor background-service".into());
-        let gpu = |subtitle: &str, status: &str, active: bool| GpuEntry {
+        let gpu = |subtitle: &str, status: &str, active: bool, boot_vga: bool| GpuEntry {
             subtitle: subtitle.into(),
             status: status.into(),
             active,
+            boot_vga,
             freq: "210".into(),
             util: "0.0".into(),
             power: "2.4".into(),
@@ -1238,17 +1239,14 @@ mod layout_tests {
             temp_frac: 0.42,
             vram_frac: 0.0625,
             has_vram: true,
-            display_route: "Secondary display device".into(),
-            pcie_link: "16.0 GT/s ×16".into(),
-            app_usage: "Not collected".into(),
-            runtime_residency: "active 1.5s · suspended 0ms".into(),
         };
         app.set_gpus(ModelRc::new(VecModel::from(vec![
-            gpu("AMD Radeon 780M", "Active (D0)", true),
+            gpu("AMD Radeon 780M", "Active (D0)", true, true),
             gpu(
                 "NVIDIA GeForce RTX 4060 Laptop GPU",
                 "Active now — iGPU-only policy selected",
                 true,
+                false,
             ),
         ])));
         app.show().expect("show headless AppWindow");
