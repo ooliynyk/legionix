@@ -191,6 +191,10 @@ exact `dev.legionix.Tray` owner from the same session bus, and only then acquire
 the new GUI/tray singletons. The tray itself also needs a separate transient
 user service: `setsid` changes the process/session group but does not escape a
 Plasma/GNOME application cgroup, so the desktop may reap it with the old GUI.
+The root installer must drop privileges only to invoke `systemd-run --user`;
+launching the GUI directly through `runuser` creates a background logind
+session, which makes the next polkit update request lose the active-session
+authorization and fall back to a nonexistent `/dev/tty`.
 
 ### Segdigits font
 

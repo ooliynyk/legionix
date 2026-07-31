@@ -87,7 +87,7 @@ require() {
         command -v "$c" >/dev/null 2>&1 || { echo >&2 "missing: $c"; exit 1; }
     done
 }
-require install sha256sum cut runuser xargs
+require install sha256sum cut runuser systemd-run xargs
 if [ -z "$LOCAL_PACKAGE" ]; then
     require curl tar base64 zstd
 else
@@ -671,13 +671,24 @@ restart_processes() {
                 user=$1
                 restart_pid=$2
                 shift 2
+                # `runuser` is only the privilege drop here. Starting the GUI
+                # directly through it creates a new background logind session
+                # (State=closing), so polkit no longer sees the GUI as part of
+                # the active desktop session on the next update. Submit the
+                # GUI to the target user manager instead; its transient unit
+                # stays in the existing user session environment.
+                unit="legionix-gui-restart-${restart_pid:-start}-$$"
                 if [ -n "$restart_pid" ]; then
                     exec runuser -u "$user" -- env "$@" \
-                        setsid -f /usr/local/bin/legionix-gui \
-                        --restart-after-pid "$restart_pid" </dev/null
+                        systemd-run --user --quiet --collect \
+                        "--unit=$unit" --property=Type=exec -- \
+                        /usr/local/bin/legionix-gui \
+                        --restart-after-pid "$restart_pid"
                 fi
                 exec runuser -u "$user" -- env "$@" \
-                    setsid -f /usr/local/bin/legionix-gui </dev/null
+                    systemd-run --user --quiet --collect \
+                    "--unit=$unit" --property=Type=exec -- \
+                    /usr/local/bin/legionix-gui
             ' sh "$uname" "$restart_pid" >/dev/null 2>&1
     }
 
