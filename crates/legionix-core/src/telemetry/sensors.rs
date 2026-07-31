@@ -1104,6 +1104,21 @@ fn is_nvidia_metrics_observer(name: &str) -> bool {
     name == "nvidia-smi"
 }
 
+/// Whether one connector is actually driving a picture right now.
+///
+/// Both halves are required, and the `Connected` half is the load-bearing one:
+/// a compositor can leave a modeset active on a connector the kernel already
+/// reports as unplugged, which is exactly the state that keeps a discrete GPU
+/// out of runtime suspend. Treating that as an active display would make this
+/// telemetry query the card every couple of seconds and pin it awake — turning
+/// the observer into a cause of the thing being observed.
+fn connector_drives_display(
+    state: legionix_hal::gpu::drm::ConnectorState,
+    enabled: Option<bool>,
+) -> bool {
+    state == legionix_hal::gpu::drm::ConnectorState::Connected && enabled == Some(true)
+}
+
 /// Whether a connector on an NVIDIA card currently drives a display.
 ///
 /// Used only to decide whether querying vendor metrics can wake the card;
@@ -1116,8 +1131,7 @@ fn nvidia_owns_enabled_display() -> bool {
         return false;
     };
     connectors.iter().any(|connector| {
-        connector.state == legionix_hal::gpu::drm::ConnectorState::Connected
-            && connector.enabled == Some(true)
+        connector_drives_display(connector.state, connector.enabled)
             && cards.iter().any(|card| {
                 card.name == connector.card
                     && functions.iter().any(|function| {
@@ -1461,6 +1475,34 @@ mod tray_cache_tests {
         ));
         // An unreadable mode is not evidence for waking the card.
         assert!(!should_query_nvidia_metrics(None, true, true));
+    }
+
+    #[test]
+    fn an_output_left_programmed_after_an_unplug_is_not_an_active_display() {
+        use legionix_hal::gpu::drm::ConnectorState;
+        // Measured on 82Y5: after unplugging HDMI the connector reports
+        // disconnected while its modeset stays active, and the discrete GPU
+        // stops suspending. If this counted as an active display, telemetry
+        // would query the card every sample and hold it in D0 itself.
+        assert!(!connector_drives_display(
+            ConnectorState::Disconnected,
+            Some(true)
+        ));
+        // A live display is the only thing that qualifies.
+        assert!(connector_drives_display(
+            ConnectorState::Connected,
+            Some(true)
+        ));
+        // Connected but dark, and unreadable, are both "no".
+        assert!(!connector_drives_display(
+            ConnectorState::Connected,
+            Some(false)
+        ));
+        assert!(!connector_drives_display(ConnectorState::Connected, None));
+        assert!(!connector_drives_display(
+            ConnectorState::Unknown,
+            Some(true)
+        ));
     }
 
     #[test]

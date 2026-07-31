@@ -107,7 +107,45 @@ pub fn purge_user_files(config_dir: &Path) -> (Vec<String>, Option<String>) {
             }
         }
     }
+    if let Err(error) = quarantined_user_copies(config_dir, &mut actions) {
+        failure.get_or_insert(error);
+    }
     (actions, failure)
+}
+
+/// Remove the quarantine copies an earlier version made of its own pin file.
+///
+/// `environment.d` only reads `*.conf`, so a copy renamed to
+/// `…conf.disabled-dgpu-only-20260726` is already inert — but it still contains
+/// a `KWIN_DRM_DEVICES` line naming a per-boot `cardN`, which is exactly the
+/// thing that once left a session unable to start. Only our own prefix is
+/// matched, so a file someone else renamed is never touched.
+fn quarantined_user_copies(config_dir: &Path, actions: &mut Vec<String>) -> Result<(), String> {
+    const QUARANTINE_PREFIX: &str = "50-legionix-igpu-primary.conf.disabled";
+    let dir = config_dir.join("environment.d");
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("{}: {error}", dir.display())),
+    };
+    for entry in entries {
+        let path = entry
+            .map_err(|error| format!("{}: {error}", dir.display()))?
+            .path();
+        if !path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with(QUARANTINE_PREFIX))
+        {
+            continue;
+        }
+        match remove_if_present(&path) {
+            Ok(true) => actions.push(format!("removed quarantined pin copy {}", path.display())),
+            Ok(false) => {}
+            Err(error) => return Err(format!("{}: {error}", path.display())),
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -146,5 +184,71 @@ mod tests {
         let (actions, failure) = purge_user_files(&dir);
         assert!(actions.is_empty());
         assert_eq!(failure, None);
+    }
+}
+
+#[cfg(test)]
+mod quarantine_tests {
+    use super::*;
+
+    fn config_dir() -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "legionix-hygiene-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(root.join("environment.d")).expect("temp dir");
+        root
+    }
+
+    #[test]
+    fn quarantined_copies_of_our_own_pin_are_removed() {
+        // Inert, because environment.d only reads *.conf — but each still names
+        // a per-boot cardN in KWIN_DRM_DEVICES, which is the stale pin that
+        // once left a session unable to start.
+        let root = config_dir();
+        let env_dir = root.join("environment.d");
+        for name in [
+            "50-legionix-igpu-primary.conf.disabled",
+            "50-legionix-igpu-primary.conf.disabled-dgpu-only-20260726",
+        ] {
+            std::fs::write(env_dir.join(name), "KWIN_DRM_DEVICES=/dev/dri/card2\n").unwrap();
+        }
+        let (actions, failure) = purge_user_files(&root);
+        assert!(failure.is_none(), "{failure:?}");
+        assert_eq!(
+            actions
+                .iter()
+                .filter(|action| action.contains("quarantined pin copy"))
+                .count(),
+            2,
+            "{actions:?}"
+        );
+        assert!(std::fs::read_dir(&env_dir).unwrap().next().is_none());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_file_someone_else_named_is_left_alone() {
+        let root = config_dir();
+        let env_dir = root.join("environment.d");
+        let theirs = env_dir.join("90-my-own.conf.disabled");
+        std::fs::write(&theirs, "FOO=1\n").unwrap();
+        let (actions, failure) = purge_user_files(&root);
+        assert!(failure.is_none(), "{failure:?}");
+        assert!(actions.is_empty(), "{actions:?}");
+        assert!(theirs.exists(), "another owner's file must survive");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_missing_environment_directory_is_not_a_failure() {
+        let root =
+            std::env::temp_dir().join(format!("legionix-hygiene-empty-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let (actions, failure) = purge_user_files(&root);
+        assert!(failure.is_none(), "{failure:?}");
+        assert!(actions.is_empty());
+        std::fs::remove_dir_all(&root).ok();
     }
 }

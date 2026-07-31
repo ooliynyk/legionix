@@ -336,10 +336,35 @@ install_dkms_module() {
         dkms install "${DKMS_MODULE}/${DKMS_VERSION}" -k "$KVER" ||
             dkms_install_ok=0
     fi
+    # Registrations are kept until the new one is proven, which is what makes
+    # rollback possible — but keeping them forever is how 44 source trees and 25
+    # DKMS versions accumulated on the development machine. Every one of them
+    # carries AUTOINSTALL="yes" and the same BUILT_MODULE_NAME into the same
+    # /updates directory, so a kernel upgrade rebuilds all of them and whichever
+    # finishes last becomes resident. That is how a build from a deleted design
+    # ended up as the running bridge while the tree held different code.
+    #
+    # So prune once the replacement is verified, keeping exactly one fallback.
+    # Failure here is cosmetic and must never fail the install.
+    prune_stale_dkms_versions() {
+        keep_new=$1
+        keep_fallback=$2
+        for stale_version in $(dkms status 2>/dev/null |
+            awk -F'[/,:]' -v m="$DKMS_MODULE" '$1 == m {print $2}' | sort -u); do
+            [ "$stale_version" != "$keep_new" ] || continue
+            [ "$stale_version" != "$keep_fallback" ] || continue
+            echo "-> pruning stale DKMS registration ${stale_version}"
+            dkms remove "${DKMS_MODULE}/${stale_version}" --all >/dev/null 2>&1 ||
+                echo >&2 "-> could not unregister ${stale_version}; leaving it in place"
+            rm -rf -- "/usr/src/${DKMS_MODULE}-${stale_version}" 2>/dev/null || true
+        done
+    }
+
     if [ "$dkms_install_ok" = "1" ] &&
         dkms_version_ready "$DKMS_VERSION" &&
         resident_bridge_intact; then
         echo "-> fan-RPM bridge built + installed as ${DKMS_VERSION}"
+        prune_stale_dkms_versions "$DKMS_VERSION" "$previous_installed"
         # This is a platform module, so it has no hardware modalias that
         # would make kmod load it again after the next boot.
         install -d /etc/modules-load.d
