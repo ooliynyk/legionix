@@ -40,14 +40,6 @@ pub trait GpuTelemetry {
     /// Firmware's boot display owner bit. This is topology evidence, not a
     /// policy decision.
     fn boot_vga(&self) -> Option<bool>;
-    /// Current PCIe link speed and width, if the kernel exposes both.
-    fn pcie_link(&self) -> Option<String>;
-    /// Whether this driver exposes the DRM fdinfo accounting surface.
-    fn app_usage_supported(&self) -> bool;
-    /// Cumulative runtime-PM active residency in microseconds.
-    fn runtime_active_time_us(&self) -> Option<u64>;
-    /// Cumulative runtime-PM suspended residency in microseconds.
-    fn runtime_suspended_time_us(&self) -> Option<u64>;
     fn freq_mhz(&self) -> Option<i64>;
     fn power_w(&self) -> Option<f32>;
     fn util_pct(&self) -> Option<f32>;
@@ -79,30 +71,6 @@ fn read_boot_vga(device_path: &Path) -> Option<bool> {
         "0" => Some(false),
         _ => None,
     }
-}
-
-fn read_pcie_link(device_path: &Path) -> Option<String> {
-    let speed = std::fs::read_to_string(device_path.join("current_link_speed"))
-        .ok()?
-        .trim()
-        .to_string();
-    let width = std::fs::read_to_string(device_path.join("current_link_width"))
-        .ok()?
-        .trim()
-        .to_string();
-    if speed.is_empty() || width.is_empty() {
-        None
-    } else {
-        Some(format!("{speed} × {width}"))
-    }
-}
-
-fn read_runtime_time_us(device_path: &Path, file: &str) -> Option<u64> {
-    std::fs::read_to_string(device_path.join("power").join(file))
-        .ok()?
-        .trim()
-        .parse()
-        .ok()
 }
 
 /// AMD GPU backed by the `amdgpu-sysfs` crate. Covers Ryzen iGPUs and the
@@ -236,18 +204,6 @@ impl GpuTelemetry for AmdGpu {
     fn boot_vga(&self) -> Option<bool> {
         read_boot_vga(&self.device_path)
     }
-    fn pcie_link(&self) -> Option<String> {
-        read_pcie_link(&self.device_path)
-    }
-    fn app_usage_supported(&self) -> bool {
-        true
-    }
-    fn runtime_active_time_us(&self) -> Option<u64> {
-        read_runtime_time_us(&self.device_path, "runtime_active_time")
-    }
-    fn runtime_suspended_time_us(&self) -> Option<u64> {
-        read_runtime_time_us(&self.device_path, "runtime_suspended_time")
-    }
 }
 
 /// NVIDIA GPU with non-waking identity/runtime fields from sysfs and optional
@@ -378,18 +334,6 @@ impl GpuTelemetry for NvidiaGpu {
     fn boot_vga(&self) -> Option<bool> {
         read_boot_vga(&self.device_path)
     }
-    fn pcie_link(&self) -> Option<String> {
-        read_pcie_link(&self.device_path)
-    }
-    fn app_usage_supported(&self) -> bool {
-        false
-    }
-    fn runtime_active_time_us(&self) -> Option<u64> {
-        read_runtime_time_us(&self.device_path, "runtime_active_time")
-    }
-    fn runtime_suspended_time_us(&self) -> Option<u64> {
-        read_runtime_time_us(&self.device_path, "runtime_suspended_time")
-    }
 }
 
 /// Generic DRM GPU — for any driver we don't have a vendor-specific impl
@@ -475,18 +419,6 @@ impl GpuTelemetry for GenericGpu {
     }
     fn boot_vga(&self) -> Option<bool> {
         read_boot_vga(&self.device_path)
-    }
-    fn pcie_link(&self) -> Option<String> {
-        read_pcie_link(&self.device_path)
-    }
-    fn app_usage_supported(&self) -> bool {
-        false
-    }
-    fn runtime_active_time_us(&self) -> Option<u64> {
-        read_runtime_time_us(&self.device_path, "runtime_active_time")
-    }
-    fn runtime_suspended_time_us(&self) -> Option<u64> {
-        read_runtime_time_us(&self.device_path, "runtime_suspended_time")
     }
     fn freq_mhz(&self) -> Option<i64> {
         None
@@ -648,18 +580,6 @@ impl GpuTelemetry for SuspendedNvidiaGpu {
     }
     fn boot_vga(&self) -> Option<bool> {
         read_boot_vga(&self.device_path)
-    }
-    fn pcie_link(&self) -> Option<String> {
-        read_pcie_link(&self.device_path)
-    }
-    fn app_usage_supported(&self) -> bool {
-        false
-    }
-    fn runtime_active_time_us(&self) -> Option<u64> {
-        read_runtime_time_us(&self.device_path, "runtime_active_time")
-    }
-    fn runtime_suspended_time_us(&self) -> Option<u64> {
-        read_runtime_time_us(&self.device_path, "runtime_suspended_time")
     }
     fn freq_mhz(&self) -> Option<i64> {
         None

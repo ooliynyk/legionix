@@ -36,6 +36,10 @@ kernel or firmware surface, no policy of any kind.
   write authority.
 - `gpu/telemetry.rs` is presentation-only per-GPU metrics. Its VRAM-based
   `GpuKind` is never authority for a mutation.
+- Periodic GPU telemetry must not read PCIe link attributes
+  (`current_link_speed` / `current_link_width`): some kernels resume a
+  runtime-suspended dGPU for those reads. Use only confirmed non-waking
+  runtime-PM state as idle evidence.
 - Never restart a compositor, display manager or session.
 
 ## Verification
