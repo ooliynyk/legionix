@@ -165,12 +165,6 @@ system:
   copy_all: Copy all
   copied_row: "Copied: %{name}"
   copied_all: System information copied
-  gpu_inventory: GPU inventory
-  gpu_inventory_desc: "See which GPU is the iGPU or dGPU, its PCI address, and which device owns the early display path. This explains why HDMI wiring and framebuffer policy affect dGPU power. Live telemetry remains on Dashboard."
-  gpu_role: Role
-  gpu_address: PCI address
-  gpu_role_igpu: iGPU
-  gpu_role_dgpu: dGPU
   dgpu_group: Discrete GPU
   dgpu_group_desc: "See whether the discrete GPU can actually sleep: this combines its driver and PCI power state with the applications or system/session holders keeping it open."
   gpu_mode: GPU mode

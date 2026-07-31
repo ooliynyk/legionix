@@ -1,7 +1,6 @@
 import { Slider, ComboBox, Switch, ScrollView, Palette } from "std-widgets.slint";
 import {
     AppRuleRow, AttrRow, InfoRow, UiText, FanEntry, TempEntry, GpuEntry,
-    GpuInfoEntry,
     FanCurvePoint, NoticeEntry,
 } from "types.slint";
 import { Theme } from "theme.slint";
@@ -54,6 +53,7 @@ export component AppWindow inherits Window {
     out property <length> layout-viewport-width: root.width;
     out property <length> layout-viewport-height: root.height;
     out property <bool> dashboard-action-layout-ok: true;
+    out property <bool> dashboard-gpu-cards-stacked: false;
     in-out property <int> settings-active-tab: 0;
     out property <bool> graphics-page-shows-dgpu: root.page == 5 && root.has-dgpu;
     out property <bool> settings-tab-layout-ok: false;
@@ -104,7 +104,6 @@ export component AppWindow inherits Window {
     in property <[FanEntry]> fans: [];
     in property <[TempEntry]> extra-temps: [];
     in property <[GpuEntry]> gpus: [];
-    in property <[GpuInfoEntry]> gpu-info: [];
     in property <string> ac-state: "—";
     in property <string> battery: "—";
     in property <string> bat-status: "—";
@@ -898,8 +897,12 @@ export component AppWindow inherits Window {
             if root.page == 0 : dashboard-page := DashboardPage {
                 init => {
                     root.dashboard-action-layout-ok = self.action-layout-ok;
+                    root.dashboard-gpu-cards-stacked = self.gpu-cards-stacked;
                 }
                 changed action-layout-ok => { root.dashboard-action-layout-ok = self.action-layout-ok; }
+                changed gpu-cards-stacked => {
+                    root.dashboard-gpu-cards-stacked = self.gpu-cards-stacked;
+                }
                 t: root.t;
                 cpu-temp: root.cpu-temp;
                 fans: root.fans;
@@ -920,7 +923,9 @@ export component AppWindow inherits Window {
                 cpu-temp-frac: root.cpu-temp-frac;
                 fan-frac: root.fan-frac;
                 cpu-freq-frac: root.cpu-freq-frac;
-                compact-gpu-cards: root.width < 864px;
+                // The navigation rail is outside this viewport.  Base the
+                // breakpoint on the width the cards can actually use.
+                compact-gpu-cards: page-viewport.width < 864px;
                 open-perf-page => { root.request-page(1); }
                 open-gpu-settings => {
                     root.request-page(5);
@@ -1116,7 +1121,6 @@ export component AppWindow inherits Window {
                 compositor-restart-available: root.compositor-restart-available;
                 dgpu-deactivation-supported: root.dgpu-deactivation-supported;
                 has-igpu: root.has-igpu;
-                gpu-info: root.gpu-info;
                 set-gpu-mode(v) => { root.set-gpu-mode(v); }
                 reboot-system => { root.reboot-system(); }
                 deactivate-dgpu => { root.deactivate-dgpu(); }

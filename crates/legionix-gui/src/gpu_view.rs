@@ -6,14 +6,14 @@
 //! statement is not in the snapshot, the GUI does not make it.
 
 use legionix_core::gpu::{
-    Advisory, DriverBinding, ExpectationVerdict, GpuMode, GpuRole, GpuSnapshot, ModeRequest,
-    PowerState, ReconcileReport,
+    Advisory, DriverBinding, ExpectationVerdict, GpuMode, GpuSnapshot, ModeRequest, PowerState,
+    ReconcileReport,
 };
 use legionix_core::i18n::Lang;
 use legionix_core::{client, t};
 use slint::{Image, ModelRc, SharedString, VecModel};
 
-use crate::{AppWindow, GpuInfoEntry, NoticeEntry};
+use crate::{AppWindow, NoticeEntry};
 
 /// Notice tone shared with `SettingsNotice`: 0 muted, 1 info, 2 warning,
 /// 3 error.
@@ -236,28 +236,6 @@ pub fn reconcile_text(report: &ReconcileReport, lang: Lang) -> Option<String> {
 /// exactly what the user was being told without flooding on every refresh.
 pub fn apply(app: &AppWindow, snapshot: &GpuSnapshot, lang: Lang) {
     log_state_change(snapshot);
-    let gpu_info: Vec<GpuInfoEntry> = snapshot
-        .devices
-        .iter()
-        .map(|device| GpuInfoEntry {
-            model: device
-                .model
-                .clone()
-                .unwrap_or_else(|| device.vendor.clone())
-                .into(),
-            role: match device.role {
-                GpuRole::Integrated => t!("system.gpu_role_igpu", locale = lang.code())
-                    .into_owned()
-                    .into(),
-                GpuRole::Discrete => t!("system.gpu_role_dgpu", locale = lang.code())
-                    .into_owned()
-                    .into(),
-            },
-            address: device.address.clone().into(),
-            boot_vga: device.boot_display_owner,
-        })
-        .collect();
-    app.set_gpu_info(ModelRc::new(VecModel::from(gpu_info)));
     let modes = &snapshot.supported_modes;
     app.set_bridge_available(!modes.is_empty());
     app.set_gpu_mode_options(ModelRc::new(VecModel::from(

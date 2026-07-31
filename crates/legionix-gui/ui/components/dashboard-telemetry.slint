@@ -165,7 +165,11 @@ export component DashboardTelemetry inherits VerticalLayout {
     in property <bool> compact-gpu-cards: false;
     // The responsive breakpoint is the layout contract: wide cards share a
     // row only once each has enough room; narrower allocations stack them.
-    out property <bool> gpu-cards-fit: root.width > 0px;
+    out property <bool> gpu-cards-stacked: root.compact-gpu-cards;
+    out property <bool> gpu-cards-fit:
+        root.gpus.length < 2
+        || root.gpu-cards-stacked
+        || root.width >= 864px - 2 * Theme.page-padding;
 
     spacing: 14px;
 

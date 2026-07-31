@@ -165,12 +165,6 @@ system:
   copy_all: Копіювати все
   copied_row: "Скопійовано: %{name}"
   copied_all: Системну інформацію скопійовано
-  gpu_inventory: Відеокарти
-  gpu_inventory_desc: "Тут видно, яка GPU є iGPU або dGPU, її PCI-адресу та яка карта володіє раннім трактом дисплея. Це пояснює, чому розводка HDMI і політика framebuffer впливають на сон dGPU. Жива телеметрія — на Dashboard."
-  gpu_role: Роль
-  gpu_address: PCI-адреса
-  gpu_role_igpu: iGPU
-  gpu_role_dgpu: dGPU
   dgpu_group: Дискретна GPU
   dgpu_group_desc: "Тут видно, чи дискретна GPU справді може заснути: стан поєднує її драйвер і живлення PCI з програмами або системними/сесійними утримувачами, які тримають її відкритою."
   gpu_mode: Режим GPU

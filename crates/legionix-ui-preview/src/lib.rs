@@ -618,7 +618,7 @@ pub fn audit_state_json() -> String {
         };
         format!(
             concat!(
-                r#"{{"ready":true,"page":{},"language_index":{},"font_index":{},"text_scale":{},"viewport_width":{},"viewport_height":{},"dashboard_layout_ok":{},"performance_layout_ok":{},"settings_layout_ok":{},"settings_general_label_fits":{},"settings_gpu_label_fits":{},"settings_appearance_label_fits":{},"settings_icons_centered":{},"settings_tabs_width":{},"settings_general_right":{},"settings_gpu_x":{},"settings_gpu_right":{},"settings_appearance_x":{},"settings_appearance_right":{},"dialog_layout_ok":{}}}"#
+                r#"{{"ready":true,"page":{},"language_index":{},"font_index":{},"text_scale":{},"viewport_width":{},"viewport_height":{},"dashboard_layout_ok":{},"dashboard_gpu_cards_stacked":{},"performance_layout_ok":{},"settings_layout_ok":{},"settings_general_label_fits":{},"settings_appearance_label_fits":{},"settings_icons_centered":{},"settings_tabs_width":{},"settings_general_right":{},"settings_appearance_x":{},"settings_appearance_right":{},"dialog_layout_ok":{}}}"#
             ),
             app.get_page(),
             app.get_language_index(),
@@ -627,6 +627,7 @@ pub fn audit_state_json() -> String {
             app.get_layout_viewport_width(),
             app.get_layout_viewport_height(),
             app.get_dashboard_action_layout_ok(),
+            app.get_dashboard_gpu_cards_stacked(),
             app.get_performance_preset_layout_ok(),
             app.get_settings_tab_layout_ok(),
             app.get_settings_general_label_fits(),

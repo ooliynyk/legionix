@@ -1,79 +1,8 @@
 import { ScrollView } from "std-widgets.slint";
-import { NoticeEntry, UiText, GpuInfoEntry } from "../types.slint";
+import { NoticeEntry, UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { Icon } from "../components/icon.slint";
 import { SettingsGpu } from "../components/settings-gpu.slint";
-import { GraphicsSection } from "../components/settings-graphics-section.slint";
-
-component GpuInventoryRow inherits Rectangle {
-    in property <UiText> t;
-    in property <GpuInfoEntry> gpu;
-
-    background: Theme.bg-hover-alt;
-    border-radius: Theme.card-radius / 2;
-    border-width: Theme.border-width;
-    border-color: Theme.border;
-    min-width: 0px;
-    min-height: Theme.gpu-inventory-row-height;
-
-    HorizontalLayout {
-        padding: Theme.gpu-inventory-row-padding;
-        spacing: Theme.gpu-inventory-column-gap;
-        VerticalLayout {
-            horizontal-stretch: 3;
-            min-width: 0px;
-            alignment: center;
-            Text {
-                text: root.gpu.model;
-                color: Theme.text-primary;
-                font-size: Theme.font-body;
-                font-weight: 600;
-                overflow: elide;
-            }
-        }
-        VerticalLayout {
-            horizontal-stretch: 1;
-            min-width: 0px;
-            alignment: center;
-            Text {
-                text: root.gpu.role;
-                color: Theme.text-secondary;
-                font-size: Theme.font-small;
-                overflow: elide;
-            }
-        }
-        VerticalLayout {
-            horizontal-stretch: 2;
-            min-width: 0px;
-            alignment: center;
-            Text {
-                text: root.gpu.address;
-                color: Theme.text-muted;
-                font-size: Theme.font-small;
-                overflow: elide;
-            }
-        }
-        if root.gpu.boot-vga : Rectangle {
-            width: Theme.gpu-inventory-badge-width;
-            height: Theme.success-badge-height;
-            border-radius: Theme.success-badge-height / 2;
-            border-width: Theme.border-width;
-            border-color: Theme.text-success;
-            background: Theme.settings-success-bg;
-            Text {
-                width: parent.width;
-                height: parent.height;
-                text: root.t.gpu-boot-vga;
-                color: Theme.text-success;
-                font-size: Theme.font-small;
-                font-weight: 700;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-        }
-    }
-}
 
 // Graphics is a first-class navigation page directly below Performance: GPU
 // mode, discrete-GPU state and driver lifecycle are hardware controls, not
@@ -113,7 +42,6 @@ export component GraphicsPage inherits Rectangle {
     in property <bool> compositor-restart-available: false;
     in property <bool> dgpu-deactivation-supported: false;
     in property <bool> has-igpu: true;
-    in property <[GpuInfoEntry]> gpu-info: [];
     callback set-gpu-mode(int);
     callback reboot-system();
     callback deactivate-dgpu();
@@ -210,57 +138,6 @@ export component GraphicsPage inherits Rectangle {
                         root.set-nvidia-framebuffer-boot-vga-only(v);
                     }
                     restart-compositor => { root.restart-compositor(); }
-                }
-                if root.gpu-info.length > 0 : GraphicsSection {
-                    title: root.t.gpu-inventory;
-                    description: root.t.gpu-inventory-desc;
-                    VerticalLayout {
-                        spacing: Theme.control-gap / 2;
-                        HorizontalLayout {
-                            padding-left: Theme.gpu-inventory-row-padding;
-                            padding-right: Theme.gpu-inventory-row-padding;
-                            spacing: Theme.gpu-inventory-column-gap;
-                            Text {
-                                horizontal-stretch: 3;
-                                min-width: 0px;
-                                text: root.t.gpu;
-                                color: Theme.text-muted;
-                                font-size: Theme.font-small;
-                                font-weight: 700;
-                                overflow: elide;
-                            }
-                            Text {
-                                horizontal-stretch: 1;
-                                min-width: 0px;
-                                text: root.t.gpu-role;
-                                color: Theme.text-muted;
-                                font-size: Theme.font-small;
-                                font-weight: 700;
-                                overflow: elide;
-                            }
-                            Text {
-                                horizontal-stretch: 2;
-                                min-width: 0px;
-                                text: root.t.gpu-address;
-                                color: Theme.text-muted;
-                                font-size: Theme.font-small;
-                                font-weight: 700;
-                                overflow: elide;
-                            }
-                            Text {
-                                width: Theme.gpu-inventory-badge-width;
-                                text: root.t.gpu-boot-vga;
-                                color: Theme.text-muted;
-                                font-size: Theme.font-small;
-                                font-weight: 700;
-                                overflow: elide;
-                            }
-                        }
-                        for gpu in root.gpu-info : GpuInventoryRow {
-                            t: root.t;
-                            gpu: gpu;
-                        }
-                    }
                 }
             }
         }

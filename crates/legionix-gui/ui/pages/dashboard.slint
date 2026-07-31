@@ -71,6 +71,7 @@ export component DashboardPage inherits VerticalLayout {
     in property <bool> camera-privacy-enabled: true;
     // Read-only geometry contract for cheap headless/MCP telemetry tests.
     out property <bool> action-layout-ok: telemetry.gpu-cards-fit;
+    out property <bool> gpu-cards-stacked: telemetry.gpu-cards-stacked;
     callback set-profile(string);
     callback apply-preset(string);
     callback set-gpu-mode(int);
@@ -245,10 +246,9 @@ export component DashboardPage inherits VerticalLayout {
     // GPU mode only. Detailed session, runtime-power and boot controls remain
     // on Settings > Graphics.
     if root.bridge-available && root.gpu-mode-options.length > 0 : QuickActionCard {
-        gpu-policy-content := VerticalLayout {
+        VerticalLayout {
             padding: 14px;
             spacing: Theme.control-gap;
-
             HorizontalLayout {
                 spacing: 14px;
                 CenteredIcon {
@@ -261,12 +261,12 @@ export component DashboardPage inherits VerticalLayout {
                     alignment: center;
                     horizontal-stretch: 1;
                     min-width: 0px;
-                    gpu-policy-title := Text {
+                    Text {
                         text: root.t.gpu-mode;
                         color: Theme.text-primary;
                         font-size: Theme.font-body;
                         font-weight: 500;
-                        wrap: word-wrap;
+                        overflow: elide;
                     }
                     Text {
                         text: root.t.gpu-mode-desc;
@@ -310,12 +310,14 @@ export component DashboardPage inherits VerticalLayout {
                         }
                     }
                 }
-            }
-
-            HorizontalLayout {
-                alignment: end;
                 GpuModeSelector {
-                    width: Theme.dashboard-action-control-width;
+                    // Keep the selector in the action row. Its old dedicated
+                    // row made the primary GPU action look like it had slipped
+                    // below its own description.
+                    width: min(
+                        Theme.dashboard-action-control-width,
+                        max(160px, root.width / 3),
+                    );
                     control-width: self.width;
                     show-status-notice: false;
                     t: root.t;
