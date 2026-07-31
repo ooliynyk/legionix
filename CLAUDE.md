@@ -121,10 +121,10 @@ after measuring real disk pressure and reporting the exact proposed targets.
 
 GitHub Actions build, audit, and publish jobs run only for an actual workspace
 version bump or explicit manual dispatch; intermediate commits stay local.
-For an ordinary patch release from a clean synchronized `main`, the owner runs
-`./scripts/release-patch.sh`; it bumps, validates, commits and pushes. Agents
-may run it only with `--dry-run` or `--no-push` — the push is always the
-owner's step.
+For an ordinary patch release from a clean synchronized `main`, run
+`./scripts/release-patch.sh`; it bumps, validates, commits and pushes. After
+the work is complete and validated, agents may run the full release; use
+`--no-push` only when the release must remain a local checkpoint.
 Local system builds use `./scripts/install-local-build.sh <label>` and always
 carry a `-local.` prerelease identity. DKMS updates preserve the last working
 registration. A stale resident bridge may be replaced only by the tested,
@@ -145,12 +145,12 @@ test/install commands and product-driven hardware actions required by the
 workflows above; do not ask again merely because they elevate through the
 project's polkit/systemd path. Also allowed without asking:
 `cargo check/test/build/clippy` (add `export PATH="$HOME/.cargo/bin:$PATH"`
-first), tray preview
+first), the exact release push performed by `release-patch.sh`, tray preview
 (`cargo test -p legionix-tray --release -- --ignored writes_visual_preview_sheet`
 → `/tmp/legionix-tray-preview-{digits,dial}.png`), SVG preview via
-`gdk-pixbuf-thumbnailer`. Unrelated ad-hoc `sudo`, `git push`, and killing user
-processes other than exact `legionix-gui`/`legionix-tray` targets remain
-outside that standing authorization.
+`gdk-pixbuf-thumbnailer`. Unrelated ad-hoc `sudo`, arbitrary `git push`, and
+killing user processes other than exact `legionix-gui`/`legionix-tray` targets
+remain outside that standing authorization.
 
 ## User preferences
 
