@@ -76,6 +76,15 @@ export struct GpuEntry {
     has-vram: bool,
 }
 
+/// Stable GPU identity/topology shown on the Graphics page. Live telemetry
+/// stays on Dashboard and must not be duplicated here.
+export struct GpuInfoEntry {
+    model: string,
+    role: string,
+    address: string,
+    boot-vga: bool,
+}
+
 export struct UiText {
     dashboard: string,
     performance: string,
@@ -91,6 +100,12 @@ export struct UiText {
     open-settings: string,
     cpu: string,
     gpu: string,
+    gpu_inventory: string,
+    gpu_inventory_desc: string,
+    gpu_role: string,
+    gpu_address: string,
+    gpu_role_igpu: string,
+    gpu_role_dgpu: string,
     nvme: string,
     power: string,
     platform-profile: string,

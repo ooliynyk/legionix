@@ -535,7 +535,9 @@ mod layout_tests {
         ComponentHandle, LogicalPosition, LogicalSize, Model, ModelRc, PhysicalSize, VecModel,
     };
 
-    use crate::{AppWindow, AttrRow, FanCurvePoint, GpuEntry, InfoRow, NoticeEntry, strings};
+    use crate::{
+        AppWindow, AttrRow, FanCurvePoint, GpuEntry, GpuInfoEntry, InfoRow, NoticeEntry, strings,
+    };
 
     #[derive(Clone, Copy, Debug)]
     struct LayoutCase {
@@ -1249,6 +1251,20 @@ mod layout_tests {
                 false,
             ),
         ])));
+        app.set_gpu_info(ModelRc::new(VecModel::from(vec![
+            GpuInfoEntry {
+                model: "AMD Radeon 780M".into(),
+                role: "iGPU".into(),
+                address: "0000:06:00.0".into(),
+                boot_vga: true,
+            },
+            GpuInfoEntry {
+                model: "NVIDIA GeForce RTX 4060 Laptop GPU".into(),
+                role: "dGPU".into(),
+                address: "0000:01:00.0".into(),
+                boot_vga: false,
+            },
+        ])));
         app.show().expect("show headless AppWindow");
         app.set_t(strings::ui_text(Lang::En));
         app.window().set_size(PhysicalSize::new(980, 1400));
@@ -1276,6 +1292,7 @@ mod layout_tests {
             slint::platform::update_timers_and_animations();
         }
         assert_all_elements_horizontally_bounded(&app, "Режим GPU", 780.0);
+        assert_all_elements_horizontally_bounded(&app, "Відеокарти", 780.0);
 
         // Sweep arbitrary logical widths near the supported minimum. This is
         // the cheap boundary search; it is intentionally not just a pair of

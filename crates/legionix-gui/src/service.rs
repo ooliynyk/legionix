@@ -52,6 +52,17 @@ fn gpu_runtime_state(gpu: &sensors::GpuSnapshot) -> GpuRuntimeState {
     }
 }
 
+fn gpu_sort_key(gpu: &sensors::GpuSnapshot) -> (u8, u8) {
+    (
+        if gpu.boot_vga == Some(true) { 0 } else { 1 },
+        match gpu.kind.as_str() {
+            "Discrete" => 0,
+            "Integrated" => 1,
+            _ => 2,
+        },
+    )
+}
+
 /// Localized warning for a slider setpoint that sits outside the firmware
 /// clamp range. Returns `(out_of_range, message)`; message is empty when in
 /// range.
@@ -428,15 +439,11 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
         .collect();
     app.set_extra_temps(ModelRc::new(VecModel::from(extra_temp_entries)));
 
-    // One DomainCard per GPU. Put the discrete card first so the Dashboard
-    // follows the product's action priority; do not rely on PCI/DRM
-    // enumeration order, which changes with boot topology.
+    // One DomainCard per GPU. Put the firmware-selected boot VGA first, then
+    // keep the discrete card ahead of the integrated card. Do not rely on
+    // PCI/DRM enumeration order, which changes with boot topology.
     let mut gpu_snapshots = snap.gpus.clone();
-    gpu_snapshots.sort_by_key(|gpu| match gpu.kind.as_str() {
-        "Discrete" => 0,
-        "Integrated" => 1,
-        _ => 2,
-    });
+    gpu_snapshots.sort_by_key(gpu_sort_key);
     // `subtitle` mirrors the vendor label the user sees; `has_vram` gates the
     // VRAM row so iGPUs (no dedicated pool) hide it without an "n/a"
     // placeholder.
@@ -1377,7 +1384,7 @@ mod tests {
 
     use super::{
         GpuRuntimeState, battery_power_is_active, camera_privacy_state, fan_curve_presentation,
-        fan_display_label, gpu_runtime_state, reconcile_preset_selection,
+        fan_display_label, gpu_runtime_state, gpu_sort_key, reconcile_preset_selection,
         validate_profile_state_response,
     };
 
@@ -1588,6 +1595,25 @@ mod tests {
             "runtime_status": runtime_status
         }))
         .expect("minimal GPU snapshot")
+    }
+
+    fn gpu_role(kind: &str, boot_vga: bool) -> GpuSnapshot {
+        serde_json::from_value(serde_json::json!({
+            "id": if kind == "Discrete" { "0000:01:00.0" } else { "0000:06:00.0" },
+            "vendor": if kind == "Discrete" { "NVIDIA" } else { "AMD" },
+            "kind": kind,
+            "boot_vga": boot_vga,
+        }))
+        .expect("minimal GPU role snapshot")
+    }
+
+    #[test]
+    fn dashboard_gpu_order_starts_with_boot_vga() {
+        let mut gpus = vec![gpu_role("Discrete", false), gpu_role("Integrated", true)];
+        gpus.sort_by_key(gpu_sort_key);
+        assert_eq!(gpus[0].kind, "Integrated");
+        assert_eq!(gpus[0].boot_vga, Some(true));
+        assert_eq!(gpus[1].kind, "Discrete");
     }
 
     #[test]

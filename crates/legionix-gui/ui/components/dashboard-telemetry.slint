@@ -193,10 +193,11 @@ export component DashboardTelemetry inherits VerticalLayout {
             spacing: 12px;
             alignment: center;
             for g[i] in root.gpus : GpuTelemetryCard {
-                // Cap the card width so a missing/suspended dGPU does not
-                // make the remaining card jump from a two-column tile to a
-                // full-width widget on the next refresh.
-                width: 360px;
+                // Let the row allocate its current width. A fixed cap made
+                // the cards look disconnected from the dashboard on wide
+                // windows and left needless empty space.
+                min-width: 0px;
+                horizontal-stretch: 1;
                 t: root.t;
                 gpu: g;
             }

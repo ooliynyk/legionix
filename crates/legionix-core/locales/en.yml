@@ -165,10 +165,16 @@ system:
   copy_all: Copy all
   copied_row: "Copied: %{name}"
   copied_all: System information copied
+  gpu_inventory: GPU inventory
+  gpu_inventory_desc: "See which GPU is the iGPU or dGPU, its PCI address, and which device owns the early display path. This explains why HDMI wiring and framebuffer policy affect dGPU power. Live telemetry remains on Dashboard."
+  gpu_role: Role
+  gpu_address: PCI address
+  gpu_role_igpu: iGPU
+  gpu_role_dgpu: dGPU
   dgpu_group: Discrete GPU
-  dgpu_group_desc: "Driver binding and PCI power state of the discrete GPU, reported as one state."
+  dgpu_group_desc: "See whether the discrete GPU can actually sleep: this combines its driver and PCI power state with the applications or system/session holders keeping it open."
   gpu_mode: GPU mode
-  gpu_mode_desc: "Policy advertised by this laptop's firmware. Hybrid and Auto take effect immediately; entering or leaving iGPU-only or dGPU-only needs a restart."
+  gpu_mode_desc: "Firmware chooses which GPU owns the display path. Hybrid and Auto keep the dGPU available on demand; iGPU-only saves idle power but loses outputs wired to NVIDIA; dGPU-only routes the desktop through NVIDIA and uses more power. Switching the physical route needs a restart."
   gpu_mode_sending: "Sending the firmware GPU-mode request…"
   gpu_mode_already_active: "%{mode} is already the active GPU mode; nothing was written."
   gpu_mode_applied_now: "Firmware accepted %{mode}; it is in effect for this boot."
@@ -200,22 +206,22 @@ system:
   dgpu_show_all: Show all
   dgpu_show_less: Show less
   dgpu_driver: NVIDIA driver
-  dgpu_driver_desc: "Control the NVIDIA driver for the current session and future boots."
+  dgpu_driver_desc: "Choose whether NVIDIA is loaded now or prevented from loading at future boots. Unloading tests whether the dGPU can reach low power without a restart; blocking it saves idle power until you turn it off and reboot."
   dgpu_power: Current session
-  dgpu_power_desc: "Unload the driver temporarily without rebooting. This removes /dev/nvidia* and lets PCIe enter D3, but is blocked while NVIDIA drives a display or is held by the compositor."
+  dgpu_power_desc: "Unload NVIDIA for this session to test whether the dGPU can reach PCIe D3 without a restart. It removes /dev/nvidia*; the action is unavailable while a display, application, compositor, or nvidia-powerd still holds the driver."
   dgpu_load_modules: Load NVIDIA kernel modules
   dgpu_unload_modules: Unload NVIDIA kernel modules
   dgpu_unload_blocked: "Unload is blocked: NVIDIA drives a connected display or is held by an application, compositor, or nvidia-powerd."
   dgpu_blacklist: Future boots
-  dgpu_blacklist_desc: "Keep the NVIDIA driver unloaded after future boots. This writes a blacklist in /etc/modprobe.d; turning the switch off permits loading again on the next boot."
+  dgpu_blacklist_desc: "Keep NVIDIA unloaded after future boots so the dGPU cannot wake at login and uses almost no idle power. Use this only when games or CUDA are not needed until the next restart; turn it off and reboot to restore the driver."
   dgpu_blacklist_needs_reboot: "Enabled — reboot to take effect."
   dgpu_no_igpu_warning: "No integrated GPU detected. Disabling the discrete GPU would leave no display device — controls are locked."
   gpu_stale_output: "The external display on %{outputs} was unplugged, but the desktop session still holds that output open. The discrete GPU stays powered until the session restarts."
   gpu_advisory_framebuffer_boot_vga: "Recommendation: keep the framebuffer only on boot_vga so NVIDIA can suspend after HDMI is unplugged."
   gpu_framebuffer: Framebuffer
-  gpu_framebuffer_desc: "Control the NVIDIA framebuffer for the next boot. The current framebuffer is not restarted live."
+  gpu_framebuffer_desc: "The framebuffer is the kernel's early display surface before the desktop starts. On an iGPU-primary boot NVIDIA does not need it; applying this policy for the next boot can remove an NVIDIA client that prevents the dGPU from suspending after HDMI is unplugged."
   gpu_framebuffer_boot_vga: "Framebuffer only on boot_vga"
-  gpu_framebuffer_boot_vga_desc: "Disables the NVIDIA framebuffer when firmware selects the iGPU as boot_vga. A reboot is required."
+  gpu_framebuffer_boot_vga_desc: "Recommended in Hybrid when AMD is Boot VGA: the early console stays on AMD while NVIDIA remains available for games and apps. Apply this if you want the RTX to power down after HDMI is unplugged; it takes effect after a restart."
   gpu_framebuffer_reboot: "Framebuffer policy changed. Reboot to apply it."
   gpu_restart_compositor: Restart the desktop
   gpu_restart_compositor_confirm: "Restarts the desktop shell to release the discrete GPU. Measured on this desktop: most KDE and Qt applications reconnect and keep running, the panels come back by themselves within seconds, and the Legionix window closes and reopens. Applications running through Xwayland do close, so save unsaved work first. The session itself and your login are untouched."
