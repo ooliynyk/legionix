@@ -17,10 +17,8 @@ pub mod service;
 mod service_tests;
 
 pub use adapters::{SystemGpuService, system_service};
-pub use mode::{GpuMode, TransitionEffect, transition_effect};
+pub use mode::GpuMode;
 pub use model::{
-    Advisory, DisplayOutput, DriverBinding, DriverRemovalBlock, DriverStatus, ExpectationVerdict,
-    GpuConsumer, GpuDevice, GpuRole, GpuSnapshot, HygieneAction, ModeExpectation, ModeRequest,
-    OutputKind, OutputState, PowerState, ReconcileReport,
+    Advisory, DisplayOutput, DriverBinding, DriverStatus, ExpectationVerdict, GpuDevice, GpuRole,
+    GpuSnapshot, ModeRequest, OutputKind, OutputState, PowerState, ReconcileReport,
 };
-pub use service::GpuService;

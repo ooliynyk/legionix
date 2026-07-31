@@ -637,9 +637,11 @@ contract forbids, and it has to happen before a physical event.
 
 Other holders ruled out along the way, each by direct measurement:
 
-- **the framebuffer device** — `fb1` (`nvidia-drmdrmfb`) is registered while the
-  card sits in `D3cold`, so its existence blocks nothing. An
-  `options nvidia_drm fbdev=0` setting was built for this and deleted again.
+- **the framebuffer console** — `fb1` (`nvidia-drmdrmfb`) can exist while the
+  card later reaches `D3cold`, so its existence alone is not proof that it is
+  holding the card. The decisive A/B test came later: with
+  `options nvidia_drm fbdev=0`, no `fb1` was registered and the card returned to
+  runtime suspend after HDMI unplug. `fbcon` is a separate surface.
 - **the framebuffer console** — 40s with `vtcon1/bind` at `0` changed neither the
   connector nor the power state. `fbcon` is not `fbdev`.
 - **`nvidia-powerd`** — holds `/dev/nvidia0` and `/dev/nvidiactl` for the whole
@@ -683,12 +685,13 @@ result either. Note also that `udevadm trigger` synthesises an event without
 removing the device: `/dev/dri/card1` and `/dev/dri/renderD128` stayed present
 the whole time, so nothing here tests what a genuine device removal would do.
 
-The framebuffer is ruled out separately, and more simply: `fb1`
-(`nvidia-drmdrmfb`) is still registered right now while the card sits in
-`D3cold`. An `options nvidia_drm fbdev=0` setting was built for this and then
-deleted, because the thing it would have removed is demonstrably not the thing
-holding the GPU. A user in the same bug chain also tried
-`nvidia-drm.modeset=1 nvidia-drm.fbdev=0` and reported no improvement.
+The earlier conclusion that the framebuffer was irrelevant was incomplete. A
+fresh reboot A/B test on the same machine installed
+`options nvidia_drm fbdev=0`: post-boot only `fb0=amdgpudrmfb` existed, the
+NVIDIA framebuffer log line was absent, and after the HDMI connect/disconnect
+cycle the dGPU reached `runtime_status=suspended` with HDMI disconnected. The
+setting removes the stale NVIDIA fbdev client before KWin can leave it behind.
+The standalone `fbcon` unbind test remains negative; `fbcon` is not `fbdev`.
 
 ### `KWIN_DISABLE_VULKAN=1` works here; the EGL variant destroys the session
 

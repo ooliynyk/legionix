@@ -6,7 +6,8 @@ const ENTRY: &str = "\
 [Desktop Entry]
 Type=Application
 Name=legionix
-Exec=legionix-gui
+Exec=/usr/local/bin/legionix-gui
+TryExec=/usr/local/bin/legionix-gui
 Icon=preferences-system-power
 X-GNOME-Autostart-enabled=true
 ";
@@ -14,9 +15,8 @@ X-GNOME-Autostart-enabled=true
 fn path() -> PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
-        });
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+        .unwrap_or_else(|| PathBuf::from("/nonexistent"));
     base.join("autostart").join("legionix-gui.desktop")
 }
 

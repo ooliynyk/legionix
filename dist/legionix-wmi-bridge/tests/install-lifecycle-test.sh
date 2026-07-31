@@ -8,7 +8,11 @@ scratch=$(mktemp -d /tmp/legionix-bridge-lifecycle.XXXXXX)
 trap 'rm -rf -- "$scratch"' EXIT
 
 export LEGIONIX_SYS_MODULE_ROOT="$scratch/sys/module"
+export LEGIONIX_DKMS_SOURCE_ROOT="$scratch/usr/src"
+export LEGIONIX_DKMS_COMMAND=dkms
 mkdir -p "$LEGIONIX_SYS_MODULE_ROOT"
+mkdir -p "$LEGIONIX_DKMS_SOURCE_ROOT/legionix-wmi-bridge-current"
+mkdir -p "$LEGIONIX_DKMS_SOURCE_ROOT/legionix-wmi-bridge-legacy-old"
 export PATH="$fixture_bin:$PATH"
 
 # shellcheck source=../install-lifecycle.sh
@@ -17,6 +21,24 @@ export PATH="$fixture_bin:$PATH"
 module=legionix-wmi-bridge
 kernel=7.2-test
 sys_name=legionix_wmi_bridge
+
+printf '%s\n' 'PACKAGE_NAME="legionix-wmi-bridge"' \
+    > "$LEGIONIX_DKMS_SOURCE_ROOT/legionix-wmi-bridge-current/dkms.conf"
+printf '%s\n' 'PACKAGE_NAME="legionix-wmi-bridge"' \
+    > "$LEGIONIX_DKMS_SOURCE_ROOT/legionix-wmi-bridge-legacy-old/dkms.conf"
+
+export FAKE_DKMS_STATUS='legionix-wmi-bridge/current, 7.2-test, x86_64: installed
+legionix-wmi-bridge-legacy/old, 7.2-test, x86_64: installed (Original modules exist)
+unrelated-module/1, 7.2-test, x86_64: installed'
+dkms_records=$(bridge_dkms_status_records "$module")
+expected_current=$(printf 'legionix-wmi-bridge\tcurrent\t7.2-test\tinstalled')
+expected_legacy=$(printf 'legionix-wmi-bridge-legacy\told\t7.2-test\tinstalled (Original modules exist)')
+printf '%s\n' "$dkms_records" | grep -Fq "$expected_current"
+printf '%s\n' "$dkms_records" | grep -Fq "$expected_legacy"
+if printf '%s\n' "$dkms_records" | grep -Fq 'unrelated-module'; then
+    echo >&2 "unrelated DKMS registration was attributed to Legionix"
+    exit 1
+fi
 
 write_live_identity() {
     mkdir -p "$LEGIONIX_SYS_MODULE_ROOT/$sys_name"

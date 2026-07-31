@@ -142,16 +142,6 @@ pub fn topology() -> std::io::Result<(Vec<Card>, Vec<Connector>)> {
     Ok((cards, connectors))
 }
 
-/// Device nodes that exist right now, used to judge a compositor pin as dead.
-pub fn present_nodes() -> std::io::Result<Vec<String>> {
-    let (cards, _) = topology()?;
-    Ok(cards
-        .into_iter()
-        .filter(|card| card.node_present)
-        .map(|card| card.node.to_string_lossy().into_owned())
-        .collect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

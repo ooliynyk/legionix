@@ -50,9 +50,12 @@ several of these contradict what looks obvious:
   cable costs nothing at all — KWin forgets the output before it tears down the
   modeset — but the product must not do that for the user, because it is display
   routing.
-- **What does *not* hold the discrete GPU awake**, each ruled out by direct
-  measurement: the framebuffer device (`fb1` present while `D3cold`), `fbcon`,
-  `nvidia-powerd`, and the compositor's own VRAM/EGL/Vulkan context.
+- **The framebuffer result was corrected by a later A/B test.** Its presence
+  while the card can reach `D3cold` does not prove it is the holder, but after a
+  reboot with `options nvidia_drm fbdev=0`, `fb1` was absent and the dGPU
+  reliably returned to `runtime_status=suspended` after HDMI unplug. `fbcon`,
+  `nvidia-powerd`, and the compositor's own VRAM/EGL/Vulkan context remain
+  separate measurements.
 - **`nvidia-smi` wakes the card it is used to measure.** Read
   `power/runtime_status`, `power_state` and `power/runtime_suspended_time`.
 - **`/proc/<kwin>/fd` is root-only** because `kwin_wayland` carries
@@ -107,7 +110,10 @@ several of these contradict what looks obvious:
    so per-app accounting needs an explicit Available/Unsupported flag.
 4. Smaller UI items: the flash notification at GUI startup (#11), the autostart
    toggle on GNOME/Debian (#12), GPU-mode icon consistency (#13), merging the
-   active-preset badge into Power Mode (#14), GPU widget width stability (#15).
+   active-preset badge into Power Mode (#14), GPU widget width stability (#15),
+   and stopping the persistent iGPU-only + HDMI banner; show that notice only
+   when it is actionable or newly relevant, plus aligning the header GPU-mode
+   switch button with its text, and swapping the iGPU/dGPU dashboard cards.
 5. Remaining audit leftovers (#16): dead code (`output_is_usable`,
    `active_internal_panel`, `present_nodes`, unused `gpu/mod.rs` re-exports,
    `sensors::GpuSnapshot.vendor_driver_bound`,
@@ -116,6 +122,39 @@ several of these contradict what looks obvious:
    `rm -f` for the orphaned `99-legionix-gpu-guard` generator, and the
    `tray-visual-verifier` agent still chartering image inspection against the
    screenshot ban.
+
+## Continuation update (2026-07-31)
+
+The safe portion of the open work is now implemented and validated:
+
+- GPU advisories no longer show the iGPU-only/HDMI topology notice merely
+  because that mode is available; the notice remains when the mode is active
+  or pending. Dashboard GPU cards are sorted dGPU first, and their width is
+  bounded so a changing dGPU inventory does not resize the remaining card.
+- The header profile badge is vertically aligned and now shows the stable
+  platform profile; the active preset is shown in the Dashboard Power Mode
+  section. The startup state watcher establishes its first profile as a
+  baseline, so it no longer emits a false profile-change notification.
+- Autostart uses the installed absolute GUI path and fails closed when no
+  home/config directory is available. Graphics now exposes the same GPU cards
+  as Dashboard, with passive `boot_vga`, PCIe link, DRM-accounting capability,
+  and runtime-PM active/suspended residency fields. No NVIDIA vendor query is
+  used for these fields.
+- Dead GPU helpers/re-exports were removed, the D-Bus policy comments now list
+  the GPU method surface, the installer removes the exact obsolete GPU guard
+  generator, and the tray verifier agent no longer requests screenshots.
+
+Validation: `cargo test -p legionix-gui` (75), `cargo test -p legionix-core
+--lib` (96), `cargo test -p legionix-hal` (32), workspace formatting/checks for
+the touched crates, and the bridge lifecycle tests all pass. The NVIDIA driver
+upgrade and reboot E2E remain intentionally gated; no updater defect was
+confirmed because the running bridge source hash matched the workspace source
+  even though the installed release binaries were one release behind.
+- A fresh manual A/B reboot proved the NVIDIA fbdev option is the effective
+  fix for the HDMI disconnect wake: with `fbdev=0`, only AMD `fb0` exists and
+  NVIDIA suspends after the cable is removed. The Graphics page now exposes a
+  boot_vga-only framebuffer policy with a domain recommendation, managed
+  modprobe/initramfs read-back, and reboot feedback.
 
 ## Process notes for whoever continues
 

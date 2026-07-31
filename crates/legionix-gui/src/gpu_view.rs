@@ -87,6 +87,14 @@ fn advisory_notice(advisory: &Advisory, lang: Lang) -> (String, i32) {
             .into_owned(),
             TONE_WARN,
         ),
+        Advisory::NvidiaFramebufferRecommended => (
+            t!(
+                "system.gpu_advisory_framebuffer_boot_vga",
+                locale = lang.code()
+            )
+            .into_owned(),
+            TONE_INFO,
+        ),
         Advisory::StaleOutputHoldsDiscrete { outputs } => (
             t!(
                 "system.gpu_stale_output",
@@ -292,6 +300,7 @@ pub fn apply(app: &AppWindow, snapshot: &GpuSnapshot, lang: Lang) {
     app.set_dgpu_deactivation_supported(snapshot.deactivation_supported);
     app.set_nvidia_loaded(snapshot.driver.loaded());
     app.set_nvidia_boot_blacklisted(snapshot.driver.blocked_at_boot);
+    app.set_nvidia_framebuffer_boot_vga_only(snapshot.framebuffer_boot_vga_only);
     // The action is offered only where the domain saw a stuck output AND a
     // supervisor exists to bring the compositor back. Both halves are facts,
     // not preferences, so neither is cached across refreshes.
@@ -404,6 +413,7 @@ mod tests {
             driver: DriverStatus::default(),
             consumers: Vec::new(),
             consumers_scanned: true,
+            framebuffer_boot_vga_only: true,
             expectation: None,
             driver_removal_block: None,
             advisories: Vec::new(),
@@ -481,6 +491,7 @@ mod tests {
             Advisory::BlacklistConflictsWithMode {
                 mode: GpuMode::Hybrid,
             },
+            Advisory::NvidiaFramebufferRecommended,
             Advisory::ExpectationUnmet {
                 requested: GpuMode::DGpuOnly,
                 actual: GpuMode::Hybrid,

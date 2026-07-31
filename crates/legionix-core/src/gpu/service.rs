@@ -12,9 +12,8 @@
 use super::advisor;
 use super::mode::{GpuMode, transition_effect};
 use super::model::{
-    DriverBinding, DriverRemovalBlock, DriverStatus, ExpectationVerdict, GpuDevice, GpuRole,
-    GpuSnapshot, HygieneAction, ModeExpectation, ModeRequest, OutputKind, OutputState,
-    ReconcileReport,
+    DriverBinding, DriverRemovalBlock, DriverStatus, ExpectationVerdict, GpuRole, GpuSnapshot,
+    HygieneAction, ModeExpectation, ModeRequest, OutputKind, OutputState, ReconcileReport,
 };
 use super::ports::{
     ConsumerPort, DevicePort, DisplayPort, DriverPort, ExpectationStore, FirmwareModePort,
@@ -99,6 +98,11 @@ where
             modules_loaded: self.driver.loaded_modules()?,
             blocked_at_boot: self.driver.blocked_at_boot()?,
         };
+        let framebuffer_disabled = self.driver.nvidia_framebuffer_disabled()?;
+        let framebuffer_boot_vga_only = devices
+            .iter()
+            .find(|device| device.role == GpuRole::Discrete)
+            .is_some_and(|device| framebuffer_disabled == !device.boot_display_owner);
         let consumers = if scan_consumers {
             self.consumers.consumers()?
         } else {
@@ -116,6 +120,7 @@ where
             driver,
             consumers,
             consumers_scanned: scan_consumers,
+            framebuffer_boot_vga_only,
             expectation: expectation.clone(),
             driver_removal_block: None,
             advisories: Vec::new(),
@@ -290,6 +295,27 @@ where
             }
         }
         self.driver.set_blocked_at_boot(blocked)
+    }
+
+    /// Configure NVIDIA's framebuffer to exist only when NVIDIA is the
+    /// firmware-selected `boot_vga` device. The module option is next-boot
+    /// state; the adapter rebuilds initramfs and verifies the managed file.
+    pub fn set_framebuffer_boot_vga_only(&self, enabled: bool) -> PortResult<()> {
+        let snapshot = self.observe(false)?;
+        let discrete = snapshot
+            .discrete()
+            .ok_or_else(|| "no discrete GPU is available".to_string())?;
+        let disable_nvidia_framebuffer = enabled && !discrete.boot_display_owner;
+        self.driver
+            .set_nvidia_framebuffer_disabled(disable_nvidia_framebuffer)?;
+        let after = self.observe(false)?;
+        if after.framebuffer_boot_vga_only != enabled {
+            return Err(format!(
+                "framebuffer policy read-back failed: requested={enabled}, observed={}",
+                after.framebuffer_boot_vga_only
+            ));
+        }
+        Ok(())
     }
 
     /// Free the discrete GPU from user applications. System and session

@@ -2537,6 +2537,39 @@ impl AppState {
         }
         {
             let weak = self.weak.clone();
+            app.on_set_nvidia_framebuffer_boot_vga_only(move |enabled| {
+                use legionix_core::t;
+                let weak = weak.clone();
+                if let Some(app) = weak.upgrade() {
+                    app.set_framebuffer_switching(true);
+                }
+                std::thread::spawn(move || {
+                    let result = match client::connect() {
+                        Some(proxy) => proxy
+                            .set_nvidia_framebuffer_boot_vga_only(enabled)
+                            .map_err(|e| e.to_string()),
+                        None => Err(t!("status.daemon_not_running").into_owned()),
+                    };
+                    let _ = weak.upgrade_in_event_loop(move |app| {
+                        app.set_framebuffer_switching(false);
+                        if let Err(error) = result {
+                            service::status_line(
+                                &app,
+                                t!("status.error", detail = error).into_owned(),
+                            );
+                        } else {
+                            service::status_line(
+                                &app,
+                                t!("system.gpu_framebuffer_reboot").into_owned(),
+                            );
+                        }
+                        service::refresh_sensors(&app);
+                    });
+                });
+            });
+        }
+        {
+            let weak = self.weak.clone();
             app.on_confirm_restart_compositor(move || {
                 use legionix_core::t;
                 let weak = weak.clone();

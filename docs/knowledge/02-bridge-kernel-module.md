@@ -32,6 +32,12 @@ platform_profile) — the bridge is only the WMI-touching subset.
 - A changed payload is completely built before `dkms install --force`
   replaces the on-disk module for the next boot. The prior registration stays
   available and is explicitly restored if install or read-back fails.
+- Cleanup matches the source `PACKAGE_NAME` as well as the DKMS registration
+  name, so pre-fix registrations whose module name included the version are
+  retired too. Removal is always scoped to an exact module/version/kernel;
+  the installer never uses a blanket DKMS removal. The verified payload is
+  reinstalled after each retirement because DKMS may restore an archived
+  module at the shared `.ko` path.
 - Every build exports its source-hashed DKMS identity through
   `MODULE_VERSION`; legacy builds fall back to kernel `srcversion`.
   Reusing an on-disk payload also requires positive loaded-vs-disk provenance.

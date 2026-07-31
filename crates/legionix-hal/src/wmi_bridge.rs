@@ -387,10 +387,6 @@ pub fn get_gpu_mode_status() -> Result<bool> {
     Ok(read_u32("gpu_mode_status")? == 1)
 }
 
-pub fn gpu_mode_status_available() -> bool {
-    path("gpu_mode_status").is_file()
-}
-
 pub fn dgpu_deactivation_available() -> bool {
     path("deactivate_dgpu").is_file()
 }

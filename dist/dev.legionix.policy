@@ -4,11 +4,14 @@
 <policyconfig>
   <vendor>legionix</vendor>
 
-  <!-- Read-only Status, Telemetry and ProfileTunables do not require
-       authorization. ApplyProfileTunables uses this existing manage action. -->
+  <!-- Read-only Status, Telemetry, ProfileTunables and GpuState do not require
+       authorization. GPU mutations (RequestGpuMode, ReconcileGpu,
+       ReprobeGpuDevices, DeactivateDgpu and SetNvidiaFramebufferBootVgaOnly),
+       ApplyProfileTunables and the
+       other daemon writes use this one existing manage action. -->
   <action id="dev.legionix.manage">
-    <description>Manage Legion platform profile and firmware tunables</description>
-    <message>Authentication is required to change Legion performance settings</message>
+    <description>Manage Legion platform, GPU and firmware settings</description>
+    <message>Authentication is required to change Legion performance or GPU settings</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>

@@ -209,6 +209,14 @@ impl DriverPort for DriverAdapter {
     fn set_blocked_at_boot(&self, blocked: bool) -> PortResult<()> {
         modules::set_blocked_at_boot(blocked).map_err(describe)
     }
+
+    fn nvidia_framebuffer_disabled(&self) -> PortResult<bool> {
+        modules::nvidia_framebuffer_disabled().map_err(describe)
+    }
+
+    fn set_nvidia_framebuffer_disabled(&self, disabled: bool) -> PortResult<()> {
+        modules::set_nvidia_framebuffer_disabled(disabled).map_err(describe)
+    }
 }
 
 pub struct ConsumerAdapter;

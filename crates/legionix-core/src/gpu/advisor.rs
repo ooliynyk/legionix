@@ -61,14 +61,15 @@ pub fn advise(
     }
 
     // HDMI wired to the discrete GPU is the reason iGPU-only loses it. Say so
-    // whenever iGPU-only is reachable, so the hint precedes the surprise.
+    // when iGPU-only is active or has just been requested; merely offering the
+    // mode is not a user-facing problem and must not leave a permanent banner
+    // on every Hybrid/Auto dashboard.
     let hdmi_on_discrete = snapshot
         .outputs
         .iter()
         .any(|output| output.kind == OutputKind::Hdmi && output.owner == GpuRole::Discrete);
     let igpu_only_relevant = active_mode == Some(GpuMode::IGpuOnly)
-        || expectation.is_some_and(|expectation| expectation.mode == GpuMode::IGpuOnly)
-        || snapshot.supports(GpuMode::IGpuOnly);
+        || expectation.is_some_and(|expectation| expectation.mode == GpuMode::IGpuOnly);
     if hdmi_on_discrete && igpu_only_relevant {
         advisories.push(Advisory::HdmiOnDiscrete);
     }
@@ -85,6 +86,16 @@ pub fn advise(
         && discrete.is_some()
     {
         advisories.push(Advisory::BlacklistConflictsWithMode { mode });
+    }
+
+    // On an iGPU-primary boot, NVIDIA's fbdev client is unnecessary and was
+    // measured to keep the dGPU awake after HDMI unplug. This is a
+    // recommendation, not a routing mutation: the user explicitly applies it
+    // through the graphics control and the kernel uses the setting next boot.
+    if discrete.is_some_and(|device| !device.boot_display_owner)
+        && !snapshot.framebuffer_boot_vga_only
+    {
+        advisories.push(Advisory::NvidiaFramebufferRecommended);
     }
 
     // A connector the kernel reports as unplugged while its modeset is still
@@ -108,21 +119,6 @@ pub fn advise(
     }
 
     advisories
-}
-
-/// Whether an output can currently show an image: its GPU must own a driver.
-pub fn output_is_usable(snapshot: &GpuSnapshot, name: &str) -> bool {
-    let Some(output) = snapshot.outputs.iter().find(|output| output.name == name) else {
-        return false;
-    };
-    if output.state != OutputState::Connected {
-        return false;
-    }
-    snapshot
-        .devices
-        .iter()
-        .find(|device| device.role == output.owner)
-        .is_some_and(|device| device.driver == DriverBinding::Bound)
 }
 
 #[cfg(test)]
@@ -168,6 +164,7 @@ mod tests {
             driver: DriverStatus::default(),
             consumers: Vec::new(),
             consumers_scanned: true,
+            framebuffer_boot_vga_only: true,
             expectation: None,
             driver_removal_block: None,
             advisories: Vec::new(),
@@ -198,7 +195,7 @@ mod tests {
     }
 
     #[test]
-    fn healthy_hybrid_machine_only_reports_the_hdmi_topology() {
+    fn healthy_hybrid_machine_does_not_show_an_igpu_only_warning() {
         let snapshot = hybrid_machine();
         let advisories = advise(
             &snapshot.supported_modes,
@@ -207,7 +204,31 @@ mod tests {
             None,
             "boot-a",
         );
-        assert_eq!(advisories, vec![Advisory::HdmiOnDiscrete]);
+        assert!(advisories.is_empty());
+    }
+
+    #[test]
+    fn i_gpu_boot_vga_recommends_disabling_nvidia_framebuffer() {
+        let mut snapshot = hybrid_machine();
+        snapshot.framebuffer_boot_vga_only = false;
+        let advisories = advise(
+            &snapshot.supported_modes,
+            Some(GpuMode::Hybrid),
+            &snapshot,
+            None,
+            "boot-a",
+        );
+        assert!(advisories.contains(&Advisory::NvidiaFramebufferRecommended));
+
+        snapshot.framebuffer_boot_vga_only = true;
+        let advisories = advise(
+            &snapshot.supported_modes,
+            Some(GpuMode::Hybrid),
+            &snapshot,
+            None,
+            "boot-a",
+        );
+        assert!(!advisories.contains(&Advisory::NvidiaFramebufferRecommended));
     }
 
     #[test]
@@ -239,6 +260,7 @@ mod tests {
         assert!(advisories.contains(&Advisory::DiscreteOffByPolicy {
             mode: GpuMode::IGpuOnly
         }));
+        assert!(advisories.contains(&Advisory::HdmiOnDiscrete));
         assert!(!advisories.contains(&Advisory::DriverUnbound));
     }
 
@@ -344,16 +366,6 @@ mod tests {
                 .any(|advisory| matches!(advisory, Advisory::BlacklistConflictsWithMode { .. }))
         );
     }
-
-    #[test]
-    fn output_usability_requires_a_bound_driver_on_its_owner() {
-        let mut snapshot = hybrid_machine();
-        snapshot.outputs[0].state = OutputState::Connected;
-        assert!(output_is_usable(&snapshot, "card1-HDMI-A-1"));
-        snapshot.devices[0].driver = DriverBinding::Unbound;
-        assert!(!output_is_usable(&snapshot, "card1-HDMI-A-1"));
-        assert!(output_is_usable(&snapshot, "card2-eDP-2"));
-    }
 }
 
 #[cfg(test)]
@@ -396,6 +408,7 @@ mod stale_output_tests {
             driver: DriverStatus::default(),
             consumers: Vec::new(),
             consumers_scanned: true,
+            framebuffer_boot_vga_only: true,
             expectation: None,
             driver_removal_block: None,
             advisories: Vec::new(),

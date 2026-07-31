@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+
+case "${1:-}" in
+    status)
+        printf '%s\n' "${FAKE_DKMS_STATUS:-}"
+        ;;
+    *)
+        exit 1
+        ;;
+esac

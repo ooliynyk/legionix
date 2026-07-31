@@ -148,6 +148,10 @@ pub enum Advisory {
     DesktopOnDiscrete,
     /// A boot blacklist prevents the driver the active mode needs.
     BlacklistConflictsWithMode { mode: GpuMode },
+    /// The integrated GPU is boot_vga, but NVIDIA's framebuffer is still
+    /// configured. Disabling it lets the discrete GPU suspend after HDMI is
+    /// unplugged without changing display routing.
+    NvidiaFramebufferRecommended,
     /// A display was unplugged from the discrete GPU but the compositor left
     /// the output programmed, which keeps the GPU out of runtime suspend until
     /// the session restarts. Measured on 82Y5: clearing it took a fresh
@@ -201,6 +205,10 @@ pub struct GpuSnapshot {
     /// a required field here made every snapshot unparseable instead.
     #[serde(default)]
     pub consumers_scanned: bool,
+    /// Whether the product-owned module policy currently leaves the framebuffer
+    /// on the GPU selected as `boot_vga` for this boot.
+    #[serde(default)]
+    pub framebuffer_boot_vga_only: bool,
     pub expectation: Option<ModeExpectation>,
     /// `None` means removing the discrete driver is currently allowed.
     pub driver_removal_block: Option<DriverRemovalBlock>,
@@ -222,13 +230,6 @@ impl GpuSnapshot {
 
     pub fn supports(&self, mode: GpuMode) -> bool {
         self.supported_modes.contains(&mode)
-    }
-
-    /// Connector that currently drives the built-in panel.
-    pub fn active_internal_panel(&self) -> Option<&DisplayOutput> {
-        self.outputs.iter().find(|output| {
-            output.kind == OutputKind::Internal && output.state == OutputState::Connected
-        })
     }
 }
 

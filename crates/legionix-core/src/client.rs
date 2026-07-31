@@ -37,6 +37,7 @@ pub trait Manager {
     fn unload_nvidia_modules(&self) -> zbus::Result<()>;
     fn load_nvidia_modules(&self) -> zbus::Result<()>;
     fn set_nvidia_boot_blacklisted(&self, enabled: bool) -> zbus::Result<()>;
+    fn set_nvidia_framebuffer_boot_vga_only(&self, enabled: bool) -> zbus::Result<()>;
     fn set_fan_curve(&self, levels: Vec<u8>) -> zbus::Result<()>;
 }
 

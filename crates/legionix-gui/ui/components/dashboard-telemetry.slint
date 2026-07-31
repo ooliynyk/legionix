@@ -90,7 +90,7 @@ component DomainHeader inherits HorizontalLayout {
     }
 }
 
-component GpuTelemetryCard inherits DomainCard {
+export component GpuTelemetryCard inherits DomainCard {
     in property <UiText> t;
     in property <GpuEntry> gpu;
 
@@ -117,6 +117,10 @@ component GpuTelemetryCard inherits DomainCard {
             unit: "MiB";
             fraction: root.gpu.vram-frac;
         }
+        MetricRow { label: root.t.gpu-display-route; value: root.gpu.display-route; unit: ""; }
+        MetricRow { label: root.t.gpu-pcie-link; value: root.gpu.pcie-link; unit: ""; }
+        MetricRow { label: root.t.gpu-app-usage; value: root.gpu.app-usage; unit: ""; }
+        MetricRow { label: root.t.gpu-runtime-residency; value: root.gpu.runtime-residency; unit: ""; }
         MetricRow { label: root.t.power-w; value: root.gpu.power; unit: "W"; }
     }
 }
@@ -170,8 +174,12 @@ export component DashboardTelemetry inherits VerticalLayout {
         }
         if !root.compact-gpu-cards : HorizontalLayout {
             spacing: 12px;
+            alignment: center;
             for g[i] in root.gpus : GpuTelemetryCard {
-                horizontal-stretch: 1;
+                // Cap the card width so a missing/suspended dGPU does not
+                // make the remaining card jump from a two-column tile to a
+                // full-width widget on the next refresh.
+                width: 360px;
                 t: root.t;
                 gpu: g;
             }

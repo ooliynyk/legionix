@@ -10,6 +10,61 @@ bridge_sys_module_root() {
     printf '%s\n' "${LEGIONIX_SYS_MODULE_ROOT:-/sys/module}"
 }
 
+# Return DKMS registrations whose source package is the requested Legionix
+# bridge. Older installers accidentally registered the source directory name
+# as the DKMS module name (for example
+# legionix-wmi-bridge-0.3.67-local.gamezone-system/recovery...), while newer
+# installs use legionix-wmi-bridge/<version>. DKMS treats those as unrelated
+# registrations even though both produce the same .ko filename. Inspect the
+# source package name as well as the registration name so the installer can
+# retire both shapes deterministically.
+#
+# Output fields are tab-separated: module, version, kernel, state.
+bridge_dkms_status_records() {
+    module=$1
+    dkms_cmd=${LEGIONIX_DKMS_COMMAND:-dkms}
+    source_root=${LEGIONIX_DKMS_SOURCE_ROOT:-/usr/src}
+
+    "$dkms_cmd" status 2>/dev/null |
+        while IFS= read -r line; do
+            left=${line%%,*}
+            [ "$left" != "$line" ] || continue
+            right=${line#*,}
+            entry_module=${left%/*}
+            entry_version=${left##*/}
+            [ "$entry_module" != "$left" ] || continue
+            [ -n "$entry_module" ] && [ -n "$entry_version" ] || continue
+
+            entry_kernel=${right%%,*}
+            entry_kernel=$(printf '%s\n' "$entry_kernel" |
+                sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            entry_state=${right#*:}
+            entry_state=$(printf '%s\n' "$entry_state" |
+                sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            [ -n "$entry_kernel" ] || continue
+
+            owned=0
+            [ "$entry_module" = "$module" ] && owned=1
+            source_dir="$source_root/${entry_module}-${entry_version}"
+            package_name=$(sed -n \
+                's/^[[:space:]]*PACKAGE_NAME="\([^"]*\)".*/\1/p' \
+                "$source_dir/dkms.conf" 2>/dev/null | head -n1 || true)
+            [ "$package_name" = "$module" ] && owned=1
+            # If a legacy source tree has already lost dkms.conf, its
+            # registration name still has an unambiguous Legionix prefix.
+            if [ "$owned" = 0 ]; then
+                case "$entry_module" in
+                    "$module"-*) owned=1 ;;
+                esac
+            fi
+            [ "$owned" = 1 ] || continue
+
+            printf '%s\t%s\t%s\t%s\n' \
+                "$entry_module" "$entry_version" "$entry_kernel" \
+                "$entry_state"
+        done
+}
+
 bridge_loaded() {
     sys_name=$1
     [ -d "$(bridge_sys_module_root)/$sys_name" ]

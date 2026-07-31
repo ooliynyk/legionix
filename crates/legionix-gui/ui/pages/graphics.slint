@@ -1,8 +1,10 @@
 import { ScrollView } from "std-widgets.slint";
-import { NoticeEntry, UiText } from "../types.slint";
+import { NoticeEntry, UiText, GpuEntry } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { Icon } from "../components/icon.slint";
 import { SettingsGpu } from "../components/settings-gpu.slint";
+import { GpuTelemetryCard } from "../components/dashboard-telemetry.slint";
+import { GraphicsSection } from "../components/settings-graphics-section.slint";
 
 // Graphics is a first-class navigation page directly below Performance: GPU
 // mode, discrete-GPU state and driver lifecycle are hardware controls, not
@@ -36,15 +38,19 @@ export component GraphicsPage inherits Rectangle {
     in property <bool> nvidia-switching: false;
     in property <bool> nvidia-unload-blocked: false;
     in property <bool> nvidia-boot-blacklisted: false;
+    in property <bool> nvidia-framebuffer-boot-vga-only: false;
+    in property <bool> framebuffer-switching: false;
     in property <bool> stale-output-holds-discrete: false;
     in property <bool> compositor-restart-available: false;
     in property <bool> dgpu-deactivation-supported: false;
     in property <bool> has-igpu: true;
+    in property <[GpuEntry]> gpus: [];
     callback set-gpu-mode(int);
     callback reboot-system();
     callback deactivate-dgpu();
     callback set-nvidia-loaded(bool);
     callback set-nvidia-boot-blacklisted(bool);
+    callback set-nvidia-framebuffer-boot-vga-only(bool);
     callback restart-compositor();
 
     // Paint an opaque page-sized surface: switching the page index alone does
@@ -118,6 +124,8 @@ export component GraphicsPage inherits Rectangle {
                     nvidia-switching: root.nvidia-switching;
                     nvidia-unload-blocked: root.nvidia-unload-blocked;
                     nvidia-boot-blacklisted: root.nvidia-boot-blacklisted;
+                    nvidia-framebuffer-boot-vga-only: root.nvidia-framebuffer-boot-vga-only;
+                    framebuffer-switching: root.framebuffer-switching;
                     stale-output-holds-discrete: root.stale-output-holds-discrete;
                     compositor-restart-available: root.compositor-restart-available;
                     dgpu-deactivation-supported: root.dgpu-deactivation-supported;
@@ -129,7 +137,18 @@ export component GraphicsPage inherits Rectangle {
                     set-nvidia-boot-blacklisted(v) => {
                         root.set-nvidia-boot-blacklisted(v);
                     }
+                    set-nvidia-framebuffer-boot-vga-only(v) => {
+                        root.set-nvidia-framebuffer-boot-vga-only(v);
+                    }
                     restart-compositor => { root.restart-compositor(); }
+                }
+                if root.gpus.length > 0 : GraphicsSection {
+                    title: root.t.gpu;
+                    description: root.t.gpu-mode-desc;
+                    for gpu in root.gpus : GpuTelemetryCard {
+                        t: root.t;
+                        gpu: gpu;
+                    }
                 }
             }
         }

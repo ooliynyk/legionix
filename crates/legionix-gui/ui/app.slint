@@ -455,10 +455,13 @@ export component AppWindow inherits Window {
     /// True when the modprobe-blacklist file is in place — Nvidia won't
     /// load at next boot. Separate from `nvidia-loaded` (runtime state).
     in property <bool> nvidia-boot-blacklisted: false;
+    in property <bool> nvidia-framebuffer-boot-vga-only: false;
+    in property <bool> framebuffer-switching: false;
     in property <bool> stale-output-holds-discrete: false;
     in-out property <bool> compositor-restart-shown: false;
     in property <bool> compositor-restart-available: false;
     callback set-nvidia-boot-blacklisted(bool);
+    callback set-nvidia-framebuffer-boot-vga-only(bool);
     // Clicking the action only opens the confirmation; the Rust side is
     // reached solely through the confirmed callback.
     callback restart-compositor();
@@ -644,128 +647,133 @@ export component AppWindow inherits Window {
                     }
                 }
                 Rectangle { horizontal-stretch: 1; }
-                // Right — show the effective named preset when one is active;
-                // otherwise show the built-in platform profile.
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: end;
+                // Right — the profile remains the stable header control;
+                // active-preset context belongs in Dashboard > Power Mode.
+                VerticalLayout {
+                    // Keep the mode-switch badge on the same vertical axis as
+                    // the header text instead of letting the horizontal group
+                    // stretch it against the header's top or bottom edge.
+                    alignment: center;
                     horizontal-stretch: 0;
-                    if root.update-available : VerticalLayout {
-                        alignment: center;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
                         horizontal-stretch: 0;
-                        TouchArea {
-                            width: 24px;
-                            height: 24px;
-                            mouse-cursor: pointer;
-                            clicked => { root.install-update-shown = true; }
-                            Icon {
-                                source: @image-url("../assets/icons/download.svg");
-                                tint: Theme.accent;
-                                size: 18px;
-                            }
-                        }
-                    }
-                    // Clickable profile "badge" — combines gauge icon +
-                    // current effective profile into one hoverable region that pops a dropdown for
-                    // profile switching. Discoverability: hover paints
-                    // a bg tint so the user sees it's interactive.
-                    profile-badge := Rectangle {
-                        border-radius: 6px;
-                        border-width: Theme.border-width;
-                        border-color: profile-ta.has-hover ? Theme.accent : Theme.border;
-                        background: profile-ta.has-hover ? Theme.bg-hover : Theme.bg-hover-alt;
-                        // Auto-size to the inner layout so the hover-hit
-                        // area hugs the visible content instead of an
-                        // arbitrary full-width strip.
-                        width: profile-row.preferred-width + 12px;
-                        height: 30px;
-                        profile-row := HorizontalLayout {
-                            padding-left: 8px;
-                            padding-right: 8px;
-                            spacing: 8px;
+                        if root.update-available : VerticalLayout {
                             alignment: center;
-                            VerticalLayout { alignment: center; horizontal-stretch: 0;
+                            horizontal-stretch: 0;
+                            TouchArea {
+                                width: 24px;
+                                height: 24px;
+                                mouse-cursor: pointer;
+                                clicked => { root.install-update-shown = true; }
                                 Icon {
-                                    source: @image-url("../assets/icons/gauge.svg");
+                                    source: @image-url("../assets/icons/download.svg");
                                     tint: Theme.accent;
                                     size: 18px;
                                 }
                             }
-                            VerticalLayout { alignment: center; horizontal-stretch: 0;
-                                Text {
-                                    text: root.active-preset-name != ""
-                                            && root.profile == "custom"
-                                        ? root.active-preset-name
-                                        : (root.profile-index >= 0 && root.choices-display.length > root.profile-index
-                                            ? root.choices-display[root.profile-index]
-                                            : root.profile);
-                                    color: Theme.text-primary;
-                                    font-size: Theme.font-body;
-                                    font-weight: 600;
-                                    horizontal-alignment: center;
-                                    overflow: elide;
+                        }
+                        // Clickable profile "badge" — combines gauge icon +
+                        // current effective profile into one hoverable region that pops a dropdown for
+                        // profile switching. Discoverability: hover paints
+                        // a bg tint so the user sees it's interactive.
+                        profile-badge := Rectangle {
+                            border-radius: 6px;
+                            border-width: Theme.border-width;
+                            border-color: profile-ta.has-hover ? Theme.accent : Theme.border;
+                            background: profile-ta.has-hover ? Theme.bg-hover : Theme.bg-hover-alt;
+                            // Auto-size to the inner layout so the hover-hit
+                            // area hugs the visible content instead of an
+                            // arbitrary full-width strip.
+                            width: profile-row.preferred-width + 12px;
+                            height: 30px;
+                            profile-row := HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                spacing: 8px;
+                                alignment: center;
+                                VerticalLayout { alignment: center; horizontal-stretch: 0;
+                                    Icon {
+                                        source: @image-url("../assets/icons/gauge.svg");
+                                        tint: Theme.accent;
+                                        size: 18px;
+                                    }
+                                }
+                                VerticalLayout { alignment: center; horizontal-stretch: 0;
+                                    Text {
+                                        text: root.profile-index >= 0 && root.choices-display.length > root.profile-index
+                                                ? root.choices-display[root.profile-index]
+                                                : root.profile;
+                                        color: Theme.text-primary;
+                                        font-size: Theme.font-body;
+                                        font-weight: 600;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
                                 }
                             }
-                        }
-                        profile-ta := TouchArea {
-                            accessible-role: combobox;
-                            accessible-label: root.t.platform-profile;
-                            mouse-cursor: pointer;
-                            clicked => { profile-menu.show(); }
-                        }
-                        profile-menu := PopupWindow {
-                            close-policy: close-on-click-outside;
-                            x: parent.width - self.width;
-                            y: parent.height + 4px;
-                            width: 220px;
-                            height: root.choices.length * 32px + 12px;
-                            Rectangle {
-                                background: Theme.bg-card;
-                                border-radius: 8px;
-                                border-width: 1px;
-                                border-color: Theme.border;
-                                drop-shadow-blur: 14px;
-                                drop-shadow-color: #000000a0;
-                                VerticalLayout {
-                                    padding: 6px;
-                                    spacing: 2px;
-                                    for choice[i] in root.choices : Rectangle {
-                                        height: 28px;
-                                        border-radius: 4px;
-                                        // Current profile: subtle bg tint
-                                        // always on. Hovered non-current:
-                                        // full hover tint.
-                                        background: (i == root.profile-index)
-                                            ? Theme.bg-nav
-                                            : (choice-ta.has-hover ? Theme.bg-hover : transparent);
-                                        HorizontalLayout {
-                                            padding-left: 10px;
-                                            padding-right: 10px;
-                                            spacing: 6px;
-                                            Text {
-                                                text: root.choices-display.length > i
-                                                    ? root.choices-display[i]
-                                                    : choice;
-                                                color: Theme.text-primary;
-                                                font-size: Theme.font-body;
-                                                font-weight: (i == root.profile-index) ? 600 : 400;
-                                                vertical-alignment: center;
-                                                horizontal-stretch: 1;
-                                                overflow: elide;
+                            profile-ta := TouchArea {
+                                accessible-role: combobox;
+                                accessible-label: root.t.platform-profile;
+                                mouse-cursor: pointer;
+                                clicked => { profile-menu.show(); }
+                            }
+                            profile-menu := PopupWindow {
+                                close-policy: close-on-click-outside;
+                                x: parent.width - self.width;
+                                y: parent.height + 4px;
+                                width: 220px;
+                                height: root.choices.length * 32px + 12px;
+                                Rectangle {
+                                    background: Theme.bg-card;
+                                    border-radius: 8px;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+                                    drop-shadow-blur: 14px;
+                                    drop-shadow-color: #000000a0;
+                                    VerticalLayout {
+                                        padding: 6px;
+                                        spacing: 2px;
+                                        for choice[i] in root.choices : Rectangle {
+                                            height: 28px;
+                                            border-radius: 4px;
+                                            // Current profile: subtle bg tint
+                                            // always on. Hovered non-current:
+                                            // full hover tint.
+                                            background: (i == root.profile-index)
+                                                ? Theme.bg-nav
+                                                : (choice-ta.has-hover ? Theme.bg-hover : transparent);
+                                            HorizontalLayout {
+                                                padding-left: 10px;
+                                                padding-right: 10px;
+                                                spacing: 6px;
+                                                Text {
+                                                    text: root.choices-display.length > i
+                                                        ? root.choices-display[i]
+                                                        : choice;
+                                                    color: Theme.text-primary;
+                                                    font-size: Theme.font-body;
+                                                    font-weight: (i == root.profile-index) ? 600 : 400;
+                                                    vertical-alignment: center;
+                                                    horizontal-stretch: 1;
+                                                    overflow: elide;
+                                                }
+                                                if i == root.profile-index : Icon {
+                                                    source: @image-url("../assets/icons/check.svg");
+                                                    tint: Theme.accent;
+                                                    size: 14px;
+                                                }
                                             }
-                                            if i == root.profile-index : Icon {
-                                                source: @image-url("../assets/icons/check.svg");
-                                                tint: Theme.accent;
-                                                size: 14px;
-                                            }
-                                        }
-                                        choice-ta := TouchArea {
-                                            accessible-role: list-item;
-                                            accessible-label: choice;
-                                            mouse-cursor: pointer;
-                                            clicked => {
-                                                root.set-profile(choice);
-                                                profile-menu.close();
+                                            choice-ta := TouchArea {
+                                                accessible-role: list-item;
+                                                accessible-label: choice;
+                                                mouse-cursor: pointer;
+                                                clicked => {
+                                                    root.set-profile(choice);
+                                                    profile-menu.close();
+                                                }
                                             }
                                         }
                                     }
@@ -1100,16 +1108,22 @@ export component AppWindow inherits Window {
                 nvidia-switching: root.nvidia-switching;
                 nvidia-unload-blocked: root.nvidia-unload-blocked;
                 nvidia-boot-blacklisted: root.nvidia-boot-blacklisted;
+                nvidia-framebuffer-boot-vga-only: root.nvidia-framebuffer-boot-vga-only;
+                framebuffer-switching: root.framebuffer-switching;
                 stale-output-holds-discrete: root.stale-output-holds-discrete;
                 compositor-restart-available: root.compositor-restart-available;
                 dgpu-deactivation-supported: root.dgpu-deactivation-supported;
                 has-igpu: root.has-igpu;
+                gpus: root.gpus;
                 set-gpu-mode(v) => { root.set-gpu-mode(v); }
                 reboot-system => { root.reboot-system(); }
                 deactivate-dgpu => { root.deactivate-dgpu(); }
                 set-nvidia-loaded(v) => { root.set-nvidia-loaded(v); }
                 set-nvidia-boot-blacklisted(v) => {
                     root.set-nvidia-boot-blacklisted(v);
+                }
+                set-nvidia-framebuffer-boot-vga-only(v) => {
+                    root.set-nvidia-framebuffer-boot-vga-only(v);
                 }
                 restart-compositor => { root.compositor-restart-shown = true; }
             }

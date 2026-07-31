@@ -131,6 +131,12 @@ export component DashboardPage inherits VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 1;
                 Text { text: root.t.platform-profile; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; overflow: elide; }
+                if root.profile == "custom" && root.active-preset-name != "" : Text {
+                    text: root.t.preset-active + ": " + root.active-preset-name;
+                    color: Theme.accent;
+                    font-size: Theme.font-small;
+                    overflow: elide;
+                }
                 Text { text: root.t.platform-profile-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
             }
             // Gear button: visible only when the current profile is "custom",

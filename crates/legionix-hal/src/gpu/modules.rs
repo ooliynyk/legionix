@@ -6,6 +6,7 @@
 //! own partial work.
 
 const NVIDIA_BLACKLIST_PATH: &str = "/etc/modprobe.d/legionix-nvidia-blacklist.conf";
+const NVIDIA_FRAMEBUFFER_PATH: &str = "/etc/modprobe.d/legionix-nvidia-framebuffer.conf";
 
 /// Dependency-reverse order: `nvidia` can only go once its users are gone.
 const UNLOAD_ORDER: [&str; 4] = ["nvidia_uvm", "nvidia_drm", "nvidia_modeset", "nvidia"];
@@ -15,6 +16,91 @@ const UNLOAD_ORDER: [&str; 4] = ["nvidia_uvm", "nvidia_drm", "nvidia_modeset", "
 const LOAD_STEPS: [&[&str]; 2] = [&["nvidia_drm", "modeset=1"], &["nvidia_uvm"]];
 
 const REQUIRED_AFTER_LOAD: [&str; 4] = ["nvidia", "nvidia_modeset", "nvidia_drm", "nvidia_uvm"];
+
+fn framebuffer_body() -> &'static str {
+    "# Managed by legionix. NVIDIA framebuffer is disabled when it is not boot_vga.\n\
+     options nvidia_drm fbdev=0\n"
+}
+
+/// Whether Legionix's NVIDIA framebuffer override is installed.
+///
+/// This reads only the product-owned file. Other module configuration is left
+/// untouched, so the product never claims ownership of an administrator's
+/// unrelated NVIDIA policy.
+pub fn nvidia_framebuffer_disabled() -> std::io::Result<bool> {
+    match std::fs::read_to_string(NVIDIA_FRAMEBUFFER_PATH) {
+        Ok(text) => Ok(text
+            .lines()
+            .any(|line| line.trim() == "options nvidia_drm fbdev=0")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+fn rebuild_initramfs() -> std::io::Result<()> {
+    let (program, args): (&str, &[&str]) = if std::path::Path::new("/usr/bin/mkinitcpio").is_file()
+    {
+        ("mkinitcpio", &["-P"])
+    } else if std::path::Path::new("/usr/bin/dracut").is_file() {
+        ("dracut", &["--regenerate-all", "--force"])
+    } else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "neither mkinitcpio nor dracut is available",
+        ));
+    };
+    let output = std::process::Command::new(program).args(args).output()?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(std::io::Error::other(format!(
+        "{program} {} failed: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&output.stderr).trim()
+    )))
+}
+
+/// Install or remove the product-owned NVIDIA framebuffer override and rebuild
+/// initramfs so the next boot uses the requested policy.
+pub fn set_nvidia_framebuffer_disabled(disabled: bool) -> std::io::Result<()> {
+    let path = std::path::Path::new(NVIDIA_FRAMEBUFFER_PATH);
+    let previous = match std::fs::read(path) {
+        Ok(body) => Some(body),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    if disabled {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, framebuffer_body())?;
+    } else {
+        match std::fs::remove_file(path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            result => result?,
+        }
+    }
+    if let Err(error) = rebuild_initramfs() {
+        match previous {
+            Some(body) => std::fs::write(path, body)?,
+            None => match std::fs::remove_file(path) {
+                Err(remove_error) if remove_error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(std::io::Error::other(format!(
+                        "initramfs rebuild failed: {error}; rollback failed: {remove_error}"
+                    )));
+                }
+                _ => {}
+            },
+        }
+        return Err(error);
+    }
+    match nvidia_framebuffer_disabled()? {
+        observed if observed == disabled => Ok(()),
+        observed => Err(std::io::Error::other(format!(
+            "NVIDIA framebuffer read-back failed: requested_disabled={disabled}, observed_disabled={observed}"
+        ))),
+    }
+}
 
 /// Blacklist every ancillary module too, so udev cannot pull `nvidia_drm` in
 /// as a dependency of something else.

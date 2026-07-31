@@ -213,19 +213,14 @@ install_dkms_module() {
     DKMS_ARCH=$(uname -m)
     DKMS_TREE="/var/lib/dkms/$DKMS_MODULE"
 
+    dkms_bridge_records() {
+        bridge_dkms_status_records "$DKMS_MODULE"
+    }
+
     dkms_installed_versions() {
-        dkms status 2>/dev/null |
-            awk -F'[,/:]' -v module="$DKMS_MODULE" -v kernel="$KVER" '
-                function trim(value) {
-                    sub(/^[[:space:]]+/, "", value)
-                    sub(/[[:space:]]+$/, "", value)
-                    return value
-                }
-                trim($1) == module && trim($3) == kernel &&
-                    trim($5) ~ /^installed/ {
-                    print trim($2)
-                }
-            '
+        dkms_bridge_records |
+            awk -F '\t' -v module="$DKMS_MODULE" -v kernel="$KVER" \
+                '$1 == module && $3 == kernel && $4 ~ /^installed/ { print $2 }'
     }
 
     dkms_version_ready() {
@@ -313,8 +308,8 @@ install_dkms_module() {
         "$bridge_dir/dkms.conf" > "$src/dkms.conf"
 
     # Keep every previously working registration until the new source has
-    # built and installed. If this exact source hash is already registered,
-    # resume its build/install instead of deleting it first.
+    # built. If this exact source hash is already registered, resume its
+    # build/install instead of deleting it first.
     if ! dkms status 2>/dev/null |
         grep -Fq "${DKMS_MODULE}/${DKMS_VERSION}"; then
         if ! dkms add "${DKMS_MODULE}/${DKMS_VERSION}"; then
@@ -329,42 +324,85 @@ install_dkms_module() {
     fi
 
     dkms_install_ok=1
-    if [ -n "$previous_installed" ]; then
-        dkms install "${DKMS_MODULE}/${DKMS_VERSION}" -k "$KVER" --force ||
-            dkms_install_ok=0
-    else
-        dkms install "${DKMS_MODULE}/${DKMS_VERSION}" -k "$KVER" ||
-            dkms_install_ok=0
-    fi
-    # Registrations are kept until the new one is proven, which is what makes
-    # rollback possible — but keeping them forever is how 44 source trees and 25
-    # DKMS versions accumulated on the development machine. Every one of them
-    # carries AUTOINSTALL="yes" and the same BUILT_MODULE_NAME into the same
-    # /updates directory, so a kernel upgrade rebuilds all of them and whichever
-    # finishes last becomes resident. That is how a build from a deleted design
-    # ended up as the running bridge while the tree held different code.
-    #
-    # So prune once the replacement is verified, keeping exactly one fallback.
-    # Failure here is cosmetic and must never fail the install.
+    # Always force the freshly built artifact into the target path. This is
+    # required when a legacy registration has the same BUILT_MODULE_NAME but a
+    # different DKMS module name; the exact-module status query cannot see it.
+    dkms install "${DKMS_MODULE}/${DKMS_VERSION}" -k "$KVER" --force ||
+        dkms_install_ok=0
+
+    # Registrations are kept until the new source has built and installed,
+    # which is what makes rollback possible. After that point every older
+    # registration must go: DKMS has no semantic notion of "the current
+    # Legionix source", and all registrations write the same .ko filename.
+    # The old installer also created module names containing the version, so
+    # cleanup must inspect PACKAGE_NAME rather than matching one literal name.
     prune_stale_dkms_versions() {
         keep_new=$1
-        keep_fallback=$2
-        for stale_version in $(dkms status 2>/dev/null |
-            awk -F'[/,:]' -v m="$DKMS_MODULE" '$1 == m {print $2}' | sort -u); do
-            [ "$stale_version" != "$keep_new" ] || continue
-            [ "$stale_version" != "$keep_fallback" ] || continue
-            echo "-> pruning stale DKMS registration ${stale_version}"
-            dkms remove "${DKMS_MODULE}/${stale_version}" --all >/dev/null 2>&1 ||
-                echo >&2 "-> could not unregister ${stale_version}; leaving it in place"
-            rm -rf -- "/usr/src/${DKMS_MODULE}-${stale_version}" 2>/dev/null || true
-        done
+        stale_failed=0
+        records=$(dkms_bridge_records || true)
+        while IFS="$(printf '\t')" read -r stale_module stale_version stale_kernel stale_state; do
+            [ -n "$stale_module" ] || continue
+            [ "$stale_module/$stale_version" != "$DKMS_MODULE/$keep_new" ] ||
+                continue
+            case "$stale_state" in
+                installed*|built*) ;;
+                *) continue ;;
+            esac
+
+            echo "-> pruning stale DKMS registration ${stale_module}/${stale_version} for ${stale_kernel}"
+            # Do not remove the old copy from a kernel tree that cannot accept
+            # the verified replacement. Leaving a stale registration is safer
+            # than leaving that boot entry without a bridge at all; the next
+            # installer run can retry once its headers are present.
+            if [ ! -d "/lib/modules/$stale_kernel/build" ]; then
+                echo >&2 "-> cannot clean ${stale_kernel}: kernel headers are missing"
+                stale_failed=1
+                continue
+            fi
+            if ! dkms install "${DKMS_MODULE}/${keep_new}" -k "$stale_kernel" --force \
+                >/dev/null 2>&1; then
+                echo >&2 "-> could not stage ${DKMS_MODULE}/${keep_new} for ${stale_kernel}"
+                stale_failed=1
+                continue
+            fi
+            if ! dkms remove -m "$stale_module" -v "$stale_version" \
+                -k "$stale_kernel" >/dev/null 2>&1; then
+                echo >&2 "-> could not unregister ${stale_module}/${stale_version} for ${stale_kernel}"
+                stale_failed=1
+                continue
+            fi
+
+            # Removing a registration can restore an archived module at the
+            # same destination. Reinstall the verified source immediately for
+            # every kernel that still has headers, including the running one.
+            if ! dkms install "${DKMS_MODULE}/${keep_new}" -k "$stale_kernel" --force \
+                >/dev/null 2>&1; then
+                echo >&2 "-> could not restore ${DKMS_MODULE}/${keep_new} for ${stale_kernel}"
+                stale_failed=1
+            fi
+
+            stale_source="/usr/src/${stale_module}-${stale_version}"
+            if [ -d "$stale_source" ] && [ ! -L "$stale_source" ] &&
+                ! dkms_bridge_records |
+                    awk -F '\t' -v m="$stale_module" -v v="$stale_version" \
+                        '$1 == m && $2 == v { found=1 } END { exit found }'; then
+                rm -rf -- "$stale_source"
+            fi
+        done <<EOF
+$records
+EOF
+        [ "$stale_failed" = 0 ]
     }
 
     if [ "$dkms_install_ok" = "1" ] &&
         dkms_version_ready "$DKMS_VERSION" &&
         resident_bridge_intact; then
         echo "-> fan-RPM bridge built + installed as ${DKMS_VERSION}"
-        prune_stale_dkms_versions "$DKMS_VERSION" "$previous_installed"
+        if ! prune_stale_dkms_versions "$DKMS_VERSION"; then
+            echo >&2 "-> stale DKMS bridge registrations remain; refusing to claim a clean install"
+            warn dkms
+            return 1
+        fi
         # This is a platform module, so it has no hardware modalias that
         # would make kmod load it again after the next boot.
         install -d /etc/modules-load.d
@@ -505,6 +543,11 @@ ensure_gnome_tray_host() {
     echo "     gnome-extensions enable $uuid"
 }
 ensure_gnome_tray_host
+
+# Versions before the GPU guard cleanup installed this user-environment
+# generator. It is Legionix-owned and no longer part of the package; remove
+# exactly that orphan so it cannot keep steering a compositor after update.
+rm -f -- /usr/local/lib/systemd/user-environment-generators/99-legionix-gpu-guard
 
 step 7 step_caches
 # GNOME (and some other DEs) cache the hicolor icon set and the .desktop

@@ -860,6 +860,35 @@ impl Service {
         result.map_err(gpu_error)
     }
 
+    /// Configure NVIDIA's framebuffer for the current firmware-selected boot
+    /// GPU. The module option is applied to initramfs and takes effect after a
+    /// reboot; it never reloads a live DRM module.
+    async fn set_nvidia_framebuffer_boot_vga_only(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        enabled: bool,
+    ) -> fdo::Result<()> {
+        self.authorize(&header).await?;
+        let mutation_lock = Arc::clone(&self.mutation_lock);
+        log::info!("D-Bus SetNvidiaFramebufferBootVgaOnly request: enabled={enabled}");
+        let result = blocking::unblock(move || {
+            let _mutation = mutation_lock
+                .lock()
+                .map_err(|_| "hardware mutation lock poisoned".to_string())?;
+            gpu_service().set_framebuffer_boot_vga_only(enabled)
+        })
+        .await;
+        match &result {
+            Ok(()) => log::info!(
+                "D-Bus SetNvidiaFramebufferBootVgaOnly result: enabled={enabled}; applied=true"
+            ),
+            Err(error) => log::warn!(
+                "D-Bus SetNvidiaFramebufferBootVgaOnly result: enabled={enabled}; applied=false; error={error}"
+            ),
+        }
+        result.map_err(gpu_error)
+    }
+
     /// Write the 10-point fan curve (levels 1..10) while the exact Custom
     /// profile is active. Profile transitions may replace the EC curve, so
     /// callers must not assume it persists. Read-only endpoint sits on

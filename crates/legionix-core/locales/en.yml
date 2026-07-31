@@ -21,6 +21,15 @@ card:
   gpu_active: Active (D0)
   gpu_suspended: Suspended (D3)
   gpu_state_unknown: Runtime state changing or unavailable
+  gpu_display_route: Display route
+  gpu_display_route_boot: Boot display owner
+  gpu_display_route_secondary: Secondary display device
+  gpu_pcie_link: PCIe link
+  gpu_app_usage: Per-app GPU usage
+  gpu_runtime_residency: Runtime residency
+  gpu_app_usage_available: Available through DRM
+  gpu_app_usage_unsupported: Unsupported by this driver
+  gpu_app_usage_unavailable: Not collected
   nvme: NVMe
   power: Power
   charge: Charge
@@ -210,6 +219,12 @@ system:
   dgpu_blacklist_needs_reboot: "Enabled — reboot to take effect."
   dgpu_no_igpu_warning: "No integrated GPU detected. Disabling the discrete GPU would leave no display device — controls are locked."
   gpu_stale_output: "The external display on %{outputs} was unplugged, but the desktop session still holds that output open. The discrete GPU stays powered until the session restarts."
+  gpu_advisory_framebuffer_boot_vga: "Recommendation: keep the framebuffer only on boot_vga so NVIDIA can suspend after HDMI is unplugged."
+  gpu_framebuffer: Framebuffer
+  gpu_framebuffer_desc: "Control the NVIDIA framebuffer for the next boot. The current framebuffer is not restarted live."
+  gpu_framebuffer_boot_vga: "Framebuffer only on boot_vga"
+  gpu_framebuffer_boot_vga_desc: "Disables the NVIDIA framebuffer when firmware selects the iGPU as boot_vga. A reboot is required."
+  gpu_framebuffer_reboot: "Framebuffer policy changed. Reboot to apply it."
   gpu_restart_compositor: Restart the desktop
   gpu_restart_compositor_confirm: "Restarts the desktop shell to release the discrete GPU. Measured on this desktop: most KDE and Qt applications reconnect and keep running, the panels come back by themselves within seconds, and the Legionix window closes and reopens. Applications running through Xwayland do close, so save unsaved work first. The session itself and your login are untouched."
   gpu_restart_compositor_done: "Desktop restarted; the discrete GPU can power down again."

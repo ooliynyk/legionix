@@ -37,10 +37,17 @@ pub trait GpuTelemetry {
     /// Runtime-PM state from `power/runtime_status`. Unlike vendor telemetry,
     /// reading this file does not wake a suspended PCI device.
     fn runtime_status(&self) -> Option<String>;
-    /// Whether the GPU's normal vendor driver is bound to this PCI function.
-    /// A device captured by `vfio-pci` deliberately reports false.
-    fn vendor_driver_bound(&self) -> bool;
-
+    /// Firmware's boot display owner bit. This is topology evidence, not a
+    /// policy decision.
+    fn boot_vga(&self) -> Option<bool>;
+    /// Current PCIe link speed and width, if the kernel exposes both.
+    fn pcie_link(&self) -> Option<String>;
+    /// Whether this driver exposes the DRM fdinfo accounting surface.
+    fn app_usage_supported(&self) -> bool;
+    /// Cumulative runtime-PM active residency in microseconds.
+    fn runtime_active_time_us(&self) -> Option<u64>;
+    /// Cumulative runtime-PM suspended residency in microseconds.
+    fn runtime_suspended_time_us(&self) -> Option<u64>;
     fn freq_mhz(&self) -> Option<i64>;
     fn power_w(&self) -> Option<f32>;
     fn util_pct(&self) -> Option<f32>;
@@ -61,6 +68,41 @@ fn read_runtime_status(device_path: &Path) -> Option<String> {
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
+}
+
+fn read_boot_vga(device_path: &Path) -> Option<bool> {
+    match std::fs::read_to_string(device_path.join("boot_vga"))
+        .ok()?
+        .trim()
+    {
+        "1" => Some(true),
+        "0" => Some(false),
+        _ => None,
+    }
+}
+
+fn read_pcie_link(device_path: &Path) -> Option<String> {
+    let speed = std::fs::read_to_string(device_path.join("current_link_speed"))
+        .ok()?
+        .trim()
+        .to_string();
+    let width = std::fs::read_to_string(device_path.join("current_link_width"))
+        .ok()?
+        .trim()
+        .to_string();
+    if speed.is_empty() || width.is_empty() {
+        None
+    } else {
+        Some(format!("{speed} × {width}"))
+    }
+}
+
+fn read_runtime_time_us(device_path: &Path, file: &str) -> Option<u64> {
+    std::fs::read_to_string(device_path.join("power").join(file))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
 }
 
 /// AMD GPU backed by the `amdgpu-sysfs` crate. Covers Ryzen iGPUs and the
@@ -191,8 +233,20 @@ impl GpuTelemetry for AmdGpu {
     fn runtime_status(&self) -> Option<String> {
         read_runtime_status(&self.device_path)
     }
-    fn vendor_driver_bound(&self) -> bool {
+    fn boot_vga(&self) -> Option<bool> {
+        read_boot_vga(&self.device_path)
+    }
+    fn pcie_link(&self) -> Option<String> {
+        read_pcie_link(&self.device_path)
+    }
+    fn app_usage_supported(&self) -> bool {
         true
+    }
+    fn runtime_active_time_us(&self) -> Option<u64> {
+        read_runtime_time_us(&self.device_path, "runtime_active_time")
+    }
+    fn runtime_suspended_time_us(&self) -> Option<u64> {
+        read_runtime_time_us(&self.device_path, "runtime_suspended_time")
     }
 }
 
@@ -222,7 +276,7 @@ impl NvidiaGpu {
         let runtime_status = read_runtime_status(&device_path);
         let mut gpu = Self {
             pci_id: pci_id.clone(),
-            device_path,
+            device_path: device_path.clone(),
             model: None,
             power_state: power_state.clone(),
             runtime_status,
@@ -321,8 +375,20 @@ impl GpuTelemetry for NvidiaGpu {
     fn runtime_status(&self) -> Option<String> {
         self.runtime_status.clone()
     }
-    fn vendor_driver_bound(&self) -> bool {
-        self.device_path.join("driver").exists()
+    fn boot_vga(&self) -> Option<bool> {
+        read_boot_vga(&self.device_path)
+    }
+    fn pcie_link(&self) -> Option<String> {
+        read_pcie_link(&self.device_path)
+    }
+    fn app_usage_supported(&self) -> bool {
+        false
+    }
+    fn runtime_active_time_us(&self) -> Option<u64> {
+        read_runtime_time_us(&self.device_path, "runtime_active_time")
+    }
+    fn runtime_suspended_time_us(&self) -> Option<u64> {
+        read_runtime_time_us(&self.device_path, "runtime_suspended_time")
     }
 }
 
@@ -407,8 +473,20 @@ impl GpuTelemetry for GenericGpu {
     fn runtime_status(&self) -> Option<String> {
         read_runtime_status(&self.device_path)
     }
-    fn vendor_driver_bound(&self) -> bool {
-        self.device_path.join("driver").exists()
+    fn boot_vga(&self) -> Option<bool> {
+        read_boot_vga(&self.device_path)
+    }
+    fn pcie_link(&self) -> Option<String> {
+        read_pcie_link(&self.device_path)
+    }
+    fn app_usage_supported(&self) -> bool {
+        false
+    }
+    fn runtime_active_time_us(&self) -> Option<u64> {
+        read_runtime_time_us(&self.device_path, "runtime_active_time")
+    }
+    fn runtime_suspended_time_us(&self) -> Option<u64> {
+        read_runtime_time_us(&self.device_path, "runtime_suspended_time")
     }
     fn freq_mhz(&self) -> Option<i64> {
         None
@@ -568,8 +646,20 @@ impl GpuTelemetry for SuspendedNvidiaGpu {
     fn runtime_status(&self) -> Option<String> {
         read_runtime_status(&self.device_path)
     }
-    fn vendor_driver_bound(&self) -> bool {
+    fn boot_vga(&self) -> Option<bool> {
+        read_boot_vga(&self.device_path)
+    }
+    fn pcie_link(&self) -> Option<String> {
+        read_pcie_link(&self.device_path)
+    }
+    fn app_usage_supported(&self) -> bool {
         false
+    }
+    fn runtime_active_time_us(&self) -> Option<u64> {
+        read_runtime_time_us(&self.device_path, "runtime_active_time")
+    }
+    fn runtime_suspended_time_us(&self) -> Option<u64> {
+        read_runtime_time_us(&self.device_path, "runtime_suspended_time")
     }
     fn freq_mhz(&self) -> Option<i64> {
         None

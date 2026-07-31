@@ -1238,6 +1238,10 @@ mod layout_tests {
             temp_frac: 0.42,
             vram_frac: 0.0625,
             has_vram: true,
+            display_route: "Secondary display device".into(),
+            pcie_link: "16.0 GT/s ×16".into(),
+            app_usage: "Not collected".into(),
+            runtime_residency: "active 1.5s · suspended 0ms".into(),
         };
         app.set_gpus(ModelRc::new(VecModel::from(vec![
             gpu("AMD Radeon 780M", "Active (D0)", true),

@@ -126,6 +126,7 @@ pub fn spawn_state_watcher(weak: slint::Weak<crate::AppWindow>) {
                     continue;
                 }
             }
+            let initial_sample = first_sample;
             first_sample = false;
             let snap = crate::service::snapshot();
             let lang = crate::i18n::effective_lang();
@@ -184,7 +185,10 @@ pub fn spawn_state_watcher(weak: slint::Weak<crate::AppWindow>) {
             }
 
             if profile_changed {
-                if let Some(notice) = &profile {
+                // The first read establishes the baseline; reporting it as a
+                // change made every GUI launch flash a notification even
+                // though no profile transition happened.
+                if !initial_sample && let Some(notice) = &profile {
                     notify("legionix", &profile_notice_body(notice, lang));
                 }
                 last_profile = profile;

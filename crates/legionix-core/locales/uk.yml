@@ -21,6 +21,15 @@ card:
   gpu_active: Активна (D0)
   gpu_suspended: Призупинена (D3)
   gpu_state_unknown: Runtime-стан змінюється або недоступний
+  gpu_display_route: Маршрут дисплея
+  gpu_display_route_boot: Основна GPU завантаження
+  gpu_display_route_secondary: Вторинна GPU дисплея
+  gpu_pcie_link: Лінія PCIe
+  gpu_app_usage: Використання GPU програмами
+  gpu_runtime_residency: Час у станах живлення
+  gpu_app_usage_available: Доступне через DRM
+  gpu_app_usage_unsupported: Не підтримується цим драйвером
+  gpu_app_usage_unavailable: Не збирається
   nvme: NVMe
   power: Живлення
   charge: Заряд
@@ -210,6 +219,12 @@ system:
   dgpu_blacklist_needs_reboot: "Увімкнено — перезавантажся щоб застосувати."
   dgpu_no_igpu_warning: "Інтегрованої GPU не виявлено. Вимкнення дискретної залишило б систему без відображення — контроли заблоковано."
   gpu_stale_output: "Зовнішній екран на %{outputs} відключено, але сеанс робочого стола досі тримає цей вихід відкритим. Дискретна відеокарта лишається під живленням до перезапуску сеансу."
+  gpu_advisory_framebuffer_boot_vga: "Рекомендується залишити framebuffer лише на boot_vga: це дозволяє NVIDIA заснути після від’єднання HDMI."
+  gpu_framebuffer: Framebuffer
+  gpu_framebuffer_desc: "Керування framebuffer NVIDIA для наступного завантаження. Поточний framebuffer не перезапускається на льоту."
+  gpu_framebuffer_boot_vga: "Framebuffer тільки на boot_vga"
+  gpu_framebuffer_boot_vga_desc: "Вимикає framebuffer NVIDIA, коли firmware обрала iGPU як boot_vga. Потрібне перезавантаження."
+  gpu_framebuffer_reboot: "Framebuffer policy змінено. Перезавантажся, щоб застосувати."
   gpu_restart_compositor: Перезапустити стіл
   gpu_restart_compositor_confirm: "Перезапускає оболонку робочого стола, щоб звільнити дискретну відеокарту. Заміряно на цьому столі: більшість програм KDE та Qt перепідключаються й продовжують працювати, панелі повертаються самі за кілька секунд, а вікно Legionix закривається й відкривається знову. Програми, що працюють через Xwayland, таки закриваються — тож спершу збережи незбережене. Сам сеанс і вхід у систему лишаються недоторканими."
   gpu_restart_compositor_done: "Робочий стіл перезапущено; дискретна відеокарта знову може знімати живлення."

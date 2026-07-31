@@ -258,10 +258,6 @@ pub struct FanReading {
     pub firmware_id: Option<u32>,
 }
 
-fn default_true() -> bool {
-    true
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GpuSnapshot {
     pub id: String,
@@ -291,10 +287,21 @@ pub struct GpuSnapshot {
     /// device.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_status: Option<String>,
-    /// The GPU's normal vendor driver is bound to this PCI function.
-    /// `vfio-pci` capture is intentionally false.
-    #[serde(default = "default_true", alias = "driver_bound")]
-    pub vendor_driver_bound: bool,
+    /// Firmware-selected boot display owner, when PCI sysfs exposes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boot_vga: Option<bool>,
+    /// Current PCIe link speed and width, without waking the device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pcie_link: Option<String>,
+    /// Whether the driver exposes standard DRM per-process accounting.
+    #[serde(default)]
+    pub app_usage_supported: bool,
+    /// Cumulative runtime-PM active residency in microseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_active_time_us: Option<u64>,
+    /// Cumulative runtime-PM suspended residency in microseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_suspended_time_us: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -717,7 +724,11 @@ fn sample_gpus(query_nvidia_metrics: bool) -> Vec<GpuSnapshot> {
             vram_total_mb: g.vram_total_mb(),
             power_state: g.power_state(),
             runtime_status: g.runtime_status(),
-            vendor_driver_bound: g.vendor_driver_bound(),
+            boot_vga: g.boot_vga(),
+            pcie_link: g.pcie_link(),
+            app_usage_supported: g.app_usage_supported(),
+            runtime_active_time_us: g.runtime_active_time_us(),
+            runtime_suspended_time_us: g.runtime_suspended_time_us(),
         })
         .collect()
 }

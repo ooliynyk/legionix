@@ -7,8 +7,8 @@ use std::cell::RefCell;
 
 use super::mode::GpuMode;
 use super::model::{
-    DisplayOutput, DriverBinding, DriverStatus, ExpectationVerdict, GpuConsumer, GpuDevice,
-    GpuRole, GpuSnapshot, ModeExpectation, ModeRequest, OutputKind, OutputState, PowerState,
+    DisplayOutput, DriverBinding, ExpectationVerdict, GpuConsumer, GpuDevice, GpuRole,
+    ModeExpectation, ModeRequest, OutputKind, OutputState, PowerState,
 };
 use super::ports::*;
 use super::service::{DriverUnloadLog, FirmwareWriteLog, GpuService};
@@ -289,8 +289,7 @@ fn igpu_only_is_written_without_any_product_gate_and_needs_a_reboot() {
 
 #[test]
 fn dgpu_only_is_written_even_while_the_driver_is_unbound() {
-    let mut service = service();
-    service = GpuService::new(
+    let service = GpuService::new(
         FakeFirmware {
             available: true,
             supported: GpuMode::ALL.to_vec(),

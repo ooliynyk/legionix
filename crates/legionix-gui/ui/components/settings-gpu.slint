@@ -35,6 +35,8 @@ export component SettingsGpu inherits VerticalLayout {
     in property <bool> nvidia-switching: false;
     in property <bool> nvidia-unload-blocked: false;
     in property <bool> nvidia-boot-blacklisted: false;
+    in property <bool> nvidia-framebuffer-boot-vga-only: false;
+    in property <bool> framebuffer-switching: false;
     // True while the domain reports an output the compositor left programmed on
     // a connector the kernel calls disconnected.
     in property <bool> stale-output-holds-discrete: false;
@@ -46,6 +48,7 @@ export component SettingsGpu inherits VerticalLayout {
     callback deactivate-dgpu();
     callback set-nvidia-loaded(bool);
     callback set-nvidia-boot-blacklisted(bool);
+    callback set-nvidia-framebuffer-boot-vga-only(bool);
     callback restart-compositor();
 
     spacing: Theme.control-gap;
@@ -76,6 +79,39 @@ export component SettingsGpu inherits VerticalLayout {
             }
         }
 
+    }
+
+    if root.has-nvidia-dgpu && root.has-igpu : GraphicsSection {
+        title: root.t.gpu-framebuffer;
+        description: root.t.gpu-framebuffer-desc;
+
+        VerticalLayout {
+            spacing: Theme.control-gap / 2;
+            Text {
+                text: root.t.gpu-framebuffer-boot-vga;
+                color: Theme.text-secondary;
+                font-size: Theme.font-small;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: root.t.gpu-framebuffer-boot-vga-desc;
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: end;
+                Switch {
+                    accessible-label: root.t.gpu-framebuffer-boot-vga;
+                    checked: root.nvidia-framebuffer-boot-vga-only;
+                    enabled: !root.framebuffer-switching;
+                    toggled => {
+                        root.set-nvidia-framebuffer-boot-vga-only(self.checked);
+                    }
+                }
+            }
+        }
     }
 
     if root.has-dgpu : GraphicsSection {

@@ -26,6 +26,23 @@ fn fmt_f(v: Option<f32>) -> SharedString {
         .into()
 }
 
+fn fmt_runtime_us(value: Option<u64>) -> String {
+    let Some(value) = value else {
+        return "—".to_owned();
+    };
+    if value >= 60_000_000 {
+        format!(
+            "{}m {:.1}s",
+            value / 60_000_000,
+            (value % 60_000_000) as f32 / 1_000_000.0
+        )
+    } else if value >= 1_000_000 {
+        format!("{:.1}s", value as f32 / 1_000_000.0)
+    } else {
+        format!("{}ms", value / 1_000)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum GpuRuntimeState {
     Active,
@@ -428,11 +445,19 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
         .collect();
     app.set_extra_temps(ModelRc::new(VecModel::from(extra_temp_entries)));
 
-    // One DomainCard per GPU. `subtitle` mirrors the vendor label the user
-    // sees; `has_vram` gates the VRAM row so iGPUs (no dedicated pool) hide
-    // it without an "n/a" placeholder.
-    let gpu_entries: Vec<GpuEntry> = snap
-        .gpus
+    // One DomainCard per GPU. Put the discrete card first so the Dashboard
+    // follows the product's action priority; do not rely on PCI/DRM
+    // enumeration order, which changes with boot topology.
+    let mut gpu_snapshots = snap.gpus.clone();
+    gpu_snapshots.sort_by_key(|gpu| match gpu.kind.as_str() {
+        "Discrete" => 0,
+        "Integrated" => 1,
+        _ => 2,
+    });
+    // `subtitle` mirrors the vendor label the user sees; `has_vram` gates the
+    // VRAM row so iGPUs (no dedicated pool) hide it without an "n/a"
+    // placeholder.
+    let gpu_entries: Vec<GpuEntry> = gpu_snapshots
         .iter()
         .map(|g| {
             let subtitle = g
@@ -456,6 +481,28 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
                 t!("card.gpu_suspended", locale = lang.code()).into_owned()
             } else {
                 t!("card.gpu_state_unknown", locale = lang.code()).into_owned()
+            };
+            let display_route = match g.boot_vga {
+                Some(true) => t!("card.gpu_display_route_boot", locale = lang.code()).into_owned(),
+                Some(false) => {
+                    t!("card.gpu_display_route_secondary", locale = lang.code()).into_owned()
+                }
+                None => "—".to_owned(),
+            };
+            let app_usage = if g.app_usage_supported {
+                t!("card.gpu_app_usage_available", locale = lang.code()).into_owned()
+            } else if g.vendor.eq_ignore_ascii_case("NVIDIA") {
+                t!("card.gpu_app_usage_unsupported", locale = lang.code()).into_owned()
+            } else {
+                t!("card.gpu_app_usage_unavailable", locale = lang.code()).into_owned()
+            };
+            let runtime_residency = match (g.runtime_active_time_us, g.runtime_suspended_time_us) {
+                (Some(active), Some(suspended)) => format!(
+                    "active {} · suspended {}",
+                    fmt_runtime_us(Some(active)),
+                    fmt_runtime_us(Some(suspended))
+                ),
+                _ => "—".to_owned(),
             };
             GpuEntry {
                 subtitle: subtitle.into(),
@@ -483,6 +530,10 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
                     _ => 0.0,
                 },
                 has_vram: g.vram_total_mb.is_some(),
+                display_route: display_route.into(),
+                pcie_link: g.pcie_link.clone().unwrap_or_else(|| "—".into()).into(),
+                app_usage: app_usage.into(),
+                runtime_residency: runtime_residency.into(),
             }
         })
         .collect();

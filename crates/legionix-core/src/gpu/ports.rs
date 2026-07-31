@@ -46,6 +46,14 @@ pub trait DriverPort {
     fn load(&self) -> PortResult<()>;
     fn unload(&self) -> PortResult<()>;
     fn set_blocked_at_boot(&self, blocked: bool) -> PortResult<()>;
+    /// Whether the product-owned NVIDIA framebuffer override is installed.
+    fn nvidia_framebuffer_disabled(&self) -> PortResult<bool> {
+        Ok(false)
+    }
+    /// Install/remove the product-owned override and prepare the next initramfs.
+    fn set_nvidia_framebuffer_disabled(&self, _disabled: bool) -> PortResult<()> {
+        Err("NVIDIA framebuffer policy is unavailable".into())
+    }
 }
 
 /// Processes holding the discrete GPU open.

@@ -252,6 +252,10 @@ fn set_mock_localized_content(app: &AppWindow, lang: Lang) {
             temp_frac: 0.51,
             vram_frac: 0.0,
             has_vram: false,
+            display_route: "Boot display owner".into(),
+            pcie_link: "16.0 GT/s ×8".into(),
+            app_usage: "Not collected".into(),
+            runtime_residency: "active 1.5s · suspended 0ms".into(),
         },
         GpuEntry {
             subtitle: "NVIDIA GeForce RTX 4090 Laptop".into(),
@@ -268,6 +272,10 @@ fn set_mock_localized_content(app: &AppWindow, lang: Lang) {
             temp_frac: 0.53,
             vram_frac: 0.09,
             has_vram: true,
+            display_route: "Secondary display device".into(),
+            pcie_link: "16.0 GT/s ×16".into(),
+            app_usage: "Unsupported by this driver".into(),
+            runtime_residency: "active 0.2s · suspended 31m 4.0s".into(),
         },
     ])));
     let cpu_titles = if lang == Lang::En {
