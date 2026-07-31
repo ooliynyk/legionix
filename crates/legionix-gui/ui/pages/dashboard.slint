@@ -56,6 +56,8 @@ export component DashboardPage inherits VerticalLayout {
     in property <bool> gpu-mode-detail-error: false;
     in property <[NoticeEntry]> gpu-advisories: [];
     in property <bool> gpu-reboot-pending: false;
+    in property <bool> stale-output-holds-discrete: false;
+    in property <bool> compositor-restart-available: false;
     in property <bool> has-igpu: true;
     in property <bool> conservation;
     in property <bool> has-rapid-charge;
@@ -73,6 +75,7 @@ export component DashboardPage inherits VerticalLayout {
     callback apply-preset(string);
     callback set-gpu-mode(int);
     callback reboot-system();
+    callback restart-compositor();
     callback set-conservation(bool);
     callback set-rapid-charge(bool);
     callback set-fn-lock(bool);
@@ -318,8 +321,11 @@ export component DashboardPage inherits VerticalLayout {
                     gpu-mode-detail: root.gpu-mode-detail;
                     gpu-mode-detail-error: root.gpu-mode-detail-error;
                     gpu-reboot-pending: root.gpu-reboot-pending;
+                    stale-output-holds-discrete: root.stale-output-holds-discrete;
+                    compositor-restart-available: root.compositor-restart-available;
                     has-igpu: root.has-igpu;
                     reboot-system => { root.reboot-system(); }
+                    restart-compositor => { root.restart-compositor(); }
                     set-gpu-mode(mode) => { root.set-gpu-mode(mode); }
                 }
             }

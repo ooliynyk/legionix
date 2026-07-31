@@ -947,7 +947,10 @@ export component AppWindow inherits Window {
                 gpu-mode-detail-error: root.gpu-mode-detail-error;
                 gpu-advisories: root.gpu-advisories;
                 gpu-reboot-pending: root.gpu-reboot-pending;
+                stale-output-holds-discrete: root.stale-output-holds-discrete;
+                compositor-restart-available: root.compositor-restart-available;
                 reboot-system => { root.reboot-system(); }
+                restart-compositor => { root.compositor-restart-shown = true; }
                 has-igpu: root.has-igpu;
                 set-profile(p) => { root.set-profile(p); }
                 apply-preset(n) => { root.apply-stored-preset(n); }

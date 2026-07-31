@@ -20,10 +20,15 @@ export component GpuModeSelector inherits VerticalLayout {
     in property <bool> has-igpu: true;
     // True while firmware holds a mode that only a restart can put in effect.
     in property <bool> gpu-reboot-pending: false;
+    // True while an output the compositor left programmed keeps the discrete
+    // GPU powered, and a supervisor exists to bring a fresh compositor back.
+    in property <bool> stale-output-holds-discrete: false;
+    in property <bool> compositor-restart-available: false;
     in property <bool> show-status-notice: true;
     in property <length> control-width: 320px;
     callback set-gpu-mode(int);
     callback reboot-system();
+    callback restart-compositor();
 
     spacing: Theme.control-gap;
     min-width: 0px;
@@ -63,8 +68,10 @@ export component GpuModeSelector inherits VerticalLayout {
             tone: advisory.tone;
         }
     }
-    // The restart is the only way to complete such a request, so offer it next
-    // to the statement that asks for it.
+    // Both affordances sit under the statement that asks for them, right-aligned
+    // like the selector above, so the column reads as one control group. Only
+    // ever one of them applies: a pending mode needs a reboot, a stale output
+    // needs a fresh compositor.
     if root.gpu-reboot-pending : HorizontalLayout {
         alignment: end;
         Button {
@@ -72,6 +79,17 @@ export component GpuModeSelector inherits VerticalLayout {
             accessible-label: self.text;
             primary: true;
             clicked => { root.reboot-system(); }
+        }
+    }
+    if !root.gpu-reboot-pending
+        && root.stale-output-holds-discrete
+        && root.compositor-restart-available
+        : HorizontalLayout {
+        alignment: end;
+        Button {
+            text: root.t.gpu-restart-compositor;
+            accessible-label: self.text;
+            clicked => { root.restart-compositor(); }
         }
     }
 }

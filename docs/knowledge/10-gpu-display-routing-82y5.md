@@ -613,7 +613,44 @@ Everything below was measured here, in this state, with the cable out:
 | `kscreen-doctor output.HDMI-A-1.disable` | impossible — output unknown to KWin |
 | `udevadm trigger --action=remove` on render node `renderD128` | unchanged |
 | ... and on the KMS node `card1` | unchanged |
+| `org.kde.KWin.replace()` (undocumented D-Bus method) | cleared in 5s — but it swaps the process, so it is a restart, not a refresh |
+| `kscreen-doctor output.HDMI-A-1.disable` *after* the unplug | impossible: `Output with name or uuid HDMI-A-1 not found` within 2s of pulling the cable |
 | **`SIGTERM` to the `kwin_wayland` child** | **cleared in 5s; `D3cold` 16s later** |
+| **the same output disabled *before* the unplug** | **cleared, `D3cold` in 4s, and zero processes restarted** |
+
+The last row is the only free remedy and the only one that is prevention rather
+than repair. Measured 2026-07-31 02:5x, with the cable still in:
+
+```text
+kscreen-doctor output.HDMI-A-1.disable   →  "Disabling output 1"
+kernel:      HDMI=connected/DISABLED     compositor: enabled=False
+… then the cable comes out …
++4s   HDMI=disconnected/disabled  rt=suspended  D3cold  susp=293786
++40s  susp=317806   (growing 1:1 with wall clock)
+survivors: plasmashell 26:57  Xwayland 26:57  konsole 26:52  legionix-gui 07:59
+```
+
+It works because KWin tears an output down correctly while it still knows about
+it, and forgets it *before* tearing down the modeset. Nothing the product may do
+on the user's behalf — disabling outputs is display routing, which the root
+contract forbids, and it has to happen before a physical event.
+
+Other holders ruled out along the way, each by direct measurement:
+
+- **the framebuffer device** — `fb1` (`nvidia-drmdrmfb`) is registered while the
+  card sits in `D3cold`, so its existence blocks nothing. An
+  `options nvidia_drm fbdev=0` setting was built for this and deleted again.
+- **the framebuffer console** — 40s with `vtcon1/bind` at `0` changed neither the
+  connector nor the power state. `fbcon` is not `fbdev`.
+- **`nvidia-powerd`** — holds `/dev/nvidia0` and `/dev/nvidiactl` for the whole
+  boot, and the card still accumulated 4m28s of suspend in that same boot.
+- **the compositor's own VRAM / EGL / Vulkan context** — the card reaches
+  `D3cold` while `nvidia-smi` attributes 7 MiB to a live `kwin_wayland`, and
+  before the first HDMI plug of a boot it slept 5m05s out of 5m36s with the
+  compositor running. Presence on the card is not a power verdict.
+
+What is left, and what every successful remedy has in common, is the modeset the
+compositor leaves behind.
 
 Two notes on the negative results. `fbcon` is not `fbdev`: unbinding the console
 leaves the framebuffer *device* registered, so that test rules out the console

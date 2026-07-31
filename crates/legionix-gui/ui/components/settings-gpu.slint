@@ -66,8 +66,11 @@ export component SettingsGpu inherits VerticalLayout {
             gpu-mode-detail-error: root.gpu-mode-detail-error;
             gpu-advisories: root.gpu-advisories;
             gpu-reboot-pending: root.gpu-reboot-pending;
+            stale-output-holds-discrete: root.stale-output-holds-discrete;
+            compositor-restart-available: root.compositor-restart-available;
             has-igpu: root.has-igpu;
             reboot-system => { root.reboot-system(); }
+            restart-compositor => { root.restart-compositor(); }
             set-gpu-mode(mode) => {
                 root.set-gpu-mode(mode);
             }
@@ -252,18 +255,6 @@ export component SettingsGpu inherits VerticalLayout {
         if root.nvidia-boot-blacklisted : SettingsNotice {
             text: root.t.dgpu-blacklist-needs-reboot;
             tone: 1;
-        }
-        // The advisory list already states what is stuck; this adds only the
-        // action, and only where a supervisor exists to bring the compositor
-        // back. Everything about the cost belongs in the confirmation.
-        if root.stale-output-holds-discrete && root.compositor-restart-available
-            : HorizontalLayout {
-            alignment: end;
-            Button {
-                text: root.t.gpu-restart-compositor;
-                accessible-label: self.text;
-                clicked => { root.restart-compositor(); }
-            }
         }
     }
 }

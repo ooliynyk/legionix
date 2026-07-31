@@ -160,6 +160,101 @@ What follows from it:
   product must not "help" by shortening stop timeouts or killing session
   processes — see `06-alternatives-tried.md`.
 
+## Replacing a compositor in place: what actually happens (2026-07-31)
+
+Measured across a night of testing on 82Y5, KDE Plasma 6.7.2 Wayland, SDDM.
+Written down because almost every intuition about it was wrong, including the
+ones in this file's own earlier sections.
+
+**The wrapper, not the compositor, owns the session.** The unit runs a
+supervisor:
+
+```text
+sddm-helper → startplasma-wayland → kwin_wayland_wrapper --xwayland   (MainPID)
+                                      └─ kwin_wayland --wayland-fd 7 --socket wayland-0 …
+ss -x: /run/user/1000/wayland-0 LISTEN … users:(("kwin_wayland_wr",pid=3779,fd=7))
+```
+
+`ExecStart` is the wrapper and `Restart=no`, yet killing the *child* is
+survivable: the wrapper holds the listening socket and hands it back to a fresh
+compositor within a second, with `NRestarts=0` on the unit and the logind
+session unchanged. Verified three times, and once by the machine owner running
+`killall kwin_wayland` before we understood any of this.
+
+**Consequences that follow from the wrapper owning the socket:**
+
+- Signal the child, never `systemctl --user restart` the unit. Restarting the
+  unit recreates the socket, so clients lose it for real.
+- `Environment=` from a unit drop-in lands in the *wrapper*, which survives a
+  child restart — so a new variable needs a session start, not a compositor
+  restart. This is also why `/etc/environment` and `/etc/profile.d` never reach
+  a compositor: a `systemd --user` unit reads neither.
+- Identify the compositor through systemd — the unit's `MainPID`, then its sole
+  child from `/proc/<pid>/task/<pid>/children` — and refuse when the child count
+  is not exactly one. Never by process name: that is how an earlier version of
+  this product managed to SIGTERM the session.
+- `SIGTERM`, never `SIGKILL`. A terminated compositor released its NVIDIA DRM
+  descriptors cleanly here; the logout path once faulted inside `nvidia_modeset`
+  and left an unreapable task, per the section above. That fault is *not*
+  deterministic — the same `drm_release` ran clean on SIGTERM and on
+  `org.kde.KWin.replace()`.
+- `org.kde.KWin.replace()` exists on the bus, is undocumented, and is **not** an
+  in-place refresh: it swaps the process exactly like a signal does. Returns
+  `()` with `rc=0`, new pid, same collateral.
+
+**Who survives a compositor replacement.** Only clients implementing Wayland
+reconnect, which in practice means Qt/KDE:
+
+| Survived | Died |
+|---|---|
+| `konsole`, `Telegram`, `kded6`, `kactivitymanagerd`, `kwalletd6`, `powerdevil`, polkit agent, `kdeconnectd` | `plasmashell` (systemd restarts it), `Xwayland` **and every X11 client with it**, `xdg-desktop-portal-{kde,gtk}`, `xembedsniproxy`, `kaccess`, `gmenudbusmenuproxy`, and `legionix-gui` |
+
+Our own GUI is in the casualty column: Slint/winit has no reconnect, so it exits
+with `Error trying to flush the wayland display: Broken pipe (os error 32)` and
+comes back a few seconds later. `legionix-tray` survives untouched — it holds no
+Wayland surface. So the app offering the action cannot survive it, and the tray
+is what brings the window back. Do not describe this as cheap: it closes every
+X11 application the user had open.
+
+## The stale programmed output, and the only free way out
+
+Deterministic on every unplug of the HDMI display wired to the discrete GPU: the
+connector reports `status=disconnected` while `enabled=enabled` stays, and the
+discrete GPU never reaches runtime D3 again. Within two seconds of the unplug
+KWin has already dropped the output from its own model —
+`kscreen-doctor output.HDMI-A-1.disable` answers `Output with name or uuid
+HDMI-A-1 not found` — so after the fact there is nothing left to ask.
+
+Eight remedies were measured against that state. Full table with commands and
+outputs lives in `10-gpu-display-routing-82y5.md`; the summary:
+
+| Attempt | Clears it |
+|---|---|
+| disable the output *before* pulling the cable | **yes, and nothing dies** |
+| `SIGTERM` to the compositor child | yes, ~5s; costs the table above |
+| `org.kde.KWin.replace()` | yes — identical cost, it is a restart |
+| logind `Seat.SwitchTo` round-trip | no |
+| detach `fbcon` (`vtcon1/bind`) | no |
+| `org.kde.KWin.reconfigure` | no |
+| `kscreen-doctor --dpms off/on` | no |
+| `udevadm trigger --action=remove` on render or KMS node | no |
+| disable the output *after* pulling the cable | impossible — output unknown |
+
+The prevention path is worth stating plainly because it is the only free one:
+
+```sh
+kscreen-doctor output.HDMI-A-1.disable   # while the cable is still in
+# then unplug: connector goes disabled, the GPU reaches D3cold in ~4s,
+# and not one process is restarted
+```
+
+It works because KWin tears an output down properly while it still knows it, and
+forgets it before tearing down the modeset. The product does not do this for the
+user: it would mean routing displays, which the root contract forbids, and it
+requires acting before a physical event nobody can predict. What the product
+does instead is report `StaleOutputHoldsDiscrete` and offer the compositor
+restart, with the casualty list in the confirmation.
+
 ## Session detection code — where it lives
 
 `crates/legionix-gui/src/main.rs` owns the stale-`WAYLAND_DISPLAY` probe above.
