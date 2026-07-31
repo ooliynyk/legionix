@@ -344,6 +344,39 @@ install_dkms_module() {
             [ -n "$stale_module" ] || continue
             [ "$stale_module/$stale_version" != "$DKMS_MODULE/$keep_new" ] ||
                 continue
+            if [ "$stale_state" = broken ]; then
+                stale_root="${DKMS_TREE%/*}/$stale_module/$stale_version"
+                # A broken status has no kernel in dkms output. Preserve the
+                # same replacement-before-removal rule by reinstalling the
+                # verified source for every old kernel that still has an
+                # artifact in this exact registration.
+                for stale_kernel_dir in "$stale_root"/*; do
+                    [ -d "$stale_kernel_dir" ] || continue
+                    stale_kernel=${stale_kernel_dir##*/}
+                    stale_module_dir="$stale_kernel_dir/$DKMS_ARCH/module"
+                    find "$stale_module_dir" -maxdepth 1 -type f \
+                        -name "${DKMS_MODULE}.ko*" -print -quit 2>/dev/null |
+                        grep -q . || continue
+                    if [ ! -d "/lib/modules/$stale_kernel/build" ]; then
+                        echo >&2 "-> cannot clean ${stale_module}/${stale_version}: kernel headers missing for ${stale_kernel}"
+                        stale_failed=1
+                        continue
+                    fi
+                    if ! dkms install "${DKMS_MODULE}/${keep_new}" -k "$stale_kernel" --force \
+                        >/dev/null 2>&1; then
+                        echo >&2 "-> could not stage ${DKMS_MODULE}/${keep_new} for ${stale_kernel}"
+                        stale_failed=1
+                    fi
+                done
+                if [ "$stale_failed" = 0 ] &&
+                    bridge_dkms_remove_dangling_registration "$stale_module" "$stale_version"; then
+                    echo "-> removed broken DKMS bookkeeping ${stale_module}/${stale_version}"
+                else
+                    echo >&2 "-> could not remove broken DKMS bookkeeping ${stale_module}/${stale_version}"
+                    stale_failed=1
+                fi
+                continue
+            fi
             case "$stale_state" in
                 installed*|built*) ;;
                 *) continue ;;
@@ -367,9 +400,13 @@ install_dkms_module() {
             fi
             if ! dkms remove -m "$stale_module" -v "$stale_version" \
                 -k "$stale_kernel" >/dev/null 2>&1; then
-                echo >&2 "-> could not unregister ${stale_module}/${stale_version} for ${stale_kernel}"
-                stale_failed=1
-                continue
+                if bridge_dkms_remove_dangling_registration "$stale_module" "$stale_version"; then
+                    echo "-> removed broken DKMS bookkeeping ${stale_module}/${stale_version}"
+                else
+                    echo >&2 "-> could not unregister ${stale_module}/${stale_version} for ${stale_kernel}"
+                    stale_failed=1
+                    continue
+                fi
             fi
 
             # Removing a registration can restore an archived module at the

@@ -13,6 +13,8 @@ export LEGIONIX_DKMS_COMMAND=dkms
 mkdir -p "$LEGIONIX_SYS_MODULE_ROOT"
 mkdir -p "$LEGIONIX_DKMS_SOURCE_ROOT/legionix-wmi-bridge-current"
 mkdir -p "$LEGIONIX_DKMS_SOURCE_ROOT/legionix-wmi-bridge-legacy-old"
+export LEGIONIX_DKMS_TREE_ROOT="$scratch/var/lib/dkms"
+mkdir -p "$LEGIONIX_DKMS_TREE_ROOT"
 export PATH="$fixture_bin:$PATH"
 
 # shellcheck source=../install-lifecycle.sh
@@ -29,14 +31,39 @@ printf '%s\n' 'PACKAGE_NAME="legionix-wmi-bridge"' \
 
 export FAKE_DKMS_STATUS='legionix-wmi-bridge/current, 7.2-test, x86_64: installed
 legionix-wmi-bridge-legacy/old, 7.2-test, x86_64: installed (Original modules exist)
+legionix-wmi-bridge-legacy-broken/old: broken
 unrelated-module/1, 7.2-test, x86_64: installed'
 dkms_records=$(bridge_dkms_status_records "$module")
 expected_current=$(printf 'legionix-wmi-bridge\tcurrent\t7.2-test\tinstalled')
 expected_legacy=$(printf 'legionix-wmi-bridge-legacy\told\t7.2-test\tinstalled (Original modules exist)')
+expected_broken=$(printf 'legionix-wmi-bridge-legacy-broken\told\t\tbroken')
 printf '%s\n' "$dkms_records" | grep -Fq "$expected_current"
 printf '%s\n' "$dkms_records" | grep -Fq "$expected_legacy"
+printf '%s\n' "$dkms_records" | grep -Fq "$expected_broken"
 if printf '%s\n' "$dkms_records" | grep -Fq 'unrelated-module'; then
     echo >&2 "unrelated DKMS registration was attributed to Legionix"
+    exit 1
+fi
+
+broken_root="$LEGIONIX_DKMS_TREE_ROOT/legionix-wmi-bridge-legacy-broken/old"
+mkdir -p "$broken_root/7.2-test/x86_64/module"
+ln -s /does/not/exist "$broken_root/source"
+if ! bridge_dkms_registration_is_dangling \
+    legionix-wmi-bridge-legacy-broken old; then
+    echo >&2 "dangling DKMS registration was not detected"
+    exit 1
+fi
+bridge_dkms_remove_dangling_registration \
+    legionix-wmi-bridge-legacy-broken old
+if [ -e "$broken_root" ]; then
+    echo >&2 "dangling DKMS registration was not removed"
+    exit 1
+fi
+
+valid_root="$LEGIONIX_DKMS_TREE_ROOT/legionix-wmi-bridge-valid/old"
+mkdir -p "$valid_root/source"
+if bridge_dkms_remove_dangling_registration legionix-wmi-bridge-valid old; then
+    echo >&2 "valid DKMS registration was removed as dangling"
     exit 1
 fi
 

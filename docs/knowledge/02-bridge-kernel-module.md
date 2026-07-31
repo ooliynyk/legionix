@@ -37,7 +37,12 @@ platform_profile) — the bridge is only the WMI-touching subset.
   retired too. Removal is always scoped to an exact module/version/kernel;
   the installer never uses a blanket DKMS removal. The verified payload is
   reinstalled after each retirement because DKMS may restore an archived
-  module at the shared `.ko` path.
+  module at the shared `.ko` path. DKMS 3.4 refuses every command against a
+  registration whose `source` symlink is dangling; after the replacement has
+  been staged for every kernel represented by that exact Legionix record, the
+  installer removes only that broken bookkeeping directory. A source that is
+  still present, an unrelated registration, or a kernel without headers stays
+  fail-closed for manual repair.
 - Every build exports its source-hashed DKMS identity through
   `MODULE_VERSION`; legacy builds fall back to kernel `srcversion`.
   Reusing an on-disk payload also requires positive loaded-vs-disk provenance.

@@ -28,20 +28,30 @@ bridge_dkms_status_records() {
     "$dkms_cmd" status 2>/dev/null |
         while IFS= read -r line; do
             left=${line%%,*}
-            [ "$left" != "$line" ] || continue
-            right=${line#*,}
+            if [ "$left" = "$line" ]; then
+                case "$line" in
+                    *": broken")
+                        left=${line%: broken}
+                        entry_kernel=
+                        entry_state=broken
+                        ;;
+                    *)
+                        continue
+                        ;;
+                esac
+            else
+                right=${line#*,}
+                entry_kernel=${right%%,*}
+                entry_kernel=$(printf '%s\n' "$entry_kernel" |
+                    sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+                entry_state=${right#*:}
+                entry_state=$(printf '%s\n' "$entry_state" |
+                    sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            fi
             entry_module=${left%/*}
             entry_version=${left##*/}
             [ "$entry_module" != "$left" ] || continue
             [ -n "$entry_module" ] && [ -n "$entry_version" ] || continue
-
-            entry_kernel=${right%%,*}
-            entry_kernel=$(printf '%s\n' "$entry_kernel" |
-                sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-            entry_state=${right#*:}
-            entry_state=$(printf '%s\n' "$entry_state" |
-                sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-            [ -n "$entry_kernel" ] || continue
 
             owned=0
             [ "$entry_module" = "$module" ] && owned=1
@@ -63,6 +73,34 @@ bridge_dkms_status_records() {
                 "$entry_module" "$entry_version" "$entry_kernel" \
                 "$entry_state"
         done
+}
+
+# DKMS refuses every action on a registration whose source symlink is broken,
+# even when the registration is an exact stale Legionix copy and its module
+# has already been replaced on disk. After the caller has staged the verified
+# replacement for each represented kernel, remove only this exact bookkeeping
+# directory. Never repair or remove an entry whose source still exists.
+bridge_dkms_registration_is_dangling() {
+    module=$1
+    version=$2
+    case "$module" in
+        ""|.|..|*/*|*..*) return 1 ;;
+    esac
+    case "$version" in
+        ""|.|..|*/*|*..*) return 1 ;;
+    esac
+    root="${LEGIONIX_DKMS_TREE_ROOT:-/var/lib/dkms}/$module/$version"
+    [ -d "$root" ] || return 1
+    [ -L "$root/source" ] && [ ! -e "$root/source" ]
+}
+
+bridge_dkms_remove_dangling_registration() {
+    module=$1
+    version=$2
+    bridge_dkms_registration_is_dangling "$module" "$version" || return 1
+    root="${LEGIONIX_DKMS_TREE_ROOT:-/var/lib/dkms}/$module/$version"
+    rm -rf -- "$root"
+    rmdir --ignore-fail-on-non-empty "${root%/*}" 2>/dev/null || true
 }
 
 bridge_loaded() {
