@@ -7,8 +7,8 @@ import { Theme } from "theme.slint";
 import { Tooltip } from "tooltip.slint";
 import { Icon } from "components/icon.slint";
 import { NavItem } from "components/nav-item.slint";
-import { ProfileButton } from "components/profile-button.slint";
-import { ActionButton } from "components/action-button.slint";
+import { AppButton } from "components/action-button.slint";
+import { AppIconButton, AppIconButtonSize } from "components/app-icon-button.slint";
 import { AppSelect, SelectWidthPolicy } from "components/solid-dropdown.slint";
 import { AttrCard } from "components/attr-card.slint";
 import { ConflictDialog } from "components/conflict-dialog.slint";
@@ -649,18 +649,12 @@ export component AppWindow inherits Window {
                             horizontal-stretch: 0;
                             padding-bottom: 4px;
                             padding-left: 4px;
-                            TouchArea {
-                                accessible-role: button;
-                                accessible-label: root.t.open-logs-label;
-                                width: 18px;
-                                height: 18px;
-                                mouse-cursor: pointer;
+                            AppIconButton {
+                                source: @image-url("../assets/icons/file-text.svg");
+                                tint: Theme.text-muted;
+                                label: root.t.open-logs-label;
+                                button-size: AppIconButtonSize.compact;
                                 clicked => { root.open-logs(); }
-                                Icon {
-                                    source: @image-url("../assets/icons/file-text.svg");
-                                    tint: Theme.text-muted;
-                                    size: 14px;
-                                }
                             }
                         }
                     }
@@ -681,19 +675,12 @@ export component AppWindow inherits Window {
                         if root.update-available : VerticalLayout {
                             alignment: center;
                             horizontal-stretch: 0;
-                            TouchArea {
-                                accessible-role: button;
-                                accessible-label: root.t.update-available-label;
-                                accessible-action-default => { root.install-update-shown = true; }
-                                width: 24px;
-                                height: 24px;
-                                mouse-cursor: pointer;
+                            AppIconButton {
+                                source: @image-url("../assets/icons/download.svg");
+                                tint: Theme.accent;
+                                label: root.t.update-available-label;
+                                button-size: AppIconButtonSize.compact;
                                 clicked => { root.install-update-shown = true; }
-                                Icon {
-                                    source: @image-url("../assets/icons/download.svg");
-                                    tint: Theme.accent;
-                                    size: 18px;
-                                }
                             }
                         }
                         AppSelect {
@@ -774,40 +761,31 @@ export component AppWindow inherits Window {
                 // shown when no StatusNotifier host is running (no tray icon)
                 if !root.tray-available : Rectangle {
                     background: Theme.bg-warn;
-                    height: 46px;
-                    HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 16px;
-                        spacing: 10px;
-                        Text { text: "⚠"; color: Theme.text-dirty; font-size: Theme.font-nav-glyph; vertical-alignment: center; }
-                        Text {
-                            text: root.tray-warning;
-                            color: Theme.text-warn;
-                            font-size: Theme.font-caption;
-                            vertical-alignment: center;
-                            wrap: word-wrap;
-                            horizontal-stretch: 1;
-                        }
-                        if root.tray-missing-gnome : Rectangle {
-                            width: 180px;
-                            height: 30px;
-                            border-radius: 6px;
-                            background: btn-ta.has-hover ? Theme.accent-hover : Theme.accent;
+                    min-height: Theme.tray-warning-min-height;
+                    VerticalLayout {
+                        padding-top: Theme.tray-warning-vertical-padding;
+                        padding-bottom: Theme.tray-warning-vertical-padding;
+                        padding-left: Theme.tray-warning-horizontal-padding;
+                        padding-right: Theme.tray-warning-horizontal-padding;
+                        spacing: Theme.control-gap / 2;
+                        HorizontalLayout {
+                            spacing: Theme.tray-warning-icon-gap;
+                            Text { text: "⚠"; color: Theme.text-dirty; font-size: Theme.font-nav-glyph; vertical-alignment: center; }
                             Text {
-                                width: parent.width;
-                                text: root.t.tray-install-extension;
-                                color: Theme.text-on-accent;
+                                min-width: 0px;
+                                text: root.tray-warning;
+                                color: Theme.text-warn;
                                 font-size: Theme.font-caption;
-                                horizontal-alignment: center;
                                 vertical-alignment: center;
-                                overflow: elide;
+                                wrap: word-wrap;
+                                horizontal-stretch: 1;
                             }
-                            btn-ta := TouchArea {
-                                accessible-role: button;
-                                accessible-label: root.t.tray-install-extension;
-                                accessible-action-default => { root.open-tray-extension-page(); }
-                                clicked => { root.open-tray-extension-page(); }
-                            }
+                        }
+                        if root.tray-missing-gnome : AppButton {
+                            min-width: 0px;
+                            horizontal-stretch: 1;
+                            label: root.t.tray-install-extension;
+                            clicked => { root.open-tray-extension-page(); }
                         }
                     }
                 }
@@ -1346,27 +1324,14 @@ export component AppWindow inherits Window {
                 }
             }
         }
-        status-toast-close := Rectangle {
+        status-toast-close := AppIconButton {
             x: parent.width - self.width - Theme.card-padding;
             y: (parent.height - self.height) / 2;
-            width: Theme.status-toast-close-size;
-            height: Theme.status-toast-close-size;
-            border-radius: self.width / 2;
-            background: status-toast-close-ta.has-hover ? Theme.bg-hover : transparent;
-            Icon {
-                x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
-                source: @image-url("../assets/icons/x.svg");
-                tint: Theme.text-secondary;
-                size: 16px;
-            }
-            status-toast-close-ta := TouchArea {
-                accessible-role: button;
-                accessible-label: root.t.status-dismiss;
-                accessible-action-default => { root.status-text = ""; }
-                mouse-cursor: pointer;
-                clicked => { root.status-text = ""; }
-            }
+            source: @image-url("../assets/icons/x.svg");
+            tint: Theme.text-secondary;
+            label: root.t.status-dismiss;
+            button-size: AppIconButtonSize.compact;
+            clicked => { root.status-text = ""; }
         }
     }
 

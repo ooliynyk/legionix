@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+legionix-api = { path = "../legionix-api" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
 zbus = { workspace = true, features = ["blocking-api"] }
 
 [lints]

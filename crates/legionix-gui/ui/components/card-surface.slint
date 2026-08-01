@@ -1,0 +1,19 @@
+import { Theme } from "../theme.slint";
+
+// The single source of card chrome. Higher-level cards select a semantic
+// surface style; callers never provide radii, borders, or paint geometry.
+export enum CardSurfaceStyle { flat, outlined }
+
+export component CardSurface inherits Rectangle {
+    in property <CardSurfaceStyle> surface-style: CardSurfaceStyle.flat;
+
+    min-width: 0px;
+    background: Theme.bg-card;
+    border-radius: Theme.card-radius;
+    border-width: root.surface-style == CardSurfaceStyle.outlined
+        ? Theme.border-width
+        : 0px;
+    border-color: Theme.border;
+
+    @children
+}

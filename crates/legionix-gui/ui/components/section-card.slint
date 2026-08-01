@@ -1,14 +1,11 @@
 import { Theme } from "../theme.slint";
+import { CardSurface, CardSurfaceStyle } from "card-surface.slint";
 
-// Shared surface for form sections and dashboard actions. Content owns its
-// semantics; this component owns the application card geometry.
-export component SectionCard inherits Rectangle {
-    min-width: 0px;
+// Outlined branch of the shared card hierarchy. Form sections and dashboard
+// actions inherit this contract instead of recreating application chrome.
+export component SectionCard inherits CardSurface {
+    surface-style: CardSurfaceStyle.outlined;
     min-height: Theme.control-height + Theme.card-padding * 2;
-    background: Theme.bg-card;
-    border-radius: Theme.card-radius;
-    border-width: Theme.border-width;
-    border-color: Theme.border;
 
     @children
 }

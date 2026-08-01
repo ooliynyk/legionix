@@ -5,6 +5,8 @@
 //! control uses the separate `dev.legionix.terminate-dgpu-apps` polkit action.
 //! Active local sessions are allowed by the shipped policy.
 
+mod gpu_api;
+
 use zbus::fdo::DBusProxy;
 use zbus::message::Header;
 use zbus::{connection, fdo, interface};
@@ -874,6 +876,28 @@ impl Service {
         gpu_json(&snapshot)
     }
 
+    /// Versioned GPU state envelope for typed clients. The legacy `GpuState`
+    /// method stays available while in-repository clients migrate.
+    ///
+    /// `scan_consumers = false` keeps the `/proc` holder inventory cheap. Its
+    /// response carries the domain's explicit `HoldersUnverified` removal
+    /// block, so clients must keep runtime driver unloading disabled until a
+    /// full observation verifies holders. This query is read-only and does not
+    /// itself authorize a lifecycle operation.
+    async fn gpu_state_v1(&self, scan_consumers: bool) -> fdo::Result<String> {
+        let mutation_lock = Arc::clone(&self.mutation_lock);
+        let snapshot = blocking::unblock(move || {
+            let _mutation = mutation_lock
+                .lock()
+                .map_err(|_| "hardware mutation lock poisoned".to_string())?;
+            gpu_service().observe(scan_consumers)
+        })
+        .await
+        .map_err(gpu_error)?;
+        let response = gpu_api::gpu_state_response(snapshot);
+        gpu_json(&response)
+    }
+
     /// Caller-scoped dGPU application inventory. Unlike the summary in
     /// GpuState, this can include command lines, cgroups and exact open nodes,
     /// so it is never exposed as an unauthenticated read.
@@ -1317,11 +1341,15 @@ fn to_fdo(e: legionix_core::Error) -> fdo::Error {
 #[cfg(test)]
 mod tests {
     use super::{
-        fan_curve_profile_allowed, fan_curve_profile_error, identity_matches_observed,
-        parse_proc_stat_parent, parse_proc_stat_start_time, parse_proc_status_uid,
-        process_is_self_or_ancestor_by, tunables_profile_allowed,
+        Service, TelemetryCache, fan_curve_profile_allowed, fan_curve_profile_error,
+        identity_matches_observed, parse_proc_stat_parent, parse_proc_stat_start_time,
+        parse_proc_status_uid, process_is_self_or_ancestor_by, tunables_profile_allowed,
     };
+    use futures_util::future::join;
     use legionix_core::gpu::DgpuConsumerIdentity;
+    use std::sync::{Arc, Mutex};
+    use zbus::{connection, fdo::DBusProxy, object_server::Interface as _};
+    use zbus_polkit::policykit1::AuthorityProxy;
 
     #[test]
     fn fan_curve_accepts_only_exact_custom_profile() {
@@ -1409,6 +1437,68 @@ mod tests {
         assert!(tunables_profile_allowed("custom"));
         assert!(!tunables_profile_allowed("max-power"));
         assert!(!tunables_profile_allowed("performance"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gpu_state_introspection_keeps_legacy_and_v1_signatures() {
+        zbus::block_on(async {
+            use std::os::unix::net::UnixStream;
+
+            // This is a private P2P pair used only to construct the existing
+            // proxy fields. No system/session bus, polkit method, service
+            // dispatch, hardware probe or process scan is involved.
+            let (server_socket, client_socket) = UnixStream::pair().expect("P2P socket pair");
+            let guid = zbus::Guid::generate();
+            let server = connection::Builder::unix_stream(server_socket)
+                .server(guid)
+                .expect("P2P server GUID")
+                .p2p()
+                .build();
+            let client = connection::Builder::unix_stream(client_socket)
+                .p2p()
+                .build();
+            let (server, client) = join(server, client).await;
+            let _server = server.expect("P2P server connection");
+            let client = client.expect("P2P client connection");
+
+            let authority = AuthorityProxy::new(&client)
+                .await
+                .expect("local authority proxy");
+            let dbus = DBusProxy::new(&client).await.expect("local D-Bus proxy");
+            let service = Service {
+                authority,
+                dbus,
+                mutation_lock: Arc::new(Mutex::new(())),
+                telemetry_cache: Arc::new(Mutex::new(TelemetryCache::default())),
+            };
+
+            let mut xml = String::new();
+            service.introspect_to_writer(&mut xml, 0);
+
+            let method_args = |name: &str| {
+                let opening = format!(r#"<method name="{name}">"#);
+                assert_eq!(
+                    xml.match_indices(&opening).count(),
+                    1,
+                    "{name} must appear exactly once"
+                );
+                let start = xml.find(&opening).expect("method opening");
+                let body = &xml[start..];
+                let end = body.find("</method>").expect("method closing");
+                body[..end]
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| line.starts_with("<arg "))
+                    .collect::<Vec<_>>()
+            };
+            let expected = [
+                r#"<arg name="scan_consumers" type="b" direction="in"/>"#,
+                r#"<arg type="s" direction="out"/>"#,
+            ];
+            assert_eq!(method_args("GpuState"), expected);
+            assert_eq!(method_args("GpuStateV1"), expected);
+        });
     }
 }
 

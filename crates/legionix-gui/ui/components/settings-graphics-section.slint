@@ -1,5 +1,6 @@
 import { Theme } from "../theme.slint";
 import { SectionCard } from "section-card.slint";
+import { Divider } from "divider.slint";
 
 // Shared chrome for the independent policy/runtime sections on the Graphics
 // settings tab. The supplied controls remain owned by SettingsGpu.
@@ -38,7 +39,5 @@ export component GraphicsSection inherits SectionCard {
     }
 }
 
-export component SectionRule inherits Rectangle {
-    height: Theme.border-width;
-    background: Theme.border;
-}
+// Compatibility name for the Graphics API; geometry comes from Divider.
+export component SectionRule inherits Divider { }

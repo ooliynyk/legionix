@@ -1,13 +1,13 @@
 import { ScrollView } from "std-widgets.slint";
 import { UiText, FanEntry, TempEntry, GpuEntry, StorageEntry, NoticeEntry } from "../types.slint";
 import { Theme } from "../theme.slint";
-import { Tooltip } from "../tooltip.slint";
 import { Icon } from "../components/icon.slint";
+import { AppIconButton } from "../components/app-icon-button.slint";
 import { QuickActionCard, CenteredIcon } from "../components/quick-action-card.slint";
 import { DashboardTelemetry } from "../components/dashboard-telemetry.slint";
 import { DashboardQuickToggles } from "../components/dashboard-quick-toggles.slint";
 import { GpuModeSelector } from "../components/gpu-mode-selector.slint";
-import { SelectWidthPolicy, SolidDropdown } from "../components/solid-dropdown.slint";
+import { AppSelect, SelectWidthPolicy } from "../components/solid-dropdown.slint";
 import { SettingsNotice } from "../components/settings-notice.slint";
 
 export component DashboardPage inherits VerticalLayout {
@@ -158,41 +158,17 @@ export component DashboardPage inherits VerticalLayout {
                 if root.profile == "custom" : VerticalLayout {
                     alignment: center;
                     horizontal-stretch: 0;
-                    gear-btn := Rectangle {
-                        width: 32px;
-                        height: 32px;
-                        border-radius: 6px;
-                        background: gear-ta.has-hover ? Theme.bg-hover : transparent;
-                        Icon {
-                            source: @image-url("../../assets/icons/sliders-horizontal.svg");
-                            tint: Theme.text-secondary;
-                            size: 18px;
-                            x: (parent.width - self.width) / 2;
-                            y: (parent.height - self.height) / 2;
-                        }
-                        gear-ta := TouchArea {
-                            accessible-role: button;
-                            accessible-label: root.t.gear-hint;
-                            clicked => { root.open-perf-page(); }
-                            changed has-hover => {
-                                if (self.has-hover && root.t.gear-hint != "") {
-                                    Tooltip.pending-text = root.t.gear-hint;
-                                    Tooltip.danger = false;
-                                    Tooltip.anchor-x = gear-btn.absolute-position.x;
-                                    Tooltip.anchor-y = gear-btn.absolute-position.y;
-                                    Tooltip.anchor-w = gear-btn.width;
-                                    Tooltip.anchor-h = gear-btn.height;
-                                } else {
-                                    Tooltip.pending-text = "";
-                                }
-                            }
-                        }
+                    gear-btn := AppIconButton {
+                        source: @image-url("../../assets/icons/sliders-horizontal.svg");
+                        tint: Theme.text-secondary;
+                        label: root.t.gear-hint;
+                        clicked => { root.open-perf-page(); }
                     }
                 }
                 VerticalLayout {
                     alignment: center;
                     horizontal-stretch: 0;
-                    profile-combo := SolidDropdown {
+                    profile-combo := AppSelect {
                         a11y-label: root.t.platform-profile;
                         model: root.choices-display.length > 0 ? root.choices-display : root.choices;
                         current-index: root.profile-index;
@@ -235,7 +211,7 @@ export component DashboardPage inherits VerticalLayout {
                 VerticalLayout {
                     alignment: center;
                     horizontal-stretch: 0;
-                    preset-combo := SolidDropdown {
+                    preset-combo := AppSelect {
                         a11y-label: root.t.preset-active;
                         model: root.presets;
                         current-index: root.active-preset-index >= 0 ? root.active-preset-index : 0;
@@ -285,36 +261,11 @@ export component DashboardPage inherits VerticalLayout {
                 VerticalLayout {
                     alignment: center;
                     horizontal-stretch: 0;
-                    gpu-settings-btn := Rectangle {
-                        width: 32px;
-                        height: 32px;
-                        border-radius: 6px;
-                        background: gpu-settings-ta.has-hover ? Theme.bg-hover : transparent;
-                        Icon {
-                            source: @image-url("../../assets/icons/sliders-horizontal.svg");
-                            tint: Theme.text-secondary;
-                            size: 18px;
-                            x: (parent.width - self.width) / 2;
-                            y: (parent.height - self.height) / 2;
-                        }
-                        gpu-settings-ta := TouchArea {
-                            accessible-role: button;
-                            accessible-label: root.t.graphics;
-                            accessible-action-default => { root.open-gpu-settings(); }
-                            clicked => { root.open-gpu-settings(); }
-                            changed has-hover => {
-                                if (self.has-hover && root.t.graphics != "") {
-                                    Tooltip.pending-text = root.t.graphics;
-                                    Tooltip.danger = false;
-                                    Tooltip.anchor-x = gpu-settings-btn.absolute-position.x;
-                                    Tooltip.anchor-y = gpu-settings-btn.absolute-position.y;
-                                    Tooltip.anchor-w = gpu-settings-btn.width;
-                                    Tooltip.anchor-h = gpu-settings-btn.height;
-                                } else {
-                                    Tooltip.pending-text = "";
-                                }
-                            }
-                        }
+                    gpu-settings-btn := AppIconButton {
+                        source: @image-url("../../assets/icons/sliders-horizontal.svg");
+                        tint: Theme.text-secondary;
+                        label: root.t.graphics;
+                        clicked => { root.open-gpu-settings(); }
                     }
                 }
             }

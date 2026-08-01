@@ -1,14 +1,18 @@
 import { Theme } from "../theme.slint";
 
+export enum AppButtonStyle { primary, secondary, danger, quiet }
+
 export component AppButton inherits Rectangle {
     in property <string> label;
     in property <bool> enabled: true;
-    in property <bool> primary: true;
-    in property <bool> secondary: false;
-    in property <bool> danger: false;
-    in property <bool> quiet: false;
+    // A button has exactly one visual contract. Callers cannot combine
+    // conflicting booleans such as `primary` and `danger`.
+    in property <AppButtonStyle> style: AppButtonStyle.primary;
     out property <bool> has-focus: button-focus.has-focus;
     callback clicked;
+    property <bool> is-danger: root.style == AppButtonStyle.danger;
+    property <bool> is-secondary: root.style == AppButtonStyle.secondary;
+    property <bool> is-quiet: root.style == AppButtonStyle.quiet;
 
     min-width: 0px;
     height: Theme.control-height;
@@ -21,25 +25,26 @@ export component AppButton inherits Rectangle {
             root.clicked();
         }
     }
-    border-radius: 8px;
-    border-width: root.secondary || root.danger ? Theme.border-width : 0px;
-    border-color: root.danger ? Theme.text-error : Theme.border;
+    border-radius: Theme.control-radius;
+    border-width: root.is-secondary || root.is-danger ? Theme.border-width : 0px;
+    border-color: root.is-danger ? Theme.text-error : Theme.border;
     background: !root.enabled
         ? Theme.bg-button
-        : root.danger
+        : root.is-danger
             ? Theme.settings-error-bg
-            : root.secondary
+            : root.is-secondary
                 ? (ta.has-hover ? Theme.bg-hover : transparent)
-                : root.quiet
+                : root.is-quiet
                     ? (ta.has-hover ? Theme.bg-hover : transparent)
-                    : root.primary
-                        ? (ta.has-hover ? Theme.accent-hover : Theme.accent)
-                        : (ta.has-hover ? Theme.bg-hover : Theme.bg-button);
+                    : (ta.has-hover ? Theme.accent-hover : Theme.accent);
     ta := TouchArea {
         accessible-role: none;
         enabled: root.enabled;
         mouse-cursor: root.enabled ? pointer : default;
-        clicked => { root.clicked(); }
+        clicked => {
+            button-focus.focus();
+            root.clicked();
+        }
     }
     Text {
         // Bind the width so `overflow: elide` can actually engage — an
@@ -48,14 +53,14 @@ export component AppButton inherits Rectangle {
         width: max(0px, parent.width - Theme.card-padding * 2);
         text: root.label;
         color: root.enabled
-            ? (root.danger
+            ? (root.is-danger
                 ? Theme.text-error
-                : root.secondary || root.quiet || !root.primary
+                : root.is-secondary || root.is-quiet
                     ? Theme.text-primary
                     : Theme.text-on-accent)
             : Theme.text-muted;
         font-size: Theme.font-body;
-        font-weight: root.danger ? 700 : 500;
+        font-weight: root.is-danger ? 700 : 500;
         horizontal-alignment: center;
         vertical-alignment: center;
         overflow: elide;
@@ -80,7 +85,3 @@ export component AppButton inherits Rectangle {
         border-color: Theme.accent;
     }
 }
-
-// Compatibility name for existing consumers while the UI migrates to the
-// AppButton foundation. Both names resolve to the same implementation.
-export component ActionButton inherits AppButton { }

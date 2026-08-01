@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+legionix-api = { path = "../legionix-api" }
 legionix-core = { path = "../legionix-core" }
 serde.workspace = true
 serde_json.workspace = true
@@ -14,6 +15,10 @@ log.workspace = true
 flexi_logger.workspace = true
 blocking.workspace = true
 libc.workspace = true
+
+[dev-dependencies]
+futures-util = "0.3"
+zbus = { workspace = true, features = ["p2p"] }
 
 [lints]
 workspace = true

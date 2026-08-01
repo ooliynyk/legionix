@@ -1,0 +1,115 @@
+import { Theme } from "../theme.slint";
+import { Tooltip } from "../tooltip.slint";
+import { Icon } from "icon.slint";
+
+export enum AppIconButtonStyle { quiet, outlined, attention }
+export enum AppIconButtonSize { compact, standard }
+
+// Canonical icon-only action. It owns hit geometry, focus, accessibility and
+// tooltip behavior so pages only provide intent, icon and a semantic label.
+export component AppIconButton inherits Rectangle {
+    in property <image> source;
+    in property <color> tint: Theme.text-secondary;
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <AppIconButtonStyle> style: AppIconButtonStyle.quiet;
+    in property <AppIconButtonSize> button-size: AppIconButtonSize.standard;
+    out property <bool> has-focus: button-focus.has-focus;
+    callback clicked;
+    property <bool> pulse-expanded: false;
+    property <length> control-size: root.button-size == AppIconButtonSize.compact
+        ? Theme.status-toast-close-size
+        : Theme.control-height;
+    property <bool> attention: root.style == AppIconButtonStyle.attention;
+
+    width: root.control-size;
+    height: root.control-size;
+    border-radius: root.button-size == AppIconButtonSize.compact
+        ? root.control-size / 2
+        : Theme.control-radius;
+    border-width: root.style == AppIconButtonStyle.quiet ? 0px : Theme.border-width;
+    border-color: root.attention && root.enabled ? Theme.action-attention : Theme.border;
+    background: root.attention && root.enabled
+        ? Theme.action-attention-bg
+        : (ta.has-hover && root.enabled ? Theme.bg-hover : transparent);
+    opacity: root.enabled ? 1 : 0.45;
+    forward-focus: button-focus;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+    drop-shadow-blur: root.attention && root.enabled
+        ? (root.pulse-expanded ? Theme.action-glow-expanded : Theme.action-glow-resting)
+        : 0px;
+    drop-shadow-color: root.attention && root.enabled
+        ? Theme.action-attention-glow
+        : transparent;
+
+    animate background { duration: 160ms; }
+    animate border-color { duration: 160ms; }
+    animate drop-shadow-blur {
+        duration: Theme.action-pulse-duration;
+        easing: ease-in-out;
+    }
+
+    pulse-timer := Timer {
+        interval: Theme.action-pulse-duration;
+        running: root.attention && root.enabled;
+        triggered => { root.pulse-expanded = !root.pulse-expanded; }
+    }
+
+    Icon {
+        source: root.source;
+        tint: root.tint;
+        size: root.button-size == AppIconButtonSize.compact
+            ? Theme.icon-size-compact
+            : Theme.icon-size-standard;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        accessible-role: none;
+    }
+
+    ta := TouchArea {
+        accessible-role: none;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            button-focus.focus();
+            root.clicked();
+        }
+        changed has-hover => {
+            if (self.has-hover && root.label != "") {
+                Tooltip.pending-text = root.label;
+                Tooltip.danger = false;
+                Tooltip.anchor-x = root.absolute-position.x;
+                Tooltip.anchor-y = root.absolute-position.y;
+                Tooltip.anchor-w = root.width;
+                Tooltip.anchor-h = root.height;
+            } else {
+                Tooltip.pending-text = "";
+            }
+        }
+    }
+
+    button-focus := FocusScope {
+        width: 0px;
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    if root.has-focus && root.enabled : Rectangle {
+        border-radius: root.border-radius;
+        border-width: Theme.border-width * 2;
+        border-color: Theme.accent;
+    }
+}

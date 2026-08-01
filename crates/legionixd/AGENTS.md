@@ -25,12 +25,13 @@ an active local session to manage settings without passwords.
   `legionix_core::profile_state`: parse the JSON request, authorize once, hold
   the global mutation lock for the complete use case, and serialize the typed
   result without deriving transaction or rollback policy in the daemon.
-- GPU methods are a thin mapping over `legionix_core::gpu`: `GpuState`
-  returns the domain snapshot as JSON, `RequestGpuMode` returns the outcome
-  (`already_active` / `applied` / `reboot_required`), `ReconcileGpu` reports
-  repairs, `ReprobeGpuDevices` re-probes the bus additively. The daemon adds
-  no safety gate of its own — the domain owns gates and firmware owns whether
-  a mode transition is accepted.
+- GPU methods are a thin mapping over `legionix_core::gpu`: legacy `GpuState`
+  returns the domain snapshot as JSON while versioned `GpuStateV1` maps it to
+  the `legionix-api` envelope during the compatibility window. `RequestGpuMode`
+  returns the outcome (`already_active` / `applied` / `reboot_required`),
+  `ReconcileGpu` reports repairs, `ReprobeGpuDevices` re-probes the bus
+  additively. The daemon adds no safety gate of its own — the domain owns gates
+  and firmware owns whether a mode transition is accepted.
 - `--gpu-reconcile-boot` is the only reconciliation entry point and runs from
   `ExecStartPre`, before the display manager; the GUI may also request it
   through `ReconcileGpu`. Do not delete that `ExecStartPre` as redundant — the

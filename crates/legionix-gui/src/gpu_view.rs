@@ -5,11 +5,12 @@
 //! codes and fills Slint properties. It contains no hardware reasoning: if a
 //! statement is not in the snapshot, the GUI does not make it.
 
+use legionix_api::gpu;
 use legionix_client as client;
 use legionix_core::gpu::{
-    Advisory, DgpuConsumerGroup, DgpuConsumerIdentity, DgpuConsumerInventory,
-    DgpuConsumerProtection, DiscreteRecoveryOutcome, DiscreteRecoveryResult, DriverBinding,
-    ExpectationVerdict, GpuMode, GpuSnapshot, ModeRequest, PowerState, ReconcileReport,
+    DgpuConsumerGroup, DgpuConsumerIdentity, DgpuConsumerInventory, DgpuConsumerProtection,
+    DiscreteRecoveryOutcome, DiscreteRecoveryResult, ExpectationVerdict, GpuMode as CoreGpuMode,
+    ModeRequest, ReconcileReport,
 };
 use legionix_core::i18n::Lang;
 use legionix_core::t;
@@ -22,57 +23,77 @@ use crate::{AppWindow, DgpuConsumerEntry, NoticeEntry};
 const TONE_INFO: i32 = 1;
 const TONE_WARN: i32 = 2;
 
-pub fn mode_label(mode: GpuMode, lang: Lang) -> String {
-    let key = match mode {
-        GpuMode::Hybrid => "system.gpu_mode_hybrid",
-        GpuMode::IGpuOnly => "system.gpu_mode_igpu_only",
-        GpuMode::Auto => "system.gpu_mode_auto",
-        GpuMode::DGpuOnly => "system.gpu_mode_dgpu_only",
+fn mode_label_raw(raw: u32, lang: Lang) -> String {
+    let key = match raw {
+        0 => "system.gpu_mode_hybrid",
+        1 => "system.gpu_mode_igpu_only",
+        2 => "system.gpu_mode_auto",
+        3 => "system.gpu_mode_dgpu_only",
+        _ => "system.gpu_mode_hybrid",
     };
     t!(key, locale = lang.code()).into_owned()
 }
 
-fn mode_icon(mode: GpuMode) -> Image {
+/// Localize a legacy command result while GPU reads migrate independently to
+/// the typed API contract.
+pub fn mode_label(mode: CoreGpuMode, lang: Lang) -> String {
+    mode_label_raw(mode.raw(), lang)
+}
+
+fn api_mode_raw(mode: gpu::GpuMode) -> u32 {
+    match mode {
+        gpu::GpuMode::Hybrid => 0,
+        gpu::GpuMode::IGpuOnly => 1,
+        gpu::GpuMode::Auto => 2,
+        gpu::GpuMode::DGpuOnly => 3,
+    }
+}
+
+fn api_mode_label(mode: gpu::GpuMode, lang: Lang) -> String {
+    mode_label_raw(api_mode_raw(mode), lang)
+}
+
+fn mode_icon(mode: gpu::GpuMode) -> Image {
     let svg: &[u8] = match mode {
-        GpuMode::Hybrid => include_bytes!("../assets/icons/refresh-cw.svg"),
-        GpuMode::IGpuOnly => include_bytes!("../assets/icons/cpu.svg"),
-        GpuMode::Auto => include_bytes!("../assets/icons/activity.svg"),
-        GpuMode::DGpuOnly => include_bytes!("../assets/icons/gpu.svg"),
+        gpu::GpuMode::Hybrid => include_bytes!("../assets/icons/refresh-cw.svg"),
+        gpu::GpuMode::IGpuOnly => include_bytes!("../assets/icons/cpu.svg"),
+        gpu::GpuMode::Auto => include_bytes!("../assets/icons/activity.svg"),
+        gpu::GpuMode::DGpuOnly => include_bytes!("../assets/icons/gpu.svg"),
     };
     Image::load_from_svg_data(svg).unwrap_or_default()
 }
 
 /// Localize one advisory. Every arm names the domain code, so a new code
 /// cannot silently render as nothing.
-fn advisory_notice(advisory: &Advisory, lang: Lang) -> (String, i32) {
+fn advisory_notice(advisory: &gpu::Advisory, lang: Lang) -> (String, i32) {
     match advisory {
-        Advisory::RebootRequiredForMode { mode } => (
+        gpu::Advisory::RebootRequiredForMode { mode } => (
             t!(
                 "system.gpu_advisory_reboot_required",
                 locale = lang.code(),
-                mode = mode_label(*mode, lang)
+                mode = api_mode_label(*mode, lang)
             )
             .into_owned(),
             TONE_INFO,
         ),
-        Advisory::DriverUnbound => (
+        gpu::Advisory::DriverUnbound => (
             t!("system.gpu_advisory_driver_unbound", locale = lang.code()).into_owned(),
             TONE_WARN,
         ),
-        Advisory::DiscreteOffByPolicy { mode } => (
+        gpu::Advisory::DiscreteOffByPolicy { mode } => (
             t!(
                 "system.gpu_advisory_discrete_off_by_policy",
                 locale = lang.code(),
-                mode = mode_label(*mode, lang)
+                mode = api_mode_label(*mode, lang)
             )
             .into_owned(),
             TONE_INFO,
         ),
-        Advisory::HdmiOnDiscrete => (
+        gpu::Advisory::HdmiOnDiscrete => (
             t!("system.gpu_advisory_hdmi_on_discrete", locale = lang.code()).into_owned(),
             TONE_INFO,
         ),
-        Advisory::DesktopOnDiscrete => (
+        gpu::Advisory::DesktopOnDiscrete => (
             t!(
                 "system.gpu_advisory_desktop_on_discrete",
                 locale = lang.code()
@@ -80,16 +101,16 @@ fn advisory_notice(advisory: &Advisory, lang: Lang) -> (String, i32) {
             .into_owned(),
             TONE_INFO,
         ),
-        Advisory::BlacklistConflictsWithMode { mode } => (
+        gpu::Advisory::BlacklistConflictsWithMode { mode } => (
             t!(
                 "system.gpu_advisory_blacklist_conflict",
                 locale = lang.code(),
-                mode = mode_label(*mode, lang)
+                mode = api_mode_label(*mode, lang)
             )
             .into_owned(),
             TONE_WARN,
         ),
-        Advisory::NvidiaFramebufferRecommended => (
+        gpu::Advisory::NvidiaFramebufferRecommended => (
             t!(
                 "system.gpu_advisory_framebuffer_boot_vga",
                 locale = lang.code()
@@ -97,7 +118,7 @@ fn advisory_notice(advisory: &Advisory, lang: Lang) -> (String, i32) {
             .into_owned(),
             TONE_INFO,
         ),
-        Advisory::StaleOutputHoldsDiscrete { outputs } => (
+        gpu::Advisory::StaleOutputHoldsDiscrete { outputs } => (
             t!(
                 "system.gpu_stale_output",
                 locale = lang.code(),
@@ -106,12 +127,12 @@ fn advisory_notice(advisory: &Advisory, lang: Lang) -> (String, i32) {
             .into_owned(),
             TONE_INFO,
         ),
-        Advisory::ExpectationUnmet { requested, actual } => (
+        gpu::Advisory::ExpectationUnmet { requested, actual } => (
             t!(
                 "system.gpu_advisory_expectation_unmet",
                 locale = lang.code(),
-                requested = mode_label(*requested, lang),
-                actual = mode_label(*actual, lang)
+                requested = api_mode_label(*requested, lang),
+                actual = api_mode_label(*actual, lang)
             )
             .into_owned(),
             TONE_WARN,
@@ -122,47 +143,48 @@ fn advisory_notice(advisory: &Advisory, lang: Lang) -> (String, i32) {
 /// One line describing the discrete GPU's runtime reality, combining driver
 /// binding with power state so the two can never be shown as contradicting
 /// each other.
-fn discrete_status(snapshot: &GpuSnapshot, lang: Lang) -> String {
-    let Some(device) = snapshot.discrete() else {
+fn discrete_status(snapshot: &gpu::GpuSnapshot, lang: Lang) -> String {
+    let Some(device) = snapshot
+        .devices
+        .iter()
+        .find(|device| device.role == gpu::GpuRole::Discrete)
+    else {
         return t!("system.dgpu_absent", locale = lang.code()).into_owned();
     };
     // Say why, not how. An unbound GPU has three very different causes and
     // only the last one is an anomaly, so name the cause the domain observed
     // instead of the mechanism it produced.
-    let off_by_policy = snapshot
-        .active_mode
-        .is_some_and(|mode| !mode.keeps_discrete());
+    let off_by_policy = snapshot.active_mode == Some(gpu::GpuMode::IGpuOnly);
     let awaiting_restart = snapshot
         .advisories
         .iter()
-        .any(|advisory| matches!(advisory, Advisory::RebootRequiredForMode { .. }));
+        .any(|advisory| matches!(advisory, gpu::Advisory::RebootRequiredForMode { .. }));
     let key = match (device.driver, device.power) {
-        (DriverBinding::Unbound, _) if off_by_policy => "system.dgpu_state_off_by_policy",
-        (DriverBinding::Unbound, _) if awaiting_restart => "system.dgpu_state_awaiting_restart",
-        (DriverBinding::Unbound, _) => "system.dgpu_state_driverless",
-        (DriverBinding::Unknown, _) => "system.dgpu_state_unknown",
-        (DriverBinding::Bound, PowerState::Active) => "system.dgpu_state_active",
-        (DriverBinding::Bound, PowerState::Suspended) => "system.dgpu_state_suspended",
-        (DriverBinding::Bound, PowerState::Unknown) => "system.dgpu_state_unknown",
+        (gpu::DriverBinding::Unbound, _) if off_by_policy => "system.dgpu_state_off_by_policy",
+        (gpu::DriverBinding::Unbound, _) if awaiting_restart => {
+            "system.dgpu_state_awaiting_restart"
+        }
+        (gpu::DriverBinding::Unbound, _) => "system.dgpu_state_driverless",
+        (gpu::DriverBinding::Unknown, _) => "system.dgpu_state_unknown",
+        (gpu::DriverBinding::Bound, gpu::PowerState::Active) => "system.dgpu_state_active",
+        (gpu::DriverBinding::Bound, gpu::PowerState::Suspended) => "system.dgpu_state_suspended",
+        (gpu::DriverBinding::Bound, gpu::PowerState::Unknown) => "system.dgpu_state_unknown",
     };
     t!(key, locale = lang.code()).into_owned()
 }
 
 /// Read the snapshot from the daemon. Returns `None` when the daemon is not
 /// reachable; callers then leave the previous state untouched.
-pub fn fetch(scan_consumers: bool) -> Option<GpuSnapshot> {
-    let proxy = client::connect()?;
-    let json = proxy
-        .gpu_state(scan_consumers)
+pub fn fetch(scan_consumers: bool) -> Option<gpu::GpuSnapshot> {
+    client::connect_typed()
+        .and_then(|client| client.gpu_state(gpu::GpuStateQuery { scan_consumers }))
         .inspect_err(|error| log::warn!("GPU state unavailable: {error}"))
-        .ok()?;
-    serde_json::from_str(&json)
-        .inspect_err(|error| log::warn!("GPU state could not be parsed: {error}"))
         .ok()
+        .map(|response| response.snapshot)
 }
 
 /// Ask the daemon for a mode and return the outcome.
-pub fn request_mode(mode: GpuMode) -> Result<ModeRequest, String> {
+pub fn request_mode(mode: CoreGpuMode) -> Result<ModeRequest, String> {
     let proxy = client::connect().ok_or_else(|| t!("status.daemon_not_running").into_owned())?;
     let json = proxy
         .request_gpu_mode(mode.raw())
@@ -448,7 +470,7 @@ pub fn reconcile_text(report: &ReconcileReport, lang: Lang) -> Option<String> {
 ///
 /// Logs one line whenever the advisory set changes, so a support bundle shows
 /// exactly what the user was being told without flooding on every refresh.
-pub fn apply(app: &AppWindow, snapshot: &GpuSnapshot, lang: Lang) {
+pub fn apply(app: &AppWindow, snapshot: &gpu::GpuSnapshot, lang: Lang) {
     app.set_gpu_state_available(true);
     app.set_can_enable_discrete_graphics(
         snapshot
@@ -462,13 +484,13 @@ pub fn apply(app: &AppWindow, snapshot: &GpuSnapshot, lang: Lang) {
     app.set_gpu_mode_options(ModelRc::new(VecModel::from(
         modes
             .iter()
-            .map(|mode| mode.raw() as i32)
+            .map(|mode| api_mode_raw(*mode) as i32)
             .collect::<Vec<_>>(),
     )));
     app.set_gpu_mode_option_labels(ModelRc::new(VecModel::from(
         modes
             .iter()
-            .map(|mode| SharedString::from(mode_label(*mode, lang)))
+            .map(|mode| SharedString::from(api_mode_label(*mode, lang)))
             .collect::<Vec<_>>(),
     )));
     app.set_gpu_mode_option_icons(ModelRc::new(VecModel::from(
@@ -480,7 +502,7 @@ pub fn apply(app: &AppWindow, snapshot: &GpuSnapshot, lang: Lang) {
     // Set the model before the selection: Slint resets a dropdown's index when
     // its model is replaced.
     if let Some(active) = snapshot.active_mode {
-        app.set_gpu_mode(active.raw() as i32);
+        app.set_gpu_mode(api_mode_raw(active) as i32);
     }
     app.set_gpu_mode_index(
         snapshot
@@ -507,30 +529,36 @@ pub fn apply(app: &AppWindow, snapshot: &GpuSnapshot, lang: Lang) {
         snapshot
             .advisories
             .iter()
-            .any(|advisory| matches!(advisory, Advisory::RebootRequiredForMode { .. })),
+            .any(|advisory| matches!(advisory, gpu::Advisory::RebootRequiredForMode { .. })),
     );
 
-    app.set_has_dgpu(snapshot.discrete().is_some());
+    let discrete = snapshot
+        .devices
+        .iter()
+        .find(|device| device.role == gpu::GpuRole::Discrete);
+    let integrated = snapshot
+        .devices
+        .iter()
+        .find(|device| device.role == gpu::GpuRole::Integrated);
+    app.set_has_dgpu(discrete.is_some());
     app.set_has_nvidia_dgpu(
-        snapshot
-            .discrete()
-            .is_some_and(|device| device.vendor.eq_ignore_ascii_case("NVIDIA")),
+        discrete.is_some_and(|device| device.vendor.eq_ignore_ascii_case("NVIDIA")),
     );
-    app.set_has_igpu(snapshot.integrated().is_some());
+    app.set_has_igpu(integrated.is_some());
     app.set_dgpu_status_text(discrete_status(snapshot, lang).into());
     app.set_dgpu_deactivation_supported(snapshot.deactivation_supported);
-    app.set_nvidia_loaded(snapshot.driver.loaded());
+    app.set_nvidia_loaded(!snapshot.driver.modules_loaded.is_empty());
     app.set_nvidia_boot_blacklisted(snapshot.driver.blocked_at_boot);
     app.set_nvidia_framebuffer_boot_vga_only(snapshot.framebuffer_boot_vga_only);
     let stale = snapshot
         .advisories
         .iter()
-        .any(|advisory| matches!(advisory, Advisory::StaleOutputHoldsDiscrete { .. }));
+        .any(|advisory| matches!(advisory, gpu::Advisory::StaleOutputHoldsDiscrete { .. }));
     app.set_stale_output_holds_discrete(stale);
 
     // The domain already decided whether removal is possible; mirroring that
     // rule here is what made the button and the daemon disagree.
-    app.set_nvidia_unload_blocked(snapshot.driver_removal_block.is_some());
+    app.set_nvidia_unload_blocked(driver_removal_blocked(snapshot));
 
     apply_consumers(app, snapshot);
 }
@@ -540,7 +568,7 @@ pub fn apply(app: &AppWindow, snapshot: &GpuSnapshot, lang: Lang) {
 /// The snapshot states that explicitly: inferring it from an empty list meant a
 /// successful rescan could never clear stale holders, while a scan-free refresh
 /// silently cleared a real list.
-fn apply_consumers(app: &AppWindow, snapshot: &GpuSnapshot) {
+fn apply_consumers(app: &AppWindow, snapshot: &gpu::GpuSnapshot) {
     if !snapshot.consumers_scanned {
         return;
     }
@@ -570,8 +598,15 @@ fn compact_list(names: &[String]) -> String {
     names.join(", ")
 }
 
+/// The typed contract distinguishes an explicit domain allow from an omitted
+/// gate. This is deliberately fail-closed: a mixed/partial daemon response
+/// must not turn a potentially session-breaking driver action back on.
+fn driver_removal_blocked(snapshot: &gpu::GpuSnapshot) -> bool {
+    !snapshot.driver_removal_observed || snapshot.driver_removal_block.is_some()
+}
+
 /// Report a changed GPU picture once, not on every refresh.
-fn log_state_change(snapshot: &GpuSnapshot) {
+fn log_state_change(snapshot: &gpu::GpuSnapshot) {
     use std::sync::Mutex;
     static LAST: Mutex<Option<String>> = Mutex::new(None);
     let state = format!(
@@ -603,9 +638,10 @@ pub fn refresh(weak: slint::Weak<AppWindow>, scan_consumers: bool) {
             let _ = weak.upgrade_in_event_loop(|app| {
                 app.set_gpu_state_available(false);
                 // Eligibility is a fresh domain verdict. If the snapshot is
-                // unavailable, fail closed instead of leaving a stale
-                // recovery action visible.
+                // unavailable, fail closed instead of leaving stale recovery
+                // or driver-unload actions visible.
                 app.set_can_enable_discrete_graphics(false);
+                app.set_nvidia_unload_blocked(true);
             });
             return;
         };
@@ -619,32 +655,44 @@ pub fn refresh(weak: slint::Weak<AppWindow>, scan_consumers: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use legionix_api::gpu::{
+        Advisory as ApiAdvisory, DriverBinding as ApiDriverBinding,
+        DriverRemovalBlock as ApiDriverRemovalBlock, DriverStatus as ApiDriverStatus,
+        GpuDevice as ApiGpuDevice, GpuMode as ApiGpuMode, GpuRole as ApiGpuRole,
+        GpuSnapshot as ApiGpuSnapshot, PowerState as ApiPowerState,
+    };
     use legionix_core::gpu::{
-        DgpuConsumerGroup, DgpuHolderDetail, DgpuOpenNodeDetail, DriverStatus, GpuDevice, GpuRole,
+        DgpuConsumerGroup, DgpuHolderDetail, DgpuOpenNodeDetail, GpuMode as CoreGpuMode,
     };
 
-    fn snapshot(devices: Vec<GpuDevice>) -> GpuSnapshot {
-        GpuSnapshot {
-            supported_modes: GpuMode::ALL.to_vec(),
-            active_mode: Some(GpuMode::Hybrid),
+    fn snapshot(devices: Vec<ApiGpuDevice>) -> ApiGpuSnapshot {
+        ApiGpuSnapshot {
+            supported_modes: vec![
+                ApiGpuMode::Hybrid,
+                ApiGpuMode::IGpuOnly,
+                ApiGpuMode::Auto,
+                ApiGpuMode::DGpuOnly,
+            ],
+            active_mode: Some(ApiGpuMode::Hybrid),
             deactivation_supported: true,
             devices,
             outputs: Vec::new(),
-            driver: DriverStatus::default(),
+            driver: ApiDriverStatus::default(),
             consumers: Vec::new(),
             consumers_scanned: true,
             framebuffer_boot_vga_only: true,
             discrete_recovery: None,
             expectation: None,
+            driver_removal_observed: true,
             driver_removal_block: None,
             advisories: Vec::new(),
         }
     }
 
-    fn discrete(driver: DriverBinding, power: PowerState) -> GpuDevice {
-        GpuDevice {
+    fn discrete(driver: ApiDriverBinding, power: ApiPowerState) -> ApiGpuDevice {
+        ApiGpuDevice {
             address: "0000:01:00.0".into(),
-            role: GpuRole::Discrete,
+            role: ApiGpuRole::Discrete,
             vendor: "NVIDIA".into(),
             model: None,
             driver,
@@ -657,9 +705,18 @@ mod tests {
     fn driver_binding_wins_over_power_state_in_the_status_line() {
         let lang = Lang::En;
         // Powered but driverless must not read as healthy.
-        let driverless = snapshot(vec![discrete(DriverBinding::Unbound, PowerState::Active)]);
-        let active = snapshot(vec![discrete(DriverBinding::Bound, PowerState::Active)]);
-        let suspended = snapshot(vec![discrete(DriverBinding::Bound, PowerState::Suspended)]);
+        let driverless = snapshot(vec![discrete(
+            ApiDriverBinding::Unbound,
+            ApiPowerState::Active,
+        )]);
+        let active = snapshot(vec![discrete(
+            ApiDriverBinding::Bound,
+            ApiPowerState::Active,
+        )]);
+        let suspended = snapshot(vec![discrete(
+            ApiDriverBinding::Bound,
+            ApiPowerState::Suspended,
+        )]);
         assert_ne!(
             discrete_status(&driverless, lang),
             discrete_status(&active, lang)
@@ -677,14 +734,17 @@ mod tests {
     #[test]
     fn an_unbound_gpu_names_its_cause_rather_than_the_mechanism() {
         let lang = Lang::En;
-        let base = snapshot(vec![discrete(DriverBinding::Unbound, PowerState::Active)]);
+        let base = snapshot(vec![discrete(
+            ApiDriverBinding::Unbound,
+            ApiPowerState::Active,
+        )]);
 
         let mut policy = base.clone();
-        policy.active_mode = Some(GpuMode::IGpuOnly);
+        policy.active_mode = Some(ApiGpuMode::IGpuOnly);
 
         let mut pending = base.clone();
-        pending.advisories = vec![Advisory::RebootRequiredForMode {
-            mode: GpuMode::Hybrid,
+        pending.advisories = vec![ApiAdvisory::RebootRequiredForMode {
+            mode: ApiGpuMode::Hybrid,
         }];
 
         let policy_text = discrete_status(&policy, lang);
@@ -697,25 +757,39 @@ mod tests {
     }
 
     #[test]
+    fn missing_driver_removal_observation_keeps_the_action_blocked() {
+        let allowed = snapshot(Vec::new());
+        assert!(!driver_removal_blocked(&allowed));
+
+        let mut incomplete = allowed;
+        incomplete.driver_removal_observed = false;
+        assert!(driver_removal_blocked(&incomplete));
+
+        let mut unverified = snapshot(Vec::new());
+        unverified.driver_removal_block = Some(ApiDriverRemovalBlock::HoldersUnverified);
+        assert!(driver_removal_blocked(&unverified));
+    }
+
+    #[test]
     fn every_advisory_code_renders_a_non_empty_notice() {
         let lang = Lang::En;
         for advisory in [
-            Advisory::RebootRequiredForMode {
-                mode: GpuMode::IGpuOnly,
+            ApiAdvisory::RebootRequiredForMode {
+                mode: ApiGpuMode::IGpuOnly,
             },
-            Advisory::DriverUnbound,
-            Advisory::DiscreteOffByPolicy {
-                mode: GpuMode::IGpuOnly,
+            ApiAdvisory::DriverUnbound,
+            ApiAdvisory::DiscreteOffByPolicy {
+                mode: ApiGpuMode::IGpuOnly,
             },
-            Advisory::HdmiOnDiscrete,
-            Advisory::DesktopOnDiscrete,
-            Advisory::BlacklistConflictsWithMode {
-                mode: GpuMode::Hybrid,
+            ApiAdvisory::HdmiOnDiscrete,
+            ApiAdvisory::DesktopOnDiscrete,
+            ApiAdvisory::BlacklistConflictsWithMode {
+                mode: ApiGpuMode::Hybrid,
             },
-            Advisory::NvidiaFramebufferRecommended,
-            Advisory::ExpectationUnmet {
-                requested: GpuMode::DGpuOnly,
-                actual: GpuMode::Hybrid,
+            ApiAdvisory::NvidiaFramebufferRecommended,
+            ApiAdvisory::ExpectationUnmet {
+                requested: ApiGpuMode::DGpuOnly,
+                actual: ApiGpuMode::Hybrid,
             },
         ] {
             let (text, tone) = advisory_notice(&advisory, lang);
@@ -728,13 +802,13 @@ mod tests {
     #[test]
     fn only_a_reboot_required_outcome_offers_a_restart() {
         assert!(outcome_offers_reboot(&ModeRequest::RebootRequired {
-            mode: GpuMode::IGpuOnly
+            mode: CoreGpuMode::IGpuOnly
         }));
         assert!(!outcome_offers_reboot(&ModeRequest::Applied {
-            mode: GpuMode::Auto
+            mode: CoreGpuMode::Auto
         }));
         assert!(!outcome_offers_reboot(&ModeRequest::AlreadyActive {
-            mode: GpuMode::Hybrid
+            mode: CoreGpuMode::Hybrid
         }));
     }
 
@@ -743,25 +817,25 @@ mod tests {
         let lang = Lang::En;
         let applied = outcome_text(
             &ModeRequest::Applied {
-                mode: GpuMode::Auto,
+                mode: CoreGpuMode::Auto,
             },
             lang,
         );
         let reboot = outcome_text(
             &ModeRequest::RebootRequired {
-                mode: GpuMode::IGpuOnly,
+                mode: CoreGpuMode::IGpuOnly,
             },
             lang,
         );
         let noop = outcome_text(
             &ModeRequest::AlreadyActive {
-                mode: GpuMode::Hybrid,
+                mode: CoreGpuMode::Hybrid,
             },
             lang,
         );
-        assert!(applied.contains(&mode_label(GpuMode::Auto, lang)));
-        assert!(reboot.contains(&mode_label(GpuMode::IGpuOnly, lang)));
-        assert!(noop.contains(&mode_label(GpuMode::Hybrid, lang)));
+        assert!(applied.contains(&mode_label(CoreGpuMode::Auto, lang)));
+        assert!(reboot.contains(&mode_label(CoreGpuMode::IGpuOnly, lang)));
+        assert!(noop.contains(&mode_label(CoreGpuMode::Hybrid, lang)));
         assert_ne!(applied, reboot);
         assert_ne!(applied, noop);
     }

@@ -1,0 +1,58 @@
+import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
+
+// Canonical page heading. It owns the title/icon chrome and reserves a
+// shrink-safe trailing action slot so translated titles cannot collide with
+// page actions.
+export component PageHeader inherits HorizontalLayout {
+    in property <image> icon;
+    in property <string> title;
+
+    out property <bool> title-fits: title-label.width >= title-label.preferred-width;
+    out property <length> title-right: title-label.x + title-label.width;
+    out property <length> actions-x: actions.x;
+
+    min-width: 0px;
+    height: Theme.global-header-height;
+    spacing: Theme.control-gap;
+    alignment: center;
+    accessible-role: region;
+    accessible-label: root.title;
+
+    Rectangle {
+        width: Theme.control-height;
+        height: Theme.control-height;
+        border-radius: Theme.card-radius - Theme.border-width;
+        background: Theme.settings-tab-icon-bg;
+        accessible-role: none;
+
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            source: root.icon;
+            tint: Theme.accent;
+            size: Theme.control-height - Theme.card-padding;
+            accessible-role: none;
+        }
+    }
+
+    title-label := Text {
+        min-width: 0px;
+        horizontal-stretch: 1;
+        text: root.title;
+        color: Theme.text-primary;
+        font-size: Theme.font-heading;
+        font-weight: 700;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    actions := HorizontalLayout {
+        min-width: 0px;
+        height: parent.height;
+        spacing: Theme.control-gap;
+        alignment: center;
+
+        @children
+    }
+}

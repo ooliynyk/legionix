@@ -109,7 +109,7 @@ export component AppSelect inherits Rectangle {
     property <bool> grid-mode: root.expanded-grid && root.model.length > 6;
     property <int> grid-rows: (root.model.length + 2) / 3;
     private property <length> trailing-min-width:
-        Theme.select-adaptive-min-width - Theme.control-height - 2 * Theme.control-gap;
+        Theme.select-trailing-min-width;
     private property <length> policy-min-width:
         root.width-policy == SelectWidthPolicy.fill
             ? 0px
@@ -352,7 +352,3 @@ export component AppSelect inherits Rectangle {
         }
     }
 }
-
-// Compatibility name for existing specialized selectors. New standard
-// categorical inputs use AppSelect so the application has one select contract.
-export component SolidDropdown inherits AppSelect { }

@@ -1,8 +1,8 @@
 import { ScrollView } from "std-widgets.slint";
 import { InfoRow, UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
-import { Tooltip } from "../tooltip.slint";
-import { Icon } from "../components/icon.slint";
+import { AppIconButton, AppIconButtonStyle } from "../components/app-icon-button.slint";
+import { PageHeader } from "../components/page-header.slint";
 import { SettingsSystem } from "../components/settings-system.slint";
 
 // Read-only system inventory is a first-class navigation page. It follows
@@ -26,68 +26,18 @@ export component SystemPage inherits Rectangle {
         padding: Theme.page-padding;
         spacing: Theme.page-spacing;
 
-        HorizontalLayout {
-            height: 42px;
-            spacing: 12px;
-            Rectangle {
-                width: 38px;
-                height: 38px;
-                border-radius: 11px;
-                background: Theme.settings-tab-icon-bg;
-                Icon {
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    source: @image-url("../../assets/icons/info-circle.svg");
-                    tint: Theme.accent;
-                    size: 20px;
-                }
+        PageHeader {
+            icon: @image-url("../../assets/icons/info-circle.svg");
+            title: root.t.system;
+
+            copy-all-button := AppIconButton {
+                source: @image-url("../../assets/icons/copy.svg");
+                tint: Theme.text-secondary;
+                label: root.t.system-copy-all;
+                enabled: root.sysinfo.length > 0;
+                style: AppIconButtonStyle.outlined;
+                clicked => { root.copy-all(); }
             }
-            Text {
-                min-width: 0px;
-                horizontal-stretch: 0;
-                text: root.t.system;
-                color: Theme.text-primary;
-                font-size: Theme.font-heading;
-                font-weight: 700;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-            copy-all-button := Rectangle {
-                width: Theme.system-copy-button-size;
-                height: Theme.system-copy-button-size;
-                border-radius: 8px;
-                border-width: Theme.border-width;
-                border-color: Theme.border;
-                background: copy-all-ta.has-hover ? Theme.bg-hover : transparent;
-                opacity: root.sysinfo.length > 0 ? 1 : 0.5;
-                Icon {
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    source: @image-url("../../assets/icons/copy.svg");
-                    tint: Theme.text-secondary;
-                    size: 16px;
-                }
-                copy-all-ta := TouchArea {
-                    accessible-role: button;
-                    accessible-label: root.t.system-copy-all;
-                    enabled: root.sysinfo.length > 0;
-                    mouse-cursor: pointer;
-                    clicked => { root.copy-all(); }
-                    changed has-hover => {
-                        if (self.has-hover) {
-                            Tooltip.pending-text = root.t.system-copy-all;
-                            Tooltip.danger = false;
-                            Tooltip.anchor-x = copy-all-button.absolute-position.x;
-                            Tooltip.anchor-y = copy-all-button.absolute-position.y;
-                            Tooltip.anchor-w = copy-all-button.width;
-                            Tooltip.anchor-h = copy-all-button.height;
-                        } else {
-                            Tooltip.pending-text = "";
-                        }
-                    }
-                }
-            }
-            Rectangle { }
         }
 
         system-scroll := ScrollView {

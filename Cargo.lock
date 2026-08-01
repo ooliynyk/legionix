@@ -3031,9 +3031,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "legionix-api"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "legionix-client"
 version = "0.1.0"
 dependencies = [
+ "legionix-api",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.19",
  "zbus",
 ]
 
@@ -3064,6 +3076,7 @@ dependencies = [
  "chrono",
  "flexi_logger",
  "i-slint-backend-testing",
+ "legionix-api",
  "legionix-client",
  "legionix-core",
  "libc",
@@ -3125,6 +3138,8 @@ version = "0.1.0"
 dependencies = [
  "blocking",
  "flexi_logger",
+ "futures-util",
+ "legionix-api",
  "legionix-core",
  "libc",
  "log",

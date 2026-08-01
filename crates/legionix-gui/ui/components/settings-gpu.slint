@@ -7,7 +7,7 @@ import { Theme } from "../theme.slint";
 import { GpuModeSelector } from "gpu-mode-selector.slint";
 import { GraphicsSection, SectionRule } from "settings-graphics-section.slint";
 import { SettingsNotice } from "settings-notice.slint";
-import { ActionButton } from "action-button.slint";
+import { AppButton, AppButtonStyle } from "action-button.slint";
 import {
     ActionGroup,
     ActionGroupStackOrder,
@@ -213,13 +213,12 @@ export component SettingsGpu inherits VerticalLayout {
                 font-weight: 700;
                 wrap: word-wrap;
             }
-            ActionButton {
+            AppButton {
                 horizontal-stretch: 1;
                 label: root.nvidia-loaded
                     ? root.t.dgpu-unload-modules
                     : root.t.dgpu-load-modules;
-                secondary: !root.nvidia-loaded;
-                danger: root.nvidia-loaded;
+                style: root.nvidia-loaded ? AppButtonStyle.danger : AppButtonStyle.secondary;
                 enabled: !root.gpu-mode-switching
                     && !root.nvidia-switching
                     && (!root.nvidia-loaded
@@ -228,10 +227,10 @@ export component SettingsGpu inherits VerticalLayout {
                             && !root.nvidia-unload-blocked));
                 clicked => { root.set-nvidia-loaded(!root.nvidia-loaded); }
             }
-            if root.dgpu-deactivation-supported : ActionButton {
+            if root.dgpu-deactivation-supported : AppButton {
                 horizontal-stretch: 1;
                 label: root.t.deactivate-dgpu;
-                danger: true;
+                style: AppButtonStyle.danger;
                 // Firmware may still refuse while a process or display holds
                 // the card; the daemon remains authoritative.
                 enabled: root.has-igpu

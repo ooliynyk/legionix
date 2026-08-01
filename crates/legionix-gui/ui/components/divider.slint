@@ -1,0 +1,10 @@
+import { Theme } from "../theme.slint";
+
+// Canonical separator geometry for card sections and dynamic collections.
+// Compatibility wrappers may give it a domain-specific name, but must not
+// duplicate its paint or thickness.
+export component Divider inherits Rectangle {
+    min-width: 0px;
+    height: Theme.border-width;
+    background: Theme.border;
+}

@@ -1,5 +1,5 @@
 import { Theme } from "../theme.slint";
-import { ActionButton } from "action-button.slint";
+import { AppButton, AppButtonStyle } from "action-button.slint";
 
 export enum ActionStyle {
     primary,
@@ -66,6 +66,21 @@ export component ActionGroup inherits Rectangle {
                 / root.action-count
         )
         : 0px;
+    property <AppButtonStyle> first-button-style:
+        root.first-style == ActionStyle.danger ? AppButtonStyle.danger
+        : root.first-style == ActionStyle.secondary ? AppButtonStyle.secondary
+        : root.first-style == ActionStyle.quiet ? AppButtonStyle.quiet
+        : AppButtonStyle.primary;
+    property <AppButtonStyle> second-button-style:
+        root.second-style == ActionStyle.danger ? AppButtonStyle.danger
+        : root.second-style == ActionStyle.secondary ? AppButtonStyle.secondary
+        : root.second-style == ActionStyle.quiet ? AppButtonStyle.quiet
+        : AppButtonStyle.primary;
+    property <AppButtonStyle> primary-button-style:
+        root.primary-style == ActionStyle.danger ? AppButtonStyle.danger
+        : root.primary-style == ActionStyle.secondary ? AppButtonStyle.secondary
+        : root.primary-style == ActionStyle.quiet ? AppButtonStyle.quiet
+        : AppButtonStyle.primary;
     height: root.stacked
         ? root.action-count * root.action-height
             + max(0, root.action-count - 1) * Theme.control-gap
@@ -73,7 +88,7 @@ export component ActionGroup inherits Rectangle {
     min-width: 0px;
 
     // Keep measurement out of the visible tree. The values use the same
-    // typography as ActionButton labels so translation length drives stacking
+    // typography as AppButton labels so translation length drives stacking
     // before labels are clipped.
     first-measure := Text {
         x: -10000px;
@@ -102,36 +117,27 @@ export component ActionGroup inherits Rectangle {
 
     if !root.stacked : HorizontalLayout {
         spacing: Theme.control-gap;
-        if root.first-visible : ActionButton {
+        if root.first-visible : AppButton {
             width: root.row-action-width;
             height: root.action-height;
             label: root.first-text;
-            primary: root.first-style == ActionStyle.primary;
-            secondary: root.first-style == ActionStyle.secondary;
-            danger: root.first-style == ActionStyle.danger;
-            quiet: root.first-style == ActionStyle.quiet;
+            style: root.first-button-style;
             enabled: root.actions-enabled && root.first-enabled;
             clicked => { root.first(); }
         }
-        if root.second-visible : ActionButton {
+        if root.second-visible : AppButton {
             width: root.row-action-width;
             height: root.action-height;
             label: root.second-text;
-            primary: root.second-style == ActionStyle.primary;
-            secondary: root.second-style == ActionStyle.secondary;
-            danger: root.second-style == ActionStyle.danger;
-            quiet: root.second-style == ActionStyle.quiet;
+            style: root.second-button-style;
             enabled: root.actions-enabled && root.second-enabled;
             clicked => { root.second(); }
         }
-        if root.primary-visible : ActionButton {
+        if root.primary-visible : AppButton {
             width: root.row-action-width;
             height: root.action-height;
             label: root.primary-text;
-            primary: root.primary-style == ActionStyle.primary;
-            secondary: root.primary-style == ActionStyle.secondary;
-            danger: root.primary-style == ActionStyle.danger;
-            quiet: root.primary-style == ActionStyle.quiet;
+            style: root.primary-button-style;
             enabled: root.actions-enabled && root.primary-enabled;
             clicked => { root.primary(); }
         }
@@ -139,58 +145,43 @@ export component ActionGroup inherits Rectangle {
 
     if root.stacked : VerticalLayout {
         spacing: Theme.control-gap;
-        if root.stack-order == ActionGroupStackOrder.primary-first && root.primary-visible : ActionButton {
+        if root.stack-order == ActionGroupStackOrder.primary-first && root.primary-visible : AppButton {
             width: root.width;
             height: root.action-height;
             label: root.primary-text;
-            primary: root.primary-style == ActionStyle.primary;
-            secondary: root.primary-style == ActionStyle.secondary;
-            danger: root.primary-style == ActionStyle.danger;
-            quiet: root.primary-style == ActionStyle.quiet;
+            style: root.primary-button-style;
             enabled: root.actions-enabled && root.primary-enabled;
             clicked => { root.primary(); }
         }
-        if root.stack-order == ActionGroupStackOrder.source-order && root.first-visible : ActionButton {
+        if root.stack-order == ActionGroupStackOrder.source-order && root.first-visible : AppButton {
             width: root.width;
             height: root.action-height;
             label: root.first-text;
-            primary: root.first-style == ActionStyle.primary;
-            secondary: root.first-style == ActionStyle.secondary;
-            danger: root.first-style == ActionStyle.danger;
-            quiet: root.first-style == ActionStyle.quiet;
+            style: root.first-button-style;
             enabled: root.actions-enabled && root.first-enabled;
             clicked => { root.first(); }
         }
-        if root.second-visible : ActionButton {
+        if root.second-visible : AppButton {
             width: root.width;
             height: root.action-height;
             label: root.second-text;
-            primary: root.second-style == ActionStyle.primary;
-            secondary: root.second-style == ActionStyle.secondary;
-            danger: root.second-style == ActionStyle.danger;
-            quiet: root.second-style == ActionStyle.quiet;
+            style: root.second-button-style;
             enabled: root.actions-enabled && root.second-enabled;
             clicked => { root.second(); }
         }
-        if root.stack-order == ActionGroupStackOrder.primary-first && root.first-visible : ActionButton {
+        if root.stack-order == ActionGroupStackOrder.primary-first && root.first-visible : AppButton {
             width: root.width;
             height: root.action-height;
             label: root.first-text;
-            primary: root.first-style == ActionStyle.primary;
-            secondary: root.first-style == ActionStyle.secondary;
-            danger: root.first-style == ActionStyle.danger;
-            quiet: root.first-style == ActionStyle.quiet;
+            style: root.first-button-style;
             enabled: root.actions-enabled && root.first-enabled;
             clicked => { root.first(); }
         }
-        if root.stack-order == ActionGroupStackOrder.source-order && root.primary-visible : ActionButton {
+        if root.stack-order == ActionGroupStackOrder.source-order && root.primary-visible : AppButton {
             width: root.width;
             height: root.action-height;
             label: root.primary-text;
-            primary: root.primary-style == ActionStyle.primary;
-            secondary: root.primary-style == ActionStyle.secondary;
-            danger: root.primary-style == ActionStyle.danger;
-            quiet: root.primary-style == ActionStyle.quiet;
+            style: root.primary-button-style;
             enabled: root.actions-enabled && root.primary-enabled;
             clicked => { root.primary(); }
         }

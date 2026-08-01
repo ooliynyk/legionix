@@ -27,17 +27,18 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
 - Power & Battery owns both charge-policy controls and AC/battery automatic
   profile targets. Settings may configure application-triggered rules, but
   must not duplicate the power-source selectors.
-- Branded selectors shared by Dashboard and Appearance use
+- Branded selectors shared by Dashboard and Appearance use `AppSelect` from
   `components/solid-dropdown.slint`. Long fixed catalogs use its bounded
   palette; do not replace them with an unbounded platform ComboBox.
-- Shared UI foundations live in `components/`: `AppButton`/`ActionGroup`,
-  `AppSelect`, `AppCard`/`CollectionCard`/`MetricRow`,
-  `SectionCard`/`FormRow`/`SettingsRow`, `DialogFrame`/`DialogShell`, and
+- Shared UI foundations live in `components/`: `AppButton`/`AppIconButton`/
+  `ActionGroup`, `AppSelect`, `CardSurface`/`AppCard`/`CollectionCard`/
+  `MetricRow`, `SectionCard`/`FormRow`/`SettingsRow`, `PageHeader`,
+  `PopoverShell`/`MenuActionRow`, `Divider`, `DialogFrame`/`DialogShell`, and
   `SegmentedTabs`. A page chooses a documented variant or supplies content;
   it must not reimplement shared chrome, pass arbitrary control dimensions,
-  or introduce a second button, selector, card, tab, collection or modal
-  system. Purpose-built interaction geometry (for example the fan chart) is
-  the narrow exception and remains tokenized.
+  or introduce a second button, selector, card, tab, collection, popover or
+  modal system. Purpose-built interaction geometry (for example the fan
+  chart) is the narrow exception and remains tokenized.
 - Global action feedback is a short-lived content toast below the header at
   the top right, away from bottom-page actions. Clicking its message body
   copies the complete, unelided message; its only separate control dismisses
@@ -50,8 +51,10 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
   and the next-boot blacklist share one driver card with explicit
   current-session/future-boots labels. Manual iGPU session pinning is not
   exposed and no display-owner repair is advertised.
-- GPU state has exactly one author: `gpu_view` maps the daemon's domain
-  snapshot into properties and localizes its advisory codes. Neither
+- GPU state has exactly one author: `gpu_view` maps the typed
+  `legionix-api` snapshot into properties and localizes its advisory codes.
+  It reaches that state only through `legionix-client::Client`, never by
+  parsing a raw D-Bus response. Neither
   `service.rs` nor any `.slint` file may compose a hardware verdict from
   telemetry — that is what once made two pages describe the same PCI function
   differently. A mode request reports only what the daemon answered

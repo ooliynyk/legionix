@@ -3,7 +3,7 @@
 // gating and read-back feedback identical.
 import { NoticeEntry, UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
-import { ActionButton } from "action-button.slint";
+import { AppButton } from "action-button.slint";
 import { SettingsNotice } from "settings-notice.slint";
 import { AppSelect, SelectWidthPolicy } from "solid-dropdown.slint";
 
@@ -34,7 +34,7 @@ export component GpuModeSelector inherits VerticalLayout {
     spacing: Theme.control-gap;
     min-width: 0px;
 
-    if root.can-enable-discrete-graphics : ActionButton {
+    if root.can-enable-discrete-graphics : AppButton {
         horizontal-stretch: 1;
         label: root.t.enable-discrete-graphics;
         enabled: !root.discrete-graphics-enabling && !root.gpu-mode-switching;
@@ -84,7 +84,7 @@ export component GpuModeSelector inherits VerticalLayout {
     }
     // The reboot affordance sits under the statement that asks for it,
     // right-aligned like the selector above.
-    if root.gpu-reboot-pending : ActionButton {
+    if root.gpu-reboot-pending : AppButton {
         horizontal-stretch: 1;
         label: root.t.dgpu-reboot-action;
         clicked => { root.reboot-system(); }

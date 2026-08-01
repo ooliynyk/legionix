@@ -1,0 +1,69 @@
+import { Theme } from "../theme.slint";
+
+export enum MenuActionStyle { normal, danger }
+
+// Canonical text action for compact popover menus. Unlike AppButton it keeps
+// left-aligned, wrapping menu labels, but shares the same semantic, keyboard,
+// disabled and focus guarantees.
+export component MenuActionRow inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <MenuActionStyle> style: MenuActionStyle.normal;
+    out property <bool> has-focus: row-focus.has-focus;
+    callback clicked;
+
+    min-width: 0px;
+    height: max(Theme.control-height, row-label.preferred-height + Theme.control-gap);
+    border-radius: Theme.menu-row-radius;
+    background: row-touch.has-hover && root.enabled ? Theme.bg-hover : transparent;
+    opacity: root.enabled ? 1 : 0.45;
+    forward-focus: row-focus;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+
+    row-label := Text {
+        x: Theme.control-gap;
+        width: max(0px, parent.width - Theme.control-gap * 2);
+        text: root.label;
+        color: root.style == MenuActionStyle.danger ? Theme.text-error : Theme.text-primary;
+        font-size: Theme.font-body;
+        font-weight: root.style == MenuActionStyle.danger ? 700 : 500;
+        vertical-alignment: center;
+        wrap: word-wrap;
+        accessible-role: none;
+    }
+
+    row-touch := TouchArea {
+        accessible-role: none;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            row-focus.focus();
+            root.clicked();
+        }
+    }
+
+    row-focus := FocusScope {
+        width: 0px;
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    if root.has-focus && root.enabled : Rectangle {
+        border-radius: root.border-radius;
+        border-width: Theme.border-width * 2;
+        border-color: Theme.accent;
+    }
+}

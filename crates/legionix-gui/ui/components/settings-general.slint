@@ -1,7 +1,9 @@
 import { Switch, LineEdit } from "std-widgets.slint";
 import { AppRuleRow, UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
-import { ActionButton } from "action-button.slint";
+import { AppButton } from "action-button.slint";
+import { AppIconButton, AppIconButtonSize } from "app-icon-button.slint";
+import { ActionGroup } from "dialog-action-group.slint";
 import { SettingsRow } from "settings-row.slint";
 import { SettingsNotice } from "settings-notice.slint";
 import { Tooltip } from "../tooltip.slint";
@@ -85,13 +87,11 @@ export component SettingsGeneral inherits VerticalLayout {
                 font-weight: 600;
                 wrap: word-wrap;
             }
-            HorizontalLayout {
-                Rectangle { horizontal-stretch: 1; }
-                ActionButton {
-                    width: min(180px, parent.width);
-                    label: root.t.apply-update;
-                    clicked => { root.apply-update(); }
-                }
+            ActionGroup {
+                min-width: 0px;
+                horizontal-stretch: 1;
+                primary-text: root.t.apply-update;
+                primary => { root.apply-update(); }
             }
         }
     }
@@ -151,14 +151,11 @@ export component SettingsGeneral inherits VerticalLayout {
                     }
                 }
             }
-            HorizontalLayout {
-                spacing: 8px;
-                ActionButton {
-                    width: 180px;
-                    label: root.t.check-now;
-                    clicked => { root.check-updates(); }
-                }
-                Rectangle { horizontal-stretch: 1; }
+            ActionGroup {
+                min-width: 0px;
+                horizontal-stretch: 1;
+                primary-text: root.t.check-now;
+                primary => { root.check-updates(); }
             }
             if !root.update-available && root.update-info-text != "" : SettingsNotice {
                 text: root.t.update-none;
@@ -247,20 +244,12 @@ export component SettingsGeneral inherits VerticalLayout {
                         value: r.pattern;
                         horizontal-stretch: 1;
                     }
-                    remove-area := TouchArea {
-                        width: Theme.status-toast-close-size;
-                        height: Theme.status-toast-close-size;
-                        accessible-role: button;
-                        accessible-label: root.t.app-rules-remove;
+                    AppIconButton {
+                        source: @image-url("../../assets/icons/x.svg");
+                        tint: Theme.text-muted;
+                        label: root.t.app-rules-remove;
+                        button-size: AppIconButtonSize.compact;
                         clicked => { root.remove-app-rule(i); }
-                        Text {
-                            text: "✕";
-                            color: remove-area.has-hover ? Theme.text-primary : Theme.text-muted;
-                            font-size: Theme.font-body;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                            accessible-role: none;
-                        }
                     }
                 }
 
@@ -283,7 +272,7 @@ export component SettingsGeneral inherits VerticalLayout {
                     accessible-label: root.t.app-rules-placeholder;
                     placeholder-text: root.t.app-rules-placeholder;
                 }
-                ActionButton {
+                AppButton {
                     label: root.t.app-rules-add;
                     enabled: new-rule.text != "";
                     clicked => {

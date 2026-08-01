@@ -1,5 +1,6 @@
 import { Theme } from "../theme.slint";
 import { AppCard } from "app-card.slint";
+import { Divider } from "divider.slint";
 
 // A collection keeps the same card contract as AppCard. Repeated content is
 // vertical by construction; page code cannot select a horizontal row policy.
@@ -15,12 +16,11 @@ export component CollectionEntry inherits VerticalLayout {
     min-width: 0px;
     padding-top: Theme.control-gap;
     padding-bottom: root.item-index + 1 < root.item-count ? Theme.control-gap : 0px;
-    spacing: 8px;
+    spacing: Theme.control-gap * 2 / 3;
 
     @children
 }
 
-export component CollectionSeparator inherits Rectangle {
-    height: Theme.border-width;
-    background: Theme.border;
-}
+// Compatibility name keeps existing call sites stable while all separators
+// share the one Divider implementation.
+export component CollectionSeparator inherits Divider { }

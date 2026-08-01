@@ -24,7 +24,7 @@
 use std::process::Command;
 use std::time::Duration;
 
-use legionix_core::gpu::{DisplayOutput, GpuRole, OutputKind, OutputState};
+use legionix_api::gpu::{DisplayOutput, GpuRole, OutputKind, OutputState};
 use zbus::blocking::{Connection, Proxy};
 
 const LOGIN1_DEST: &str = "org.freedesktop.login1";

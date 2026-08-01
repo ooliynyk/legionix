@@ -152,13 +152,16 @@ shared component's contract.
 
 | Foundation component | Safe customization | Fixed responsibility |
 | --- | --- | --- |
-| `AppButton` | `primary`, `secondary`, `danger`, `quiet`, `icon`; label, enabled, icon | height, touch target, focus, border/radius, disabled state, a11y default action, elision |
+| `AppButton` | one `primary`/`secondary`/`danger`/`quiet` style; label, enabled | height, touch target, focus, border/radius, disabled state, a11y default action, elision |
+| `AppIconButton` | one `quiet`/`outlined`/`attention` style; compact/standard size, icon, label, enabled | square target, icon centering, focus, tooltip anchor and accessible name |
 | `ActionGroup` | action order, variants, responsive policy | equal widths in a row; full-width stack when constrained; no intrinsic label widths |
 | `AppSelect` | model, selected value, icons/accent, width policy `fill/trailing/adaptive` | combobox semantics, keyboard/focus/popup bound, min/max bound and safe elision |
-| `AppCard` / `Section` | title, subtitle, icon, body slot, density | card chrome, padding, shared boundaries, text containment |
+| `CardSurface` / `AppCard` / `SectionCard` | documented `flat`/`outlined` surface, title, subtitle, icon, body slot, density | card chrome, padding, shared boundaries, text containment |
 | `MetricRow` | label, value, unit, optional scale/status | label/value columns, scale placement, unknown state, overflow semantics |
 | `CollectionCard` | row model, empty/loading state, disclosure policy | one dynamic vertical collection, separators, bounded scroll/disclosure, no horizontal squeezing |
 | `FormRow` / `SettingsRow` | text, control slot, status/notice | adaptive content/control stacking and alignment |
+| `PageHeader` | icon, title, trailing action slot | header height, icon badge, title elision, action alignment and region semantics |
+| `PopoverShell` / `MenuActionRow` | form/menu content, documented placement and width variant | popup chrome, bounded placement/width, outside-close, menu action semantics and wrapping |
 | `DialogShell` / `ActionGroup` | title, body, action variants | modal bounds, focus trap, scrollable body, responsive actions |
 | `SegmentedTabs` | tab model, selected index | equal accessible tabs, overflow strategy, keyboard navigation |
 
@@ -279,6 +282,30 @@ has no hardware paths or domain sequencing.
 
 Acceptance: all shipped clients use the typed API; no compatibility adapter
 has a production caller; safety and provenance tests pass on a clean upgrade.
+
+## Migration ledger
+
+### Batch 1 — shared UI foundations and typed GPU observation
+
+Completed in the first bounded migration batch:
+
+- canonical `AppButton` styles and `AppIconButton`; legacy `ActionButton`
+  callsites were removed rather than preserved as a parallel control system;
+- `CardSurface`, `Divider`, `PageHeader`, `PopoverShell` and `MenuActionRow`,
+  with Dashboard, Graphics, Settings, System and the preset toolbar migrated
+  to them;
+- `legionix-api` and the `GpuStateV1` read-only query, with an explicit
+  versioned envelope, exhaustive daemon mapper, locked D-Bus `(b) -> s`
+  introspection alongside legacy `GpuState`, and typed client protocol errors;
+- the Graphics presenter now reads GPU state through the typed client. A
+  missing driver-removal observation remains blocked instead of being treated
+  as permission to unload a driver.
+
+Compatibility deliberately remains only for unmigrated GPU commands and
+detailed-consumer actions; it is not a new GUI escape hatch. The next bounded
+read slice is `PlatformProfileStateV1` (`active + choices`), because it
+removes direct profile observation from GUI/tray decision paths before the
+larger telemetry migration.
 
 ## Verification matrix
 

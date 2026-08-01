@@ -4,7 +4,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { DgpuConsumerEntry, UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
-import { ActionButton } from "action-button.slint";
+import { AppButton, AppButtonStyle } from "action-button.slint";
 import {
     ActionGroup,
     ActionGroupStackOrder,
@@ -200,10 +200,10 @@ component ConsumerRow inherits Rectangle {
                 // Keep the action before a potentially multi-line command. This
                 // preserves its usable height when a long command consumes the
                 // remaining detail area in a narrow, scaled dialog.
-                if root.entry.has-command : ActionButton {
+                if root.entry.has-command : AppButton {
                     horizontal-stretch: 1;
                     label: root.t.dgpu-copy-command;
-                    secondary: true;
+                    style: AppButtonStyle.secondary;
                     clicked => { root.copy-command(root.entry.command); }
                 }
                 if root.entry.has-command : Text {

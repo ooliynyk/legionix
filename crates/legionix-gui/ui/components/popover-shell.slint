@@ -1,0 +1,52 @@
+import { Theme } from "../theme.slint";
+
+export enum PopoverWidthVariant { form, menu }
+export enum PopoverPlacement { start, anchor-start, end }
+
+// PopupWindow must remain the root so show()/close() retain native popup
+// semantics. This shell owns width policy, clamped placement, close policy,
+// padding and chrome; callers provide only the available toolbar width, an
+// optional anchor coordinate, and their local form/menu content.
+export component PopoverShell inherits PopupWindow {
+    in property <length> available-width;
+    in property <length> anchor-x: 0px;
+    in property <PopoverWidthVariant> width-variant: PopoverWidthVariant.form;
+    in property <PopoverPlacement> placement: PopoverPlacement.end;
+
+    property <length> edge-gap: Theme.popover-edge-gap;
+    property <length> content-padding: root.width-variant == PopoverWidthVariant.menu
+        ? Theme.popover-menu-padding
+        : Theme.control-gap;
+    property <length> bounded-width: max(0px, root.available-width - root.edge-gap);
+
+    close-policy: close-on-click-outside;
+    x: root.placement == PopoverPlacement.start
+        ? 0px
+        : root.placement == PopoverPlacement.anchor-start
+            ? max(0px, min(root.anchor-x, root.available-width - root.width))
+            : max(0px, root.available-width - root.width);
+    // Toolbar controls use the canonical control height. Keep one compact
+    // gap below them without exposing arbitrary caller-provided offsets.
+    y: Theme.control-height + root.edge-gap;
+    width: root.width-variant == PopoverWidthVariant.menu
+        ? min(Theme.popover-menu-max-width, root.bounded-width)
+        : root.bounded-width;
+    height: popover-content.preferred-height;
+
+    Rectangle {
+        background: Theme.bg-card;
+        border-radius: Theme.card-radius;
+        border-width: Theme.border-width;
+        border-color: Theme.border;
+        drop-shadow-blur: Theme.card-padding;
+        drop-shadow-color: Theme.popup-shadow;
+
+        popover-content := VerticalLayout {
+            min-width: 0px;
+            width: parent.width;
+            padding: root.content-padding;
+            spacing: 0px;
+            @children
+        }
+    }
+}

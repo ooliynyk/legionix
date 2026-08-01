@@ -106,11 +106,24 @@ export global Theme {
     out property <length> card-padding:     14px;
     out property <length> card-radius:      12px;
     out property <length> control-gap:      12px;
+    // Compact controls and menus share a smaller rhythm without pages
+    // reintroducing their own pixel geometry.
+    out property <length> compact-gap:      8px;
+    out property <length> control-radius:   8px;
+    out property <length> menu-row-radius:  6px;
     out property <length> border-width:     1px;
     out property <length> control-height:   36px;
+    out property <length> icon-size-compact: 16px;
+    out property <length> icon-size-standard: 18px;
+    out property <length> popover-edge-gap: 8px;
+    out property <length> popover-menu-padding: 4px;
+    out property <length> popover-menu-max-width: 420px;
+    out property <length> layout-tolerance: 0.5px;
     // Shared lower bound for adaptive categorical selectors. It is owned by
     // AppSelect, never by a page-specific dashboard layout.
     out property <length> select-adaptive-min-width: 220px;
+    out property <length> select-trailing-min-width:
+        select-adaptive-min-width - control-height - 2 * control-gap;
     out property <length> tray-color-swatch-size: 28px;
     out property <length> settings-combo-width: 180px;
     out property <length> system-copy-button-size: 36px;
@@ -118,6 +131,10 @@ export global Theme {
     out property <length> settings-appearance-selector-width: 260px;
     out property <length> settings-appearance-palette-width: 720px;
     out property <length> global-header-height: 44px;
+    out property <length> tray-warning-min-height: 46px;
+    out property <length> tray-warning-vertical-padding: 8px;
+    out property <length> tray-warning-horizontal-padding: 16px;
+    out property <length> tray-warning-icon-gap: 10px;
     out property <length> status-toast-max-width: 520px;
     out property <length> hover-tooltip-max-width: 420px;
     out property <length> hover-tooltip-padding: 12px;

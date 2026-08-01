@@ -1,9 +1,10 @@
 import { Theme } from "../theme.slint";
 import { Icon } from "icon.slint";
+import { CardSurface, CardSurfaceStyle } from "card-surface.slint";
 
-// Shared card chrome and identity header. Pages own only the available width;
-// padding, radius and header containment remain part of this component.
-export component AppCard inherits Rectangle {
+// Header-bearing branch of the shared card hierarchy. Pages own only the
+// available width; surface, padding, and header containment stay internal.
+export component AppCard inherits CardSurface {
     in property <image> icon-source;
     in property <string> title;
     in property <string> subtitle: "";
@@ -11,22 +12,21 @@ export component AppCard inherits Rectangle {
 
     accessible-role: region;
     accessible-label: root.subtitle == "" ? root.title : root.title + ", " + root.subtitle;
-    background: Theme.bg-card;
-    border-radius: Theme.card-radius;
+    surface-style: CardSurfaceStyle.flat;
     min-width: 0px;
     min-height: card-content.preferred-height;
 
     card-content := VerticalLayout {
         min-width: 0px;
         padding: Theme.card-padding;
-        spacing: 8px;
+        spacing: Theme.control-gap * 2 / 3;
 
         VerticalLayout {
             min-width: 0px;
             spacing: 3px;
             HorizontalLayout {
                 min-width: 0px;
-                spacing: 8px;
+                spacing: Theme.control-gap * 2 / 3;
                 VerticalLayout {
                     alignment: center;
                     horizontal-stretch: 0;

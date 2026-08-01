@@ -1,7 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { NoticeEntry, UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
-import { Icon } from "../components/icon.slint";
+import { PageHeader } from "../components/page-header.slint";
 import { SettingsGpu } from "../components/settings-gpu.slint";
 
 // Graphics is a first-class navigation page directly below Performance: GPU
@@ -62,32 +62,9 @@ export component GraphicsPage inherits Rectangle {
         padding: Theme.page-padding;
         spacing: Theme.page-spacing;
 
-        HorizontalLayout {
-            height: 42px;
-            spacing: 12px;
-            Rectangle {
-                width: 38px;
-                height: 38px;
-                border-radius: 11px;
-                background: Theme.settings-tab-icon-bg;
-                Icon {
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    source: @image-url("../../assets/icons/gpu.svg");
-                    tint: Theme.accent;
-                    size: 20px;
-                }
-            }
-            Text {
-                min-width: 0px;
-                horizontal-stretch: 1;
-                text: root.t.graphics;
-                color: Theme.text-primary;
-                font-size: Theme.font-heading;
-                font-weight: 700;
-                vertical-alignment: center;
-                overflow: elide;
-            }
+        PageHeader {
+            icon: @image-url("../../assets/icons/gpu.svg");
+            title: root.t.graphics;
         }
 
         ScrollView {

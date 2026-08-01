@@ -4,7 +4,7 @@ import { Theme } from "../theme.slint";
 import { AttrCard } from "../components/attr-card.slint";
 import { PerfPresetToolbar } from "../components/perf-preset-toolbar.slint";
 import { FanCurveEditor } from "../components/fan-curve-editor.slint";
-import { ActionButton } from "../components/action-button.slint";
+import { ActionGroup } from "../components/dialog-action-group.slint";
 
 export component PerformancePage inherits VerticalLayout {
     min-width: 0px;
@@ -147,15 +147,13 @@ export component PerformancePage inherits VerticalLayout {
                 applied-tick-hint: root.t.applied-tick-hint;
                 edited(name, v) => { root.firmware-profile-attr-edited(name, v); }
             }
-            if root.firmware-profile-attrs.length > 0 : HorizontalLayout {
-                alignment: end;
-                ActionButton {
-                    width: 300px;
-                    label: root.t.firmware-profiles-apply;
-                    enabled: !root.firmware-profile-applying
-                        && root.firmware-profile-has-dirty;
-                    clicked => { root.apply-firmware-profile-attrs(); }
-                }
+            if root.firmware-profile-attrs.length > 0 : ActionGroup {
+                min-width: 0px;
+                horizontal-stretch: 1;
+                primary-text: root.t.firmware-profiles-apply;
+                primary-enabled: !root.firmware-profile-applying
+                    && root.firmware-profile-has-dirty;
+                primary => { root.apply-firmware-profile-attrs(); }
             }
 
             // Headers render only when firmware actually exposes tunables in
