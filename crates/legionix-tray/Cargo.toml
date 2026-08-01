@@ -5,7 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-legionix-core = { path = "../legionix-core", features = ["client"] }
+legionix-client = { path = "../legionix-client" }
+legionix-core = { path = "../legionix-core" }
 ksni = { version = "0.3", default-features = false, features = ["async-io"] }
 async-io = "2"
 libc.workspace = true

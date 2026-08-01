@@ -14,14 +14,18 @@ use super::mode::{GpuMode, transition_effect};
 use super::model::{
     ConsumerCaller, ConsumerFactScan, ConsumerHolderFact, ConsumerProcessFact, DgpuConsumerGroup,
     DgpuConsumerIdentity, DgpuConsumerInventory, DgpuConsumerProtection, DgpuHolderDetail,
-    DriverBinding, DriverRemovalBlock, DriverStatus, ExpectationVerdict, GpuRole, GpuSnapshot,
-    HygieneAction, ModeExpectation, ModeRequest, OutputKind, OutputState, ReconcileReport,
-    is_protected_process_name,
+    DiscreteDriverBinding, DiscreteRecoveryAction, DiscreteRecoveryActionResult,
+    DiscreteRecoveryActionStatus, DiscreteRecoveryFailure, DiscreteRecoveryOutcome,
+    DiscreteRecoveryResult, DiscreteRecoveryState, DriverBinding, DriverRemovalBlock, DriverStatus,
+    ExpectationVerdict, GpuRole, GpuSnapshot, HygieneAction, ModeExpectation, ModeRequest,
+    OutputKind, OutputState, ReconcileReport, is_protected_process_name,
 };
 use super::ports::{
     ConsumerPort, DevicePort, DisplayPort, DriverPort, ExpectationStore, FirmwareModePort,
     HygienePort, PortResult,
 };
+
+const REQUIRED_NVIDIA_MODULES: [&str; 4] = ["nvidia", "nvidia_modeset", "nvidia_drm", "nvidia_uvm"];
 
 pub struct GpuService<F, D, S, V, C, H, E> {
     firmware: F,
@@ -124,6 +128,7 @@ where
             consumers,
             consumers_scanned: scan_consumers,
             framebuffer_boot_vga_only,
+            discrete_recovery: None,
             expectation: expectation.clone(),
             driver_removal_block: None,
             advisories: Vec::new(),
@@ -136,7 +141,333 @@ where
             expectation.as_ref(),
             &boot_id,
         );
+        snapshot.discrete_recovery = self.recovery_state().ok();
         Ok(snapshot)
+    }
+
+    /// Read only the evidence which authoritatively decides whether discrete
+    /// graphics are usable. Every call is fresh; callers serialize it with
+    /// mutations at the daemon boundary.
+    pub fn recovery_state(&self) -> PortResult<DiscreteRecoveryState> {
+        let firmware_mode = if self.firmware.available() {
+            Some(self.firmware.active_mode()?)
+        } else {
+            None
+        };
+        let boot_id = self.expectations.current_boot_id()?;
+        let pending_mode = self
+            .expectations
+            .load()?
+            .filter(|expectation| expectation.boot_id == boot_id)
+            .map(|expectation| expectation.mode);
+        let managed_boot_blacklisted = self.driver.managed_blocked_at_boot()?;
+        let foreign_boot_blacklisted = self.driver.foreign_blocked_at_boot()?;
+        let boot_blacklisted = managed_boot_blacklisted || foreign_boot_blacklisted;
+        let modules_loaded = self.driver.loaded_modules()?;
+        let device = self.devices.discrete_recovery_device()?;
+        let binding = device
+            .as_ref()
+            .map(|device| device.binding)
+            .unwrap_or(DiscreteDriverBinding::Unknown);
+        let nvidia_drm_available = device
+            .as_ref()
+            .is_some_and(|device| device.nvidia_drm_available);
+        let full_module_stack = REQUIRED_NVIDIA_MODULES
+            .iter()
+            .all(|required| modules_loaded.iter().any(|loaded| loaded == required));
+        let enabled_now =
+            full_module_stack && binding == DiscreteDriverBinding::Nvidia && nvidia_drm_available;
+        let recovery_required = !enabled_now
+            || boot_blacklisted
+            || firmware_mode == Some(GpuMode::IGpuOnly)
+            || pending_mode == Some(GpuMode::IGpuOnly);
+        let firmware_recovery_needed =
+            firmware_mode == Some(GpuMode::IGpuOnly) || pending_mode == Some(GpuMode::IGpuOnly);
+        let firmware_recovery_available = if firmware_recovery_needed {
+            let supported = self.firmware.supported_modes()?;
+            supported.contains(&GpuMode::Hybrid)
+                && (firmware_mode != Some(GpuMode::Hybrid) || supported.contains(&GpuMode::Auto))
+        } else {
+            true
+        };
+        let can_enable_discrete_graphics = recovery_required
+            && !foreign_boot_blacklisted
+            && firmware_recovery_available
+            && device.as_ref().is_some_and(|device| {
+                device.binding != DiscreteDriverBinding::Foreign
+                    && device.binding != DiscreteDriverBinding::Unknown
+                    && (device.binding != DiscreteDriverBinding::Unbound || device.probe_eligible)
+            });
+        Ok(DiscreteRecoveryState {
+            observation_complete: true,
+            firmware_mode,
+            pending_mode,
+            managed_boot_blacklisted,
+            foreign_boot_blacklisted,
+            boot_blacklisted,
+            modules_loaded,
+            binding,
+            nvidia_drm_available,
+            enabled_now,
+            recovery_required,
+            can_enable_discrete_graphics,
+        })
+    }
+
+    /// Restore discrete graphics through one bounded, additive transaction.
+    /// Cross-layer work is deliberately not rolled back: after firmware or
+    /// persistent policy changed, later failures are reported as partial or
+    /// reboot-required and the observed end state remains truthful.
+    pub fn enable_discrete_graphics(&self) -> PortResult<DiscreteRecoveryResult> {
+        let before = self.recovery_state()?;
+        if !before.recovery_required {
+            return Ok(DiscreteRecoveryResult {
+                outcome: DiscreteRecoveryOutcome::EnabledNow,
+                before: before.clone(),
+                after: before,
+                actions: Vec::new(),
+            });
+        }
+        // This is a domain gate, not merely UI availability. A direct D-Bus
+        // caller cannot make firmware/module changes around foreign policy or
+        // without one safely identified NVIDIA function.
+        if !before.can_enable_discrete_graphics {
+            return Ok(DiscreteRecoveryResult {
+                outcome: DiscreteRecoveryOutcome::Partial,
+                before: before.clone(),
+                after: before,
+                actions: Vec::new(),
+            });
+        }
+        let mut actions = Vec::new();
+        let firmware_recovery_needed = before.firmware_mode == Some(GpuMode::IGpuOnly)
+            || before.pending_mode == Some(GpuMode::IGpuOnly);
+
+        if firmware_recovery_needed {
+            let target_mode = GpuMode::Hybrid;
+            let action = DiscreteRecoveryAction::RestoreFirmwareMode { mode: target_mode };
+            let result = (|| {
+                if !self.firmware.available() {
+                    return Err(DiscreteRecoveryFailure::FirmwareModeUnavailable);
+                }
+                let supported = self
+                    .firmware
+                    .supported_modes()
+                    .map_err(|_| DiscreteRecoveryFailure::FirmwareModeUnavailable)?;
+                if !supported.contains(&target_mode)
+                    || (before.firmware_mode == Some(target_mode)
+                        && !supported.contains(&GpuMode::Auto))
+                {
+                    return Err(DiscreteRecoveryFailure::FirmwareModeUnavailable);
+                }
+                let boot_id = self
+                    .expectations
+                    .current_boot_id()
+                    .map_err(|_| DiscreteRecoveryFailure::ObservationUnavailable)?;
+                // Reasserting the value already exposed by the getter can be
+                // a no-op below userspace and cannot cancel an opposite
+                // mailbox intent. Cross a separately advertised,
+                // discrete-preserving policy first, verify it through the
+                // port, then return to Hybrid. This never uses a guessed raw
+                // value and keeps durable evidence aligned after each step.
+                if before.firmware_mode == Some(target_mode) {
+                    self.expectations
+                        .save(&ModeExpectation {
+                            mode: GpuMode::Auto,
+                            boot_id: boot_id.clone(),
+                        })
+                        .map_err(|_| DiscreteRecoveryFailure::ObservationUnavailable)?;
+                    if let Err(error) = self.firmware.write_mode(GpuMode::Auto) {
+                        log::warn!("discrete recovery Auto reassert step failed: {error}");
+                        // The write may have reached firmware before read-back
+                        // failed. Keep the last attempted Auto intent as the
+                        // durable evidence; never restore stale iGPU intent.
+                        return Err(DiscreteRecoveryFailure::FirmwareModeRefused);
+                    }
+                }
+                self.expectations
+                    .save(&ModeExpectation {
+                        mode: target_mode,
+                        boot_id: boot_id.clone(),
+                    })
+                    .map_err(|_| DiscreteRecoveryFailure::ObservationUnavailable)?;
+                if let Err(error) = self.firmware.write_mode(target_mode) {
+                    log::warn!("discrete recovery firmware request failed: {error}");
+                    // Preserve Hybrid, the last attempted intent. HAL errors
+                    // can follow a delivered write whose read-back remained
+                    // uncertain; rolling durable evidence backward would lie.
+                    return Err(DiscreteRecoveryFailure::FirmwareModeRefused);
+                }
+                Ok(())
+            })();
+            actions.push(recovery_action_result(action, result));
+        }
+
+        if before.managed_boot_blacklisted {
+            let result = self
+                .driver
+                .set_blocked_at_boot(false)
+                .map_err(|_| DiscreteRecoveryFailure::BootPolicyStillBlocksDriver);
+            actions.push(recovery_action_result(
+                DiscreteRecoveryAction::RemoveManagedBootBlacklist,
+                result,
+            ));
+        }
+
+        let middle = match self.recovery_state() {
+            Ok(state) => state,
+            Err(error) => {
+                log::warn!("discrete recovery read-back failed after policy steps: {error}");
+                return Ok(partial_recovery_result(before, actions));
+            }
+        };
+        let full_module_stack = REQUIRED_NVIDIA_MODULES.iter().all(|required| {
+            middle
+                .modules_loaded
+                .iter()
+                .any(|loaded| loaded == required)
+        });
+        if !full_module_stack && !middle.foreign_boot_blacklisted {
+            let result = self
+                .driver
+                .load()
+                .map_err(|_| DiscreteRecoveryFailure::ModulesUnavailable);
+            actions.push(recovery_action_result(
+                DiscreteRecoveryAction::LoadNvidiaModules,
+                result,
+            ));
+        }
+
+        let before_probe = match self.recovery_state() {
+            Ok(state) => state,
+            Err(error) => {
+                log::warn!("discrete recovery read-back failed after module step: {error}");
+                return Ok(partial_recovery_result(before, actions));
+            }
+        };
+        let probe_device = match self.devices.discrete_recovery_device() {
+            Ok(device) => device,
+            Err(error) => {
+                log::warn!("discrete recovery exact device read-back failed: {error}");
+                return Ok(partial_recovery_result(before, actions));
+            }
+        };
+        if !before_probe.foreign_boot_blacklisted
+            && probe_device.as_ref().is_some_and(|device| {
+                device.binding == DiscreteDriverBinding::Unbound && device.probe_eligible
+            })
+        {
+            let device = probe_device.expect("checked above");
+            let result = self
+                .devices
+                .probe_discrete(&device.address)
+                .map_err(|error| {
+                    log::warn!("discrete recovery exact NVIDIA probe failed: {error}");
+                    DiscreteRecoveryFailure::BindingUnavailable
+                });
+            actions.push(recovery_action_result(
+                DiscreteRecoveryAction::ReprobeNvidiaDevices,
+                result,
+            ));
+        }
+
+        let mut after = match self.recovery_state() {
+            Ok(state) => state,
+            Err(error) => {
+                log::warn!("discrete recovery final read-back failed: {error}");
+                return Ok(partial_recovery_result(before, actions));
+            }
+        };
+        for result in &mut actions {
+            if result.status != DiscreteRecoveryActionStatus::Completed {
+                continue;
+            }
+            let failure = match result.action {
+                DiscreteRecoveryAction::RestoreFirmwareMode { .. }
+                    if after.pending_mode == Some(GpuMode::IGpuOnly) =>
+                {
+                    Some(DiscreteRecoveryFailure::FirmwareModeRefused)
+                }
+                DiscreteRecoveryAction::RemoveManagedBootBlacklist
+                    if after.managed_boot_blacklisted =>
+                {
+                    Some(DiscreteRecoveryFailure::BootPolicyStillBlocksDriver)
+                }
+                DiscreteRecoveryAction::LoadNvidiaModules
+                    if !REQUIRED_NVIDIA_MODULES.iter().all(|required| {
+                        after.modules_loaded.iter().any(|loaded| loaded == required)
+                    }) =>
+                {
+                    Some(DiscreteRecoveryFailure::ModulesUnavailable)
+                }
+                DiscreteRecoveryAction::ReprobeNvidiaDevices
+                    if after.binding != DiscreteDriverBinding::Nvidia =>
+                {
+                    Some(DiscreteRecoveryFailure::BindingUnavailable)
+                }
+                DiscreteRecoveryAction::ReprobeNvidiaDevices if !after.nvidia_drm_available => {
+                    Some(DiscreteRecoveryFailure::DrmUnavailable)
+                }
+                _ => None,
+            };
+            if let Some(failure) = failure {
+                result.status = DiscreteRecoveryActionStatus::Failed;
+                result.failure = Some(failure);
+            }
+        }
+        if actions.iter().any(|result| {
+            matches!(
+                result,
+                DiscreteRecoveryActionResult {
+                    action: DiscreteRecoveryAction::RestoreFirmwareMode { .. },
+                    status: DiscreteRecoveryActionStatus::Failed,
+                    failure: Some(DiscreteRecoveryFailure::FirmwareModeRefused),
+                }
+            )
+        }) {
+            // The configured getter is not authoritative after a delivered
+            // write whose verification failed. Fail closed in the immediate
+            // result while retaining the last attempted durable expectation.
+            after.observation_complete = false;
+            after.enabled_now = false;
+            after.recovery_required = true;
+            after.can_enable_discrete_graphics = false;
+        }
+        let any_failure = actions
+            .iter()
+            .any(|result| result.status == DiscreteRecoveryActionStatus::Failed);
+        let firmware_recovery_completed = firmware_recovery_needed
+            && actions.iter().any(|result| {
+                matches!(
+                    result,
+                    DiscreteRecoveryActionResult {
+                        action: DiscreteRecoveryAction::RestoreFirmwareMode { .. },
+                        status: DiscreteRecoveryActionStatus::Completed,
+                        ..
+                    }
+                )
+            });
+        let outcome = if any_failure {
+            DiscreteRecoveryOutcome::Partial
+        } else if firmware_recovery_completed {
+            // Firmware evidence is configured state, not proof that every
+            // boot/display route has settled. Even if exact live binding and
+            // DRM already work, the queued recovery is judged after reboot.
+            DiscreteRecoveryOutcome::RebootRequired
+        } else if after.enabled_now
+            && !after.boot_blacklisted
+            && after.pending_mode != Some(GpuMode::IGpuOnly)
+        {
+            DiscreteRecoveryOutcome::EnabledNow
+        } else {
+            DiscreteRecoveryOutcome::Partial
+        };
+        Ok(DiscreteRecoveryResult {
+            outcome,
+            before,
+            after,
+            actions,
+        })
     }
 
     /// Build a read-only, caller-scoped inventory for an authenticated layer.
@@ -330,10 +661,6 @@ where
         Ok(())
     }
 
-    /// Free the discrete GPU from user applications. System and session
-    /// holders are never signalled; they are reported so the caller can tell
-    /// the user a logout is required.
-
     /// Ask firmware to power the discrete GPU down when nothing holds it.
     ///
     /// Idempotent, and a hint rather than a command: firmware decides. The one
@@ -363,6 +690,45 @@ where
             "refusing to act: no integrated GPU with a bound driver owns a lit internal panel"
                 .into(),
         )
+    }
+}
+
+fn recovery_action_result(
+    action: DiscreteRecoveryAction,
+    result: Result<(), DiscreteRecoveryFailure>,
+) -> DiscreteRecoveryActionResult {
+    match result {
+        Ok(()) => DiscreteRecoveryActionResult {
+            action,
+            status: DiscreteRecoveryActionStatus::Completed,
+            failure: None,
+        },
+        Err(failure) => DiscreteRecoveryActionResult {
+            action,
+            status: DiscreteRecoveryActionStatus::Failed,
+            failure: Some(failure),
+        },
+    }
+}
+
+fn partial_recovery_result(
+    before: DiscreteRecoveryState,
+    mut actions: Vec<DiscreteRecoveryActionResult>,
+) -> DiscreteRecoveryResult {
+    if let Some(last) = actions.last_mut() {
+        last.status = DiscreteRecoveryActionStatus::Failed;
+        last.failure = Some(DiscreteRecoveryFailure::ObservationUnavailable);
+    }
+    let mut after = before.clone();
+    after.observation_complete = false;
+    after.enabled_now = false;
+    after.recovery_required = true;
+    after.can_enable_discrete_graphics = false;
+    DiscreteRecoveryResult {
+        outcome: DiscreteRecoveryOutcome::Partial,
+        before,
+        after,
+        actions,
     }
 }
 

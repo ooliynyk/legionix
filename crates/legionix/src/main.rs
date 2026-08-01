@@ -168,7 +168,7 @@ fn battery_cmd(state: Option<String>) -> Result<(), Box<dyn std::error::Error>> 
         ),
         Some(s @ ("on" | "off")) => {
             let enabled = s == "on";
-            match legionix_core::client::connect() {
+            match legionix_client::connect() {
                 Some(proxy) => proxy.set_battery_conservation(enabled)?,
                 None => battery::set_conservation(enabled)?,
             }
@@ -218,7 +218,7 @@ fn preset_cmd(action: PresetAction, json: bool) -> Result<(), Box<dyn std::error
                 .find(&name)
                 .ok_or(format!("no preset '{name}'"))?
                 .clone();
-            let failed = match legionix_core::client::connect() {
+            let failed = match legionix_client::connect() {
                 Some(proxy) => apply_via_daemon(&proxy, &p)?,
                 None => apply_direct(&p)?,
             };
@@ -242,7 +242,7 @@ fn preset_cmd(action: PresetAction, json: bool) -> Result<(), Box<dyn std::error
 /// Apply through legionixd (polkit authorizes — no sudo). Returns `true` if
 /// any tunable failed.
 fn apply_via_daemon(
-    proxy: &legionix_core::client::ManagerProxyBlocking<'_>,
+    proxy: &legionix_client::ManagerProxyBlocking<'_>,
     p: &preset::Preset,
 ) -> Result<bool, Box<dyn std::error::Error>> {
     let outcomes_json = proxy.apply_tunables(&serde_json::to_string(&p.attrs)?)?;
@@ -330,7 +330,7 @@ fn import_cmd(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> 
 /// Sensors preferring the daemon (root — reads true EC fan RPM), falling back
 /// to a local read.
 fn snapshot() -> sensors::Snapshot {
-    if let Some(proxy) = legionix_core::client::connect()
+    if let Some(proxy) = legionix_client::connect()
         && let Ok(json) = proxy.status()
         && let Ok(v) = serde_json::from_str::<serde_json::Value>(&json)
         && let Some(s) = v.get("sensors")
@@ -452,7 +452,7 @@ fn profile_cmd(name: Option<String>, json: bool) -> Result<(), Box<dyn std::erro
             }
         }
         Some(profile) => {
-            match legionix_core::client::connect() {
+            match legionix_client::connect() {
                 Some(proxy) => proxy.set_profile(&profile)?,
                 None => iface.set(&profile)?,
             }
@@ -490,7 +490,7 @@ fn attr_cmd(
             }
         }
         (Some(name), Some(value)) => {
-            match legionix_core::client::connect() {
+            match legionix_client::connect() {
                 Some(proxy) => proxy.set_attribute(&name, value)?,
                 None => attributes::set(&name, value)?,
             }

@@ -8,9 +8,10 @@ use std::cell::RefCell;
 use super::mode::GpuMode;
 use super::model::{
     ConsumerCaller, ConsumerFactScan, ConsumerHolderFact, ConsumerProcessFact,
-    DgpuConsumerProtection, DgpuOpenNodeDetail, DisplayOutput, DriverBinding, ExpectationVerdict,
-    GpuConsumer, GpuDevice, GpuRole, ModeExpectation, ModeRequest, OutputKind, OutputState,
-    PowerState,
+    DgpuConsumerProtection, DgpuOpenNodeDetail, DiscreteDriverBinding, DiscreteRecoveryAction,
+    DiscreteRecoveryActionResult, DiscreteRecoveryActionStatus, DiscreteRecoveryFailure,
+    DiscreteRecoveryOutcome, DisplayOutput, DriverBinding, ExpectationVerdict, GpuConsumer,
+    GpuDevice, GpuRole, ModeExpectation, ModeRequest, OutputKind, OutputState, PowerState,
 };
 use super::ports::*;
 use super::service::{DriverUnloadLog, FirmwareWriteLog, GpuService, group_dgpu_consumers};
@@ -55,11 +56,38 @@ impl FirmwareModePort for FakeFirmware {
 struct FakeDevices {
     devices: Vec<GpuDevice>,
     reprobes: RefCell<u32>,
+    recovery_binding: Option<DiscreteDriverBinding>,
+    recovery_binding_after_reprobe: Option<DiscreteDriverBinding>,
+    recovery_drm_available: Option<bool>,
+    recovery_device_present: Option<bool>,
 }
 
 impl DevicePort for FakeDevices {
     fn devices(&self) -> PortResult<Vec<GpuDevice>> {
         Ok(self.devices.clone())
+    }
+    fn discrete_recovery_device(&self) -> PortResult<Option<DiscreteRecoveryDevice>> {
+        if self.recovery_device_present == Some(false) {
+            return Ok(None);
+        }
+        let binding = if *self.reprobes.borrow() > 0 {
+            self.recovery_binding_after_reprobe
+                .or(self.recovery_binding)
+                .unwrap_or(DiscreteDriverBinding::Nvidia)
+        } else {
+            self.recovery_binding
+                .unwrap_or(DiscreteDriverBinding::Nvidia)
+        };
+        Ok(Some(DiscreteRecoveryDevice {
+            address: "0000:01:00.0".into(),
+            binding,
+            nvidia_drm_available: self.recovery_drm_available.unwrap_or(true),
+            probe_eligible: binding == DiscreteDriverBinding::Unbound,
+        }))
+    }
+    fn probe_discrete(&self, _address: &str) -> PortResult<()> {
+        *self.reprobes.borrow_mut() += 1;
+        Ok(())
     }
     fn reprobe(&self) -> PortResult<String> {
         *self.reprobes.borrow_mut() += 1;
@@ -81,7 +109,10 @@ impl DisplayPort for FakeDisplays {
 #[derive(Default)]
 struct FakeDriver {
     modules: Vec<String>,
+    modules_after_load: Option<Vec<String>>,
     blocked: bool,
+    foreign_blocked: bool,
+    load_error: Option<String>,
     loads: RefCell<u32>,
     unloads: RefCell<u32>,
     blocked_writes: RefCell<Vec<bool>>,
@@ -101,14 +132,35 @@ impl FirmwareWriteLog for FakeFirmware {
 
 impl DriverPort for FakeDriver {
     fn loaded_modules(&self) -> PortResult<Vec<String>> {
-        Ok(self.modules.clone())
+        if *self.loads.borrow() > 0 {
+            Ok(self
+                .modules_after_load
+                .clone()
+                .unwrap_or_else(|| self.modules.clone()))
+        } else {
+            Ok(self.modules.clone())
+        }
     }
     fn blocked_at_boot(&self) -> PortResult<bool> {
-        Ok(self.blocked)
+        Ok(self
+            .blocked_writes
+            .borrow()
+            .last()
+            .copied()
+            .unwrap_or(self.blocked))
+    }
+    fn managed_blocked_at_boot(&self) -> PortResult<bool> {
+        self.blocked_at_boot()
+    }
+    fn foreign_blocked_at_boot(&self) -> PortResult<bool> {
+        Ok(self.foreign_blocked)
     }
     fn load(&self) -> PortResult<()> {
         *self.loads.borrow_mut() += 1;
-        Ok(())
+        match &self.load_error {
+            Some(error) => Err(error.clone()),
+            None => Ok(()),
+        }
     }
     fn unload(&self) -> PortResult<()> {
         *self.unloads.borrow_mut() += 1;
@@ -255,6 +307,298 @@ fn service() -> Service {
         FakeHygiene::default(),
         FakeExpectations::default(),
     )
+}
+
+fn full_nvidia_stack() -> Vec<String> {
+    ["nvidia", "nvidia_modeset", "nvidia_drm", "nvidia_uvm"]
+        .into_iter()
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn recovery_state_requires_the_exact_stack_binding_and_drm_node() {
+    let service = service();
+    let state = service.recovery_state().expect("observed");
+    assert!(!state.enabled_now, "a partial module stack is not enabled");
+    assert!(state.recovery_required);
+
+    let service = GpuService::new(
+        FakeFirmware {
+            available: true,
+            supported: GpuMode::ALL.to_vec(),
+            active: RefCell::new(Some(GpuMode::Hybrid)),
+            ..Default::default()
+        },
+        FakeDevices {
+            devices: vec![discrete(DriverBinding::Bound), integrated()],
+            recovery_binding: Some(DiscreteDriverBinding::Nvidia),
+            ..Default::default()
+        },
+        FakeDisplays {
+            outputs: vec![hdmi_on_discrete(OutputState::Disconnected, false)],
+        },
+        FakeDriver {
+            modules: full_nvidia_stack(),
+            ..Default::default()
+        },
+        FakeConsumers::default(),
+        FakeHygiene::default(),
+        FakeExpectations::default(),
+    );
+    let state = service.recovery_state().expect("observed");
+    assert!(state.enabled_now);
+    assert!(!state.recovery_required);
+}
+
+#[test]
+fn pending_igpu_only_crosses_auto_then_returns_to_verified_hybrid() {
+    let service = GpuService::new(
+        FakeFirmware {
+            available: true,
+            supported: GpuMode::ALL.to_vec(),
+            // Existing request_mode intentionally no-ops here. Recovery must
+            // still overwrite the pending iGPU-only mailbox intent.
+            active: RefCell::new(Some(GpuMode::Hybrid)),
+            ..Default::default()
+        },
+        FakeDevices {
+            devices: vec![discrete(DriverBinding::Bound), integrated()],
+            recovery_binding: Some(DiscreteDriverBinding::Nvidia),
+            ..Default::default()
+        },
+        FakeDisplays {
+            outputs: vec![hdmi_on_discrete(OutputState::Disconnected, false)],
+        },
+        FakeDriver {
+            modules: full_nvidia_stack(),
+            ..Default::default()
+        },
+        FakeConsumers::default(),
+        FakeHygiene::default(),
+        FakeExpectations {
+            stored: RefCell::new(Some(ModeExpectation {
+                mode: GpuMode::IGpuOnly,
+                boot_id: "boot-a".into(),
+            })),
+            boot_id: "boot-a".into(),
+        },
+    );
+    let result = service.enable_discrete_graphics().expect("recovered");
+    assert_eq!(
+        service.firmware_writes(),
+        vec![GpuMode::Auto, GpuMode::Hybrid]
+    );
+    assert_eq!(result.outcome, DiscreteRecoveryOutcome::RebootRequired);
+    assert_eq!(result.after.pending_mode, Some(GpuMode::Hybrid));
+    assert!(matches!(
+        result.actions.as_slice(),
+        [action]
+            if action.action == (DiscreteRecoveryAction::RestoreFirmwareMode { mode: GpuMode::Hybrid })
+                && action.status == DiscreteRecoveryActionStatus::Completed
+    ));
+}
+
+#[test]
+fn uncertain_firmware_write_keeps_last_intent_and_marks_observation_incomplete() {
+    let service = GpuService::new(
+        FakeFirmware {
+            available: true,
+            supported: GpuMode::ALL.to_vec(),
+            active: RefCell::new(Some(GpuMode::IGpuOnly)),
+            reject_with: Some("write delivered but read-back uncertain".into()),
+            ..Default::default()
+        },
+        FakeDevices {
+            recovery_binding: Some(DiscreteDriverBinding::Nvidia),
+            ..Default::default()
+        },
+        FakeDisplays::default(),
+        FakeDriver {
+            modules: full_nvidia_stack(),
+            ..Default::default()
+        },
+        FakeConsumers::default(),
+        FakeHygiene::default(),
+        FakeExpectations::default(),
+    );
+    let result = service.enable_discrete_graphics().expect("reported");
+    assert_eq!(service.firmware_writes(), vec![GpuMode::Hybrid]);
+    assert_eq!(result.outcome, DiscreteRecoveryOutcome::Partial);
+    assert!(!result.after.observation_complete);
+    assert!(!result.after.enabled_now);
+    assert_eq!(result.after.pending_mode, Some(GpuMode::Hybrid));
+}
+
+#[test]
+fn recovery_never_reprobes_a_foreign_bound_discrete_gpu() {
+    let service = GpuService::new(
+        FakeFirmware {
+            available: true,
+            supported: GpuMode::ALL.to_vec(),
+            active: RefCell::new(Some(GpuMode::Auto)),
+            ..Default::default()
+        },
+        FakeDevices {
+            devices: vec![discrete(DriverBinding::Bound), integrated()],
+            recovery_binding: Some(DiscreteDriverBinding::Foreign),
+            ..Default::default()
+        },
+        FakeDisplays::default(),
+        FakeDriver {
+            modules: full_nvidia_stack(),
+            ..Default::default()
+        },
+        FakeConsumers::default(),
+        FakeHygiene::default(),
+        FakeExpectations::default(),
+    );
+    let result = service.enable_discrete_graphics().expect("reported");
+    assert_eq!(result.outcome, DiscreteRecoveryOutcome::Partial);
+    assert!(result.actions.is_empty());
+    assert!(service.firmware_writes().is_empty());
+    assert!(!result.before.can_enable_discrete_graphics);
+}
+
+#[test]
+fn foreign_boot_policy_disables_recovery_and_is_never_bypassed() {
+    let service = GpuService::new(
+        FakeFirmware {
+            available: true,
+            supported: GpuMode::ALL.to_vec(),
+            active: RefCell::new(Some(GpuMode::IGpuOnly)),
+            ..Default::default()
+        },
+        FakeDevices {
+            recovery_binding: Some(DiscreteDriverBinding::Unbound),
+            ..Default::default()
+        },
+        FakeDisplays::default(),
+        FakeDriver {
+            foreign_blocked: true,
+            modules_after_load: Some(full_nvidia_stack()),
+            ..Default::default()
+        },
+        FakeConsumers::default(),
+        FakeHygiene::default(),
+        FakeExpectations::default(),
+    );
+    let result = service.enable_discrete_graphics().expect("reported");
+    assert!(!result.before.can_enable_discrete_graphics);
+    assert!(result.actions.is_empty(), "foreign policy is read-only");
+    assert_eq!(result.outcome, DiscreteRecoveryOutcome::Partial);
+    assert!(service.firmware_writes().is_empty());
+}
+
+#[test]
+fn managed_blacklist_is_removed_before_loading_and_exact_probe() {
+    let service = GpuService::new(
+        FakeFirmware {
+            available: true,
+            supported: GpuMode::ALL.to_vec(),
+            active: RefCell::new(Some(GpuMode::Hybrid)),
+            ..Default::default()
+        },
+        FakeDevices {
+            recovery_binding: Some(DiscreteDriverBinding::Unbound),
+            recovery_binding_after_reprobe: Some(DiscreteDriverBinding::Nvidia),
+            ..Default::default()
+        },
+        FakeDisplays::default(),
+        FakeDriver {
+            blocked: true,
+            modules_after_load: Some(full_nvidia_stack()),
+            ..Default::default()
+        },
+        FakeConsumers::default(),
+        FakeHygiene::default(),
+        FakeExpectations::default(),
+    );
+    let result = service.enable_discrete_graphics().expect("recovered");
+    assert_eq!(result.outcome, DiscreteRecoveryOutcome::EnabledNow);
+    assert!(!result.after.managed_boot_blacklisted);
+    assert!(result.after.enabled_now);
+    assert!(result.actions.iter().all(|action| {
+        action.status == DiscreteRecoveryActionStatus::Completed && action.failure.is_none()
+    }));
+    assert!(matches!(
+        result.actions.as_slice(),
+        [
+            DiscreteRecoveryActionResult {
+                action: DiscreteRecoveryAction::RemoveManagedBootBlacklist,
+                ..
+            },
+            DiscreteRecoveryActionResult {
+                action: DiscreteRecoveryAction::LoadNvidiaModules,
+                ..
+            },
+            DiscreteRecoveryActionResult {
+                action: DiscreteRecoveryAction::ReprobeNvidiaDevices,
+                ..
+            }
+        ]
+    ));
+}
+
+#[test]
+fn missing_nvidia_identity_is_not_recovery_eligible() {
+    let service = GpuService::new(
+        FakeFirmware {
+            available: true,
+            supported: GpuMode::ALL.to_vec(),
+            active: RefCell::new(Some(GpuMode::Hybrid)),
+            ..Default::default()
+        },
+        FakeDevices {
+            recovery_device_present: Some(false),
+            ..Default::default()
+        },
+        FakeDisplays::default(),
+        FakeDriver::default(),
+        FakeConsumers::default(),
+        FakeHygiene::default(),
+        FakeExpectations::default(),
+    );
+    let state = service.recovery_state().expect("observed");
+    assert!(state.recovery_required);
+    assert!(!state.can_enable_discrete_graphics);
+    assert_eq!(state.binding, DiscreteDriverBinding::Unknown);
+}
+
+#[test]
+fn recovery_reports_module_failure_without_raw_adapter_detail() {
+    let service = GpuService::new(
+        FakeFirmware {
+            available: true,
+            supported: GpuMode::ALL.to_vec(),
+            active: RefCell::new(Some(GpuMode::Hybrid)),
+            ..Default::default()
+        },
+        FakeDevices {
+            recovery_binding: Some(DiscreteDriverBinding::Nvidia),
+            ..Default::default()
+        },
+        FakeDisplays::default(),
+        FakeDriver {
+            load_error: Some("/sys/private/raw failure".into()),
+            ..Default::default()
+        },
+        FakeConsumers::default(),
+        FakeHygiene::default(),
+        FakeExpectations::default(),
+    );
+    let result = service
+        .enable_discrete_graphics()
+        .expect("structured result");
+    assert_eq!(result.outcome, DiscreteRecoveryOutcome::Partial);
+    assert!(matches!(
+        result.actions.as_slice(),
+        [action]
+            if action.status == DiscreteRecoveryActionStatus::Failed
+                && action.failure == Some(DiscreteRecoveryFailure::ModulesUnavailable)
+    ));
+    let json = serde_json::to_string(&result).expect("serialized");
+    assert!(!json.contains("/sys/private"), "{json}");
 }
 
 #[test]
@@ -525,7 +869,6 @@ fn unloading_the_driver_is_refused_while_processes_hold_it() {
                 name: "kwin_wayland".into(),
                 system_owned: true,
             }],
-            ..Default::default()
         },
         FakeHygiene::default(),
         FakeExpectations::default(),
@@ -673,7 +1016,6 @@ fn observation_skips_the_expensive_consumer_scan_unless_asked() {
                 name: "blender".into(),
                 system_owned: false,
             }],
-            ..Default::default()
         },
         FakeHygiene::default(),
         FakeExpectations::default(),

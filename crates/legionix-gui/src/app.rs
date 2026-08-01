@@ -12,8 +12,9 @@ static CHECK_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 /// reports its result.
 static UPDATE_TOAST_SHOWN: AtomicBool = AtomicBool::new(false);
 
+use legionix_client as client;
 use legionix_core::preset::Preset;
-use legionix_core::{baseline, client, t};
+use legionix_core::{baseline, t};
 
 use crate::gpu_view;
 use crate::{AppWindow, autostart, i18n, service};
@@ -648,20 +649,15 @@ fn preview_performance_defaults(app: &AppWindow, source: &baseline::PerformanceD
     recompute_state(app);
 }
 
-fn active_preset_payload(name: &str) -> Result<Option<String>, String> {
+fn active_preset_attrs(name: &str) -> Result<BTreeMap<String, i64>, String> {
     if name.is_empty() {
-        return Ok(None);
+        return Ok(BTreeMap::new());
     }
     let store = legionix_core::preset::Store::load().map_err(|error| error.to_string())?;
     let preset = store
         .find(name)
         .ok_or_else(|| format!("active preset {name:?} no longer exists"))?;
-    if preset.attrs.is_empty() {
-        return Ok(None);
-    }
-    serde_json::to_string(&preset.attrs)
-        .map(Some)
-        .map_err(|error| error.to_string())
+    Ok(preset.attrs.clone())
 }
 
 fn selected_preset_name() -> String {
@@ -675,50 +671,187 @@ fn selected_custom_preset(store: &legionix_core::preset::Store) -> Option<Preset
     store.selected().or_else(|| store.presets.first()).cloned()
 }
 
-fn tunable_restore_result(outcomes_json: &str) -> Result<(), String> {
-    let outcomes: Vec<serde_json::Value> =
-        serde_json::from_str(outcomes_json).map_err(|error| error.to_string())?;
-    if outcomes.is_empty() {
-        return Err("daemon returned no tunable outcomes".into());
+/// Validate the complete daemon transaction rather than treating a successful
+/// D-Bus transport as proof that firmware accepted the requested curve.
+#[derive(Debug, PartialEq, Eq)]
+struct FanCurveApplySuccess {
+    profile_changed: bool,
+    observed_profile: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct FanCurveApplyFailure {
+    observed_profile: Option<String>,
+    left_in_custom: bool,
+    detail: String,
+}
+
+fn parse_fan_curve_apply_response(
+    response: &str,
+    requested_attrs: &BTreeMap<String, i64>,
+) -> Result<FanCurveApplySuccess, FanCurveApplyFailure> {
+    let early_failure = |detail| FanCurveApplyFailure {
+        observed_profile: None,
+        left_in_custom: false,
+        detail,
+    };
+    let value: serde_json::Value = serde_json::from_str(response)
+        .map_err(|error| early_failure(format!("malformed response: {error}")))?;
+    let object = value
+        .as_object()
+        .ok_or_else(|| early_failure("response is not an object".to_owned()))?;
+    let profile_changed = object
+        .get("profile_changed")
+        .and_then(serde_json::Value::as_bool)
+        .ok_or_else(|| early_failure("response has no profile transition verdict".to_owned()))?;
+    let observed_profile = object
+        .get("observed_profile")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    let observed_custom = observed_profile.as_deref() == Some("custom");
+    let left_in_custom = profile_changed && observed_custom;
+    let fail = |detail: String| {
+        Err(FanCurveApplyFailure {
+            observed_profile: observed_profile.clone(),
+            left_in_custom,
+            detail,
+        })
+    };
+
+    if object.get("applied").and_then(serde_json::Value::as_bool) != Some(true) {
+        let detail = object
+            .get("error")
+            .and_then(serde_json::Value::as_str)
+            .filter(|detail| !detail.is_empty())
+            .unwrap_or("daemon did not apply the complete profile state");
+        return fail(detail.to_owned());
     }
-    let mut incomplete = Vec::new();
-    for outcome in &outcomes {
-        let status = outcome["status"]
-            .as_str()
-            .ok_or_else(|| "daemon returned a tunable outcome without status".to_owned())?;
-        if status != "applied" {
-            incomplete.push(format!(
-                "{}: {}{}",
-                outcome["attr"].as_str().unwrap_or("?"),
-                status,
-                outcome["detail"]
-                    .as_str()
-                    .filter(|detail| !detail.is_empty())
-                    .map(|detail| format!(" ({detail})"))
-                    .unwrap_or_default()
+    match object.get("error") {
+        None | Some(serde_json::Value::Null) => {}
+        Some(serde_json::Value::String(error)) if error.is_empty() => {}
+        Some(serde_json::Value::String(error)) => {
+            return fail(format!(
+                "daemon reported applied=true with an error: {error}"
             ));
         }
+        Some(_) => return fail("daemon returned a malformed error field".into()),
     }
-    if incomplete.is_empty() {
-        Ok(())
-    } else {
-        Err(incomplete.join("; "))
+    if object.get("profile").and_then(serde_json::Value::as_str) != Some("custom")
+        || !observed_custom
+    {
+        return fail("daemon did not confirm the custom profile".into());
+    }
+    if object.get("fan_curve").and_then(serde_json::Value::as_str) != Some("applied") {
+        return fail("daemon did not confirm the requested fan curve".into());
+    }
+    let rollback = object
+        .get("rollback")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| FanCurveApplyFailure {
+            observed_profile: observed_profile.clone(),
+            left_in_custom,
+            detail: "response has no rollback verdict".to_owned(),
+        })?;
+    if !rollback.is_empty() {
+        return fail("daemon reported rollback after applied=true".into());
+    }
+    let outcomes = object
+        .get("tunables")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| FanCurveApplyFailure {
+            observed_profile: observed_profile.clone(),
+            left_in_custom,
+            detail: "response has no tunables array".to_owned(),
+        })?;
+    if outcomes.len() != requested_attrs.len() {
+        return fail(format!(
+            "response has {} tunable outcomes for {} requests",
+            outcomes.len(),
+            requested_attrs.len()
+        ));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for outcome in outcomes {
+        let Some(name) = outcome.get("attr").and_then(serde_json::Value::as_str) else {
+            return fail("tunable outcome has no attribute name".into());
+        };
+        if !seen.insert(name.to_owned()) {
+            return fail(format!("duplicate tunable outcome for {name:?}"));
+        }
+        let Some(requested) = requested_attrs.get(name) else {
+            return fail(format!("unexpected tunable outcome for {name:?}"));
+        };
+        if outcome.get("value").and_then(serde_json::Value::as_i64) != Some(*requested)
+            || outcome.get("status").and_then(serde_json::Value::as_str) != Some("applied")
+        {
+            return fail(format!("tunable {name:?} was not fully applied"));
+        }
+    }
+    Ok(FanCurveApplySuccess {
+        profile_changed,
+        observed_profile: observed_profile.expect("observed Custom was checked above"),
+    })
+}
+
+fn effective_active_preset_attrs(attrs: BTreeMap<String, i64>) -> BTreeMap<String, i64> {
+    // Preserve the current preset-apply behavior while the daemon API still
+    // accepts caller-selected attribute maps: NVIDIA controls disappear from
+    // inventory while the dGPU is powered down and must not block the usable
+    // part of a Custom transaction.
+    match legionix_core::attributes::list() {
+        Ok(live) => attrs
+            .into_iter()
+            .filter(|(name, _)| {
+                live.iter()
+                    .any(|candidate| candidate.name.as_str() == name.as_str())
+                    || !name.starts_with("gpu_nv_")
+            })
+            .collect(),
+        Err(_) => attrs,
     }
 }
 
-fn active_preset_restore_warning(
-    proxy: &client::ManagerProxyBlocking<'_>,
-    name: &str,
-) -> Option<String> {
-    match active_preset_payload(name) {
-        Ok(Some(payload)) => proxy
-            .apply_tunables(&payload)
-            .map_err(|error| error.to_string())
-            .and_then(|json| tunable_restore_result(&json))
-            .err(),
-        Ok(None) => None,
-        Err(error) => Some(error),
+fn persist_verified_fan_curve(levels: &[u8], active_preset: &str) -> bool {
+    let stored = match legionix_core::GuiConfig::update(|config| {
+        config.remember_verified_custom_fan_curve(levels);
+    }) {
+        Ok(config) => config
+            .verified_custom_fan_curve()
+            .is_some_and(|curve| curve.as_slice() == levels),
+        Err(error) => {
+            log::warn!("fan curve: verified curve persistence failed: {error}");
+            false
+        }
+    };
+    if !stored {
+        return false;
     }
+
+    log::info!(
+        "fan curve: stored verified user curve for future custom profile transitions; levels={levels:?}"
+    );
+    if active_preset.is_empty() {
+        return true;
+    }
+    let preset_result = (|| -> Result<(), String> {
+        let mut store = legionix_core::preset::Store::load().map_err(|error| error.to_string())?;
+        let preset = store
+            .presets
+            .iter_mut()
+            .find(|preset| preset.name == active_preset)
+            .ok_or_else(|| format!("active preset {active_preset:?} no longer exists"))?;
+        preset.fan_table = Some(levels.to_vec());
+        store.save().map_err(|error| error.to_string())
+    })();
+    match preset_result {
+        Ok(()) => {
+            log::info!("fan curve: attached verified curve to preset {active_preset:?}")
+        }
+        Err(error) => {
+            log::warn!("fan curve: could not attach curve to preset {active_preset:?}: {error}")
+        }
+    }
+    true
 }
 
 /// Recompute the editor aggregate state flags:
@@ -1470,6 +1603,54 @@ impl AppState {
         }
         {
             let weak = self.weak.clone();
+            app.on_enable_discrete_graphics(move || {
+                let Some(app) = weak.upgrade() else { return };
+                if app.get_discrete_graphics_enabling() {
+                    return;
+                }
+                app.set_discrete_graphics_enabling(true);
+                let weak = weak.clone();
+                std::thread::spawn(move || {
+                    let result = gpu_view::enable_discrete_graphics();
+                    let _ = weak.upgrade_in_event_loop(move |app| {
+                        use legionix_core::gpu::DiscreteRecoveryOutcome;
+
+                        app.set_discrete_graphics_enabling(false);
+                        let lang = i18n::effective_lang();
+                        match result {
+                            Ok(result) => {
+                                let message =
+                                    gpu_view::discrete_recovery_outcome_text(&result, lang);
+                                log::info!(
+                                    "UI EnableDiscreteGraphics result: outcome={:?}; actions={:?}",
+                                    result.outcome,
+                                    result.actions
+                                );
+                                match result.outcome {
+                                    DiscreteRecoveryOutcome::EnabledNow => {
+                                        service::status_success(&app, message)
+                                    }
+                                    DiscreteRecoveryOutcome::RebootRequired
+                                    | DiscreteRecoveryOutcome::Partial => {
+                                        service::status_warning(&app, message)
+                                    }
+                                }
+                            }
+                            Err(error) => {
+                                log::warn!("UI EnableDiscreteGraphics failed: {error}");
+                                service::status_error(
+                                    &app,
+                                    gpu_view::discrete_recovery_error_text(lang),
+                                );
+                            }
+                        }
+                        gpu_view::refresh(app.as_weak(), false);
+                    });
+                });
+            });
+        }
+        {
+            let weak = self.weak.clone();
             app.on_reboot_system(move || {
                 use legionix_core::t;
                 log::info!("UI system reboot requested for a pending GPU mode");
@@ -1654,137 +1835,112 @@ impl AppState {
                     };
                 std::thread::spawn(move || {
                     let needs_custom = current_profile != "custom";
-                    let (switched, result, preset_restore_warning) = match client::connect() {
-                        Some(_proxy) if needs_custom && !custom_available => (
-                            false,
-                            Err(t!("perf.fan_curve_custom_unavailable").into_owned()),
-                            None,
-                        ),
-                        Some(proxy) if needs_custom => match proxy.set_profile("custom") {
-                            Ok(()) => {
-                                // Profile transitions can reset performance
-                                // attributes. Restore the complete active
-                                // preset before the curve, including attrs
-                                // not currently exposed as sliders.
-                                let preset_restore_warning =
-                                    active_preset_restore_warning(&proxy, &active_preset);
-                                (
-                                    true,
-                                    proxy
-                                        .set_fan_curve(levels_vec.clone())
-                                        .map_err(|e| e.to_string()),
-                                    preset_restore_warning,
-                                )
+                    let (requested_attrs, preset_restore_warning) = if needs_custom {
+                        match active_preset_attrs(&active_preset) {
+                            Ok(attrs) => (effective_active_preset_attrs(attrs), None),
+                            Err(error) => {
+                                // The curve remains a valid standalone Custom
+                                // intent. Preserve the prior warning semantics
+                                // while sending an explicit empty attrs map.
+                                (BTreeMap::new(), Some(error))
                             }
-                            Err(error) => (false, Err(error.to_string()), None),
-                        },
-                        Some(proxy) => (
-                            false,
-                            proxy
-                                .set_fan_curve(levels_vec.clone())
-                                .map_err(|e| e.to_string()),
-                            None,
-                        ),
-                        None => (
-                            false,
-                            Err(t!("status.daemon_not_running").into_owned()),
-                            None,
-                        ),
+                        }
+                    } else {
+                        // A fan-only Apply while already in Custom must not
+                        // rewrite a preset's tunables or erase live drift.
+                        (BTreeMap::new(), None)
                     };
-                    // Do not infer current profile from the first successful
-                    // call: another serialized actor can switch it before the
-                    // fan write. This read-back drives the immediate UI state;
-                    // the sensor refresh below remains the long-lived source.
-                    let observed_profile =
-                        legionix_core::profile::ProfileInterface::discover()
-                            .and_then(|interface| interface.current())
-                            .ok();
+                    let attrs_json = if requested_attrs.is_empty() {
+                        String::new()
+                    } else {
+                        match serde_json::to_string(&requested_attrs) {
+                            Ok(json) => json,
+                            Err(error) => {
+                                log::warn!("fan curve: active preset serialization failed: {error}");
+                                String::new()
+                            }
+                        }
+                    };
+                    let result = match client::connect() {
+                        Some(_proxy) if needs_custom && !custom_available => {
+                            Err(FanCurveApplyFailure {
+                                observed_profile: None,
+                                left_in_custom: false,
+                                detail: t!("perf.fan_curve_custom_unavailable").into_owned(),
+                            })
+                        }
+                        Some(proxy) => proxy
+                            .apply_profile_state("custom", &attrs_json, levels_vec.clone())
+                            .map_err(|error| FanCurveApplyFailure {
+                                observed_profile: None,
+                                left_in_custom: false,
+                                detail: error.to_string(),
+                            })
+                            .and_then(|response| {
+                                parse_fan_curve_apply_response(&response, &requested_attrs)
+                            }),
+                        None => Err(FanCurveApplyFailure {
+                            observed_profile: None,
+                            left_in_custom: false,
+                            detail: t!("status.daemon_not_running").into_owned(),
+                        }),
+                    };
                     let _ = weak.upgrade_in_event_loop(move |app| {
                         app.set_fan_curve_applying(false);
-                        if let Some(profile) = observed_profile {
-                            app.set_profile(profile.into());
-                        }
                         if let Some(detail) = preset_restore_warning.as_deref() {
                             log::warn!(
-                                "fan curve: active preset {active_preset:?} was not fully restored after switching to custom: {detail}"
+                                "fan curve: active preset {active_preset:?} could not be included in the complete Custom transaction: {detail}"
                             );
                         }
-                        if let Err(e) = result {
-                            log::warn!("UI SetFanCurve result: failed: {e}");
-                            let message = if switched {
-                                t!("status.fan_curve_switched_failed", detail = e).into_owned()
-                            } else {
-                                t!("status.error", detail = e).into_owned()
-                            };
-                            service::status_error(&app, message);
-                        } else {
-                            log::info!("UI SetFanCurve result: firmware read-back confirmed; levels={levels_vec:?}");
-                            let stored = match legionix_core::GuiConfig::update(|config| {
-                                config.remember_verified_custom_fan_curve(&levels_vec);
-                            }) {
-                                Ok(config) => config
-                                    .verified_custom_fan_curve()
-                                    .is_some_and(|curve| curve.as_slice() == levels_vec.as_slice()),
-                                Err(error) => {
-                                    log::warn!(
-                                        "fan curve: verified curve persistence failed: {error}"
-                                    );
-                                    false
+                        let switched = match result {
+                            Err(failure) => {
+                                if let Some(profile) = failure.observed_profile.as_deref() {
+                                    app.set_profile(profile.into());
                                 }
-                            };
-                            if stored {
-                                log::info!(
-                                    "fan curve: stored verified user curve for future custom profile transitions; levels={levels_vec:?}"
-                                );
-                                if !active_preset.is_empty() {
-                                    let preset_result = (|| -> Result<(), String> {
-                                        let mut store = legionix_core::preset::Store::load()
-                                            .map_err(|error| error.to_string())?;
-                                        let preset = store
-                                            .presets
-                                            .iter_mut()
-                                            .find(|preset| preset.name == active_preset)
-                                            .ok_or_else(|| {
-                                                format!(
-                                                    "active preset {active_preset:?} no longer exists"
-                                                )
-                                            })?;
-                                        preset.fan_table = Some(levels_vec.clone());
-                                        store.save().map_err(|error| error.to_string())
-                                    })();
-                                    match preset_result {
-                                        Ok(()) => log::info!(
-                                            "fan curve: attached verified curve to preset {active_preset:?}"
-                                        ),
-                                        Err(error) => log::warn!(
-                                            "fan curve: could not attach curve to preset {active_preset:?}: {error}"
-                                        ),
-                                    }
-                                }
-                            }
-                            app.set_fan_curve_dirty(false);
-                            if switched
-                                && let Some(detail) = preset_restore_warning
-                            {
-                                service::status_warning(
-                                    &app,
+                                log::warn!("UI SetFanCurve result: failed: {}", failure.detail);
+                                let message = if failure.left_in_custom {
                                     t!(
-                                        "status.fan_curve_switched_applied_preset_warning",
-                                        detail = detail
+                                        "status.fan_curve_switched_failed",
+                                        detail = failure.detail
                                     )
-                                    .into_owned(),
-                                );
-                            } else {
-                                service::status_success(
-                                    &app,
-                                    if switched {
-                                        t!("status.fan_curve_switched_applied").into_owned()
-                                    } else {
-                                        t!("status.fan_curve_applied").into_owned()
-                                    },
-                                );
+                                        .into_owned()
+                                } else {
+                                    t!("status.error", detail = failure.detail).into_owned()
+                                };
+                                service::status_error(&app, message);
+                                failure.left_in_custom
                             }
-                        }
+                            Ok(outcome) => {
+                                app.set_profile(outcome.observed_profile.into());
+                                log::info!(
+                                    "UI SetFanCurve result: firmware read-back confirmed; levels={levels_vec:?}"
+                                );
+                                persist_verified_fan_curve(&levels_vec, &active_preset);
+                                app.set_fan_curve_dirty(false);
+                                if outcome.profile_changed
+                                    && let Some(detail) = preset_restore_warning
+                                {
+                                    service::status_warning(
+                                        &app,
+                                        t!(
+                                            "status.fan_curve_switched_applied_preset_warning",
+                                            detail = detail
+                                        )
+                                        .into_owned(),
+                                    );
+                                } else {
+                                    service::status_success(
+                                        &app,
+                                        if outcome.profile_changed {
+                                            t!("status.fan_curve_switched_applied").into_owned()
+                                        } else {
+                                            t!("status.fan_curve_applied").into_owned()
+                                        },
+                                    );
+                                }
+                                outcome.profile_changed
+                            }
+                        };
                         if switched {
                             let lang = i18n::effective_lang();
                             service::refresh_live(&app, lang);
@@ -3394,8 +3550,8 @@ mod tests {
     use super::{
         PendingPresetApply, automation_preset_at, camera_error_is_stable_unsupported,
         installer_reboot_marker, installer_warning_marker, normalized_fan_curve_edit,
-        preset_editor_value, preset_preview_fan_curve, selected_custom_preset,
-        sysinfo_clipboard_text, take_pending_preset_apply, tunable_restore_result,
+        parse_fan_curve_apply_response, preset_editor_value, preset_preview_fan_curve,
+        selected_custom_preset, sysinfo_clipboard_text, take_pending_preset_apply,
     };
 
     #[test]
@@ -3467,23 +3623,80 @@ mod tests {
     }
 
     #[test]
-    fn preset_restore_requires_every_tunable_to_apply() {
-        assert!(
-            tunable_restore_result(r#"[{"attr":"ppt_pl1_spl","status":"applied","detail":""}]"#)
-                .is_ok()
-        );
-        let warning = tunable_restore_result(
-            r#"[
-                {"attr":"ppt_pl1_spl","status":"applied","detail":""},
-                {"attr":"gpu_temp","status":"skipped","detail":"not exposed"}
-            ]"#,
-        )
-        .unwrap_err();
-        assert!(warning.contains("gpu_temp"));
-        assert!(warning.contains("skipped"));
-        assert!(tunable_restore_result("[]").is_err());
-        assert!(tunable_restore_result(r#"[{"attr":"gpu_temp"}]"#).is_err());
-        assert!(tunable_restore_result("not-json").is_err());
+    fn fan_curve_apply_requires_complete_structured_read_back() {
+        let attrs = BTreeMap::from([("ppt_pl1_spl".into(), 65)]);
+        let applied = serde_json::json!({
+            "applied": true,
+            "profile": "custom",
+            "profile_changed": true,
+            "observed_profile": "custom",
+            "tunables": [
+                {"attr": "ppt_pl1_spl", "value": 65, "status": "applied", "detail": ""}
+            ],
+            "fan_curve": "applied",
+            "error": null,
+            "rollback": []
+        });
+        let outcome = parse_fan_curve_apply_response(&applied.to_string(), &attrs).unwrap();
+        assert!(outcome.profile_changed);
+        assert_eq!(outcome.observed_profile, "custom");
+
+        for broken in [
+            serde_json::json!({
+                "applied": false,
+                "profile": "custom",
+                "profile_changed": true,
+                "observed_profile": "performance",
+                "tunables": [],
+                "fan_curve": "failed",
+                "error": "fan curve read-back failed",
+                "rollback": ["profile:performance"]
+            }),
+            serde_json::json!({
+                "applied": true,
+                "profile": "custom",
+                "profile_changed": true,
+                "observed_profile": "custom",
+                "tunables": [
+                    {"attr": "ppt_pl1_spl", "value": 65, "status": "applied"}
+                ],
+                "fan_curve": "failed",
+                "error": null,
+                "rollback": []
+            }),
+            serde_json::json!({
+                "applied": true,
+                "profile": "custom",
+                "profile_changed": true,
+                "observed_profile": "custom",
+                "tunables": [],
+                "fan_curve": "applied",
+                "error": null,
+                "rollback": []
+            }),
+        ] {
+            assert!(parse_fan_curve_apply_response(&broken.to_string(), &attrs).is_err());
+        }
+        assert!(parse_fan_curve_apply_response("not-json", &attrs).is_err());
+    }
+
+    #[test]
+    fn fan_curve_apply_reports_custom_only_when_failed_transaction_left_it_active() {
+        let failed = serde_json::json!({
+            "applied": false,
+            "profile": "custom",
+            "profile_changed": true,
+            "observed_profile": "custom",
+            "tunables": [],
+            "fan_curve": "failed",
+            "error": "fan curve read-back failed",
+            "rollback": ["profile_failed:busy"]
+        });
+        let error =
+            parse_fan_curve_apply_response(&failed.to_string(), &BTreeMap::new()).unwrap_err();
+        assert!(error.left_in_custom);
+        assert_eq!(error.observed_profile.as_deref(), Some("custom"));
+        assert!(error.detail.contains("fan curve read-back failed"));
     }
 
     #[test]

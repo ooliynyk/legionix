@@ -517,81 +517,6 @@ fn apply_tunable_map(attrs: BTreeMap<String, i64>) -> Vec<serde_json::Value> {
         .collect()
 }
 
-fn tunable_outcomes_complete(
-    requested: &BTreeMap<String, i64>,
-    outcomes: &[serde_json::Value],
-) -> bool {
-    let mut seen = std::collections::BTreeSet::new();
-    !requested.is_empty()
-        && outcomes.len() == requested.len()
-        && outcomes.iter().all(|outcome| {
-            let Some(attr) = outcome.get("attr").and_then(serde_json::Value::as_str) else {
-                return false;
-            };
-            requested.contains_key(attr)
-                && seen.insert(attr)
-                && outcome.get("status").and_then(serde_json::Value::as_str) == Some("applied")
-                && outcome.get("value").and_then(serde_json::Value::as_i64)
-                    == requested.get(attr).copied()
-        })
-}
-
-fn validated_fan_curve(levels: &[u8]) -> fdo::Result<Option<[u8; 10]>> {
-    if levels.is_empty() {
-        return Ok(None);
-    }
-    if levels.len() != legionix_core::wmi_bridge::FAN_CURVE_POINTS {
-        return Err(fdo::Error::InvalidArgs(format!(
-            "fan_curve needs {} points, got {}",
-            legionix_core::wmi_bridge::FAN_CURVE_POINTS,
-            levels.len()
-        )));
-    }
-    let mut curve = [0u8; legionix_core::wmi_bridge::FAN_CURVE_POINTS];
-    curve.copy_from_slice(levels);
-    legionix_core::wmi_bridge::validate_fan_curve(&curve)
-        .map_err(|error| fdo::Error::InvalidArgs(error.to_string()))?;
-    Ok(Some(curve))
-}
-
-fn validate_requested_attribute(
-    attribute: &legionix_core::attributes::Attribute,
-    requested: i64,
-) -> Result<(), String> {
-    if !(attribute.min..=attribute.max).contains(&requested) {
-        return Err(format!(
-            "{}={requested} is outside [{}, {}]",
-            attribute.name, attribute.min, attribute.max
-        ));
-    }
-    if let Some(increment) = attribute.increment.filter(|increment| *increment > 0)
-        && (requested - attribute.min) % increment != 0
-    {
-        return Err(format!(
-            "{}={requested} is not aligned to increment {increment} from {}",
-            attribute.name, attribute.min
-        ));
-    }
-    Ok(())
-}
-
-fn exact_tunable_readback(requested: &BTreeMap<String, i64>) -> Result<(), String> {
-    let observed = attributes::list().map_err(|error| error.to_string())?;
-    for (name, expected) in requested {
-        let actual = observed
-            .iter()
-            .find(|attribute| attribute.name == *name)
-            .ok_or_else(|| format!("{name:?} disappeared during final read-back"))?
-            .current;
-        if actual != *expected {
-            return Err(format!(
-                "{name:?} final read-back is {actual}, expected {expected}"
-            ));
-        }
-    }
-    Ok(())
-}
-
 fn confirmed_ac_online() -> Result<(), String> {
     match sensors::snapshot()
         .map_err(|error| error.to_string())?
@@ -609,236 +534,15 @@ fn confirmed_ac_online() -> Result<(), String> {
     }
 }
 
-fn apply_profile_state_locked(
-    mutation_lock: Arc<Mutex<()>>,
-    telemetry_cache: Arc<Mutex<TelemetryCache>>,
-    profile: String,
-    attrs: BTreeMap<String, i64>,
-    curve: Option<[u8; 10]>,
-) -> fdo::Result<String> {
-    let _mutation = mutation_lock
-        .lock()
-        .map_err(|_| fdo::Error::Failed("hardware mutation lock poisoned".into()))?;
-    log::info!(
-        "D-Bus ApplyProfileState request: profile={profile}; attrs={}; fan_curve={}",
-        attrs.len(),
-        curve.is_some()
-    );
-    let iface = ProfileInterface::discover().map_err(to_fdo)?;
-    if profile == "custom" {
-        confirmed_ac_online().map_err(fdo::Error::Failed)?;
-    }
-
-    let before_profile = iface.current().map_err(to_fdo)?;
-    let before_attrs = if attrs.is_empty() {
-        None
-    } else {
-        let live = attributes::list().map_err(to_fdo)?;
-        let mut snapshot = BTreeMap::new();
-        for (attr, requested) in &attrs {
-            let candidate = live
-                .iter()
-                .find(|candidate| candidate.name == *attr)
-                .ok_or_else(|| {
-                    fdo::Error::Failed(format!(
-                        "cannot snapshot requested tunable {attr:?} before profile change"
-                    ))
-                })?;
-            validate_requested_attribute(candidate, *requested).map_err(fdo::Error::InvalidArgs)?;
-            snapshot.insert(attr.clone(), candidate.current);
+fn profile_state_error(error: legionix_core::profile_state::ProfileStateError) -> fdo::Error {
+    match error {
+        legionix_core::profile_state::ProfileStateError::InvalidArgument(message) => {
+            fdo::Error::InvalidArgs(message)
         }
-        Some(snapshot)
-    };
-    let mut rollback_curve = if curve.is_some() && before_profile == "custom" {
-        Some(legionix_core::wmi_bridge::get_fan_curve().map_err(to_fdo)?)
-    } else {
-        None
-    };
-    let profile_changed = before_profile != profile;
-    invalidate_power_limit_telemetry(&telemetry_cache);
-    if profile_changed && let Err(error) = iface.set(&profile) {
-        let mut rollback = Vec::new();
-        if iface.current().ok().as_deref() != Some(before_profile.as_str()) {
-            match iface.set(&before_profile) {
-                Ok(()) => rollback.push(format!("profile:{before_profile}")),
-                Err(rollback_error) => rollback.push(format!("profile_failed:{rollback_error}")),
-            }
-        }
-        let response = serde_json::json!({
-            "applied": false,
-            "profile": profile,
-            "profile_changed": true,
-            "observed_profile": iface.current().ok(),
-            "tunables": [],
-            "fan_curve": if curve.is_some() { "not_attempted" } else { "not_requested" },
-            "error": error.to_string(),
-            "rollback": rollback,
-        })
-        .to_string();
-        refresh_cpu_power_limit_cache_best_effort("apply-profile-state profile refusal");
-        log::warn!("D-Bus ApplyProfileState result: {response}");
-        return Ok(response);
-    }
-
-    // A non-Custom source has no meaningful writable custom curve to snapshot
-    // before the transition. Capture the exact curve immediately after
-    // entering Custom, before this transaction writes attrs or curve, so any
-    // later failure can restore the state this Custom entry began with.
-    if curve.is_some() && rollback_curve.is_none() {
-        match legionix_core::wmi_bridge::get_fan_curve() {
-            Ok(observed) => rollback_curve = Some(observed),
-            Err(error) => {
-                let mut rollback = Vec::new();
-                if profile_changed {
-                    match iface.set(&before_profile) {
-                        Ok(()) => rollback.push(format!("profile:{before_profile}")),
-                        Err(rollback_error) => {
-                            rollback.push(format!("profile_failed:{rollback_error}"))
-                        }
-                    }
-                }
-                let response = serde_json::json!({
-                    "applied": false,
-                    "profile": profile,
-                    "profile_changed": profile_changed,
-                    "observed_profile": iface.current().ok(),
-                    "tunables": [],
-                    "fan_curve": "not_attempted",
-                    "error": format!("cannot snapshot custom fan curve: {error}"),
-                    "rollback": rollback,
-                })
-                .to_string();
-                refresh_cpu_power_limit_cache_best_effort(
-                    "apply-profile-state fan snapshot rollback",
-                );
-                log::warn!("D-Bus ApplyProfileState result: {response}");
-                return Ok(response);
-            }
+        legionix_core::profile_state::ProfileStateError::Failed(message) => {
+            fdo::Error::Failed(message)
         }
     }
-
-    let outcomes = if attrs.is_empty() {
-        Vec::new()
-    } else {
-        apply_tunable_map(attrs.clone())
-    };
-    let tunables_written = attrs.is_empty() || tunable_outcomes_complete(&attrs, &outcomes);
-    let mut curve_attempted = false;
-    let curve_result = if tunables_written {
-        match curve.as_ref() {
-            Some(levels) => {
-                curve_attempted = true;
-                legionix_core::wmi_bridge::set_fan_curve(levels)
-            }
-            None => Ok(()),
-        }
-    } else {
-        Ok(())
-    };
-
-    let mut verification_errors = Vec::new();
-    if !tunables_written {
-        verification_errors.push("one or more tunable writes were incomplete".to_owned());
-    } else if !attrs.is_empty()
-        && let Err(error) = exact_tunable_readback(&attrs)
-    {
-        verification_errors.push(error);
-    }
-    if let Some(expected) = curve.as_ref()
-        && curve_result.is_ok()
-    {
-        match legionix_core::wmi_bridge::get_fan_curve() {
-            Ok(observed) if &observed == expected => {}
-            Ok(observed) => verification_errors.push(format!(
-                "fan curve final read-back is {observed:?}, expected {expected:?}"
-            )),
-            Err(error) => {
-                verification_errors.push(format!("fan curve final read-back failed: {error}"))
-            }
-        }
-    }
-    if let Err(error) = &curve_result {
-        verification_errors.push(format!("fan curve write failed: {error}"));
-    }
-    let target_observed = iface.current().is_ok_and(|current| current == profile);
-    if !target_observed {
-        verification_errors.push("target profile was not observed after writes".into());
-    }
-    if profile == "custom"
-        && let Err(error) = confirmed_ac_online()
-    {
-        verification_errors.push(error);
-    }
-    let applied = verification_errors.is_empty();
-
-    let mut rollback = Vec::new();
-    if !applied {
-        if let Some(previous) = before_attrs {
-            let restored = apply_tunable_map(previous.clone());
-            if tunable_outcomes_complete(&previous, &restored)
-                && exact_tunable_readback(&previous).is_ok()
-            {
-                rollback.push("tunables".into());
-            } else {
-                rollback.push("tunables_incomplete".into());
-            }
-        }
-        if curve_attempted && let Some(previous) = rollback_curve {
-            match legionix_core::wmi_bridge::set_fan_curve(&previous) {
-                Ok(())
-                    if legionix_core::wmi_bridge::get_fan_curve().ok().as_ref()
-                        == Some(&previous) =>
-                {
-                    rollback.push("fan_curve".into())
-                }
-                Ok(()) => rollback.push("fan_curve_incomplete".into()),
-                Err(error) => rollback.push(format!("fan_curve_failed:{error}")),
-            }
-        }
-        if profile_changed {
-            match iface.set(&before_profile) {
-                Ok(()) if iface.current().ok().as_deref() == Some(before_profile.as_str()) => {
-                    rollback.push(format!("profile:{before_profile}"))
-                }
-                Ok(()) => rollback.push("profile_incomplete".into()),
-                Err(error) => rollback.push(format!("profile_failed:{error}")),
-            }
-        }
-    }
-
-    let observed_profile = iface.current().ok();
-    let fan_status = match &curve_result {
-        Ok(()) if curve_attempted => "applied",
-        Ok(()) if curve.is_some() => "not_attempted",
-        Ok(()) => "not_requested",
-        Err(_) => "failed",
-    };
-    let response = serde_json::json!({
-        "applied": applied,
-        "profile": profile,
-        "profile_changed": profile_changed,
-        "observed_profile": observed_profile,
-        "tunables": outcomes,
-        "fan_curve": fan_status,
-        "error": if verification_errors.is_empty() {
-            None
-        } else {
-            Some(verification_errors.join("; "))
-        },
-        "rollback": rollback,
-    })
-    .to_string();
-    refresh_cpu_power_limit_cache_best_effort(if applied {
-        "apply-profile-state verified"
-    } else {
-        "apply-profile-state rollback/read-back"
-    });
-    if applied {
-        log::info!("D-Bus ApplyProfileState result: {response}");
-    } else {
-        log::warn!("D-Bus ApplyProfileState result: {response}");
-    }
-    Ok(response)
 }
 fn gpu_service() -> legionix_core::gpu::SystemGpuService {
     legionix_core::gpu::system_service()
@@ -994,21 +698,42 @@ impl Service {
             serde_json::from_str(&tunables_json)
                 .map_err(|error| fdo::Error::InvalidArgs(format!("bad tunables JSON: {error}")))?
         };
-        let curve = validated_fan_curve(&fan_curve)?;
-        if !attrs.is_empty() && !tunables_profile_allowed(&profile) {
-            return Err(fdo::Error::InvalidArgs(format!(
-                "tunables require custom target (requested: {profile})"
-            )));
-        }
-        if curve.is_some() && !fan_curve_profile_allowed(&profile) {
-            return Err(fdo::Error::InvalidArgs(format!(
-                "fan curve requires exact custom target (requested: {profile})"
-            )));
-        }
+        let request = legionix_core::profile_state::ApplyProfileStateRequest::validate(
+            profile, attrs, fan_curve,
+        )
+        .map_err(profile_state_error)?;
+        log::info!(
+            "D-Bus ApplyProfileState request: profile={}; attrs={}; fan_curve={}",
+            request.profile,
+            request.tunables.len(),
+            request.fan_curve.is_some()
+        );
         let mutation_lock = Arc::clone(&self.mutation_lock);
         let telemetry_cache = Arc::clone(&self.telemetry_cache);
         blocking::unblock(move || {
-            apply_profile_state_locked(mutation_lock, telemetry_cache, profile, attrs, curve)
+            let _mutation = mutation_lock
+                .lock()
+                .map_err(|_| fdo::Error::Failed("hardware mutation lock poisoned".into()))?;
+            let port = legionix_core::profile_state::SystemProfileStatePort::discover()
+                .map_err(fdo::Error::Failed)?;
+            invalidate_power_limit_telemetry(&telemetry_cache);
+            let result = legionix_core::profile_state::ProfileStateService::new(port)
+                .apply(request)
+                .map_err(profile_state_error);
+            refresh_cpu_power_limit_cache_best_effort(match &result {
+                Ok(result) if result.applied => "apply-profile-state verified",
+                _ => "apply-profile-state rollback/read-back",
+            });
+            let result = result?;
+            let applied = result.applied;
+            let response = serde_json::to_string(&result)
+                .map_err(|error| fdo::Error::Failed(error.to_string()))?;
+            if applied {
+                log::info!("D-Bus ApplyProfileState result: {response}");
+            } else {
+                log::warn!("D-Bus ApplyProfileState result: {response}");
+            }
+            Ok(response)
         })
         .await
     }
@@ -1285,6 +1010,39 @@ impl Service {
         gpu_json(&outcome.map_err(gpu_error)?)
     }
 
+    /// Restore discrete graphics through one domain-owned recovery flow.
+    /// Authorization and the global mutation lock wrap the complete sequence;
+    /// clients never chain firmware, module and PCI operations themselves.
+    async fn enable_discrete_graphics(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+    ) -> fdo::Result<String> {
+        self.authorize(&header).await?;
+        let mutation_lock = Arc::clone(&self.mutation_lock);
+        let telemetry_cache = Arc::clone(&self.telemetry_cache);
+        log::info!("D-Bus EnableDiscreteGraphics request");
+        let result = blocking::unblock(move || {
+            let _mutation = mutation_lock
+                .lock()
+                .map_err(|_| "hardware mutation lock poisoned".to_string())?;
+            invalidate_gpu_power_limit_telemetry(&telemetry_cache);
+            gpu_service().enable_discrete_graphics()
+        })
+        .await;
+        match &result {
+            Ok(result) => log::info!(
+                "D-Bus EnableDiscreteGraphics result: outcome={:?}; enabled_now={}; actions={}",
+                result.outcome,
+                result.after.enabled_now,
+                result.actions.len()
+            ),
+            Err(error) => {
+                log::warn!("D-Bus EnableDiscreteGraphics result: observation failed; {error}")
+            }
+        }
+        gpu_json(&result.map_err(gpu_error)?)
+    }
+
     /// Reconcile GPU configuration against the running boot and report what
     /// was repaired. Safe to call repeatedly; an unchanged system reports
     /// nothing.
@@ -1558,13 +1316,10 @@ fn to_fdo(e: legionix_core::Error) -> fdo::Error {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
     use super::{
         fan_curve_profile_allowed, fan_curve_profile_error, identity_matches_observed,
         parse_proc_stat_parent, parse_proc_stat_start_time, parse_proc_status_uid,
-        process_is_self_or_ancestor_by, tunable_outcomes_complete, tunables_profile_allowed,
-        validate_requested_attribute,
+        process_is_self_or_ancestor_by, tunables_profile_allowed,
     };
     use legionix_core::gpu::DgpuConsumerIdentity;
 
@@ -1654,50 +1409,6 @@ mod tests {
         assert!(tunables_profile_allowed("custom"));
         assert!(!tunables_profile_allowed("max-power"));
         assert!(!tunables_profile_allowed("performance"));
-    }
-
-    #[test]
-    fn profile_state_requires_one_applied_outcome_per_requested_tunable() {
-        let requested = BTreeMap::from([("ppt_pl1_spl".into(), 45), ("gpu_temp".into(), 80)]);
-        let complete = vec![
-            serde_json::json!({"attr":"ppt_pl1_spl","value":45,"status":"applied"}),
-            serde_json::json!({"attr":"gpu_temp","value":80,"status":"applied"}),
-        ];
-        assert!(tunable_outcomes_complete(&requested, &complete));
-
-        let skipped = vec![
-            serde_json::json!({"attr":"ppt_pl1_spl","value":45,"status":"applied"}),
-            serde_json::json!({"attr":"gpu_temp","value":80,"status":"skipped"}),
-        ];
-        assert!(!tunable_outcomes_complete(&requested, &skipped));
-
-        let duplicate = vec![
-            serde_json::json!({"attr":"ppt_pl1_spl","value":45,"status":"applied"}),
-            serde_json::json!({"attr":"ppt_pl1_spl","value":45,"status":"applied"}),
-        ];
-        assert!(!tunable_outcomes_complete(&requested, &duplicate));
-        let wrong_value = vec![
-            serde_json::json!({"attr":"ppt_pl1_spl","value":44,"status":"applied"}),
-            serde_json::json!({"attr":"gpu_temp","value":80,"status":"applied"}),
-        ];
-        assert!(!tunable_outcomes_complete(&requested, &wrong_value));
-        assert!(!tunable_outcomes_complete(&requested, &[]));
-    }
-
-    #[test]
-    fn profile_state_rejects_clamping_before_any_profile_write() {
-        let attribute = legionix_core::attributes::Attribute {
-            name: "ppt_pl1_spl".into(),
-            display_name: String::new(),
-            current: 40,
-            min: 10,
-            max: 80,
-            default: 40,
-            increment: Some(5),
-        };
-        assert!(validate_requested_attribute(&attribute, 45).is_ok());
-        assert!(validate_requested_attribute(&attribute, 46).is_err());
-        assert!(validate_requested_attribute(&attribute, 90).is_err());
     }
 }
 

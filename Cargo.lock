@@ -3025,8 +3025,16 @@ name = "legionix"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "legionix-client",
  "legionix-core",
  "serde_json",
+]
+
+[[package]]
+name = "legionix-client"
+version = "0.1.0"
+dependencies = [
+ "zbus",
 ]
 
 [[package]]
@@ -3044,7 +3052,6 @@ dependencies = [
  "starship-battery",
  "sysinfo",
  "thiserror 2.0.19",
- "zbus",
 ]
 
 [[package]]
@@ -3057,6 +3064,7 @@ dependencies = [
  "chrono",
  "flexi_logger",
  "i-slint-backend-testing",
+ "legionix-client",
  "legionix-core",
  "libc",
  "log",
@@ -3090,6 +3098,7 @@ dependencies = [
  "async-io",
  "flexi_logger",
  "ksni",
+ "legionix-client",
  "legionix-core",
  "libc",
  "log",

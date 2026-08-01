@@ -6,7 +6,9 @@
 //! absence from ignorance.
 
 use super::mode::GpuMode;
-use super::model::{ConsumerFactScan, DisplayOutput, GpuConsumer, GpuDevice, ModeExpectation};
+use super::model::{
+    ConsumerFactScan, DiscreteDriverBinding, DisplayOutput, GpuConsumer, GpuDevice, ModeExpectation,
+};
 
 pub type PortResult<T> = Result<T, String>;
 
@@ -26,9 +28,22 @@ pub trait FirmwareModePort {
     fn deactivate_discrete(&self) -> PortResult<()>;
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscreteRecoveryDevice {
+    pub address: String,
+    pub binding: DiscreteDriverBinding,
+    pub nvidia_drm_available: bool,
+    pub probe_eligible: bool,
+}
+
 /// Display-class PCI functions.
 pub trait DevicePort {
     fn devices(&self) -> PortResult<Vec<GpuDevice>>;
+    /// Exactly one NVIDIA display function coupled to its DRM card. Multiple
+    /// functions are ambiguous and return an error.
+    fn discrete_recovery_device(&self) -> PortResult<Option<DiscreteRecoveryDevice>>;
+    /// Probe only this already-observed eligible NVIDIA BDF.
+    fn probe_discrete(&self, address: &str) -> PortResult<()>;
     /// Ask the kernel to re-probe the bus so a powered-up function can bind
     /// its driver again. Additive only: never unbinds anything.
     fn reprobe(&self) -> PortResult<String>;
@@ -43,6 +58,8 @@ pub trait DisplayPort {
 pub trait DriverPort {
     fn loaded_modules(&self) -> PortResult<Vec<String>>;
     fn blocked_at_boot(&self) -> PortResult<bool>;
+    fn managed_blocked_at_boot(&self) -> PortResult<bool>;
+    fn foreign_blocked_at_boot(&self) -> PortResult<bool>;
     fn load(&self) -> PortResult<()>;
     fn unload(&self) -> PortResult<()>;
     fn set_blocked_at_boot(&self, blocked: bool) -> PortResult<()>;

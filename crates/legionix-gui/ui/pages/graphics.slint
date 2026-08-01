@@ -19,6 +19,8 @@ export component GraphicsPage inherits Rectangle {
     in property <[string]> gpu-mode-option-labels: [];
     in property <[image]> gpu-mode-option-icons: [];
     in property <bool> gpu-mode-switching: false;
+    in property <bool> can-enable-discrete-graphics: false;
+    in property <bool> discrete-graphics-enabling: false;
     in property <string> gpu-mode-detail: "";
     in property <bool> gpu-mode-detail-error: false;
     in property <[NoticeEntry]> gpu-advisories: [];
@@ -41,6 +43,7 @@ export component GraphicsPage inherits Rectangle {
     in property <bool> dgpu-deactivation-supported: false;
     in property <bool> has-igpu: true;
     callback set-gpu-mode(int);
+    callback enable-discrete-graphics();
     callback reboot-system();
     callback deactivate-dgpu();
     callback set-nvidia-loaded(bool);
@@ -48,6 +51,7 @@ export component GraphicsPage inherits Rectangle {
     callback set-nvidia-framebuffer-boot-vga-only(bool);
     callback restart-compositor();
     callback open-dgpu-consumers();
+    callback force-close-dgpu-consumers();
 
     // Paint an opaque page-sized surface: switching the page index alone does
     // not guarantee every renderer invalidates the previous page's pixels.
@@ -103,6 +107,8 @@ export component GraphicsPage inherits Rectangle {
                     gpu-mode-option-labels: root.gpu-mode-option-labels;
                     gpu-mode-option-icons: root.gpu-mode-option-icons;
                     gpu-mode-switching: root.gpu-mode-switching;
+                    can-enable-discrete-graphics: root.can-enable-discrete-graphics;
+                    discrete-graphics-enabling: root.discrete-graphics-enabling;
                     gpu-mode-detail: root.gpu-mode-detail;
                     gpu-mode-detail-error: root.gpu-mode-detail-error;
                     gpu-advisories: root.gpu-advisories;
@@ -125,6 +131,7 @@ export component GraphicsPage inherits Rectangle {
                     dgpu-deactivation-supported: root.dgpu-deactivation-supported;
                     has-igpu: root.has-igpu;
                     set-gpu-mode(mode) => { root.set-gpu-mode(mode); }
+                    enable-discrete-graphics => { root.enable-discrete-graphics(); }
                     reboot-system => { root.reboot-system(); }
                     deactivate-dgpu => { root.deactivate-dgpu(); }
                     set-nvidia-loaded(v) => { root.set-nvidia-loaded(v); }
@@ -136,6 +143,9 @@ export component GraphicsPage inherits Rectangle {
                     }
                     restart-compositor => { root.restart-compositor(); }
                     open-dgpu-consumers => { root.open-dgpu-consumers(); }
+                    force-close-dgpu-consumers => {
+                        root.force-close-dgpu-consumers();
+                    }
                 }
             }
         }

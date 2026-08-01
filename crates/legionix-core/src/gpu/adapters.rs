@@ -8,9 +8,9 @@ use legionix_hal::gpu::{consumers, drm, firmware, hygiene, modules, pci};
 
 use super::mode::GpuMode;
 use super::model::{
-    ConsumerFactScan, ConsumerHolderFact, ConsumerProcessFact, DgpuOpenNodeDetail, DisplayOutput,
-    DriverBinding, GpuConsumer, GpuDevice, GpuRole, ModeExpectation, OutputKind, OutputState,
-    PowerState, is_protected_process_name,
+    ConsumerFactScan, ConsumerHolderFact, ConsumerProcessFact, DgpuOpenNodeDetail,
+    DiscreteDriverBinding, DisplayOutput, DriverBinding, GpuConsumer, GpuDevice, GpuRole,
+    ModeExpectation, OutputKind, OutputState, PowerState, is_protected_process_name,
 };
 use super::ports::*;
 
@@ -122,6 +122,47 @@ impl DevicePort for DeviceAdapter {
             .collect())
     }
 
+    fn discrete_recovery_device(&self) -> PortResult<Option<DiscreteRecoveryDevice>> {
+        let functions = pci::display_functions().map_err(describe)?;
+        let nvidia: Vec<_> = functions
+            .iter()
+            .filter(|function| function.is_nvidia())
+            .collect();
+        let ([] | [_]) = nvidia.as_slice() else {
+            return Err("multiple NVIDIA display functions make recovery ambiguous".into());
+        };
+        let Some(function) = nvidia.first() else {
+            return Ok(None);
+        };
+        let binding = match function.driver.as_ref() {
+            Some(Some(driver)) if driver == "nvidia" => DiscreteDriverBinding::Nvidia,
+            Some(Some(_)) => DiscreteDriverBinding::Foreign,
+            Some(None) => DiscreteDriverBinding::Unbound,
+            None => DiscreteDriverBinding::Unknown,
+        };
+        let (cards, _) = drm::topology().map_err(describe)?;
+        let nvidia_drm_available = cards.iter().any(|card| {
+            card.pci_address == function.address
+                && card.node_present
+                && card
+                    .driver
+                    .as_ref()
+                    .is_some_and(|driver| driver.as_deref() == Some("nvidia"))
+        });
+        let probe_eligible =
+            binding == DiscreteDriverBinding::Unbound && function.allows_nvidia_probe();
+        Ok(Some(DiscreteRecoveryDevice {
+            address: function.address.clone(),
+            binding,
+            nvidia_drm_available,
+            probe_eligible,
+        }))
+    }
+
+    fn probe_discrete(&self, address: &str) -> PortResult<()> {
+        pci::probe_nvidia(address).map_err(describe)
+    }
+
     fn reprobe(&self) -> PortResult<String> {
         pci::reprobe().map_err(describe)
     }
@@ -197,6 +238,14 @@ impl DriverPort for DriverAdapter {
 
     fn blocked_at_boot(&self) -> PortResult<bool> {
         modules::blocked_at_boot().map_err(describe)
+    }
+
+    fn managed_blocked_at_boot(&self) -> PortResult<bool> {
+        modules::managed_blocked_at_boot().map_err(describe)
+    }
+
+    fn foreign_blocked_at_boot(&self) -> PortResult<bool> {
+        modules::foreign_blocked_at_boot().map_err(describe)
     }
 
     fn load(&self) -> PortResult<()> {
@@ -405,6 +454,7 @@ mod tests {
             address: "0000:01:00.0".into(),
             vendor_id: 0x10de,
             driver: Some(None),
+            driver_override: Some(String::new()),
             power_state: power.map(str::to_string),
             runtime_status: runtime.map(str::to_string),
             boot_vga: false,
@@ -435,6 +485,7 @@ mod tests {
             address: "0000:01:00.0".into(),
             vendor_id,
             driver: Some(None),
+            driver_override: Some(String::new()),
             power_state: None,
             runtime_status: None,
             boot_vga: false,

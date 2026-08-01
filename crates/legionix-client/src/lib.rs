@@ -1,6 +1,8 @@
-//! Blocking client for the legionixd system service. Callers prefer the daemon
-//! for writes (polkit authorizes an active session without passwords) and fall
-//! back to direct sysfs access when it is not running.
+//! Blocking transport adapter for the Legionix system daemon.
+//!
+//! This crate deliberately owns only the `dev.legionix.Manager1` D-Bus ABI.
+//! It has no sysfs, hardware, policy, localization or UI knowledge; callers
+//! decide how to present a typed domain result after decoding it.
 
 use zbus::blocking::{Connection, fdo::DBusProxy};
 use zbus::proxy;
@@ -34,6 +36,7 @@ pub trait Manager {
     fn terminate_dgpu_consumer(&self, identity_json: &str) -> zbus::Result<String>;
     fn terminate_dgpu_consumers(&self, identities_json: &str) -> zbus::Result<String>;
     fn request_gpu_mode(&self, mode: u32) -> zbus::Result<String>;
+    fn enable_discrete_graphics(&self) -> zbus::Result<String>;
     fn reconcile_gpu(&self) -> zbus::Result<String>;
     fn reprobe_gpu_devices(&self) -> zbus::Result<String>;
     fn deactivate_dgpu(&self) -> zbus::Result<()>;
@@ -44,12 +47,14 @@ pub trait Manager {
     fn set_fan_curve(&self, levels: Vec<u8>) -> zbus::Result<()>;
 }
 
-/// Connect to legionixd if it is up; `None` means "fall back to sysfs".
+/// Connect if the daemon owns its well-known name.  This intentionally keeps
+/// the legacy `None` contract while callers migrate; a typed transport error
+/// surface follows as a separate behavior change.
 pub fn connect() -> Option<ManagerProxyBlocking<'static>> {
     let conn = Connection::system().ok()?;
-    // Preserve `None == service absent` without probing Manager.Status: Status
-    // builds a complete hardware snapshot and made every GUI refresh sample
-    // twice. NameHasOwner is a lightweight bus-daemon lookup.
+    // Do not probe `Status`: it builds a complete hardware snapshot and would
+    // make every caller sample twice.  NameHasOwner is a lightweight bus-daemon
+    // lookup.
     let dbus = DBusProxy::new(&conn).ok()?;
     if !dbus.name_has_owner("dev.legionix".try_into().ok()?).ok()? {
         return None;

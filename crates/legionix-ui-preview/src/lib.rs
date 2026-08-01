@@ -138,7 +138,7 @@ fn set_mock_language(app: &AppWindow, lang: Lang, index: i32) {
                 "Hybrid",
                 "iGPU only",
                 "Automatic",
-                "dGPU only",
+                "Discrete GPU only",
             ]));
             app.set_app_rules(ModelRc::new(VecModel::from(vec![
                 AppRuleRow {
@@ -171,7 +171,7 @@ fn set_mock_language(app: &AppWindow, lang: Lang, index: i32) {
                 "Гібридний",
                 "Тільки iGPU",
                 "Автоматичний",
-                "Тільки dGPU",
+                "Лише дискретна відеокарта",
             ]));
             app.set_app_rules(ModelRc::new(VecModel::from(vec![
                 AppRuleRow {
@@ -266,27 +266,21 @@ fn set_mock_localized_content(app: &AppWindow, lang: Lang) {
         StorageEntry {
             title: "Samsung SSD 990 PRO 2TB".into(),
             temperature: "49".into(),
-            capacity: "1.8".into(),
-            capacity_unit: "TiB".into(),
-            read: "312".into(),
-            read_unit: "MiB/s".into(),
-            write: "28".into(),
-            write_unit: "MiB/s".into(),
-            activity: "18".into(),
-            activity_frac: 0.18,
+            capacity: "1.3 TiB / 1.8 TiB".into(),
+            capacity_frac: 0.72,
+            io: "312 MiB/s / 28 MiB/s".into(),
+            utilization: "18".into(),
+            utilization_frac: 0.18,
             temperature_frac: 0.49,
         },
         StorageEntry {
             title: "WD Black SN850X 1TB".into(),
             temperature: "46".into(),
-            capacity: "954".into(),
-            capacity_unit: "GiB".into(),
-            read: "0".into(),
-            read_unit: "B/s".into(),
-            write: "0".into(),
-            write_unit: "B/s".into(),
-            activity: "0".into(),
-            activity_frac: 0.0,
+            capacity: "391 GiB / 954 GiB".into(),
+            capacity_frac: 0.41,
+            io: "0 B/s / 0 B/s".into(),
+            utilization: "0".into(),
+            utilization_frac: 0.0,
             temperature_frac: 0.46,
         },
     ])));
@@ -490,6 +484,8 @@ fn seed_mock_state(app: &AppWindow) {
     app.set_gpu_mode_index(0);
     app.set_gpu_mode_options(ModelRc::new(VecModel::from(vec![0, 1, 2, 3])));
     app.set_gpu_mode_option_icons(gpu_mode_icons([0, 1, 2, 3]));
+    app.set_can_enable_discrete_graphics(false);
+    app.set_discrete_graphics_enabling(false);
     app.set_has_igpu(true);
     app.set_has_dgpu(true);
     app.set_has_nvidia_dgpu(true);
@@ -789,6 +785,51 @@ pub fn audit_set_dgpu_dialog(shown: bool, tab: i32) {
     });
 }
 
+/// Select a deterministic modal disclosure/confirmation state without
+/// pretending that the hardware-free preview completed a process action.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn audit_set_dgpu_dialog_mode(mode: i32) {
+    PREVIEW_APP.with(|slot| {
+        if let Some(app) = slot.borrow().as_ref().and_then(slint::Weak::upgrade) {
+            app.set_dgpu_expanded_command_token(
+                if mode == 1 {
+                    "preview-firefox-18421-933281"
+                } else {
+                    ""
+                }
+                .into(),
+            );
+            app.set_dgpu_pending_close_token(
+                if mode == 2 {
+                    "preview-firefox-18421-933281"
+                } else {
+                    ""
+                }
+                .into(),
+            );
+            app.set_dgpu_close_all_confirming(mode == 3);
+            slint::platform::update_timers_and_animations();
+            app.window().request_redraw();
+        }
+    });
+}
+
+/// Toggle the production recovery selector inputs. The regular and recovery
+/// fixtures differ only through AppWindow properties used by the native GUI.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn audit_set_graphics_recovery(required: bool, enabling: bool) {
+    PREVIEW_APP.with(|slot| {
+        if let Some(app) = slot.borrow().as_ref().and_then(slint::Weak::upgrade) {
+            app.set_can_enable_discrete_graphics(required);
+            app.set_discrete_graphics_enabling(required && enabling);
+            slint::platform::update_timers_and_animations();
+            app.window().request_redraw();
+        }
+    });
+}
+
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn audit_state_json() -> String {
@@ -806,9 +847,15 @@ pub fn audit_state_json() -> String {
             5 => "graphics",
             _ => "unknown",
         };
+        let storage = app.get_storage();
+        let storage_capacity_frac_valid = (0..storage.row_count()).all(|row| {
+            storage
+                .row_data(row)
+                .is_some_and(|entry| (0.0..=1.0).contains(&entry.capacity_frac))
+        });
         format!(
             concat!(
-                r#"{{"ready":true,"page":{},"page_name":"{}","language_index":{},"font_index":{},"text_scale":{},"viewport_width":{},"viewport_height":{},"dashboard_layout_ok":{},"dashboard_gpu_cards_stacked":{},"performance_layout_ok":{},"settings_layout_ok":{},"settings_general_label_fits":{},"settings_appearance_label_fits":{},"settings_icons_centered":{},"settings_tabs_width":{},"settings_general_right":{},"settings_appearance_x":{},"settings_appearance_right":{},"dialog_layout_ok":{},"viewport":{{"width":{},"height":{}}},"dashboard":{{"layout_ok":{},"gpu_cards_stacked":{},"gpu_count":{},"fan_count":{},"advisory_count":{}}},"performance":{{"layout_ok":{},"apply_enabled":{},"preset_count":{},"cpu_attr_count":{},"gpu_attr_count":{},"firmware_attr_count":{},"fan_curve_point_count":{},"fan_curve_readout_valid":{},"firmware_editor_visible":{}}},"battery":{{"has_battery_power":{},"has_system_power":{},"has_rapid_charge":{},"conservation":{}}},"settings":{{"active_tab":{},"layout_ok":{},"general_label_fits":{},"appearance_label_fits":{},"icons_centered":{},"tabs_width":{},"general_right":{},"appearance_x":{},"appearance_right":{},"scroll_viewport_y":{},"scroll_bottom_y":{},"app_rule_count":{}}},"system":{{"info_row_count":{}}},"graphics":{{"state_available":{},"page_shows_dgpu":{},"has_igpu":{},"has_dgpu":{},"has_nvidia_dgpu":{},"nvidia_loaded":{},"user_consumers":{},"system_consumers":{},"user_fixture_chars":{},"system_fixture_chars":{}}},"dgpu_dialog":{{"visible":{},"active_tab":{},"user_count":{},"system_count":{},"loading":{},"action_running":{},"command_expanded":{},"pending_close":{},"close_all_confirming":{}}},"dialogs":{{"layout_ok":{},"preset_leave_visible":{},"conflict_visible":{},"update_visible":{},"compositor_restart_visible":{}}}}}"#
+                r#"{{"ready":true,"page":{},"page_name":"{}","language_index":{},"font_index":{},"text_scale":{},"viewport_width":{},"viewport_height":{},"dashboard_layout_ok":{},"dashboard_gpu_cards_stacked":{},"performance_layout_ok":{},"settings_layout_ok":{},"settings_general_label_fits":{},"settings_appearance_label_fits":{},"settings_icons_centered":{},"settings_tabs_width":{},"settings_general_right":{},"settings_appearance_x":{},"settings_appearance_right":{},"dialog_layout_ok":{},"viewport":{{"width":{},"height":{}}},"dashboard":{{"layout_ok":{},"gpu_cards_stacked":{},"gpu_count":{},"fan_count":{},"storage_count":{},"storage_capacity_frac_valid":{},"advisory_count":{}}},"performance":{{"layout_ok":{},"apply_enabled":{},"preset_count":{},"cpu_attr_count":{},"gpu_attr_count":{},"firmware_attr_count":{},"fan_curve_point_count":{},"fan_curve_readout_valid":{},"firmware_editor_visible":{}}},"battery":{{"has_battery_power":{},"has_system_power":{},"has_rapid_charge":{},"conservation":{}}},"settings":{{"active_tab":{},"layout_ok":{},"general_label_fits":{},"appearance_label_fits":{},"icons_centered":{},"tabs_width":{},"general_right":{},"appearance_x":{},"appearance_right":{},"scroll_viewport_y":{},"scroll_bottom_y":{},"app_rule_count":{}}},"system":{{"info_row_count":{}}},"graphics":{{"state_available":{},"page_shows_dgpu":{},"has_igpu":{},"has_dgpu":{},"has_nvidia_dgpu":{},"nvidia_loaded":{},"user_consumers":{},"system_consumers":{},"user_fixture_chars":{},"system_fixture_chars":{},"can_enable_discrete_graphics":{},"discrete_graphics_enabling":{},"recovery_control_visible":{},"recovery_control_enabled":{},"normal_mode_selector_visible":{}}},"dgpu_dialog":{{"visible":{},"active_tab":{},"user_count":{},"system_count":{},"loading":{},"action_running":{},"command_expanded":{},"pending_close":{},"close_all_confirming":{}}},"dialogs":{{"layout_ok":{},"preset_leave_visible":{},"conflict_visible":{},"update_visible":{},"compositor_restart_visible":{}}}}}"#
             ),
             page,
             page_name,
@@ -835,6 +882,8 @@ pub fn audit_state_json() -> String {
             app.get_dashboard_gpu_cards_stacked(),
             app.get_gpus().row_count(),
             app.get_fans().row_count(),
+            storage.row_count(),
+            storage_capacity_frac_valid,
             app.get_gpu_advisories().row_count(),
             app.get_performance_preset_layout_ok(),
             app.get_performance_preset_apply_enabled(),
@@ -872,6 +921,11 @@ pub fn audit_state_json() -> String {
             app.get_has_system_dgpu_consumers(),
             app.get_dgpu_consumers_text().chars().count(),
             app.get_system_dgpu_consumers_text().chars().count(),
+            app.get_can_enable_discrete_graphics(),
+            app.get_discrete_graphics_enabling(),
+            app.get_can_enable_discrete_graphics(),
+            app.get_can_enable_discrete_graphics() && !app.get_discrete_graphics_enabling(),
+            !app.get_can_enable_discrete_graphics() && app.get_gpu_mode_options().row_count() > 0,
             app.get_dgpu_consumers_dialog_shown(),
             app.get_dgpu_consumers_dialog_tab(),
             app.get_dgpu_user_consumers().row_count(),

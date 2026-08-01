@@ -10,7 +10,7 @@ formatting, exit codes.
 
 ## Local contracts
 
-- Writes route through the daemon proxy (`client::connect`) first; direct
+- Writes route through the daemon transport (`legionix_client::connect`) first; direct
   sysfs is the root-only fallback — keep both paths behaviourally identical.
 - Output is stable-ish plumbing: keep field names/units unchanged unless the
   change is deliberate (people script against `legionix status`).

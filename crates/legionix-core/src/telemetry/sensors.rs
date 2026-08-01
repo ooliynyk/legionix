@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, OnceLock};
@@ -317,6 +318,14 @@ pub struct StorageSnapshot {
     /// Capacity derived from `/sys/block/<device>/size`, whose unit is always
     /// 512-byte sectors regardless of the device's logical block size.
     pub capacity_bytes: u64,
+    /// Aggregate filesystem space only when every counted mount can be
+    /// resolved through sysfs to this one physical disk. Multi-device and
+    /// otherwise ambiguous stacks remain unavailable instead of being split
+    /// heuristically between their members.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filesystem_used_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filesystem_total_bytes: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_bytes_per_sec: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -580,10 +589,145 @@ struct StorageObservation {
     counters: Option<StorageCounters>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FilesystemUsage {
+    used_bytes: u64,
+    total_bytes: u64,
+}
+
 fn read_trimmed(path: &Path) -> Option<String> {
     let value = std::fs::read_to_string(path).ok()?;
     let value = value.trim();
     (!value.is_empty()).then(|| value.to_owned())
+}
+
+fn decode_mountinfo_path(value: &str) -> PathBuf {
+    let bytes = value.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'\\'
+            && index + 3 < bytes.len()
+            && bytes[index + 1..=index + 3].iter().all(u8::is_ascii_digit)
+        {
+            let octal = &bytes[index + 1..=index + 3];
+            if octal.iter().all(|digit| matches!(digit, b'0'..=b'7')) {
+                decoded.push((octal[0] - b'0') * 64 + (octal[1] - b'0') * 8 + octal[2] - b'0');
+                index += 4;
+                continue;
+            }
+        }
+        decoded.push(bytes[index]);
+        index += 1;
+    }
+    PathBuf::from(std::ffi::OsString::from_vec(decoded))
+}
+
+fn filesystem_usage(path: &Path) -> Option<FilesystemUsage> {
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut stats = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: `path` is a live NUL-terminated byte string and `stats` points
+    // to writable storage which is initialized only on a successful call.
+    if unsafe { libc::statvfs(path.as_ptr(), stats.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    // SAFETY: statvfs returned success and initialized the complete struct.
+    let stats = unsafe { stats.assume_init() };
+    if stats.f_frsize == 0 || stats.f_blocks == 0 {
+        return None;
+    }
+    let block_size = u128::from(stats.f_frsize);
+    let total = u128::from(stats.f_blocks).checked_mul(block_size)?;
+    let free = u128::from(stats.f_bfree).checked_mul(block_size)?;
+    let used = total.checked_sub(free)?;
+    Some(FilesystemUsage {
+        used_bytes: u64::try_from(used).ok()?,
+        total_bytes: u64::try_from(total).ok()?,
+    })
+}
+
+fn physical_storage_owner(sys_dev_block: &Path, major_minor: &str) -> Option<String> {
+    fn collect(path: &Path, visited: &mut BTreeSet<PathBuf>, owners: &mut BTreeSet<String>) {
+        let Ok(path) = path.canonicalize() else {
+            return;
+        };
+        if !visited.insert(path.clone()) {
+            return;
+        }
+
+        if path.join("partition").is_file() {
+            if let Some(parent) = path.parent() {
+                collect(parent, visited, owners);
+            }
+            return;
+        }
+
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("");
+        if name.starts_with("nvme") || name.starts_with("sd") {
+            owners.insert(name.to_owned());
+            return;
+        }
+
+        let Ok(slaves) = std::fs::read_dir(path.join("slaves")) else {
+            return;
+        };
+        for slave in slaves.flatten() {
+            collect(&slave.path(), visited, owners);
+        }
+    }
+
+    let mut owners = BTreeSet::new();
+    collect(
+        &sys_dev_block.join(major_minor),
+        &mut BTreeSet::new(),
+        &mut owners,
+    );
+    (owners.len() == 1)
+        .then(|| owners.into_iter().next())
+        .flatten()
+}
+
+fn mounted_filesystem_usage(
+    mountinfo: &Path,
+    sys_dev_block: &Path,
+) -> BTreeMap<String, FilesystemUsage> {
+    let Ok(raw) = std::fs::read_to_string(mountinfo) else {
+        return BTreeMap::new();
+    };
+    let mut seen_filesystems = BTreeSet::new();
+    let mut by_disk = BTreeMap::<String, FilesystemUsage>::new();
+    for line in raw.lines() {
+        let fields = line.split_whitespace().collect::<Vec<_>>();
+        let (Some(major_minor), Some(mount_point)) = (fields.get(2), fields.get(4)) else {
+            continue;
+        };
+        if !seen_filesystems.insert(*major_minor) {
+            continue;
+        }
+        let Some(owner) = physical_storage_owner(sys_dev_block, major_minor) else {
+            continue;
+        };
+        let Some(usage) = filesystem_usage(&decode_mountinfo_path(mount_point)) else {
+            continue;
+        };
+        let aggregate = by_disk.entry(owner).or_insert(FilesystemUsage {
+            used_bytes: 0,
+            total_bytes: 0,
+        });
+        if let (Some(used_bytes), Some(total_bytes)) = (
+            aggregate.used_bytes.checked_add(usage.used_bytes),
+            aggregate.total_bytes.checked_add(usage.total_bytes),
+        ) {
+            *aggregate = FilesystemUsage {
+                used_bytes,
+                total_bytes,
+            };
+        }
+    }
+    by_disk
 }
 
 fn parse_block_stat(raw: &str, diskseq: u64) -> Option<StorageCounters> {
@@ -678,6 +822,10 @@ fn storage_observations(root: &Path, hwmons: &[&Hwmon]) -> Vec<StorageObservatio
         .map(|entry| entry.path())
         .collect::<Vec<PathBuf>>();
     paths.sort();
+    let mounted_usage = mounted_filesystem_usage(
+        Path::new("/proc/self/mountinfo"),
+        Path::new("/sys/dev/block"),
+    );
     paths
         .into_iter()
         .filter_map(|path| {
@@ -689,6 +837,7 @@ fn storage_observations(root: &Path, hwmons: &[&Hwmon]) -> Vec<StorageObservatio
             let capacity_sectors = read_trimmed(&path.join("size"))?.parse::<u64>().ok()?;
             let capacity_bytes = capacity_sectors.checked_mul(BLOCK_SECTOR_BYTES)?;
             let model = read_trimmed(&path.join("device/model"));
+            let mounted_usage = mounted_usage.get(device_name).copied();
             let temperature_c = storage_temperature_c(&path, device_name, hwmons);
             let counters = read_trimmed(&path.join("diskseq"))
                 .and_then(|value| value.parse::<u64>().ok())
@@ -699,6 +848,8 @@ fn storage_observations(root: &Path, hwmons: &[&Hwmon]) -> Vec<StorageObservatio
                     id,
                     model,
                     capacity_bytes,
+                    filesystem_used_bytes: mounted_usage.map(|usage| usage.used_bytes),
+                    filesystem_total_bytes: mounted_usage.map(|usage| usage.total_bytes),
                     read_bytes_per_sec: None,
                     write_bytes_per_sec: None,
                     active_time_fraction: None,
@@ -1619,6 +1770,7 @@ fn snapshot_with_scope(scope: SnapshotScope) -> Result<Snapshot> {
 #[cfg(test)]
 mod tray_cache_tests {
     use super::*;
+    use std::os::unix::fs::symlink;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn fan(role: Option<FanRole>, channel: u16) -> FanReading {
@@ -1805,6 +1957,84 @@ mod tray_cache_tests {
         assert!(snapshot.storage.is_empty());
         assert_eq!(snapshot.cpu_power_limit_w, None);
         assert_eq!(snapshot.memory_temp_c, None);
+    }
+
+    #[test]
+    fn legacy_storage_snapshot_defaults_filesystem_usage_to_unavailable() {
+        let storage: StorageSnapshot = serde_json::from_value(serde_json::json!({
+            "id": "serial:test",
+            "capacity_bytes": 1_000_000
+        }))
+        .unwrap();
+        assert_eq!(storage.filesystem_used_bytes, None);
+        assert_eq!(storage.filesystem_total_bytes, None);
+    }
+
+    #[test]
+    fn storage_owner_follows_partition_and_single_device_mapper_ancestry() {
+        let root = std::env::temp_dir().join(format!(
+            "legionix-storage-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let sys_dev_block = root.join("sys/dev/block");
+        let nvme = root.join("sys/devices/pci/nvme0n1");
+        let partition = nvme.join("nvme0n1p2");
+        let mapper = root.join("sys/devices/virtual/block/dm-0");
+        std::fs::create_dir_all(&sys_dev_block).unwrap();
+        std::fs::create_dir_all(mapper.join("slaves")).unwrap();
+        std::fs::create_dir_all(&partition).unwrap();
+        std::fs::write(partition.join("partition"), "2\n").unwrap();
+        symlink(&partition, sys_dev_block.join("259:2")).unwrap();
+        symlink(&mapper, sys_dev_block.join("253:0")).unwrap();
+        symlink(&partition, mapper.join("slaves/nvme0n1p2")).unwrap();
+
+        assert_eq!(
+            physical_storage_owner(&sys_dev_block, "259:2"),
+            Some("nvme0n1".into())
+        );
+        assert_eq!(
+            physical_storage_owner(&sys_dev_block, "253:0"),
+            Some("nvme0n1".into())
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn storage_owner_rejects_multi_device_mapper_stacks() {
+        let root = std::env::temp_dir().join(format!(
+            "legionix-storage-multi-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let sys_dev_block = root.join("sys/dev/block");
+        let mapper = root.join("sys/devices/virtual/block/dm-0");
+        let nvme = root.join("sys/devices/pci/nvme0n1");
+        let scsi = root.join("sys/devices/pci/sda");
+        std::fs::create_dir_all(&sys_dev_block).unwrap();
+        std::fs::create_dir_all(mapper.join("slaves")).unwrap();
+        std::fs::create_dir_all(&nvme).unwrap();
+        std::fs::create_dir_all(&scsi).unwrap();
+        symlink(&mapper, sys_dev_block.join("253:0")).unwrap();
+        symlink(&nvme, mapper.join("slaves/nvme0n1")).unwrap();
+        symlink(&scsi, mapper.join("slaves/sda")).unwrap();
+
+        assert_eq!(physical_storage_owner(&sys_dev_block, "253:0"), None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn mountinfo_paths_decode_kernel_octal_escapes() {
+        assert_eq!(
+            decode_mountinfo_path("/media/My\\040Drive\\134backup"),
+            PathBuf::from("/media/My Drive\\backup")
+        );
     }
 
     #[test]

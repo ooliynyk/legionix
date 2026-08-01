@@ -14,6 +14,8 @@ export component GpuModeSelector inherits VerticalLayout {
     in property <[string]> gpu-mode-option-labels: [];
     in property <[image]> gpu-mode-option-icons: [];
     in property <bool> gpu-mode-switching: false;
+    in property <bool> can-enable-discrete-graphics: false;
+    in property <bool> discrete-graphics-enabling: false;
     in property <string> gpu-mode-detail: "";
     in property <bool> gpu-mode-detail-error: false;
     in property <[NoticeEntry]> gpu-advisories: [];
@@ -27,6 +29,7 @@ export component GpuModeSelector inherits VerticalLayout {
     in property <bool> show-status-notice: true;
     in property <length> control-width: 320px;
     callback set-gpu-mode(int);
+    callback enable-discrete-graphics();
     callback reboot-system();
     callback restart-compositor();
 
@@ -35,9 +38,19 @@ export component GpuModeSelector inherits VerticalLayout {
 
     HorizontalLayout {
         alignment: end;
-        SolidDropdown {
+        if root.can-enable-discrete-graphics : Button {
+            min-width: 0px;
+            horizontal-stretch: 1;
+            max-width: root.control-width;
+            text: root.t.enable-discrete-graphics;
+            accessible-label: self.text;
+            primary: true;
+            enabled: !root.discrete-graphics-enabling && !root.gpu-mode-switching;
+            clicked => { root.enable-discrete-graphics(); }
+        }
+        if !root.can-enable-discrete-graphics : SolidDropdown {
             a11y-label: root.t.gpu-mode;
-            width: min(root.control-width, parent.width);
+            width: root.control-width;
             // Never gate the selector on topology: firmware decides whether a
             // transition is accepted, and a dGPU-only boot that hides the iGPU
             // must still offer the transition back.
@@ -52,8 +65,15 @@ export component GpuModeSelector inherits VerticalLayout {
             }
         }
     }
-    if root.show-status-notice && root.gpu-mode-switching : SettingsNotice {
+    if root.show-status-notice
+        && root.gpu-mode-switching
+        && !root.can-enable-discrete-graphics
+        : SettingsNotice {
         text: root.t.gpu-mode-sending;
+        tone: 1;
+    }
+    if root.show-status-notice && root.discrete-graphics-enabling : SettingsNotice {
+        text: root.t.enable-discrete-graphics-running;
         tone: 1;
     }
     if root.show-status-notice && root.gpu-mode-detail != "" : SettingsNotice {

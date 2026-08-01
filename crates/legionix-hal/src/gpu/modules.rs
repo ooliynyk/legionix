@@ -137,9 +137,18 @@ pub fn loaded() -> std::io::Result<Vec<String>> {
 /// command line, because the UI must not show "allowed" while the driver is in
 /// fact blocked. A read error is an error, never "not blocked".
 pub fn blocked_at_boot() -> std::io::Result<bool> {
-    if std::fs::exists(NVIDIA_BLACKLIST_PATH)? {
-        return Ok(true);
-    }
+    Ok(managed_blocked_at_boot()? || foreign_blocked_at_boot()?)
+}
+
+/// Whether the product-owned blacklist exists. This identity is kept
+/// separate so recovery never mistakes administrator policy for ours.
+pub fn managed_blocked_at_boot() -> std::io::Result<bool> {
+    std::fs::exists(NVIDIA_BLACKLIST_PATH)
+}
+
+/// Whether an administrator/third party or the kernel command line blocks
+/// NVIDIA. Read-only: Legionix never edits these sources.
+pub fn foreign_blocked_at_boot() -> std::io::Result<bool> {
     for dir in ["/etc/modprobe.d", "/run/modprobe.d", "/usr/lib/modprobe.d"] {
         let entries = match std::fs::read_dir(dir) {
             Ok(entries) => entries,
@@ -148,6 +157,9 @@ pub fn blocked_at_boot() -> std::io::Result<bool> {
         };
         for entry in entries {
             let path = entry?.path();
+            if path == std::path::Path::new(NVIDIA_BLACKLIST_PATH) {
+                continue;
+            }
             if path.extension().and_then(|ext| ext.to_str()) != Some("conf") {
                 continue;
             }
@@ -197,7 +209,7 @@ pub fn set_blocked_at_boot(blocked: bool) -> std::io::Result<()> {
     };
     // Read-back is the verdict, not the write's return value.
     result?;
-    match blocked_at_boot() {
+    match managed_blocked_at_boot() {
         Ok(after) if after == blocked => {
             log::info!("nvidia boot blacklist applied: blocked={blocked}");
             Ok(())
@@ -213,6 +225,11 @@ pub fn set_blocked_at_boot(blocked: bool) -> std::io::Result<()> {
 
 /// Load the driver. Additive, so a failure restores the exact prior module set.
 pub fn load() -> std::io::Result<()> {
+    if foreign_blocked_at_boot()? {
+        return Err(std::io::Error::other(
+            "refusing to load NVIDIA modules around a foreign or kernel boot policy",
+        ));
+    }
     let before = loaded()?;
     log::info!("nvidia load requested; loaded_before={}", before.join(","));
     for args in LOAD_STEPS {

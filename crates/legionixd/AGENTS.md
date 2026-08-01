@@ -21,6 +21,10 @@ an active local session to manage settings without passwords.
 - `ProfileTunables` is read-only. `ApplyProfileTunables` uses the existing
   manage action, runs off the bus loop under the global mutation lock, and
   must preserve core's all-record prevalidation and rollback semantics.
+- `ApplyProfileState` is a thin transport around
+  `legionix_core::profile_state`: parse the JSON request, authorize once, hold
+  the global mutation lock for the complete use case, and serialize the typed
+  result without deriving transaction or rollback policy in the daemon.
 - GPU methods are a thin mapping over `legionix_core::gpu`: `GpuState`
   returns the domain snapshot as JSON, `RequestGpuMode` returns the outcome
   (`already_active` / `applied` / `reboot_required`), `ReconcileGpu` reports

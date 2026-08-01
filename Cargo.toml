@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/legionix-client",
     "crates/legionix-core",
     "crates/legionix",
     "crates/legionixd",

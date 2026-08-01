@@ -220,10 +220,11 @@ impl GuiConfig {
     }
 
     pub fn effective_dashboard_refresh_interval_ms(&self) -> i32 {
-        DASHBOARD_REFRESH_INTERVALS_MS
-            .contains(&self.dashboard_refresh_interval_ms)
-            .then_some(self.dashboard_refresh_interval_ms)
-            .unwrap_or_else(default_dashboard_refresh_interval_ms)
+        if DASHBOARD_REFRESH_INTERVALS_MS.contains(&self.dashboard_refresh_interval_ms) {
+            self.dashboard_refresh_interval_ms
+        } else {
+            default_dashboard_refresh_interval_ms()
+        }
     }
 
     fn migrate(&mut self) -> bool {
@@ -436,11 +437,11 @@ impl GuiConfig {
     }
 
     fn update_at(p: &std::path::Path, mutator: impl FnOnce(&mut Self)) -> Result<Self, String> {
-        Self::ensure_parent(&p)?;
-        let _lock = Self::lock_for(&p)?;
-        let (mut config, _) = Self::load_unlocked(&p);
+        Self::ensure_parent(p)?;
+        let _lock = Self::lock_for(p)?;
+        let (mut config, _) = Self::load_unlocked(p);
         mutator(&mut config);
-        config.save_unlocked(&p)?;
+        config.save_unlocked(p)?;
         Ok(config)
     }
 }

@@ -7,10 +7,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
+use legionix_client as client;
 use legionix_core::firmware::attributes::Attribute;
 use legionix_core::i18n::Lang;
 use legionix_core::profile::ProfileInterface;
-use legionix_core::{attributes, baseline, client, labels, preset, sensors, system, t};
+use legionix_core::{attributes, baseline, labels, preset, sensors, system, t};
 
 use crate::{AppWindow, AttrRow, FanEntry, GpuEntry, InfoRow, StorageEntry, TempEntry};
 
@@ -497,19 +498,19 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
         .collect();
     app.set_extra_temps(ModelRc::new(VecModel::from(extra_temp_entries)));
 
-    // Storage uses raw block-device counters and controller temperatures, not
-    // filesystem free space or an invented saturation percentage. A first
-    // sample intentionally shows unknown rates until a trustworthy delta is
-    // available.
+    // Storage combines two distinct read-only sources without guessing:
+    // block-device counters provide I/O/utilization, while filesystem usage
+    // is present only when core proved a mount belongs to exactly one disk.
     let storage_entries: Vec<StorageEntry> = snap
         .storage
         .iter()
         .enumerate()
         .map(|(index, drive)| {
-            let (capacity, capacity_unit) = fmt_binary_bytes(Some(drive.capacity_bytes), false);
+            let (used, used_unit) = fmt_binary_bytes(drive.filesystem_used_bytes, false);
+            let (total, total_unit) = fmt_binary_bytes(drive.filesystem_total_bytes, false);
             let (read, read_unit) = fmt_binary_bytes(drive.read_bytes_per_sec, true);
             let (write, write_unit) = fmt_binary_bytes(drive.write_bytes_per_sec, true);
-            let activity_fraction = drive
+            let utilization_fraction = drive
                 .active_time_fraction
                 .filter(|value| value.is_finite() && *value >= 0.0)
                 .map(|value| value.clamp(0.0, 1.0));
@@ -524,17 +525,25 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
                     })
                     .into(),
                 temperature: fmt(drive.temperature_c),
-                capacity,
-                capacity_unit,
-                read,
-                read_unit,
-                write,
-                write_unit,
-                activity: activity_fraction
+                capacity: if drive.filesystem_used_bytes.is_some()
+                    && drive.filesystem_total_bytes.is_some()
+                {
+                    format!("{used} {used_unit} / {total} {total_unit}").into()
+                } else {
+                    "—".into()
+                },
+                capacity_frac: match (drive.filesystem_used_bytes, drive.filesystem_total_bytes) {
+                    (Some(used), Some(total)) if total > 0 => {
+                        (used as f64 / total as f64).clamp(0.0, 1.0) as f32
+                    }
+                    _ => -1.0,
+                },
+                io: format!("{read} {read_unit} / {write} {write_unit}").into(),
+                utilization: utilization_fraction
                     .map(|value| format!("{:.0}", value * 100.0))
                     .unwrap_or_else(|| "—".into())
                     .into(),
-                activity_frac: activity_fraction.unwrap_or(-1.0),
+                utilization_frac: utilization_fraction.unwrap_or(-1.0),
                 temperature_frac: drive
                     .temperature_c
                     .map(|value| (value as f32 / 100.0).clamp(0.0, 1.0))

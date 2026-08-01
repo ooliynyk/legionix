@@ -4,7 +4,7 @@ import { Theme } from "../theme.slint";
 import { Tooltip } from "../tooltip.slint";
 import { Icon } from "../components/icon.slint";
 import { QuickActionCard, CenteredIcon } from "../components/quick-action-card.slint";
-import { DashboardTelemetry, StorageTelemetryCard } from "../components/dashboard-telemetry.slint";
+import { DashboardTelemetry } from "../components/dashboard-telemetry.slint";
 import { DashboardQuickToggles } from "../components/dashboard-quick-toggles.slint";
 import { GpuModeSelector } from "../components/gpu-mode-selector.slint";
 import { SolidDropdown } from "../components/solid-dropdown.slint";
@@ -56,6 +56,8 @@ export component DashboardPage inherits VerticalLayout {
     in property <[string]> gpu-mode-option-labels: [];
     in property <[image]> gpu-mode-option-icons: [];
     in property <bool> gpu-mode-switching: false;
+    in property <bool> can-enable-discrete-graphics: false;
+    in property <bool> discrete-graphics-enabling: false;
     in property <string> gpu-mode-detail: "";
     in property <bool> gpu-mode-detail-error: false;
     in property <[NoticeEntry]> gpu-advisories: [];
@@ -79,6 +81,7 @@ export component DashboardPage inherits VerticalLayout {
     callback set-profile(string);
     callback apply-preset(string);
     callback set-gpu-mode(int);
+    callback enable-discrete-graphics();
     callback reboot-system();
     callback restart-compositor();
     callback set-conservation(bool);
@@ -113,6 +116,7 @@ export component DashboardPage inherits VerticalLayout {
         cpu-freq-frac: root.cpu-freq-frac;
         cpu-temp-frac: root.cpu-temp-frac;
         gpus: root.gpus;
+        storage: root.storage;
         fans: root.fans;
         extra-temps: root.extra-temps;
         mem-used: root.mem-used;
@@ -254,7 +258,9 @@ export component DashboardPage inherits VerticalLayout {
 
     // GPU mode only. Detailed session, runtime-power and boot controls remain
     // on Settings > Graphics.
-    if root.bridge-available && root.gpu-mode-options.length > 0 : QuickActionCard {
+    if root.can-enable-discrete-graphics
+        || (root.bridge-available && root.gpu-mode-options.length > 0)
+        : QuickActionCard {
         VerticalLayout {
             padding: 14px;
             spacing: Theme.control-gap;
@@ -313,7 +319,7 @@ export component DashboardPage inherits VerticalLayout {
                         }
                     }
                 }
-                gpu-mode-selector := GpuModeSelector {
+                if !root.can-enable-discrete-graphics : gpu-mode-selector := GpuModeSelector {
                     // Keep the selector on the compact header line. The long
                     // explanation is full-width below, so it cannot squeeze
                     // this action at Ukrainian 1.4× text scale.
@@ -329,6 +335,8 @@ export component DashboardPage inherits VerticalLayout {
                     gpu-mode-option-labels: root.gpu-mode-option-labels;
                     gpu-mode-option-icons: root.gpu-mode-option-icons;
                     gpu-mode-switching: root.gpu-mode-switching;
+                    can-enable-discrete-graphics: root.can-enable-discrete-graphics;
+                    discrete-graphics-enabling: root.discrete-graphics-enabling;
                     gpu-mode-detail: root.gpu-mode-detail;
                     gpu-mode-detail-error: root.gpu-mode-detail-error;
                     gpu-reboot-pending: root.gpu-reboot-pending;
@@ -338,6 +346,7 @@ export component DashboardPage inherits VerticalLayout {
                     reboot-system => { root.reboot-system(); }
                     restart-compositor => { root.restart-compositor(); }
                     set-gpu-mode(mode) => { root.set-gpu-mode(mode); }
+                    enable-discrete-graphics => { root.enable-discrete-graphics(); }
                 }
             }
             // Align the description with the title column above the GPU icon,
@@ -356,8 +365,45 @@ export component DashboardPage inherits VerticalLayout {
                     wrap: word-wrap;
                 }
             }
-            if root.gpu-mode-switching : SettingsNotice {
+            // The recovery label is intentionally too important to elide in
+            // the compact header slot. Give it the complete card width while
+            // ordinary mode selection keeps the established compact layout.
+            if root.can-enable-discrete-graphics : GpuModeSelector {
+                width: min(
+                    880px,
+                    max(Theme.dashboard-action-control-width, root.width - 28px),
+                );
+                horizontal-stretch: 0;
+                // A parent-independent ceiling breaks Slint's ScrollView
+                // preferred-width cycle; the button still clamps to the
+                // actual card width in GpuModeSelector.
+                control-width: 880px;
+                show-status-notice: false;
+                t: root.t;
+                gpu-mode-index: root.gpu-mode-index;
+                gpu-mode-options: root.gpu-mode-options;
+                gpu-mode-option-labels: root.gpu-mode-option-labels;
+                gpu-mode-option-icons: root.gpu-mode-option-icons;
+                gpu-mode-switching: root.gpu-mode-switching;
+                can-enable-discrete-graphics: root.can-enable-discrete-graphics;
+                discrete-graphics-enabling: root.discrete-graphics-enabling;
+                gpu-mode-detail: root.gpu-mode-detail;
+                gpu-mode-detail-error: root.gpu-mode-detail-error;
+                gpu-reboot-pending: root.gpu-reboot-pending;
+                stale-output-holds-discrete: root.stale-output-holds-discrete;
+                compositor-restart-available: root.compositor-restart-available;
+                has-igpu: root.has-igpu;
+                reboot-system => { root.reboot-system(); }
+                restart-compositor => { root.restart-compositor(); }
+                set-gpu-mode(mode) => { root.set-gpu-mode(mode); }
+                enable-discrete-graphics => { root.enable-discrete-graphics(); }
+            }
+            if root.gpu-mode-switching && !root.can-enable-discrete-graphics : SettingsNotice {
                 text: root.t.gpu-mode-sending;
+                tone: 1;
+            }
+            if root.discrete-graphics-enabling : SettingsNotice {
+                text: root.t.enable-discrete-graphics-running;
                 tone: 1;
             }
             if root.gpu-mode-detail != "" : SettingsNotice {
@@ -389,17 +435,6 @@ export component DashboardPage inherits VerticalLayout {
         set-fn-lock(v) => { root.set-fn-lock(v); }
         set-usb-charging(v) => { root.set-usb-charging(v); }
         set-camera-privacy(v) => { root.set-camera-privacy(v); }
-    }
-
-    // Drive inventory is deliberately below the immediately actionable
-    // controls. It remains a full-width card so long model names and two
-    // I/O columns stay readable without expanding the compact dashboard grid.
-    if root.storage.length > 0 : storage-card := StorageTelemetryCard {
-        min-width: 0px;
-        horizontal-stretch: 1;
-        vertical-stretch: 0;
-        t: root.t;
-        storage: root.storage;
     }
 
     Rectangle { }

@@ -536,8 +536,8 @@ mod layout_tests {
     };
 
     use crate::{
-        AppWindow, AttrRow, FanCurvePoint, FanEntry, GpuEntry, InfoRow, NoticeEntry, StorageEntry,
-        TempEntry, strings,
+        AppWindow, AttrRow, DgpuConsumerEntry, FanCurvePoint, FanEntry, GpuEntry, InfoRow,
+        NoticeEntry, StorageEntry, TempEntry, strings,
     };
 
     #[derive(Clone, Copy, Debug)]
@@ -625,27 +625,21 @@ mod layout_tests {
             StorageEntry {
                 title: "Samsung SSD 990 PRO 2TB".into(),
                 temperature: "44".into(),
-                capacity: "1.8".into(),
-                capacity_unit: "TiB".into(),
-                read: "125".into(),
-                read_unit: "MiB/s".into(),
-                write: "16".into(),
-                write_unit: "MiB/s".into(),
-                activity: "24".into(),
-                activity_frac: 0.24,
+                capacity: "812 GiB / 1.8 TiB".into(),
+                capacity_frac: 0.44,
+                io: "125 MiB/s / 16 MiB/s".into(),
+                utilization: "24".into(),
+                utilization_frac: 0.24,
                 temperature_frac: 0.44,
             },
             StorageEntry {
                 title: "WD Black SN850X 1TB".into(),
                 temperature: "61".into(),
-                capacity: "954".into(),
-                capacity_unit: "GiB".into(),
-                read: "—".into(),
-                read_unit: "".into(),
-                write: "—".into(),
-                write_unit: "".into(),
-                activity: "—".into(),
-                activity_frac: -1.0,
+                capacity: "—".into(),
+                capacity_frac: -1.0,
+                io: "— / —".into(),
+                utilization: "—".into(),
+                utilization_frac: -1.0,
                 temperature_frac: 0.61,
             },
         ]
@@ -860,6 +854,8 @@ mod layout_tests {
             ElementHandle::find_by_element_id(app, "DashboardTelemetry::system-metric").collect();
         let mut gpu_cards: Vec<_> =
             ElementHandle::find_by_element_id(app, "DashboardTelemetry::gpu-card").collect();
+        let mut storage_cards: Vec<_> =
+            ElementHandle::find_by_element_id(app, "DashboardTelemetry::storage-card").collect();
         gpu_cards.sort_by(|left, right| {
             left.absolute_position()
                 .x
@@ -870,9 +866,26 @@ mod layout_tests {
             2,
             "shared dashboard columns require the two GPU fixture cards for {case:?}"
         );
+        storage_cards.sort_by(|left, right| {
+            left.absolute_position()
+                .x
+                .total_cmp(&right.absolute_position().x)
+        });
+        assert_eq!(
+            storage_cards.len(),
+            2,
+            "dashboard must render the two storage fixture cards for {case:?}"
+        );
 
-        let left_cards = [&cpu, &gpu_cards[0], &ram_power_group, &ram, &power];
-        let right_cards = [&cooling, &gpu_cards[1], &system];
+        let left_cards = [
+            &cpu,
+            &gpu_cards[0],
+            &ram_power_group,
+            &ram,
+            &power,
+            &storage_cards[0],
+        ];
+        let right_cards = [&cooling, &gpu_cards[1], &system, &storage_cards[1]];
         let left_position = left_cards[0].absolute_position();
         let left_size = left_cards[0].size();
         let right_position = right_cards[0].absolute_position();
@@ -934,6 +947,29 @@ mod layout_tests {
                 <= 0.5,
             "System card must span the full RAM/Power group height for {case:?}"
         );
+        let storage_left_position = storage_cards[0].absolute_position();
+        let storage_right_position = storage_cards[1].absolute_position();
+        let storage_left_size = storage_cards[0].size();
+        let storage_right_size = storage_cards[1].size();
+        assert!(
+            storage_left_position.y >= group_position.y + group_size.height
+                && (storage_left_position.y - storage_right_position.y).abs() <= 0.5
+                && (storage_left_size.height - storage_right_size.height).abs() <= 0.5,
+            "Storage cards must form one equal adaptive telemetry row for {case:?}"
+        );
+
+        for metric_id in [
+            "StorageTelemetryCard::capacity-meter",
+            "StorageTelemetryCard::utilization-meter",
+            "StorageTelemetryCard::io-meter",
+        ] {
+            let metrics = ElementHandle::find_by_element_id(app, metric_id).collect::<Vec<_>>();
+            assert_eq!(
+                metrics.len(),
+                storage_cards.len(),
+                "every storage card must expose {metric_id} for {case:?}"
+            );
+        }
         system_metrics.sort_by(|left, right| {
             left.absolute_position()
                 .y
@@ -1396,6 +1432,179 @@ mod layout_tests {
     }
 
     #[test]
+    fn dgpu_consumer_dialog_actions_stay_semantic_and_bounded_at_narrow_large_text() {
+        use std::{cell::RefCell, rc::Rc};
+
+        i_slint_backend_testing::init_no_event_loop();
+        for lang in [Lang::En, Lang::Uk] {
+            let app = AppWindow::new().expect("create headless AppWindow");
+            let text = strings::ui_text(lang);
+            let details_label = text.dgpu_details.to_string();
+            let hide_details_label = text.dgpu_hide_details.to_string();
+            let copy_label = text.dgpu_copy_command.to_string();
+            let request_close_label = text.dgpu_close_app.to_string();
+            let confirm_close_label = text.dgpu_close_confirm.to_string();
+            let close_warning = text.dgpu_close_warning.to_string();
+            app.set_t(text);
+            app.set_text_scale(1.4);
+            app.set_page(5);
+            let token = "headless-browser-18421-933281";
+            let long_command = concat!(
+                "/usr/lib/firefox-developer-edition/firefox --profile ",
+                "/home/demo/.mozilla/firefox/headless-regression-profile --new-window ",
+                "https://example.invalid/a/deterministic/very/long/path/that-must-wrap-without-escaping"
+            );
+            app.set_dgpu_user_consumers(ModelRc::new(VecModel::from(vec![DgpuConsumerEntry {
+                token: token.into(),
+                name: "Firefox Developer Edition with a deliberately long window title".into(),
+                pid: 18_421,
+                executable: "/usr/lib/firefox-developer-edition/firefox".into(),
+                command: long_command.into(),
+                has_command: true,
+                cgroup: "app-org.mozilla.firefox.scope".into(),
+                holder_pids: "18421, 18503".into(),
+                open_nodes: "/dev/nvidiactl, /dev/nvidia0".into(),
+                protection_reason: "".into(),
+                can_close: true,
+            }])));
+            app.set_dgpu_consumers_dialog_shown(true);
+            app.set_dgpu_consumers_dialog_loading(false);
+            app.window().set_size(PhysicalSize::new(780, 900));
+
+            let copied = Rc::new(RefCell::new(String::new()));
+            let copied_from_callback = Rc::clone(&copied);
+            app.on_copy_dgpu_consumer_command(move |command| {
+                *copied_from_callback.borrow_mut() = command.to_string();
+            });
+            let confirmed = Rc::new(RefCell::new(String::new()));
+            let confirmed_from_callback = Rc::clone(&confirmed);
+            app.on_confirm_close_dgpu_consumer(move |confirmed_token| {
+                *confirmed_from_callback.borrow_mut() = confirmed_token.to_string();
+            });
+
+            app.show().expect("show headless dGPU consumer dialog");
+            for _ in 0..4 {
+                slint::platform::update_timers_and_animations();
+            }
+            assert!(
+                app.get_preset_dialog_layout_ok(),
+                "dGPU consumer dialog escaped the narrow viewport for {lang:?}"
+            );
+            assert_element_horizontally_bounded(&app, &details_label, 780.0);
+            accessible_element(&app, &details_label).invoke_accessible_default_action();
+            slint::platform::update_timers_and_animations();
+            assert_eq!(app.get_dgpu_expanded_command_token().as_str(), token);
+            assert_element_horizontally_bounded(&app, long_command, 780.0);
+            assert_element_horizontally_bounded(&app, &copy_label, 780.0);
+            accessible_element(&app, &copy_label).invoke_accessible_default_action();
+            assert_eq!(copied.borrow().as_str(), long_command);
+            accessible_element(&app, &hide_details_label).invoke_accessible_default_action();
+            slint::platform::update_timers_and_animations();
+            assert!(app.get_dgpu_expanded_command_token().is_empty());
+
+            assert_element_horizontally_bounded(&app, &request_close_label, 780.0);
+            accessible_element(&app, &request_close_label).invoke_accessible_default_action();
+            slint::platform::update_timers_and_animations();
+            assert_eq!(app.get_dgpu_pending_close_token().as_str(), token);
+            assert_element_horizontally_bounded(&app, &close_warning, 780.0);
+            assert_element_horizontally_bounded(&app, &confirm_close_label, 780.0);
+            accessible_element(&app, &confirm_close_label).invoke_accessible_default_action();
+            assert_eq!(confirmed.borrow().as_str(), token);
+        }
+    }
+
+    #[test]
+    fn graphics_recovery_replaces_mode_selector_and_keeps_ukrainian_section_order() {
+        use std::{cell::Cell, rc::Rc};
+
+        i_slint_backend_testing::init_no_event_loop();
+        let app = AppWindow::new().expect("create headless AppWindow");
+        app.set_t(strings::ui_text(Lang::Uk));
+        app.set_text_scale(1.4);
+        app.set_page(5);
+        app.set_gpu_state_available(true);
+        app.set_bridge_available(true);
+        app.set_gpu_mode_options(ModelRc::new(VecModel::from(vec![0, 1, 2, 3])));
+        app.set_gpu_mode_option_labels(ModelRc::new(VecModel::from(vec![
+            "Гібридний".into(),
+            "Тільки iGPU".into(),
+            "Авто".into(),
+            "Лише дискретна відеокарта".into(),
+        ])));
+        app.set_has_igpu(true);
+        app.set_has_dgpu(true);
+        app.set_has_nvidia_dgpu(true);
+        app.set_has_dgpu_consumers(true);
+        app.set_dgpu_consumers_text("Браузер і відеоредактор".into());
+        app.window().set_size(PhysicalSize::new(780, 1_600));
+        app.show().expect("show headless Graphics page");
+        for _ in 0..4 {
+            slint::platform::update_timers_and_animations();
+        }
+
+        let section_titles = [
+            "Режим GPU",
+            "Активні застосунки дискретної відеокарти",
+            "Показувати консоль запуску ядра тільки на Boot VGA",
+        ];
+        let section_y = section_titles.map(|label| {
+            ElementHandle::find_by_accessible_label(&app, label)
+                .find(|element| {
+                    element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Text)
+                })
+                .unwrap_or_else(|| panic!("missing Ukrainian Graphics section title {label:?}"))
+                .absolute_position()
+                .y
+        });
+        assert!(
+            section_y.windows(2).all(|pair| pair[0] < pair[1]),
+            "Ukrainian Graphics sections must remain GPU Mode -> active apps -> Boot VGA: y={section_y:?}"
+        );
+
+        app.set_can_enable_discrete_graphics(true);
+        slint::platform::update_timers_and_animations();
+        let recovery_label = "Увімкнути дискретну відеокарту";
+        let recovery_actions = ElementHandle::find_by_accessible_label(&app, recovery_label)
+            .filter(|element| {
+                element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            recovery_actions.len(),
+            1,
+            "recovery state must expose exactly one discrete-graphics action"
+        );
+        assert!(
+            ElementHandle::find_by_accessible_label(&app, "Режим GPU")
+                .all(|element| element.accessible_role()
+                    != Some(i_slint_backend_testing::AccessibleRole::Combobox)),
+            "normal GPU mode selector remained reachable during recovery"
+        );
+        let invoked = Rc::new(Cell::new(false));
+        let invoked_from_callback = Rc::clone(&invoked);
+        app.on_enable_discrete_graphics(move || invoked_from_callback.set(true));
+        recovery_actions[0].invoke_accessible_default_action();
+        assert!(
+            invoked.get(),
+            "recovery action did not reach its production callback"
+        );
+
+        app.set_discrete_graphics_enabling(true);
+        slint::platform::update_timers_and_animations();
+        let recovery_action = ElementHandle::find_by_accessible_label(&app, recovery_label)
+            .find(|element| {
+                element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button)
+            })
+            .expect("recovery action while request is running");
+        assert_eq!(
+            recovery_action.accessible_enabled(),
+            Some(false),
+            "recovery action must disable while discrete graphics are enabling"
+        );
+        assert_element_horizontally_bounded(&app, recovery_label, 780.0);
+    }
+
+    #[test]
     fn settings_tabs_notices_and_preset_dialogs_stay_bounded() {
         i_slint_backend_testing::init_no_event_loop();
         let app = AppWindow::new().expect("create headless AppWindow");
@@ -1419,7 +1628,7 @@ mod layout_tests {
             "Гібридний".into(),
             "Тільки iGPU".into(),
             "Автоматичний".into(),
-            "Тільки dGPU".into(),
+            "Лише дискретна відеокарта".into(),
         ])));
         app.set_has_dgpu(true);
         app.set_has_nvidia_dgpu(true);
@@ -1662,7 +1871,7 @@ mod layout_tests {
             "Hybrid".into(),
             "iGPU only".into(),
             "Auto".into(),
-            "dGPU only".into(),
+            "Discrete GPU only".into(),
         ])));
         app.set_has_igpu(true);
         app.set_has_dgpu(true);

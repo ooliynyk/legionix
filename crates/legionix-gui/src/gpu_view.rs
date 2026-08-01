@@ -5,13 +5,14 @@
 //! codes and fills Slint properties. It contains no hardware reasoning: if a
 //! statement is not in the snapshot, the GUI does not make it.
 
+use legionix_client as client;
 use legionix_core::gpu::{
     Advisory, DgpuConsumerGroup, DgpuConsumerIdentity, DgpuConsumerInventory,
-    DgpuConsumerProtection, DriverBinding, ExpectationVerdict, GpuMode, GpuSnapshot, ModeRequest,
-    PowerState, ReconcileReport,
+    DgpuConsumerProtection, DiscreteRecoveryOutcome, DiscreteRecoveryResult, DriverBinding,
+    ExpectationVerdict, GpuMode, GpuSnapshot, ModeRequest, PowerState, ReconcileReport,
 };
 use legionix_core::i18n::Lang;
-use legionix_core::{client, t};
+use legionix_core::t;
 use slint::{Image, Model, ModelRc, SharedString, VecModel};
 
 use crate::{AppWindow, DgpuConsumerEntry, NoticeEntry};
@@ -167,6 +168,35 @@ pub fn request_mode(mode: GpuMode) -> Result<ModeRequest, String> {
         .request_gpu_mode(mode.raw())
         .map_err(|error| error.to_string())?;
     serde_json::from_str(&json).map_err(|error| format!("unreadable mode outcome: {error}"))
+}
+
+/// Ask the daemon to restore discrete graphics through its single
+/// domain-owned recovery flow and return the structured, verified outcome.
+/// Callers decide how to present failures; transport and parsing details must
+/// never become user-facing hardware explanations.
+pub fn enable_discrete_graphics() -> Result<DiscreteRecoveryResult, String> {
+    let proxy = client::connect().ok_or_else(|| "GPU service unavailable".to_owned())?;
+    let json = proxy
+        .enable_discrete_graphics()
+        .map_err(|error| error.to_string())?;
+    serde_json::from_str(&json)
+        .map_err(|error| format!("unreadable discrete graphics recovery outcome: {error}"))
+}
+
+/// Localized summary of the daemon-verified recovery result.
+pub fn discrete_recovery_outcome_text(result: &DiscreteRecoveryResult, lang: Lang) -> String {
+    let key = match result.outcome {
+        DiscreteRecoveryOutcome::EnabledNow => "system.dgpu_enable_complete",
+        DiscreteRecoveryOutcome::RebootRequired => "system.dgpu_enable_reboot_required",
+        DiscreteRecoveryOutcome::Partial => "system.dgpu_enable_partial",
+    };
+    t!(key, locale = lang.code()).into_owned()
+}
+
+/// Generic localized presentation for a transport or decoding failure. The
+/// detailed error remains in logs instead of leaking D-Bus or adapter wording.
+pub fn discrete_recovery_error_text(lang: Lang) -> String {
+    t!("system.dgpu_enable_failed", locale = lang.code()).into_owned()
 }
 
 /// Ask the daemon to reconcile and return the report.
@@ -420,6 +450,12 @@ pub fn reconcile_text(report: &ReconcileReport, lang: Lang) -> Option<String> {
 /// exactly what the user was being told without flooding on every refresh.
 pub fn apply(app: &AppWindow, snapshot: &GpuSnapshot, lang: Lang) {
     app.set_gpu_state_available(true);
+    app.set_can_enable_discrete_graphics(
+        snapshot
+            .discrete_recovery
+            .as_ref()
+            .is_some_and(|state| state.can_enable_discrete_graphics),
+    );
     log_state_change(snapshot);
     let modes = &snapshot.supported_modes;
     app.set_bridge_available(!modes.is_empty());
@@ -568,7 +604,13 @@ fn log_state_change(snapshot: &GpuSnapshot) {
 pub fn refresh(weak: slint::Weak<AppWindow>, scan_consumers: bool) {
     std::thread::spawn(move || {
         let Some(snapshot) = fetch(scan_consumers) else {
-            let _ = weak.upgrade_in_event_loop(|app| app.set_gpu_state_available(false));
+            let _ = weak.upgrade_in_event_loop(|app| {
+                app.set_gpu_state_available(false);
+                // Eligibility is a fresh domain verdict. If the snapshot is
+                // unavailable, fail closed instead of leaving a stale
+                // recovery action visible.
+                app.set_can_enable_discrete_graphics(false);
+            });
             return;
         };
         let _ = weak.upgrade_in_event_loop(move |app| {
@@ -596,6 +638,7 @@ mod tests {
             consumers: Vec::new(),
             consumers_scanned: true,
             framebuffer_boot_vga_only: true,
+            discrete_recovery: None,
             expectation: None,
             driver_removal_block: None,
             advisories: Vec::new(),

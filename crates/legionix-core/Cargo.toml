@@ -16,10 +16,6 @@ sysinfo.workspace = true
 procfs.workspace = true
 libmedium.workspace = true
 legionix-hal = { path = "../legionix-hal" }
-zbus = { workspace = true, optional = true, features = ["blocking-api"] }
-
-[features]
-client = ["dep:zbus"]
 
 [lints]
 workspace = true

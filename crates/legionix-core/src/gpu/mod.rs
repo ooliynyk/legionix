@@ -20,7 +20,10 @@ pub use adapters::{SystemGpuService, system_service};
 pub use mode::GpuMode;
 pub use model::{
     Advisory, ConsumerCaller, DgpuConsumerGroup, DgpuConsumerIdentity, DgpuConsumerInventory,
-    DgpuConsumerProtection, DgpuHolderDetail, DgpuOpenNodeDetail, DisplayOutput, DriverBinding,
-    DriverStatus, ExpectationVerdict, GpuDevice, GpuRole, GpuSnapshot, ModeRequest, OutputKind,
-    OutputState, PowerState, ReconcileReport,
+    DgpuConsumerProtection, DgpuHolderDetail, DgpuOpenNodeDetail, DiscreteDriverBinding,
+    DiscreteRecoveryAction, DiscreteRecoveryActionResult, DiscreteRecoveryActionStatus,
+    DiscreteRecoveryFailure, DiscreteRecoveryOutcome, DiscreteRecoveryResult,
+    DiscreteRecoveryState, DisplayOutput, DriverBinding, DriverStatus, ExpectationVerdict,
+    GpuDevice, GpuRole, GpuSnapshot, ModeRequest, OutputKind, OutputState, PowerState,
+    ReconcileReport,
 };

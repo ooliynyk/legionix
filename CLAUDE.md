@@ -29,6 +29,21 @@ Dependency rule: UI crates depend on core; core depends only on hal; hal
 depends on nothing in-repo. Never the reverse. Cross-crate features route
 writes through `legionixd`.
 
+**Action boundary:** one user-visible hardware or lifecycle action maps to one
+daemon API method. The GUI is a client: it sends intent and renders the
+structured result. Any multi-step recovery, locking, capability checks,
+rollback and authoritative read-back belong to the core domain behind that
+one daemon method, never to a sequence of lower-level calls in the GUI.
+
+**Layer boundary:** keep dependencies pointing inward. Slint renders
+presentation state and emits intent; the GUI client/presenter maps it to the
+daemon's application API; daemon methods authorize, serialize and delegate;
+core owns use cases and domain policy over ports; HAL implements mechanical
+adapters only. A lower layer never imports, calls back into, or formats for a
+higher layer. Cross-layer results are typed request/response models, not
+UI-ready strings or leaked paths/commands. Depend on ports at the domain
+boundary and keep framework/D-Bus/UI concerns at their outer adapters.
+
 One authority per hardware fact. Exactly one module composes each verdict the
 user can read; every other layer forwards it verbatim. Telemetry is
 presentation and never becomes a verdict — two pages once described the same

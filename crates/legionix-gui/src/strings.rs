@@ -89,6 +89,12 @@ pub fn ui_text(lang: Lang) -> UiText {
         gpu_mode_auto: s("system.gpu_mode_auto", lang),
         gpu_mode_dgpu_only: s("system.gpu_mode_dgpu_only", lang),
         gpu_mode_sending: s("system.gpu_mode_sending", lang),
+        enable_discrete_graphics: s("system.enable_discrete_graphics", lang),
+        enable_discrete_graphics_running: s("system.enable_discrete_graphics_running", lang),
+        dgpu_enable_complete: s("system.dgpu_enable_complete", lang),
+        dgpu_enable_reboot_required: s("system.dgpu_enable_reboot_required", lang),
+        dgpu_enable_partial: s("system.dgpu_enable_partial", lang),
+        dgpu_enable_failed: s("system.dgpu_enable_failed", lang),
         deactivate_dgpu: s("system.deactivate_dgpu", lang),
         dgpu_consumers: s("system.dgpu_consumers", lang),
         dgpu_system_consumers: s("system.dgpu_system_consumers", lang),
@@ -114,8 +120,8 @@ pub fn ui_text(lang: Lang) -> UiText {
         dgpu_close_all_confirm: s("system.dgpu_close_all_confirm", lang),
         dgpu_close_warning: s("system.dgpu_close_warning", lang),
         dgpu_copy_command: s("system.dgpu_copy_command", lang),
-        dgpu_show_command: s("system.dgpu_show_command", lang),
-        dgpu_hide_command: s("system.dgpu_hide_command", lang),
+        dgpu_details: s("system.dgpu_details", lang),
+        dgpu_hide_details: s("system.dgpu_hide_details", lang),
         dgpu_refresh_holders: s("system.dgpu_refresh_holders", lang),
         dgpu_close: s("system.dgpu_close", lang),
         dgpu_value_unavailable: s("system.dgpu_value_unavailable", lang),
@@ -214,7 +220,6 @@ pub fn ui_text(lang: Lang) -> UiText {
         capacity: s("card.capacity", lang),
         read: s("card.read", lang),
         write: s("card.write", lang),
-        activity: s("card.activity", lang),
         cooling: s("card.cooling", lang),
         applied: s("card.applied", lang),
         applied_tick_hint: s("attr.applied_tick", lang),
@@ -704,7 +709,11 @@ mod tests {
         app.set_active_preset_name("Gaming".into());
         app.set_active_preset_has_tray_color(true);
         app.set_active_preset_tray_color(slint::Color::from_rgb_u8(0x8B, 0x6F, 0xB0));
-        app.window().set_size(PhysicalSize::new(980, 900));
+        // Storage now belongs to the telemetry grid ahead of the action
+        // section. Give this geometry-only test enough viewport height to
+        // instantiate both dashboard selectors without altering production
+        // scroll behaviour.
+        app.window().set_size(PhysicalSize::new(980, 1_400));
         slint::platform::update_timers_and_animations();
 
         let power = ElementHandle::find_by_element_id(&app, "DashboardPage::profile-combo")

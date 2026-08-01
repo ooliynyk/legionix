@@ -7,7 +7,8 @@
   <!-- Read-only Status, Telemetry, ProfileTunables and GpuState do not require
        authorization. DetailedDgpuConsumers is caller-scoped and authorized
        because it includes process details. GPU mutations (RequestGpuMode, ReconcileGpu,
-       ReprobeGpuDevices, DeactivateDgpu and SetNvidiaFramebufferBootVgaOnly),
+       ReprobeGpuDevices, EnableDiscreteGraphics, DeactivateDgpu and
+       SetNvidiaFramebufferBootVgaOnly),
        ApplyProfileTunables and the
        other daemon writes use this one existing manage action. -->
   <action id="dev.legionix.manage">

@@ -30,7 +30,7 @@ use legionix_core::firmware::events::{EventSource, FirmwareEvent};
 use legionix_core::i18n::Lang;
 use legionix_core::t;
 use legionix_core::{
-    GuiConfig, attributes, client,
+    GuiConfig, attributes,
     gui_config::ProfileTarget,
     preset,
     profile::{ProfileInterface, allows_attribute_writes},
@@ -372,7 +372,7 @@ fn active_custom_target_from(store: &preset::Store) -> Result<ProfileTarget, Str
 }
 
 fn tray_sample() -> sensors::TraySample {
-    if let Some(proxy) = client::connect()
+    if let Some(proxy) = legionix_client::connect()
         && let Ok(json) = proxy.telemetry()
         && let Ok(snapshot) = serde_json::from_str::<sensors::Snapshot>(&json)
     {
@@ -445,7 +445,7 @@ fn spawn_firmware_event_listener(events: Sender<FirmwareEvent>) {
                 }
             };
             loop {
-                let event = match source.next() {
+                let event = match source.wait_next() {
                     Ok(event) => event,
                     Err(error) => {
                         log::debug!("firmware event source stopped: {error}");
@@ -860,7 +860,7 @@ fn failure_outcome_for(profile: &str) -> automation::SwitchOutcome {
 }
 
 fn switch_profile(request: &SwitchRequest) -> automation::SwitchOutcome {
-    let Some(proxy) = client::connect() else {
+    let Some(proxy) = legionix_client::connect() else {
         log::warn!("tray: daemon unreachable, cannot switch profile");
         return automation::SwitchOutcome::Failed;
     };

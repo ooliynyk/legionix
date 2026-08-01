@@ -516,6 +516,8 @@ export component AppWindow inherits Window {
     in property <[string]> gpu-mode-option-labels: [];
     in property <[image]> gpu-mode-option-icons: [];
     in property <bool> gpu-mode-switching: false;
+    in property <bool> can-enable-discrete-graphics: false;
+    in property <bool> discrete-graphics-enabling: false;
     in property <string> gpu-mode-detail: "";
     in property <bool> gpu-mode-detail-error: false;
     // Domain advisories, already localized. The UI renders them and adds no
@@ -550,6 +552,7 @@ export component AppWindow inherits Window {
     in-out property <string> dgpu-pending-close-token: "";
     in-out property <bool> dgpu-close-all-confirming: false;
     callback set-gpu-mode(int);
+    callback enable-discrete-graphics();
     callback deactivate-dgpu();
     callback open-dgpu-consumers-dialog();
     callback refresh-dgpu-consumers-dialog();
@@ -982,6 +985,8 @@ export component AppWindow inherits Window {
                 gpu-mode-option-labels: root.gpu-mode-option-labels;
                 gpu-mode-option-icons: root.gpu-mode-option-icons;
                 gpu-mode-switching: root.gpu-mode-switching;
+                can-enable-discrete-graphics: root.can-enable-discrete-graphics;
+                discrete-graphics-enabling: root.discrete-graphics-enabling;
                 gpu-mode-detail: root.gpu-mode-detail;
                 gpu-mode-detail-error: root.gpu-mode-detail-error;
                 gpu-advisories: root.gpu-advisories;
@@ -994,6 +999,7 @@ export component AppWindow inherits Window {
                 set-profile(p) => { root.set-profile(p); }
                 apply-preset(n) => { root.apply-stored-preset(n); }
                 set-gpu-mode(v) => { root.set-gpu-mode(v); }
+                enable-discrete-graphics => { root.enable-discrete-graphics(); }
                 set-conservation(v) => { root.set-conservation(v); }
                 set-rapid-charge(v) => { root.set-rapid-charge(v); }
                 set-fn-lock(v) => { root.set-fn-lock(v); }
@@ -1122,6 +1128,8 @@ export component AppWindow inherits Window {
                 gpu-mode-option-labels: root.gpu-mode-option-labels;
                 gpu-mode-option-icons: root.gpu-mode-option-icons;
                 gpu-mode-switching: root.gpu-mode-switching;
+                can-enable-discrete-graphics: root.can-enable-discrete-graphics;
+                discrete-graphics-enabling: root.discrete-graphics-enabling;
                 gpu-mode-detail: root.gpu-mode-detail;
                 gpu-mode-detail-error: root.gpu-mode-detail-error;
                 gpu-advisories: root.gpu-advisories;
@@ -1144,6 +1152,7 @@ export component AppWindow inherits Window {
                 dgpu-deactivation-supported: root.dgpu-deactivation-supported;
                 has-igpu: root.has-igpu;
                 set-gpu-mode(v) => { root.set-gpu-mode(v); }
+                enable-discrete-graphics => { root.enable-discrete-graphics(); }
                 reboot-system => { root.reboot-system(); }
                 deactivate-dgpu => { root.deactivate-dgpu(); }
                 set-nvidia-loaded(v) => { root.set-nvidia-loaded(v); }
@@ -1161,6 +1170,17 @@ export component AppWindow inherits Window {
                     root.dgpu-expanded-command-token = "";
                     root.dgpu-pending-close-token = "";
                     root.dgpu-close-all-confirming = false;
+                    root.open-dgpu-consumers-dialog();
+                }
+                force-close-dgpu-consumers => {
+                    root.dgpu-consumers-dialog-shown = true;
+                    root.dgpu-consumers-dialog-loading = true;
+                    root.dgpu-consumers-dialog-tab = 0;
+                    root.dgpu-expanded-command-token = "";
+                    root.dgpu-pending-close-token = "";
+                    // The existing Rust callback refetches the authoritative
+                    // closeable-app model before this confirmation is shown.
+                    root.dgpu-close-all-confirming = true;
                     root.open-dgpu-consumers-dialog();
                 }
             }

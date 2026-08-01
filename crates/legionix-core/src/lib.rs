@@ -14,8 +14,6 @@ pub const BUILD_VERSION: &str = env!("LEGIONIX_BUILD_VERSION");
 
 rust_i18n::i18n!("locales");
 
-#[cfg(feature = "client")]
-pub mod client;
 pub mod diagnostics;
 pub mod error;
 pub mod error_codes;
@@ -25,6 +23,7 @@ pub mod gui_config;
 pub mod i18n;
 pub mod labels;
 pub mod presets;
+pub mod profile_state;
 pub mod telemetry;
 
 pub use gui_config::GuiConfig;

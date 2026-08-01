@@ -177,12 +177,11 @@ export component GpuTelemetryCard inherits DomainCard {
     }
 }
 
-// A storage card keeps per-device facts together: physical capacity, device
-// temperature, recent I/O rate and active time. These are not filesystem
-// free-space or saturation estimates.
+// One compact card per physical disk. Filesystem capacity is shown only when
+// backend ancestry proves the mounted filesystems belong to that disk.
 export component StorageTelemetryCard inherits DomainCard {
     in property <UiText> t;
-    in property <[StorageEntry]> storage;
+    in property <StorageEntry> drive;
 
     VerticalLayout {
         padding: 14px;
@@ -190,50 +189,28 @@ export component StorageTelemetryCard inherits DomainCard {
         DomainHeader {
             icon-source: @image-url("../../assets/icons/hard-drive.svg");
             title: root.t.storage;
+            subtitle: root.drive.title;
         }
-        for drive[i] in root.storage : storage-entry := VerticalLayout {
-            min-width: 0px;
-            spacing: 8px;
-            if i > 0 : Rectangle {
-                height: 1px;
-                background: Theme.bg-track;
-            }
-            Text {
-                min-width: 0px;
-                text: drive.title;
-                color: Theme.text-primary;
-                font-size: Theme.font-body;
-                font-weight: 600;
-                overflow: elide;
-                accessible-label: drive.title;
-            }
-            MetricRow {
-                label: root.t.temperature;
-                value: drive.temperature;
-                unit: "°C";
-                fraction: drive.temperature-frac;
-            }
-            MetricRow {
-                label: root.t.capacity;
-                value: drive.capacity;
-                unit: drive.capacity-unit;
-            }
-            MetricRow {
-                label: root.t.read;
-                value: drive.read;
-                unit: drive.read-unit;
-            }
-            MetricRow {
-                label: root.t.write;
-                value: drive.write;
-                unit: drive.write-unit;
-            }
-            MetricRow {
-                label: root.t.activity;
-                value: drive.activity;
-                unit: "%";
-                fraction: drive.activity-frac;
-            }
+        capacity-meter := MetricRow {
+            label: root.t.capacity;
+            value: root.drive.capacity;
+            fraction: root.drive.capacity-frac;
+        }
+        utilization-meter := MetricRow {
+            label: root.t.utilization;
+            value: root.drive.utilization;
+            unit: "%";
+            fraction: root.drive.utilization-frac;
+        }
+        io-meter := MetricRow {
+            label: root.t.read + " / " + root.t.write;
+            value: root.drive.io;
+        }
+        MetricRow {
+            label: root.t.temperature;
+            value: root.drive.temperature;
+            unit: "°C";
+            fraction: root.drive.temperature-frac;
         }
     }
 }
@@ -253,6 +230,7 @@ export component DashboardTelemetry inherits VerticalLayout {
     in property <[FanEntry]> fans;
     in property <[TempEntry]> extra-temps;
     in property <[GpuEntry]> gpus;
+    in property <[StorageEntry]> storage;
     in property <string> battery;
     in property <string> ac-state;
     in property <string> cpu-model;
@@ -270,8 +248,8 @@ export component DashboardTelemetry inherits VerticalLayout {
     spacing: 14px;
 
     // One real two-column grid keeps every telemetry row on the same shared
-    // x boundaries: CPU/Cooling, the two GPU cards, then the RAM/Power group
-    // alongside System.
+    // x boundaries: CPU/Cooling, the two GPU cards, RAM/Power with System,
+    // then the equal adaptive storage cards.
     // Zero preferred widths prevent long hardware labels from moving the
     // divider differently in a later row.
     telemetry-grid := GridLayout {
@@ -516,9 +494,7 @@ export component DashboardTelemetry inherits VerticalLayout {
             }
         }
 
-        // System contains chassis and wireless temperatures. Per-device disk
-        // I/O lives in the separate Storage card below the action controls,
-        // so a long drive inventory cannot push those controls off screen.
+        // System contains chassis and wireless temperatures.
         system-card := DomainCard {
             row: 2;
             col: 1;
@@ -539,6 +515,24 @@ export component DashboardTelemetry inherits VerticalLayout {
                     unit: "°C";
                     fraction: t.fraction;
                 }
+            }
+        }
+
+        if root.storage.length > 0 : storage-row := HorizontalLayout {
+            row: 3;
+            col: 0;
+            colspan: 2;
+            min-width: 0px;
+            preferred-width: 0px;
+            horizontal-stretch: 1;
+            spacing: Theme.control-gap;
+            for drive[i] in root.storage : storage-card := StorageTelemetryCard {
+                min-width: 0px;
+                preferred-width: 0px;
+                horizontal-stretch: 1;
+                vertical-stretch: 1;
+                t: root.t;
+                drive: drive;
             }
         }
     }

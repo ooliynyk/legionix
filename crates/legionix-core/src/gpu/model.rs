@@ -100,6 +100,90 @@ pub struct DriverStatus {
     pub blocked_at_boot: bool,
 }
 
+/// Exact ownership of the NVIDIA display function for recovery decisions.
+/// A foreign binding is observed but never replaced by Legionix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiscreteDriverBinding {
+    Nvidia,
+    Unbound,
+    Foreign,
+    Unknown,
+}
+
+/// Fresh, authoritative evidence for the one-shot discrete graphics recovery.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiscreteRecoveryState {
+    pub observation_complete: bool,
+    pub firmware_mode: Option<GpuMode>,
+    pub managed_boot_blacklisted: bool,
+    pub foreign_boot_blacklisted: bool,
+    pub pending_mode: Option<GpuMode>,
+    pub boot_blacklisted: bool,
+    pub modules_loaded: Vec<String>,
+    pub binding: DiscreteDriverBinding,
+    pub nvidia_drm_available: bool,
+    pub enabled_now: bool,
+    pub recovery_required: bool,
+    /// Core-owned UI eligibility. False for ambiguous/missing NVIDIA
+    /// identity, foreign binding/boot policy, or an unrepairable firmware
+    /// transition; clients never reconstruct this gate.
+    pub can_enable_discrete_graphics: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum DiscreteRecoveryAction {
+    RestoreFirmwareMode { mode: GpuMode },
+    RemoveManagedBootBlacklist,
+    LoadNvidiaModules,
+    ReprobeNvidiaDevices,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiscreteRecoveryActionStatus {
+    Completed,
+    Failed,
+}
+
+/// Cause-level failures safe to present to a user. Mechanical adapter errors
+/// remain in daemon logs and never become display copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiscreteRecoveryFailure {
+    FirmwareModeUnavailable,
+    FirmwareModeRefused,
+    BootPolicyStillBlocksDriver,
+    ModulesUnavailable,
+    BindingUnavailable,
+    DrmUnavailable,
+    ObservationUnavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiscreteRecoveryActionResult {
+    pub action: DiscreteRecoveryAction,
+    pub status: DiscreteRecoveryActionStatus,
+    pub failure: Option<DiscreteRecoveryFailure>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiscreteRecoveryOutcome {
+    EnabledNow,
+    RebootRequired,
+    Partial,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiscreteRecoveryResult {
+    pub outcome: DiscreteRecoveryOutcome,
+    pub before: DiscreteRecoveryState,
+    pub after: DiscreteRecoveryState,
+    pub actions: Vec<DiscreteRecoveryActionResult>,
+}
+
 impl DriverStatus {
     pub fn loaded(&self) -> bool {
         !self.modules_loaded.is_empty()
@@ -373,6 +457,10 @@ pub struct GpuSnapshot {
     /// on the GPU selected as `boot_vga` for this boot.
     #[serde(default)]
     pub framebuffer_boot_vga_only: bool,
+    /// Authoritative recovery verdict. Optional on the wire so a new client
+    /// can still read a snapshot from an older daemon during an upgrade.
+    #[serde(default)]
+    pub discrete_recovery: Option<DiscreteRecoveryState>,
     pub expectation: Option<ModeExpectation>,
     /// `None` means removing the discrete driver is currently allowed.
     pub driver_removal_block: Option<DriverRemovalBlock>,

@@ -28,6 +28,8 @@
     <script type="module">
       import init, {
         audit_set_dgpu_dialog,
+        audit_set_dgpu_dialog_mode,
+        audit_set_graphics_recovery,
         audit_set_state,
         audit_set_settings_tab,
         audit_state_json,
@@ -60,6 +62,16 @@
         setDgpuDialog: (shown, tab = 0) =>
           safely(() => {
             audit_set_dgpu_dialog(shown, tab);
+            return true;
+          }, false),
+        setDgpuDialogMode: (mode) =>
+          safely(() => {
+            audit_set_dgpu_dialog_mode(mode);
+            return true;
+          }, false),
+        setGraphicsRecovery: (required, enabling = false) =>
+          safely(() => {
+            audit_set_graphics_recovery(required, enabling);
             return true;
           }, false),
         state: () => safely(

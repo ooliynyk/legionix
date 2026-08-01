@@ -46,7 +46,7 @@ impl EventSource {
     /// Block until the driver emits its next firmware notification, then
     /// normalize it into one internal Legionix event. Raw WMI details never
     /// escape this module.
-    pub fn next(&mut self) -> Result<FirmwareEvent> {
+    pub fn wait_next(&mut self) -> Result<FirmwareEvent> {
         let mut descriptor = libc::pollfd {
             fd: self.file.as_raw_fd(),
             events: libc::POLLPRI | libc::POLLERR,

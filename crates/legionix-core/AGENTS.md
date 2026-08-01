@@ -1,7 +1,6 @@
 # legionix-core — contract
 
-Sysfs/firmware access layer + shared state. No UI, no D-Bus service code
-(the `client` feature only provides the zbus proxy to `legionixd`).
+Sysfs/firmware access layer + shared state. No UI, D-Bus, or transport code.
 
 ## Owns
 
@@ -45,8 +44,7 @@ Sysfs/firmware access layer + shared state. No UI, no D-Bus service code
   complete so editing either translation invalidates Cargo's generated i18n
   output without requiring a clean build.
 - **No process assumptions**: core is linked into CLI, daemon, GUI and tray —
-  no blocking prompts, no GUI deps, no session-bus requirements outside the
-  `client` feature.
+  no blocking prompts, GUI deps, or session-bus requirements.
 - **Telemetry versus inventory**: high-frequency snapshots never walk
   `/proc/*/fd`. Explicit full-status refreshes may inventory dGPU consumers;
   hardware/process mutations must independently perform a fresh, fail-closed
@@ -80,6 +78,12 @@ Sysfs/firmware access layer + shared state. No UI, no D-Bus service code
   needs a restart records `/var/lib/legionix/gpu-expectation`
   (`version=1`, additive fields only) purely as post-boot evidence; it never
   re-applies anything.
+- **Profile-state domain**: `profile_state/` owns the complete Custom-profile
+  transaction over ports: validate the requested payload, capture rollback
+  state, switch profile, apply tunables before the fan curve, verify every
+  authoritative read-back, and roll back tunables → curve → profile on any
+  incomplete result. Transports may serialize this use case and invalidate
+  presentation caches, but must not reimplement or split its policy.
 - **Learned capabilities persist**: verified stable write-support verdicts
   belong in `GuiConfig.learned_capabilities`; transient transport/daemon
   failures must not become permanent unsupported flags.
