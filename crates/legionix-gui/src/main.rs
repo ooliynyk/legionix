@@ -546,10 +546,102 @@ mod layout_tests {
         lang: Lang,
     }
 
+    fn dashboard_gpu_fixture() -> Vec<GpuEntry> {
+        vec![
+            GpuEntry {
+                subtitle: "AMD Radeon 780M".into(),
+                status: "Active (D0)".into(),
+                active: true,
+                boot_vga: true,
+                freq: "210".into(),
+                util: "0.0".into(),
+                power: "2.4".into(),
+                temp: "42".into(),
+                vram_used: "512".into(),
+                vram_total: "8192".into(),
+                freq_frac: 0.1,
+                util_frac: 0.0,
+                temp_frac: 0.42,
+                vram_frac: 0.0625,
+                has_vram: true,
+            },
+            GpuEntry {
+                subtitle: "NVIDIA GeForce RTX 4060 Laptop GPU".into(),
+                status: "Active now — iGPU-only policy selected".into(),
+                active: true,
+                boot_vga: false,
+                freq: "210".into(),
+                util: "0.0".into(),
+                power: "2.4".into(),
+                temp: "42".into(),
+                vram_used: "512".into(),
+                vram_total: "8192".into(),
+                freq_frac: 0.1,
+                util_frac: 0.0,
+                temp_frac: 0.42,
+                vram_frac: 0.0625,
+                has_vram: true,
+            },
+        ]
+    }
+
+    fn gpu_card_width(app: &AppWindow, case: LayoutCase) -> f32 {
+        let mut cards: Vec<_> =
+            ElementHandle::find_by_element_id(app, "DashboardTelemetry::gpu-card").collect();
+        cards.sort_by(|left, right| {
+            left.absolute_position()
+                .x
+                .total_cmp(&right.absolute_position().x)
+        });
+        assert_eq!(
+            cards.len(),
+            2,
+            "expected two repeated GPU cards for {case:?}"
+        );
+
+        let left_position = cards[0].absolute_position();
+        let left_size = cards[0].size();
+        let right_position = cards[1].absolute_position();
+        let right_size = cards[1].size();
+        let row = ElementHandle::find_by_element_id(app, "DashboardTelemetry::gpu-row")
+            .next()
+            .expect("Dashboard did not expose the GPU card row");
+        let row_position = row.absolute_position();
+        let row_size = row.size();
+        assert!(
+            (left_size.width - right_size.width).abs() <= 0.5,
+            "GPU cards must split width equally for {case:?}: left={}, right={}",
+            left_size.width,
+            right_size.width
+        );
+        assert!(
+            (left_size.height - right_size.height).abs() <= 0.5,
+            "GPU cards must share row height for {case:?}: left={}, right={}",
+            left_size.height,
+            right_size.height
+        );
+        assert!(
+            left_position.x + left_size.width <= right_position.x + 0.5,
+            "GPU cards overlap for {case:?}"
+        );
+        assert!(
+            (left_position.x - row_position.x).abs() <= 0.5
+                && (right_position.x + right_size.width - (row_position.x + row_size.width)).abs()
+                    <= 0.5,
+            "GPU cards must fill their adaptive row for {case:?}"
+        );
+        assert!(
+            right_position.x + right_size.width <= app.get_layout_viewport_width() + 0.5,
+            "GPU cards overflow the dashboard viewport for {case:?}"
+        );
+        left_size.width
+    }
+
     fn assert_dashboard_telemetry_fits(app: &AppWindow, case: LayoutCase) {
         app.set_page(0);
         app.set_t(strings::ui_text(case.lang));
         app.set_text_scale(case.text_scale);
+        app.set_gpus(ModelRc::new(VecModel::from(dashboard_gpu_fixture())));
         app.window()
             .dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged {
                 scale_factor: case.display_scale,
@@ -564,6 +656,7 @@ mod layout_tests {
             app.get_dashboard_action_layout_ok(),
             "dashboard telemetry layout failed for {case:?}"
         );
+        gpu_card_width(app, case);
     }
 
     fn assert_performance_toolbar_fits(app: &AppWindow, case: LayoutCase) {
@@ -1164,6 +1257,38 @@ mod layout_tests {
     }
 
     #[test]
+    fn gpu_cards_share_one_adaptive_dashboard_row() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = AppWindow::new().expect("create headless AppWindow");
+        app.show().expect("show sized headless AppWindow");
+
+        let narrow = LayoutCase {
+            width: 780,
+            height: 900,
+            display_scale: 1.25,
+            text_scale: 1.4,
+            lang: Lang::Uk,
+        };
+        assert_dashboard_telemetry_fits(&app, narrow);
+        let narrow_width = gpu_card_width(&app, narrow);
+        assert!(
+            !app.get_dashboard_gpu_cards_stacked(),
+            "GPU cards must not become a vertical dashboard stack"
+        );
+
+        let wide = LayoutCase {
+            width: 1100,
+            ..narrow
+        };
+        assert_dashboard_telemetry_fits(&app, wide);
+        let wide_width = gpu_card_width(&app, wide);
+        assert!(
+            wide_width > narrow_width + 100.0,
+            "GPU cards did not grow with the available dashboard width: narrow={narrow_width}, wide={wide_width}"
+        );
+    }
+
+    #[test]
     fn headless_layout_and_installer_journal_regressions() {
         i_slint_backend_testing::init_no_event_loop();
         let app = AppWindow::new().expect("create headless AppWindow");
@@ -1222,32 +1347,7 @@ mod layout_tests {
         assert_eq!(app.get_fan_curve_visible_point_count(), 10);
         app.set_dgpu_consumers_text("browser compositor IDE compute-worker video-encoder".into());
         app.set_system_dgpu_consumers_text("display-manager compositor background-service".into());
-        let gpu = |subtitle: &str, status: &str, active: bool, boot_vga: bool| GpuEntry {
-            subtitle: subtitle.into(),
-            status: status.into(),
-            active,
-            boot_vga,
-            freq: "210".into(),
-            util: "0.0".into(),
-            power: "2.4".into(),
-            temp: "42".into(),
-            vram_used: "512".into(),
-            vram_total: "8192".into(),
-            freq_frac: 0.1,
-            util_frac: 0.0,
-            temp_frac: 0.42,
-            vram_frac: 0.0625,
-            has_vram: true,
-        };
-        app.set_gpus(ModelRc::new(VecModel::from(vec![
-            gpu("AMD Radeon 780M", "Active (D0)", true, true),
-            gpu(
-                "NVIDIA GeForce RTX 4060 Laptop GPU",
-                "Active now — iGPU-only policy selected",
-                true,
-                false,
-            ),
-        ])));
+        app.set_gpus(ModelRc::new(VecModel::from(dashboard_gpu_fixture())));
         app.show().expect("show headless AppWindow");
         app.set_t(strings::ui_text(Lang::En));
         app.window().set_size(PhysicalSize::new(980, 1400));

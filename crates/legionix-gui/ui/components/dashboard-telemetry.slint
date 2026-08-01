@@ -210,7 +210,7 @@ export component DashboardTelemetry inherits VerticalLayout {
     out property <bool> gpu-cards-stacked: false;
     out property <bool> gpu-cards-fit:
         root.gpus.length < 2
-        || root.width >= 2 * 264px + Theme.control-gap;
+        || gpu-row.preferred-width <= gpu-row.width;
 
     spacing: 14px;
 
@@ -234,12 +234,18 @@ export component DashboardTelemetry inherits VerticalLayout {
                 if root.has-cpu-power : MetricRow { label: root.t.power-w; value: root.cpu-power; unit: "W"; }
             }
         }
-        HorizontalLayout {
-            spacing: 12px;
-            alignment: center;
-            for g[i] in root.gpus : GpuTelemetryCard {
+        gpu-row := HorizontalLayout {
+            min-width: 0px;
+            horizontal-stretch: 1;
+            spacing: Theme.control-gap;
+            // Do not centre content-sized GPU cards. Equal zero preferred
+            // widths let the row split every available pixel evenly, just
+            // like the paired dashboard cards below it.
+            for g[i] in root.gpus : gpu-card := GpuTelemetryCard {
                 min-width: 0px;
+                preferred-width: 0px;
                 horizontal-stretch: 1;
+                vertical-stretch: 1;
                 t: root.t;
                 gpu: g;
             }
