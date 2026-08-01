@@ -13,4 +13,7 @@ pub mod modules;
 pub mod pci;
 pub mod telemetry;
 
-pub use telemetry::{GpuKind, GpuTelemetry, discover, discover_with_nvidia_metrics};
+pub use telemetry::{
+    GpuKind, GpuTelemetry, clear_gpu_power_limit_cache, discover, discover_with_nvidia_metrics,
+    invalidate_gpu_power_limit_cache,
+};

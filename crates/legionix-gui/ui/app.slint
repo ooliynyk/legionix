@@ -1,6 +1,6 @@
 import { Slider, ComboBox, Switch, ScrollView, Palette } from "std-widgets.slint";
 import {
-    AppRuleRow, AttrRow, InfoRow, UiText, FanEntry, TempEntry, GpuEntry, DgpuConsumerEntry,
+    AppRuleRow, AttrRow, InfoRow, UiText, FanEntry, TempEntry, GpuEntry, StorageEntry, DgpuConsumerEntry,
     FanCurvePoint, NoticeEntry,
 } from "types.slint";
 import { Theme } from "theme.slint";
@@ -106,6 +106,7 @@ export component AppWindow inherits Window {
     in property <[FanEntry]> fans: [];
     in property <[TempEntry]> extra-temps: [];
     in property <[GpuEntry]> gpus: [];
+    in property <[StorageEntry]> storage: [];
     in property <string> ac-state: "—";
     in property <string> battery: "—";
     in property <string> bat-status: "—";
@@ -127,11 +128,15 @@ export component AppWindow inherits Window {
     in property <string> cpu-util: "—";
     in property <string> cpu-power: "—";
     in property <bool> has-cpu-power: false;
+    in property <float> cpu-power-frac: -1;
     in property <string> mem-used: "—";
     in property <string> mem-total: "—";
+    in property <string> mem-temp: "—";
+    in property <bool> has-mem-temp: false;
     in property <string> cpu-model: "";
     in property <float> cpu-util-frac: 0;
     in property <float> mem-frac: 0;
+    in property <float> mem-temp-frac: -1;
     in property <float> battery-frac: 0;
     in property <float> cpu-temp-frac: 0;
     in property <float> fan-frac: 0;
@@ -925,18 +930,23 @@ export component AppWindow inherits Window {
                 cpu-temp: root.cpu-temp;
                 fans: root.fans;
                 extra-temps: root.extra-temps;
+                storage: root.storage;
                 battery: root.battery;
                 ac-state: root.ac-state;
                 cpu-freq: root.cpu-freq;
                 cpu-util: root.cpu-util;
                 cpu-power: root.cpu-power;
                 has-cpu-power: root.has-cpu-power;
+                cpu-power-frac: root.cpu-power-frac;
                 gpus: root.gpus;
                 mem-used: root.mem-used;
                 mem-total: root.mem-total;
+                mem-temp: root.mem-temp;
+                has-mem-temp: root.has-mem-temp;
                 cpu-model: root.cpu-model;
                 cpu-util-frac: root.cpu-util-frac;
                 mem-frac: root.mem-frac;
+                mem-temp-frac: root.mem-temp-frac;
                 battery-frac: root.battery-frac;
                 cpu-temp-frac: root.cpu-temp-frac;
                 fan-frac: root.fan-frac;

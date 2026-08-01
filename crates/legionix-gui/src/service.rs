@@ -12,7 +12,7 @@ use legionix_core::i18n::Lang;
 use legionix_core::profile::ProfileInterface;
 use legionix_core::{attributes, baseline, client, labels, preset, sensors, system, t};
 
-use crate::{AppWindow, AttrRow, FanEntry, GpuEntry, InfoRow, TempEntry};
+use crate::{AppWindow, AttrRow, FanEntry, GpuEntry, InfoRow, StorageEntry, TempEntry};
 
 fn fmt(v: Option<i64>) -> SharedString {
     v.map(|x| x.to_string())
@@ -24,6 +24,56 @@ fn fmt_f(v: Option<f32>) -> SharedString {
     v.map(|x| format!("{x:.1}"))
         .unwrap_or_else(|| "\u{2014}".into())
         .into()
+}
+
+/// Format a physical byte quantity with an IEC unit. Rates and capacity share
+/// this presentation helper, but their source facts remain distinct.
+fn fmt_binary_bytes(value: Option<u64>, per_second: bool) -> (SharedString, SharedString) {
+    let Some(value) = value else {
+        return ("—".into(), "".into());
+    };
+    if value == 0 {
+        return ("0".into(), if per_second { "B/s" } else { "B" }.into());
+    }
+
+    const UNITS: &[(u64, &str)] = &[
+        (1_u64 << 40, "TiB"),
+        (1_u64 << 30, "GiB"),
+        (1_u64 << 20, "MiB"),
+        (1_u64 << 10, "KiB"),
+        (1, "B"),
+    ];
+    let (divisor, unit) = UNITS
+        .iter()
+        .find(|(divisor, _)| value >= *divisor)
+        .copied()
+        .expect("bytes unit table includes 1 B");
+    let rendered = value as f64 / divisor as f64;
+    let number = if rendered < 10.0 {
+        format!("{rendered:.1}")
+    } else {
+        format!("{rendered:.0}")
+    };
+    let suffix = if per_second {
+        format!("{unit}/s")
+    } else {
+        unit.to_string()
+    };
+    (number.into(), suffix.into())
+}
+
+/// A bar is meaningful only when both the instantaneous reading and its
+/// authoritative ceiling are present. Unknown state hides the bar instead of
+/// turning it into a zero-percent claim.
+fn fraction_of_limit(current: Option<f32>, limit: Option<f32>) -> f32 {
+    match (current, limit) {
+        (Some(current), Some(limit))
+            if current.is_finite() && limit.is_finite() && current >= 0.0 && limit > 0.0 =>
+        {
+            (current / limit).clamp(0.0, 1.0)
+        }
+        _ => -1.0,
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -263,8 +313,11 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
     app.set_cpu_util(fmt_f(snap.cpu_util_pct));
     app.set_cpu_power(fmt_f(snap.cpu_power_w));
     app.set_has_cpu_power(snap.cpu_power_w.is_some());
+    app.set_cpu_power_frac(fraction_of_limit(snap.cpu_power_w, snap.cpu_power_limit_w));
     app.set_mem_used(fmt_f(snap.mem_used_gib));
     app.set_mem_total(fmt_f(snap.mem_total_gib));
+    app.set_mem_temp(fmt(snap.memory_temp_c));
+    app.set_has_mem_temp(snap.memory_temp_c.is_some());
 
     // ── Battery details ─────────────────────────────────────────────
     let lang = crate::i18n::effective_lang();
@@ -372,6 +425,11 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
         _ => 0.0,
     };
     app.set_mem_frac(mem_frac);
+    app.set_mem_temp_frac(
+        snap.memory_temp_c
+            .map(|value| (value as f32 / 100.0).clamp(0.0, 1.0))
+            .unwrap_or(-1.0),
+    );
     let displayed_fans: Vec<(i64, Option<&sensors::FanReading>)> = if snap.fan_readings.is_empty() {
         snap.fans.iter().copied().map(|rpm| (rpm, None)).collect()
     } else {
@@ -439,6 +497,53 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
         .collect();
     app.set_extra_temps(ModelRc::new(VecModel::from(extra_temp_entries)));
 
+    // Storage uses raw block-device counters and controller temperatures, not
+    // filesystem free space or an invented saturation percentage. A first
+    // sample intentionally shows unknown rates until a trustworthy delta is
+    // available.
+    let storage_entries: Vec<StorageEntry> = snap
+        .storage
+        .iter()
+        .enumerate()
+        .map(|(index, drive)| {
+            let (capacity, capacity_unit) = fmt_binary_bytes(Some(drive.capacity_bytes), false);
+            let (read, read_unit) = fmt_binary_bytes(drive.read_bytes_per_sec, true);
+            let (write, write_unit) = fmt_binary_bytes(drive.write_bytes_per_sec, true);
+            let activity_fraction = drive
+                .active_time_fraction
+                .filter(|value| value.is_finite() && *value >= 0.0)
+                .map(|value| value.clamp(0.0, 1.0));
+            StorageEntry {
+                title: drive
+                    .model
+                    .as_deref()
+                    .filter(|model| !model.trim().is_empty())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| {
+                        format!("{} {}", t!("card.storage", locale = lang.code()), index + 1)
+                    })
+                    .into(),
+                temperature: fmt(drive.temperature_c),
+                capacity,
+                capacity_unit,
+                read,
+                read_unit,
+                write,
+                write_unit,
+                activity: activity_fraction
+                    .map(|value| format!("{:.0}", value * 100.0))
+                    .unwrap_or_else(|| "—".into())
+                    .into(),
+                activity_frac: activity_fraction.unwrap_or(-1.0),
+                temperature_frac: drive
+                    .temperature_c
+                    .map(|value| (value as f32 / 100.0).clamp(0.0, 1.0))
+                    .unwrap_or(-1.0),
+            }
+        })
+        .collect();
+    app.set_storage(ModelRc::new(VecModel::from(storage_entries)));
+
     // One DomainCard per GPU. Put the firmware-selected boot VGA first, then
     // keep the discrete card ahead of the integrated card. Do not rely on
     // PCI/DRM enumeration order, which changes with boot topology.
@@ -498,6 +603,7 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
                     (Some(u), Some(t)) if t > 0 => (u as f32 / t as f32).clamp(0.0, 1.0),
                     _ => 0.0,
                 },
+                power_frac: fraction_of_limit(g.power_w, g.power_limit_w),
                 has_vram: g.vram_total_mb.is_some(),
             }
         })
@@ -1384,9 +1490,29 @@ mod tests {
 
     use super::{
         GpuRuntimeState, battery_power_is_active, camera_privacy_state, fan_curve_presentation,
-        fan_display_label, gpu_runtime_state, gpu_sort_key, reconcile_preset_selection,
-        validate_profile_state_response,
+        fan_display_label, fmt_binary_bytes, fraction_of_limit, gpu_runtime_state, gpu_sort_key,
+        reconcile_preset_selection, validate_profile_state_response,
     };
+
+    #[test]
+    fn power_fraction_requires_an_authoritative_positive_limit() {
+        assert_eq!(fraction_of_limit(Some(42.0), Some(80.0)), 0.525);
+        assert_eq!(fraction_of_limit(Some(120.0), Some(80.0)), 1.0);
+        assert_eq!(fraction_of_limit(Some(1.0), None), -1.0);
+        assert_eq!(fraction_of_limit(None, Some(80.0)), -1.0);
+        assert_eq!(fraction_of_limit(Some(1.0), Some(0.0)), -1.0);
+        assert_eq!(fraction_of_limit(Some(f32::NAN), Some(80.0)), -1.0);
+    }
+
+    #[test]
+    fn storage_quantities_keep_zero_rate_distinct_from_unknown() {
+        assert_eq!(fmt_binary_bytes(Some(0), true), ("0".into(), "B/s".into()));
+        assert_eq!(
+            fmt_binary_bytes(Some(1_073_741_824), false),
+            ("1.0".into(), "GiB".into())
+        );
+        assert_eq!(fmt_binary_bytes(None, true), ("—".into(), "".into()));
+    }
 
     #[test]
     fn battery_power_is_hidden_while_idle_or_full() {

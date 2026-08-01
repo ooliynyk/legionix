@@ -102,6 +102,63 @@ impl Service {
             .filter(|(at, _)| at.elapsed() < TELEMETRY_CACHE_TTL)
             .map(|(_, snapshot)| snapshot.clone())
     }
+
+    fn invalidate_power_limit_telemetry(&self) {
+        invalidate_power_limit_telemetry(&self.telemetry_cache);
+    }
+}
+
+fn invalidate_power_limit_telemetry(telemetry_cache: &Mutex<TelemetryCache>) {
+    invalidate_telemetry_snapshot(telemetry_cache);
+    sensors::clear_cpu_power_limit_cache();
+    legionix_core::firmware::gpu::clear_gpu_power_limit_cache();
+}
+
+fn invalidate_gpu_power_limit_telemetry(telemetry_cache: &Mutex<TelemetryCache>) {
+    invalidate_telemetry_snapshot(telemetry_cache);
+    legionix_core::firmware::gpu::clear_gpu_power_limit_cache();
+}
+
+fn invalidate_telemetry_snapshot(telemetry_cache: &Mutex<TelemetryCache>) {
+    let mut cache = telemetry_cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    cache.telemetry = None;
+}
+
+fn refresh_cpu_power_limit_cache() -> Result<(String, Option<f32>), String> {
+    let iface = ProfileInterface::discover().map_err(|error| error.to_string())?;
+    let profile = iface.current().map_err(|error| error.to_string())?;
+    let limit = if profile == "custom" {
+        let attributes = attributes::list().map_err(|error| error.to_string())?;
+        sensors::cache_authoritative_cpu_power_limit(&profile, &attributes, &[])
+    } else {
+        let tunables = profile_tuning::list().map_err(|error| error.to_string())?;
+        sensors::cache_authoritative_cpu_power_limit(&profile, &[], &tunables)
+    };
+    let verified_profile = iface.current().map_err(|error| error.to_string())?;
+    if verified_profile != profile {
+        sensors::clear_cpu_power_limit_cache();
+        return Err(format!(
+            "platform profile changed during CPU limit read: before={profile}; after={verified_profile}"
+        ));
+    }
+    Ok((profile, limit))
+}
+
+fn refresh_cpu_power_limit_cache_best_effort(context: &str) {
+    match refresh_cpu_power_limit_cache() {
+        Ok((_, Some(watts))) => {
+            log::debug!("CPU power-limit cache refreshed: context={context}; watts={watts}")
+        }
+        Ok((_, None)) => log::debug!(
+            "CPU power-limit cache unavailable: context={context}; authoritative PL1 missing or ambiguous"
+        ),
+        Err(error) => {
+            sensors::clear_cpu_power_limit_cache();
+            log::debug!("CPU power-limit cache refresh failed: context={context}; error={error}");
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -554,6 +611,7 @@ fn confirmed_ac_online() -> Result<(), String> {
 
 fn apply_profile_state_locked(
     mutation_lock: Arc<Mutex<()>>,
+    telemetry_cache: Arc<Mutex<TelemetryCache>>,
     profile: String,
     attrs: BTreeMap<String, i64>,
     curve: Option<[u8; 10]>,
@@ -597,6 +655,7 @@ fn apply_profile_state_locked(
         None
     };
     let profile_changed = before_profile != profile;
+    invalidate_power_limit_telemetry(&telemetry_cache);
     if profile_changed && let Err(error) = iface.set(&profile) {
         let mut rollback = Vec::new();
         if iface.current().ok().as_deref() != Some(before_profile.as_str()) {
@@ -616,6 +675,7 @@ fn apply_profile_state_locked(
             "rollback": rollback,
         })
         .to_string();
+        refresh_cpu_power_limit_cache_best_effort("apply-profile-state profile refusal");
         log::warn!("D-Bus ApplyProfileState result: {response}");
         return Ok(response);
     }
@@ -648,6 +708,9 @@ fn apply_profile_state_locked(
                     "rollback": rollback,
                 })
                 .to_string();
+                refresh_cpu_power_limit_cache_best_effort(
+                    "apply-profile-state fan snapshot rollback",
+                );
                 log::warn!("D-Bus ApplyProfileState result: {response}");
                 return Ok(response);
             }
@@ -765,6 +828,11 @@ fn apply_profile_state_locked(
         "rollback": rollback,
     })
     .to_string();
+    refresh_cpu_power_limit_cache_best_effort(if applied {
+        "apply-profile-state verified"
+    } else {
+        "apply-profile-state rollback/read-back"
+    });
     if applied {
         log::info!("D-Bus ApplyProfileState result: {response}");
     } else {
@@ -793,12 +861,31 @@ impl Service {
         // this lock the JSON can combine pre-change GPU topology with
         // post-change module or firmware state.
         let _mutation = self.lock_mutations()?;
+        invalidate_telemetry_snapshot(&self.telemetry_cache);
+        sensors::clear_cpu_power_limit_cache();
         let iface = ProfileInterface::discover().map_err(to_fdo)?;
+        let profile = iface.current().map_err(to_fdo)?;
+        let attributes = attributes::list().unwrap_or_default();
+        if profile == "custom" {
+            sensors::cache_authoritative_cpu_power_limit(&profile, &attributes, &[]);
+        } else {
+            let tunables = profile_tuning::list().unwrap_or_default();
+            sensors::cache_authoritative_cpu_power_limit(&profile, &[], &tunables);
+        }
+        let sensor_snapshot = sensors::snapshot().map_err(to_fdo)?;
+        let verified_profile = iface.current().map_err(to_fdo)?;
+        if verified_profile != profile {
+            invalidate_telemetry_snapshot(&self.telemetry_cache);
+            sensors::clear_cpu_power_limit_cache();
+            return Err(fdo::Error::Failed(format!(
+                "platform profile changed during status: before={profile}; after={verified_profile}"
+            )));
+        }
         let value = serde_json::json!({
-            "profile": iface.current().map_err(to_fdo)?,
+            "profile": profile,
             "choices": iface.choices,
-            "sensors": sensors::snapshot().map_err(to_fdo)?,
-            "attributes": attributes::list().unwrap_or_default(),
+            "sensors": sensor_snapshot,
+            "attributes": attributes,
         });
         Ok(value.to_string())
     }
@@ -846,11 +933,15 @@ impl Service {
                 fdo::Error::InvalidArgs(format!("bad profile tunables JSON: {error}"))
             })?;
         let mutation_lock = Arc::clone(&self.mutation_lock);
+        let telemetry_cache = Arc::clone(&self.telemetry_cache);
         blocking::unblock(move || {
             let _mutation = mutation_lock
                 .lock()
                 .map_err(|_| fdo::Error::Failed("hardware mutation lock poisoned".into()))?;
-            let applied = profile_tuning::apply(requested).map_err(to_fdo)?;
+            invalidate_power_limit_telemetry(&telemetry_cache);
+            let result = profile_tuning::apply(requested).map_err(to_fdo);
+            refresh_cpu_power_limit_cache_best_effort("apply-profile-tunables read-back");
+            let applied = result?;
             serde_json::to_string(&applied).map_err(|error| fdo::Error::Failed(error.to_string()))
         })
         .await
@@ -873,7 +964,9 @@ impl Service {
         if profile == "custom" {
             confirmed_ac_online().map_err(fdo::Error::Failed)?;
         }
+        self.invalidate_power_limit_telemetry();
         let result = iface.set(&profile).map_err(to_fdo);
+        refresh_cpu_power_limit_cache_best_effort("set-profile read-back");
         match &result {
             Ok(()) => log::info!("D-Bus SetProfile result: profile={profile}; applied=true"),
             Err(e) => {
@@ -913,8 +1006,11 @@ impl Service {
             )));
         }
         let mutation_lock = Arc::clone(&self.mutation_lock);
-        blocking::unblock(move || apply_profile_state_locked(mutation_lock, profile, attrs, curve))
-            .await
+        let telemetry_cache = Arc::clone(&self.telemetry_cache);
+        blocking::unblock(move || {
+            apply_profile_state_locked(mutation_lock, telemetry_cache, profile, attrs, curve)
+        })
+        .await
     }
 
     async fn set_attribute(
@@ -926,7 +1022,9 @@ impl Service {
         self.authorize(&header).await?;
         let _mutation = self.lock_mutations()?;
         log::info!("D-Bus SetAttribute request: name={name}; value={value}");
+        self.invalidate_power_limit_telemetry();
         let result = attributes::set(&name, value).map_err(to_fdo);
+        refresh_cpu_power_limit_cache_best_effort("set-attribute read-back");
         match &result {
             Ok(()) => log::info!("D-Bus SetAttribute result: name={name}; applied=true"),
             Err(e) => {
@@ -1169,10 +1267,12 @@ impl Service {
             .ok_or_else(|| fdo::Error::InvalidArgs(format!("bad gpu_mode {mode}")))?;
         log::info!("D-Bus RequestGpuMode accepted: raw={mode}; mode={requested:?}");
         let mutation_lock = Arc::clone(&self.mutation_lock);
+        let telemetry_cache = Arc::clone(&self.telemetry_cache);
         let outcome = blocking::unblock(move || {
             let _mutation = mutation_lock
                 .lock()
                 .map_err(|_| "hardware mutation lock poisoned".to_string())?;
+            invalidate_gpu_power_limit_telemetry(&telemetry_cache);
             gpu_service().request_mode(requested)
         })
         .await;
@@ -1191,10 +1291,12 @@ impl Service {
     async fn reconcile_gpu(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<String> {
         self.authorize(&header).await?;
         let mutation_lock = Arc::clone(&self.mutation_lock);
+        let telemetry_cache = Arc::clone(&self.telemetry_cache);
         let report = blocking::unblock(move || {
             let _mutation = mutation_lock
                 .lock()
                 .map_err(|_| "hardware mutation lock poisoned".to_string())?;
+            invalidate_gpu_power_limit_telemetry(&telemetry_cache);
             Ok::<_, String>(gpu_service().reconcile_boot())
         })
         .await
@@ -1212,11 +1314,13 @@ impl Service {
     async fn reprobe_gpu_devices(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<String> {
         self.authorize(&header).await?;
         let mutation_lock = Arc::clone(&self.mutation_lock);
+        let telemetry_cache = Arc::clone(&self.telemetry_cache);
         log::info!("D-Bus ReprobeGpuDevices request");
         let result = blocking::unblock(move || {
             let _mutation = mutation_lock
                 .lock()
                 .map_err(|_| "hardware mutation lock poisoned".to_string())?;
+            invalidate_gpu_power_limit_telemetry(&telemetry_cache);
             gpu_service().reprobe_devices()
         })
         .await;
@@ -1235,11 +1339,13 @@ impl Service {
     async fn deactivate_dgpu(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
         self.authorize(&header).await?;
         let mutation_lock = Arc::clone(&self.mutation_lock);
+        let telemetry_cache = Arc::clone(&self.telemetry_cache);
         log::info!("D-Bus DeactivateDgpu request");
         let result = blocking::unblock(move || {
             let _mutation = mutation_lock
                 .lock()
                 .map_err(|_| "hardware mutation lock poisoned".to_string())?;
+            invalidate_gpu_power_limit_telemetry(&telemetry_cache);
             gpu_service().deactivate_discrete()
         })
         .await;
@@ -1257,11 +1363,13 @@ impl Service {
     async fn unload_nvidia_modules(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
         self.authorize(&header).await?;
         let mutation_lock = Arc::clone(&self.mutation_lock);
+        let telemetry_cache = Arc::clone(&self.telemetry_cache);
         log::info!("D-Bus UnloadNvidiaModules request");
         let result = blocking::unblock(move || {
             let _mutation = mutation_lock
                 .lock()
                 .map_err(|_| "hardware mutation lock poisoned".to_string())?;
+            invalidate_gpu_power_limit_telemetry(&telemetry_cache);
             gpu_service().set_driver_loaded(false)
         })
         .await;
@@ -1277,11 +1385,13 @@ impl Service {
     async fn load_nvidia_modules(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
         self.authorize(&header).await?;
         let mutation_lock = Arc::clone(&self.mutation_lock);
+        let telemetry_cache = Arc::clone(&self.telemetry_cache);
         log::info!("D-Bus LoadNvidiaModules request");
         let result = blocking::unblock(move || {
             let _mutation = mutation_lock
                 .lock()
                 .map_err(|_| "hardware mutation lock poisoned".to_string())?;
+            invalidate_gpu_power_limit_telemetry(&telemetry_cache);
             gpu_service().set_driver_loaded(true)
         })
         .await;
@@ -1302,11 +1412,13 @@ impl Service {
     ) -> fdo::Result<()> {
         self.authorize(&header).await?;
         let mutation_lock = Arc::clone(&self.mutation_lock);
+        let telemetry_cache = Arc::clone(&self.telemetry_cache);
         log::info!("D-Bus SetNvidiaBootBlacklisted request: enabled={enabled}");
         let result = blocking::unblock(move || {
             let _mutation = mutation_lock
                 .lock()
                 .map_err(|_| "hardware mutation lock poisoned".to_string())?;
+            invalidate_gpu_power_limit_telemetry(&telemetry_cache);
             gpu_service().set_driver_blocked_at_boot(enabled)
         })
         .await;
@@ -1331,11 +1443,13 @@ impl Service {
     ) -> fdo::Result<()> {
         self.authorize(&header).await?;
         let mutation_lock = Arc::clone(&self.mutation_lock);
+        let telemetry_cache = Arc::clone(&self.telemetry_cache);
         log::info!("D-Bus SetNvidiaFramebufferBootVgaOnly request: enabled={enabled}");
         let result = blocking::unblock(move || {
             let _mutation = mutation_lock
                 .lock()
                 .map_err(|_| "hardware mutation lock poisoned".to_string())?;
+            invalidate_gpu_power_limit_telemetry(&telemetry_cache);
             gpu_service().set_framebuffer_boot_vga_only(enabled)
         })
         .await;
@@ -1414,7 +1528,9 @@ impl Service {
             )));
         }
 
+        self.invalidate_power_limit_telemetry();
         let outcomes = apply_tunable_map(attrs);
+        refresh_cpu_power_limit_cache_best_effort("apply-tunables read-back");
         let response = serde_json::Value::Array(outcomes).to_string();
         log::info!("D-Bus ApplyTunables result: {response}");
         Ok(response)
@@ -1656,6 +1772,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     legionix_core::diagnostics::log_startup_inventory("legionixd");
+    refresh_cpu_power_limit_cache_best_effort("startup");
 
     zbus::block_on(async {
         let connection = connection::Connection::system().await?;

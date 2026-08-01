@@ -18,6 +18,8 @@ app:
 card:
   cpu: CPU
   gpu: GPU
+  ram: RAM
+  storage: Накопичувачі
   gpu_active: Активна (D0)
   gpu_suspended: Призупинена (D3)
   gpu_state_unknown: Runtime-стан змінюється або недоступний
@@ -34,6 +36,10 @@ card:
   used: Використано
   total: Всього
   temperature: Температура
+  capacity: Місткість
+  read: Читання
+  write: Запис
+  activity: Активність
   cooling: Охолодження
   fan_n: "Кулер %{n}"
   fan_cpu: Кулер CPU

@@ -1,10 +1,10 @@
 import { ScrollView } from "std-widgets.slint";
-import { UiText, FanEntry, TempEntry, GpuEntry, NoticeEntry } from "../types.slint";
+import { UiText, FanEntry, TempEntry, GpuEntry, StorageEntry, NoticeEntry } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { Tooltip } from "../tooltip.slint";
 import { Icon } from "../components/icon.slint";
 import { QuickActionCard, CenteredIcon } from "../components/quick-action-card.slint";
-import { DashboardTelemetry } from "../components/dashboard-telemetry.slint";
+import { DashboardTelemetry, StorageTelemetryCard } from "../components/dashboard-telemetry.slint";
 import { DashboardQuickToggles } from "../components/dashboard-quick-toggles.slint";
 import { GpuModeSelector } from "../components/gpu-mode-selector.slint";
 import { SolidDropdown } from "../components/solid-dropdown.slint";
@@ -18,11 +18,15 @@ export component DashboardPage inherits VerticalLayout {
     in property <string> cpu-util;
     in property <string> cpu-power;
     in property <bool> has-cpu-power: false;
+    in property <float> cpu-power-frac: -1;
     in property <string> mem-used;
     in property <string> mem-total;
+    in property <string> mem-temp;
+    in property <bool> has-mem-temp: false;
     in property <[FanEntry]> fans;
     in property <[TempEntry]> extra-temps;
     in property <[GpuEntry]> gpus;
+    in property <[StorageEntry]> storage;
     in property <string> battery;
     in property <string> ac-state;
     in property <string> profile;
@@ -39,6 +43,7 @@ export component DashboardPage inherits VerticalLayout {
     in property <int> profile-index;
     in property <float> cpu-util-frac;
     in property <float> mem-frac;
+    in property <float> mem-temp-frac: -1;
     in property <float> battery-frac;
     in property <float> cpu-temp-frac;
     in property <float> fan-frac;
@@ -95,12 +100,14 @@ export component DashboardPage inherits VerticalLayout {
 
     // ── Telemetry grid: CPU / GPUs / cooling / system / RAM+battery ──
     telemetry := DashboardTelemetry {
+        vertical-stretch: 0;
         t: root.t;
         cpu-temp: root.cpu-temp;
         cpu-freq: root.cpu-freq;
         cpu-util: root.cpu-util;
         cpu-power: root.cpu-power;
         has-cpu-power: root.has-cpu-power;
+        cpu-power-frac: root.cpu-power-frac;
         cpu-model: root.cpu-model;
         cpu-util-frac: root.cpu-util-frac;
         cpu-freq-frac: root.cpu-freq-frac;
@@ -110,7 +117,10 @@ export component DashboardPage inherits VerticalLayout {
         extra-temps: root.extra-temps;
         mem-used: root.mem-used;
         mem-total: root.mem-total;
+        mem-temp: root.mem-temp;
+        has-mem-temp: root.has-mem-temp;
         mem-frac: root.mem-frac;
+        mem-temp-frac: root.mem-temp-frac;
         battery: root.battery;
         battery-frac: root.battery-frac;
         ac-state: root.ac-state;
@@ -119,121 +129,122 @@ export component DashboardPage inherits VerticalLayout {
     // ── Power section — full-width stacked action rows ────────────────
     Text { text: root.t.power; color: Theme.text-primary; font-size: Theme.font-nav; font-weight: 700; overflow: elide; }
 
-    // Power Mode
-    QuickActionCard {
-        HorizontalLayout {
+    // Power mode and its effective Custom preset are one logical control.
+    // Keep their selectors in separate stacked rows so neither is squeezed at
+    // the supported narrow width, while their shared card makes the hierarchy
+    // clear and removes the duplicated active-preset label.
+    power-mode-card := QuickActionCard {
+        VerticalLayout {
             padding: 14px;
-            spacing: 14px;
-            CenteredIcon { source: @image-url("../../assets/icons/gauge.svg"); tint: Theme.accent; size: 18px; }
-            VerticalLayout {
-                spacing: 3px;
-                alignment: center;
-                horizontal-stretch: 1;
-                Text { text: root.t.platform-profile; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; overflow: elide; }
-                if root.profile == "custom" && root.active-preset-name != "" : Text {
-                    text: root.t.preset-active + ": " + root.active-preset-name;
-                    color: Theme.accent;
-                    font-size: Theme.font-small;
-                    overflow: elide;
+            spacing: Theme.control-gap;
+            HorizontalLayout {
+                spacing: 14px;
+                CenteredIcon { source: @image-url("../../assets/icons/gauge.svg"); tint: Theme.accent; size: 18px; }
+                VerticalLayout {
+                    min-width: 0px;
+                    spacing: 3px;
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Text { text: root.t.platform-profile; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; overflow: elide; }
+                    Text { text: root.t.platform-profile-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
                 }
-                Text { text: root.t.platform-profile-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
-            }
-            // Gear button: visible only when the current profile is "custom",
-            // opens the Performance page for tunable editing. Hover tooltip
-            // explains what the button does.
-            // custom only: firmware refuses attribute writes in max-power
-            // (EBUSY, verified on 16APH8), so the editor is pointless there.
-            if root.profile == "custom" : VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 0;
-                gear-btn := Rectangle {
-                    width: 32px;
-                    height: 32px;
-                    border-radius: 6px;
-                    background: gear-ta.has-hover ? Theme.bg-hover : transparent;
-                    Icon {
-                        source: @image-url("../../assets/icons/sliders-horizontal.svg");
-                        tint: Theme.text-secondary;
-                        size: 18px;
-                        x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
-                    }
-                    gear-ta := TouchArea {
-                        accessible-role: button;
-                        accessible-label: root.t.gear-hint;
-                        clicked => { root.open-perf-page(); }
-                        changed has-hover => {
-                            if (self.has-hover && root.t.gear-hint != "") {
-                                Tooltip.pending-text = root.t.gear-hint;
-                                Tooltip.danger = false;
-                                Tooltip.anchor-x = gear-btn.absolute-position.x;
-                                Tooltip.anchor-y = gear-btn.absolute-position.y;
-                                Tooltip.anchor-w = gear-btn.width;
-                                Tooltip.anchor-h = gear-btn.height;
-                            } else {
-                                Tooltip.pending-text = "";
+                // Gear button: visible only when the current profile is "custom",
+                // opens the Performance page for tunable editing. Hover tooltip
+                // explains what the button does.
+                // custom only: firmware refuses attribute writes in max-power
+                // (EBUSY, verified on 16APH8), so the editor is pointless there.
+                if root.profile == "custom" : VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+                    gear-btn := Rectangle {
+                        width: 32px;
+                        height: 32px;
+                        border-radius: 6px;
+                        background: gear-ta.has-hover ? Theme.bg-hover : transparent;
+                        Icon {
+                            source: @image-url("../../assets/icons/sliders-horizontal.svg");
+                            tint: Theme.text-secondary;
+                            size: 18px;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                        }
+                        gear-ta := TouchArea {
+                            accessible-role: button;
+                            accessible-label: root.t.gear-hint;
+                            clicked => { root.open-perf-page(); }
+                            changed has-hover => {
+                                if (self.has-hover && root.t.gear-hint != "") {
+                                    Tooltip.pending-text = root.t.gear-hint;
+                                    Tooltip.danger = false;
+                                    Tooltip.anchor-x = gear-btn.absolute-position.x;
+                                    Tooltip.anchor-y = gear-btn.absolute-position.y;
+                                    Tooltip.anchor-w = gear-btn.width;
+                                    Tooltip.anchor-h = gear-btn.height;
+                                } else {
+                                    Tooltip.pending-text = "";
+                                }
                             }
                         }
                     }
                 }
-            }
-            VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 0;
-                profile-combo := SolidDropdown {
-                    a11y-label: root.t.platform-profile;
-                    model: root.choices-display.length > 0 ? root.choices-display : root.choices;
-                    current-index: root.profile-index;
-                    selected(_, index) => { root.set-profile(root.choices[index]); }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+                    profile-combo := SolidDropdown {
+                        a11y-label: root.t.platform-profile;
+                        model: root.choices-display.length > 0 ? root.choices-display : root.choices;
+                        current-index: root.profile-index;
+                        selected(_, index) => { root.set-profile(root.choices[index]); }
+                    }
                 }
             }
-        }
-    }
 
-    // Presets are effective only in Custom. Keep this directly below the
-    // platform-profile control so the distinction between mode and preset is
-    // visible, while switching a preset remains a one-click action.
-    if root.profile == "custom" && root.presets.length > 0 : QuickActionCard {
-        HorizontalLayout {
-            padding: 14px;
-            spacing: 14px;
-            CenteredIcon {
-                source: @image-url("../../assets/icons/sliders-horizontal.svg");
-                tint: Theme.accent;
-                size: 18px;
+            if root.profile == "custom" && root.presets.length > 0 : Rectangle {
+                height: Theme.border-width;
+                background: Theme.border;
             }
-            VerticalLayout {
-                spacing: 3px;
-                alignment: center;
-                horizontal-stretch: 1;
-                Text {
-                    text: root.t.preset-active;
-                    color: Theme.text-primary;
-                    font-size: Theme.font-body;
-                    font-weight: 500;
-                    overflow: elide;
+
+            if root.profile == "custom" && root.presets.length > 0 : HorizontalLayout {
+                spacing: 14px;
+                CenteredIcon {
+                    source: @image-url("../../assets/icons/sliders-horizontal.svg");
+                    tint: Theme.accent;
+                    size: 18px;
                 }
-                Text {
-                    text: root.t.preset-quick-desc;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-small;
-                    wrap: word-wrap;
+                VerticalLayout {
+                    min-width: 0px;
+                    spacing: 3px;
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: root.t.preset-active;
+                        color: Theme.text-primary;
+                        font-size: Theme.font-body;
+                        font-weight: 500;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: root.t.preset-quick-desc;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-small;
+                        wrap: word-wrap;
+                    }
                 }
-            }
-            VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 0;
-                preset-combo := SolidDropdown {
-                    a11y-label: root.t.preset-active;
-                    model: root.presets;
-                    current-index: root.active-preset-index >= 0 ? root.active-preset-index : 0;
-                    enabled: !root.preset-applying;
-                    accented: root.active-preset-has-tray-color;
-                    accent: root.active-preset-tray-color;
-                    dark-accent-text: root.active-preset-dark-color-text;
-                    selected(name, index) => {
-                        if (index != root.active-preset-index) {
-                            root.apply-preset(name);
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+                    preset-combo := SolidDropdown {
+                        a11y-label: root.t.preset-active;
+                        model: root.presets;
+                        current-index: root.active-preset-index >= 0 ? root.active-preset-index : 0;
+                        enabled: !root.preset-applying;
+                        accented: root.active-preset-has-tray-color;
+                        accent: root.active-preset-tray-color;
+                        dark-accent-text: root.active-preset-dark-color-text;
+                        selected(name, index) => {
+                            if (index != root.active-preset-index) {
+                                root.apply-preset(name);
+                            }
                         }
                     }
                 }
@@ -329,12 +340,21 @@ export component DashboardPage inherits VerticalLayout {
                     set-gpu-mode(mode) => { root.set-gpu-mode(mode); }
                 }
             }
-            Text {
-                min-width: 0px;
-                text: root.t.gpu-mode-desc;
-                color: Theme.text-muted;
-                font-size: Theme.font-small;
-                wrap: word-wrap;
+            // Align the description with the title column above the GPU icon,
+            // instead of letting it start at the card edge. Keeping it in its
+            // own row also gives wrapped Ukrainian text a real measured height
+            // plus the card's bottom padding.
+            HorizontalLayout {
+                spacing: 14px;
+                Rectangle { width: 18px; }
+                Text {
+                    min-width: 0px;
+                    horizontal-stretch: 1;
+                    text: root.t.gpu-mode-desc;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
             }
             if root.gpu-mode-switching : SettingsNotice {
                 text: root.t.gpu-mode-sending;
@@ -369,6 +389,17 @@ export component DashboardPage inherits VerticalLayout {
         set-fn-lock(v) => { root.set-fn-lock(v); }
         set-usb-charging(v) => { root.set-usb-charging(v); }
         set-camera-privacy(v) => { root.set-camera-privacy(v); }
+    }
+
+    // Drive inventory is deliberately below the immediately actionable
+    // controls. It remains a full-width card so long model names and two
+    // I/O columns stay readable without expanding the compact dashboard grid.
+    if root.storage.length > 0 : storage-card := StorageTelemetryCard {
+        min-width: 0px;
+        horizontal-stretch: 1;
+        vertical-stretch: 0;
+        t: root.t;
+        storage: root.storage;
     }
 
     Rectangle { }

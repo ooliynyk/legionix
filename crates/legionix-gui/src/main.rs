@@ -535,7 +535,10 @@ mod layout_tests {
         ComponentHandle, LogicalPosition, LogicalSize, Model, ModelRc, PhysicalSize, VecModel,
     };
 
-    use crate::{AppWindow, AttrRow, FanCurvePoint, GpuEntry, InfoRow, NoticeEntry, strings};
+    use crate::{
+        AppWindow, AttrRow, FanCurvePoint, FanEntry, GpuEntry, InfoRow, NoticeEntry, StorageEntry,
+        TempEntry, strings,
+    };
 
     #[derive(Clone, Copy, Debug)]
     struct LayoutCase {
@@ -563,6 +566,7 @@ mod layout_tests {
                 util_frac: 0.0,
                 temp_frac: 0.42,
                 vram_frac: 0.0625,
+                power_frac: 0.12,
                 has_vram: true,
             },
             GpuEntry {
@@ -580,7 +584,69 @@ mod layout_tests {
                 util_frac: 0.0,
                 temp_frac: 0.42,
                 vram_frac: 0.0625,
+                power_frac: 0.12,
                 has_vram: true,
+            },
+        ]
+    }
+
+    fn dashboard_fan_fixture() -> Vec<FanEntry> {
+        vec![
+            FanEntry {
+                label: "CPU fan".into(),
+                rpm: "1,240".into(),
+                fraction: 0.31,
+            },
+            FanEntry {
+                label: "GPU fan".into(),
+                rpm: "1,180".into(),
+                fraction: 0.295,
+            },
+        ]
+    }
+
+    fn dashboard_temp_fixture() -> Vec<TempEntry> {
+        vec![
+            TempEntry {
+                label: "ACPI thermal zone".into(),
+                value: "38".into(),
+                fraction: 0.38,
+            },
+            TempEntry {
+                label: "Wi-Fi".into(),
+                value: "52".into(),
+                fraction: 0.52,
+            },
+        ]
+    }
+
+    fn dashboard_storage_fixture() -> Vec<StorageEntry> {
+        vec![
+            StorageEntry {
+                title: "Samsung SSD 990 PRO 2TB".into(),
+                temperature: "44".into(),
+                capacity: "1.8".into(),
+                capacity_unit: "TiB".into(),
+                read: "125".into(),
+                read_unit: "MiB/s".into(),
+                write: "16".into(),
+                write_unit: "MiB/s".into(),
+                activity: "24".into(),
+                activity_frac: 0.24,
+                temperature_frac: 0.44,
+            },
+            StorageEntry {
+                title: "WD Black SN850X 1TB".into(),
+                temperature: "61".into(),
+                capacity: "954".into(),
+                capacity_unit: "GiB".into(),
+                read: "—".into(),
+                read_unit: "".into(),
+                write: "—".into(),
+                write_unit: "".into(),
+                activity: "—".into(),
+                activity_frac: -1.0,
+                temperature_frac: 0.61,
             },
         ]
     }
@@ -640,11 +706,24 @@ mod layout_tests {
     fn assert_gpu_metric_order(app: &AppWindow, case: LayoutCase) {
         let mut cards: Vec<_> =
             ElementHandle::find_by_element_id(app, "DashboardTelemetry::gpu-card").collect();
+        let mut util_meters: Vec<_> =
+            ElementHandle::find_by_element_id(app, "GpuTelemetryCard::gpu-util-meter").collect();
+        let mut freq_meters: Vec<_> =
+            ElementHandle::find_by_element_id(app, "GpuTelemetryCard::gpu-freq-meter").collect();
+        let mut temp_meters: Vec<_> =
+            ElementHandle::find_by_element_id(app, "GpuTelemetryCard::gpu-temp-meter").collect();
         let mut vram_meters: Vec<_> =
             ElementHandle::find_by_element_id(app, "GpuTelemetryCard::gpu-vram-meter").collect();
         let mut power_meters: Vec<_> =
             ElementHandle::find_by_element_id(app, "GpuTelemetryCard::gpu-power-meter").collect();
-        for elements in [&mut cards, &mut vram_meters, &mut power_meters] {
+        for elements in [
+            &mut cards,
+            &mut util_meters,
+            &mut freq_meters,
+            &mut temp_meters,
+            &mut vram_meters,
+            &mut power_meters,
+        ] {
             elements.sort_by(|left, right| {
                 left.absolute_position()
                     .x
@@ -657,21 +736,60 @@ mod layout_tests {
             "fixture GPU cards must expose VRAM scales for {case:?}"
         );
         assert_eq!(
+            util_meters.len(),
+            cards.len(),
+            "fixture GPU cards must expose utilization scales for {case:?}"
+        );
+        assert_eq!(
+            freq_meters.len(),
+            cards.len(),
+            "fixture GPU cards must expose frequency scales for {case:?}"
+        );
+        assert_eq!(
+            temp_meters.len(),
+            cards.len(),
+            "fixture GPU cards must expose temperature scales for {case:?}"
+        );
+        assert_eq!(
             power_meters.len(),
             cards.len(),
             "every GPU card must expose a power row for {case:?}"
         );
 
-        for ((card, vram), power) in cards.iter().zip(vram_meters).zip(power_meters) {
+        for (((((card, util), freq), temp), vram), power) in cards
+            .iter()
+            .zip(util_meters)
+            .zip(freq_meters)
+            .zip(temp_meters)
+            .zip(vram_meters)
+            .zip(power_meters)
+        {
             let card_position = card.absolute_position();
             let card_size = card.size();
+            let util_position = util.absolute_position();
+            let freq_position = freq.absolute_position();
+            let temp_position = temp.absolute_position();
             let vram_position = vram.absolute_position();
             let power_position = power.absolute_position();
             let power_size = power.size();
             assert!(
-                vram_position.y < power_position.y,
-                "VRAM scale must appear before power for {case:?}"
+                util_position.y < freq_position.y
+                    && freq_position.y < temp_position.y
+                    && temp_position.y < vram_position.y
+                    && vram_position.y < power_position.y,
+                "GPU scales must be separate full-width rows in order for {case:?}"
             );
+            for meter in [util, freq, temp, vram, power] {
+                let position = meter.absolute_position();
+                let size = meter.size();
+                assert!(
+                    (position.x - card_position.x - 14.0).abs() <= 0.5
+                        && (position.x + size.width - (card_position.x + card_size.width - 14.0))
+                            .abs()
+                            <= 0.5,
+                    "GPU scale must use its card's full metric width for {case:?}"
+                );
+            }
             assert!(
                 (power_position.y + power_size.height
                     - (card_position.y + card_size.height - 14.0))
@@ -682,10 +800,193 @@ mod layout_tests {
         }
     }
 
+    fn assert_cpu_metric_rows(app: &AppWindow, case: LayoutCase) {
+        let cpu = ElementHandle::find_by_element_id(app, "DashboardTelemetry::cpu-card")
+            .next()
+            .expect("Dashboard did not expose the CPU card");
+        let util = ElementHandle::find_by_element_id(app, "DashboardTelemetry::cpu-util-meter")
+            .next()
+            .expect("Dashboard did not expose the CPU utilization scale");
+        let freq = ElementHandle::find_by_element_id(app, "DashboardTelemetry::cpu-freq-meter")
+            .next()
+            .expect("Dashboard did not expose the CPU frequency scale");
+        let temp = ElementHandle::find_by_element_id(app, "DashboardTelemetry::cpu-temp-meter")
+            .next()
+            .expect("Dashboard did not expose the CPU temperature scale");
+        let cpu_position = cpu.absolute_position();
+        let cpu_size = cpu.size();
+        let positions = [
+            util.absolute_position(),
+            freq.absolute_position(),
+            temp.absolute_position(),
+        ];
+        assert!(
+            positions[0].y < positions[1].y && positions[1].y < positions[2].y,
+            "CPU scales must be separate rows in order for {case:?}"
+        );
+        for meter in [util, freq, temp] {
+            let position = meter.absolute_position();
+            let size = meter.size();
+            assert!(
+                (position.x - cpu_position.x - 14.0).abs() <= 0.5
+                    && (position.x + size.width - (cpu_position.x + cpu_size.width - 14.0)).abs()
+                        <= 0.5,
+                "CPU scale must use its card's full metric width for {case:?}"
+            );
+        }
+    }
+
+    fn assert_dashboard_shared_columns(app: &AppWindow, case: LayoutCase) {
+        let cpu = ElementHandle::find_by_element_id(app, "DashboardTelemetry::cpu-card")
+            .next()
+            .expect("Dashboard did not expose the CPU card");
+        let cooling = ElementHandle::find_by_element_id(app, "DashboardTelemetry::cooling-card")
+            .next()
+            .expect("Dashboard did not expose the Cooling card");
+        let ram_power_group =
+            ElementHandle::find_by_element_id(app, "DashboardTelemetry::ram-power-group")
+                .next()
+                .expect("Dashboard did not expose the RAM and Power group");
+        let ram = ElementHandle::find_by_element_id(app, "DashboardTelemetry::ram-card")
+            .next()
+            .expect("Dashboard did not expose the RAM card");
+        let power = ElementHandle::find_by_element_id(app, "DashboardTelemetry::power-card")
+            .next()
+            .expect("Dashboard did not expose the Power card");
+        let system = ElementHandle::find_by_element_id(app, "DashboardTelemetry::system-card")
+            .next()
+            .expect("Dashboard did not expose the System card");
+        let mut system_metrics: Vec<_> =
+            ElementHandle::find_by_element_id(app, "DashboardTelemetry::system-metric").collect();
+        let mut gpu_cards: Vec<_> =
+            ElementHandle::find_by_element_id(app, "DashboardTelemetry::gpu-card").collect();
+        gpu_cards.sort_by(|left, right| {
+            left.absolute_position()
+                .x
+                .total_cmp(&right.absolute_position().x)
+        });
+        assert_eq!(
+            gpu_cards.len(),
+            2,
+            "shared dashboard columns require the two GPU fixture cards for {case:?}"
+        );
+
+        let left_cards = [&cpu, &gpu_cards[0], &ram_power_group, &ram, &power];
+        let right_cards = [&cooling, &gpu_cards[1], &system];
+        let left_position = left_cards[0].absolute_position();
+        let left_size = left_cards[0].size();
+        let right_position = right_cards[0].absolute_position();
+        let right_size = right_cards[0].size();
+        let gap = right_position.x - (left_position.x + left_size.width);
+        assert!(gap >= 0.0, "dashboard card columns overlap for {case:?}");
+        assert!(
+            (left_size.width - right_size.width).abs() <= 0.5,
+            "dashboard columns must have equal widths for {case:?}"
+        );
+        for card in left_cards {
+            let position = card.absolute_position();
+            let size = card.size();
+            assert!(
+                (position.x - left_position.x).abs() <= 0.5
+                    && (size.width - left_size.width).abs() <= 0.5,
+                "left dashboard column lost its shared boundary for {case:?}"
+            );
+        }
+        for card in right_cards {
+            let position = card.absolute_position();
+            let size = card.size();
+            assert!(
+                (position.x - right_position.x).abs() <= 0.5
+                    && (size.width - right_size.width).abs() <= 0.5,
+                "right dashboard column lost its shared boundary for {case:?}"
+            );
+            assert!(
+                position.x + size.width <= app.get_layout_viewport_width() + 0.5,
+                "dashboard right column overflows for {case:?}"
+            );
+        }
+        assert!(
+            (cpu.absolute_position().y - cooling.absolute_position().y).abs() <= 0.5
+                && (ram_power_group.absolute_position().y - system.absolute_position().y).abs()
+                    <= 0.5,
+            "Dashboard grid rows lost their shared top boundary for {case:?}"
+        );
+        let group_position = ram_power_group.absolute_position();
+        let group_size = ram_power_group.size();
+        let ram_position = ram.absolute_position();
+        let ram_size = ram.size();
+        let power_position = power.absolute_position();
+        let power_size = power.size();
+        let system_position = system.absolute_position();
+        let system_size = system.size();
+        assert!(
+            (ram_position.y - group_position.y).abs() <= 0.5
+                && power_position.y >= ram_position.y + ram_size.height,
+            "RAM and Power cards must remain separately stacked in their group for {case:?}"
+        );
+        assert!(
+            (power_position.y + power_size.height - (group_position.y + group_size.height)).abs()
+                <= 0.5,
+            "Power card must end at the RAM/Power group boundary for {case:?}"
+        );
+        assert!(
+            (system_position.y + system_size.height - (group_position.y + group_size.height)).abs()
+                <= 0.5,
+            "System card must span the full RAM/Power group height for {case:?}"
+        );
+        system_metrics.sort_by(|left, right| {
+            left.absolute_position()
+                .y
+                .total_cmp(&right.absolute_position().y)
+        });
+        assert_eq!(
+            system_metrics.len(),
+            dashboard_temp_fixture().len(),
+            "System must render every supplied temperature metric for {case:?}"
+        );
+        let mut previous_bottom = system_position.y;
+        for metric in system_metrics {
+            let position = metric.absolute_position();
+            let size = metric.size();
+            assert!(
+                size.width > 0.0
+                    && size.height > 0.0
+                    && position.x >= system_position.x - 0.5
+                    && position.x + size.width <= system_position.x + system_size.width + 0.5
+                    && position.y >= previous_bottom - 0.5
+                    && position.y + size.height <= system_position.y + system_size.height + 0.5,
+                "System metric must be visible inside the System card for {case:?}"
+            );
+            previous_bottom = position.y + size.height;
+        }
+    }
+
     fn assert_dashboard_telemetry_fits(app: &AppWindow, case: LayoutCase) {
         app.set_page(0);
         app.set_t(strings::ui_text(case.lang));
         app.set_text_scale(case.text_scale);
+        app.set_cpu_model("AMD Ryzen 7 7840HS with Radeon 780M Graphics".into());
+        app.set_cpu_util("12.5".into());
+        app.set_cpu_freq("3,850".into());
+        app.set_cpu_temp("56".into());
+        app.set_cpu_power("24.8".into());
+        app.set_has_cpu_power(true);
+        app.set_cpu_power_frac(0.38);
+        app.set_cpu_util_frac(0.125);
+        app.set_cpu_freq_frac(0.55);
+        app.set_cpu_temp_frac(0.56);
+        app.set_mem_used("12.8".into());
+        app.set_mem_total("30.7".into());
+        app.set_mem_temp("48".into());
+        app.set_has_mem_temp(true);
+        app.set_mem_frac(0.417);
+        app.set_mem_temp_frac(0.48);
+        app.set_battery("78".into());
+        app.set_battery_frac(0.78);
+        app.set_ac_state("Connected".into());
+        app.set_fans(ModelRc::new(VecModel::from(dashboard_fan_fixture())));
+        app.set_extra_temps(ModelRc::new(VecModel::from(dashboard_temp_fixture())));
+        app.set_storage(ModelRc::new(VecModel::from(dashboard_storage_fixture())));
         app.set_gpus(ModelRc::new(VecModel::from(dashboard_gpu_fixture())));
         app.window()
             .dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged {
@@ -702,7 +1003,18 @@ mod layout_tests {
             "dashboard telemetry layout failed for {case:?}"
         );
         gpu_card_width(app, case);
+        // Slint's testing backend virtualizes children outside a ScrollView
+        // viewport. Width is already checked at the requested short height;
+        // enlarge only the inspection viewport before asserting the complete
+        // vertically scrollable telemetry grid and every supplied metric.
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::Resized {
+                size: LogicalSize::new(case.width as f32, case.height.max(1_600) as f32),
+            });
+        slint::platform::update_timers_and_animations();
         assert_gpu_metric_order(app, case);
+        assert_cpu_metric_rows(app, case);
+        assert_dashboard_shared_columns(app, case);
     }
 
     fn assert_performance_toolbar_fits(app: &AppWindow, case: LayoutCase) {
@@ -950,6 +1262,10 @@ mod layout_tests {
         app.set_has_camera_privacy(true);
         app.set_camera_privacy(true);
         app.set_camera_privacy_enabled(false);
+        // The semantic assertion is independent of first-screen placement;
+        // give the test backend a viewport large enough to realize the
+        // scrollable quick-toggle card.
+        app.window().set_size(PhysicalSize::new(780, 1_600));
         app.show().expect("show headless AppWindow");
         slint::platform::update_timers_and_animations();
 

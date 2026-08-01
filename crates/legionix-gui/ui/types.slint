@@ -73,7 +73,24 @@ export struct GpuEntry {
     util-frac: float,
     temp-frac: float,
     vram-frac: float,
+    power-frac: float,
     has-vram: bool,
+}
+
+// Per physical storage device. Missing sensor/rate evidence remains visibly
+// unavailable instead of being substituted with a guessed value.
+export struct StorageEntry {
+    title: string,
+    temperature: string,
+    capacity: string,
+    capacity-unit: string,
+    read: string,
+    read-unit: string,
+    write: string,
+    write-unit: string,
+    activity: string,
+    activity-frac: float,
+    temperature-frac: float,
 }
 
 // A daemon-verified dGPU application record. The UI only sends its serialized
@@ -108,6 +125,8 @@ export struct UiText {
     open-settings: string,
     cpu: string,
     gpu: string,
+    ram: string,
+    storage: string,
     nvme: string,
     power: string,
     platform-profile: string,
@@ -280,6 +299,10 @@ export struct UiText {
     used: string,
     total: string,
     temperature: string,
+    capacity: string,
+    read: string,
+    write: string,
+    activity: string,
     cooling: string,
     applied: string,
     applied_tick_hint: string,

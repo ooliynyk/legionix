@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::os::unix::fs::FileExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -81,6 +81,16 @@ const PROBE_LOG_TRANSITION_LIMIT: u32 = 4;
 static FAN_SOURCE_STATE: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| Mutex::new(None));
 static TRAY_FAN_MAX_CACHE: LazyLock<Mutex<FanMaxCache>> =
     LazyLock::new(|| Mutex::new(FanMaxCache::default()));
+/// Authoritative configured CPU PL1, populated only by explicit daemon
+/// refreshes after profile/attribute provider read-back. Periodic telemetry
+/// must never turn this cache miss into firmware or profile I/O.
+static CPU_POWER_LIMIT_W: LazyLock<Mutex<Option<f32>>> = LazyLock::new(|| Mutex::new(None));
+static STORAGE_COUNTERS_LAST: LazyLock<Mutex<BTreeMap<String, StorageCounterSample>>> =
+    LazyLock::new(|| Mutex::new(BTreeMap::new()));
+
+const BLOCK_SECTOR_BYTES: u64 = 512;
+const STORAGE_RATE_MIN_INTERVAL: Duration = Duration::from_millis(100);
+const STORAGE_RATE_MAX_INTERVAL: Duration = Duration::from_secs(30);
 
 fn note_fan_source(source: &str, count: usize) {
     let state = format!("{source}; channels={count}");
@@ -270,6 +280,10 @@ pub struct GpuSnapshot {
     pub freq_mhz: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub power_w: Option<f32>,
+    /// Configured board power limit in watts, when an authoritative provider
+    /// has already populated the HAL cache.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power_limit_w: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub util_pct: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -290,6 +304,31 @@ pub struct GpuSnapshot {
     /// Firmware-selected boot display owner, when PCI sysfs exposes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boot_vga: Option<bool>,
+}
+
+/// Read-only telemetry for one physical NVMe or SCSI disk.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StorageSnapshot {
+    /// Kernel-reported WWID, falling back to the device serial when no WWID
+    /// exists. Devices without either identity are omitted.
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Capacity derived from `/sys/block/<device>/size`, whose unit is always
+    /// 512-byte sectors regardless of the device's logical block size.
+    pub capacity_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_bytes_per_sec: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub write_bytes_per_sec: Option<u64>,
+    /// Fraction of the sample interval during which the kernel's `io_ticks`
+    /// counter advanced. This is activity time, not a saturation verdict.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_time_fraction: Option<f32>,
+    /// Controller/drive temperature only when hwmon sysfs ancestry proves it
+    /// belongs to this block device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature_c: Option<i64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -349,6 +388,11 @@ pub struct Snapshot {
     /// Total CPU power in watts. This is measured energy consumption, not a
     /// configured PL1/PPT limit.
     pub cpu_power_w: Option<f32>,
+    /// Configured active-profile PL1/PPT limit. Unlike `cpu_power_w`, this is
+    /// a setting rather than measured consumption. It is a pure cached lookup
+    /// so high-frequency telemetry never probes profile/attribute providers.
+    #[serde(default)]
+    pub cpu_power_limit_w: Option<f32>,
     /// CPU-core-domain power in watts when the processor exposes a separate
     /// hardware energy counter. Package power includes additional SoC/I/O.
     #[serde(default)]
@@ -356,10 +400,17 @@ pub struct Snapshot {
     /// Every GPU present in the machine (one entry per iGPU/dGPU).
     #[serde(default)]
     pub gpus: Vec<GpuSnapshot>,
+    /// Physical NVMe and SCSI disks discovered under `/sys/block`.
+    #[serde(default)]
+    pub storage: Vec<StorageSnapshot>,
     #[serde(default)]
     pub mem_used_gib: Option<f32>,
     #[serde(default)]
     pub mem_total_gib: Option<f32>,
+    /// Hottest readable DIMM thermal sensor. Present only when the bound
+    /// hwmon driver itself identifies a JEDEC DIMM temperature source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_temp_c: Option<i64>,
     #[serde(default)]
     pub rapid_charge: Option<bool>,
     #[serde(default)]
@@ -451,11 +502,247 @@ fn hwmon_by_name<'a>(hwmons: &'a [&'a Hwmon], wanted: &str) -> Option<&'a Hwmon>
     hwmons.iter().copied().find(|h| h.name() == wanted)
 }
 
+fn is_acpi_hwmon_name(name: &str) -> bool {
+    name == "acpitz" || name.starts_with("acpitz_")
+}
+
+fn is_dimm_thermal_hwmon_name(name: &str) -> bool {
+    matches!(name, "spd5118" | "jc42")
+}
+
+/// Select the hottest valid DIMM reading across all authoritative chips.
+///
+/// `spd5118` and `jc42` are exact kernel hwmon driver names for DDR5 SPD-hub
+/// and JEDEC JC42 DIMM thermal sensors. We deliberately do not infer memory
+/// temperature from labels, I2C location, ACPI zones, or unrelated hwmon
+/// sources. Taking the maximum is deterministic and conservatively represents
+/// multiple populated DIMMs.
+fn select_memory_temp_c<'a>(
+    readings: impl IntoIterator<Item = (&'a str, Option<f64>)>,
+) -> Option<i64> {
+    readings
+        .into_iter()
+        .filter_map(|(source, value)| {
+            if !is_dimm_thermal_hwmon_name(source) {
+                return None;
+            }
+            let value = value?;
+            value.is_finite().then_some(value)
+        })
+        .max_by(f64::total_cmp)
+        .map(|value| value.round() as i64)
+}
+
+fn sample_memory_temp_c(hwmons: &[&Hwmon]) -> Option<i64> {
+    select_memory_temp_c(hwmons.iter().flat_map(|hwmon| {
+        hwmon.temps().values().map(move |sensor| {
+            (
+                hwmon.name(),
+                sensor
+                    .read_input()
+                    .ok()
+                    .map(|temperature| temperature.as_degrees_celsius()),
+            )
+        })
+    }))
+}
+
 /// First `temp1_input` value on the given hwmon, in whole degrees Celsius.
 fn temp1_c(hwmon: &Hwmon) -> Option<i64> {
     let (_, sensor) = hwmon.temps().iter().next()?;
     let temp = sensor.read_input().ok()?;
     Some(temp.as_degrees_celsius().round() as i64)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct StorageCounters {
+    diskseq: u64,
+    read_sectors: u64,
+    write_sectors: u64,
+    io_ticks_ms: u64,
+}
+
+#[derive(Clone, Debug)]
+struct StorageCounterSample {
+    at: Instant,
+    counters: StorageCounters,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct StorageRates {
+    read_bytes_per_sec: u64,
+    write_bytes_per_sec: u64,
+    active_time_fraction: f32,
+}
+
+struct StorageObservation {
+    snapshot: StorageSnapshot,
+    counters: Option<StorageCounters>,
+}
+
+fn read_trimmed(path: &Path) -> Option<String> {
+    let value = std::fs::read_to_string(path).ok()?;
+    let value = value.trim();
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
+fn parse_block_stat(raw: &str, diskseq: u64) -> Option<StorageCounters> {
+    let fields = raw
+        .split_whitespace()
+        .map(str::parse::<u64>)
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .ok()?;
+    (fields.len() >= 10).then(|| StorageCounters {
+        diskseq,
+        read_sectors: fields[2],
+        write_sectors: fields[6],
+        io_ticks_ms: fields[9],
+    })
+}
+
+fn storage_byte_rate(delta_sectors: u64, elapsed: Duration) -> Option<u64> {
+    let bytes = u128::from(delta_sectors).checked_mul(u128::from(BLOCK_SECTOR_BYTES))?;
+    let nanos = elapsed.as_nanos();
+    let per_second = bytes.checked_mul(1_000_000_000)?.checked_div(nanos)?;
+    u64::try_from(per_second).ok()
+}
+
+fn storage_rates(
+    previous: StorageCounters,
+    current: StorageCounters,
+    elapsed: Duration,
+) -> Option<StorageRates> {
+    if previous.diskseq != current.diskseq
+        || !(STORAGE_RATE_MIN_INTERVAL..=STORAGE_RATE_MAX_INTERVAL).contains(&elapsed)
+    {
+        return None;
+    }
+    let read_sectors = current.read_sectors.checked_sub(previous.read_sectors)?;
+    let write_sectors = current.write_sectors.checked_sub(previous.write_sectors)?;
+    let io_ticks_ms = current.io_ticks_ms.checked_sub(previous.io_ticks_ms)?;
+    let elapsed_ms = elapsed.as_secs_f64() * 1_000.0;
+    let active_time_fraction = (io_ticks_ms as f64 / elapsed_ms).clamp(0.0, 1.0) as f32;
+    Some(StorageRates {
+        read_bytes_per_sec: storage_byte_rate(read_sectors, elapsed)?,
+        write_bytes_per_sec: storage_byte_rate(write_sectors, elapsed)?,
+        active_time_fraction,
+    })
+}
+
+fn storage_rates_since(
+    previous: Option<&StorageCounterSample>,
+    current: StorageCounters,
+    now: Instant,
+) -> Option<StorageRates> {
+    let previous = previous?;
+    storage_rates(previous.counters, current, now.duration_since(previous.at))
+}
+
+fn stable_storage_id(path: &Path) -> Option<String> {
+    for (kind, relative) in [
+        ("wwid", "wwid"),
+        ("wwid", "device/wwid"),
+        ("serial", "device/serial"),
+    ] {
+        if let Some(value) = read_trimmed(&path.join(relative)) {
+            return Some(format!("{kind}:{value}"));
+        }
+    }
+    None
+}
+
+fn storage_temperature_c(path: &Path, device_name: &str, hwmons: &[&Hwmon]) -> Option<i64> {
+    let wanted_hwmon = if device_name.starts_with("nvme") {
+        "nvme"
+    } else {
+        "drivetemp"
+    };
+    let block_path = path.canonicalize().ok()?;
+    hwmons.iter().find_map(|hwmon| {
+        if hwmon.name() != wanted_hwmon {
+            return None;
+        }
+        let hwmon_device = hwmon.path().join("device").canonicalize().ok()?;
+        (block_path.starts_with(&hwmon_device) || hwmon_device.starts_with(&block_path))
+            .then(|| temp1_c(hwmon))
+            .flatten()
+    })
+}
+
+fn storage_observations(root: &Path, hwmons: &[&Hwmon]) -> Vec<StorageObservation> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut paths = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .collect::<Vec<PathBuf>>();
+    paths.sort();
+    paths
+        .into_iter()
+        .filter_map(|path| {
+            let device_name = path.file_name()?.to_str()?;
+            if !device_name.starts_with("nvme") && !device_name.starts_with("sd") {
+                return None;
+            }
+            let id = stable_storage_id(&path)?;
+            let capacity_sectors = read_trimmed(&path.join("size"))?.parse::<u64>().ok()?;
+            let capacity_bytes = capacity_sectors.checked_mul(BLOCK_SECTOR_BYTES)?;
+            let model = read_trimmed(&path.join("device/model"));
+            let temperature_c = storage_temperature_c(&path, device_name, hwmons);
+            let counters = read_trimmed(&path.join("diskseq"))
+                .and_then(|value| value.parse::<u64>().ok())
+                .zip(read_trimmed(&path.join("stat")))
+                .and_then(|(diskseq, stat)| parse_block_stat(&stat, diskseq));
+            Some(StorageObservation {
+                snapshot: StorageSnapshot {
+                    id,
+                    model,
+                    capacity_bytes,
+                    read_bytes_per_sec: None,
+                    write_bytes_per_sec: None,
+                    active_time_fraction: None,
+                    temperature_c,
+                },
+                counters,
+            })
+        })
+        .collect()
+}
+
+fn sample_storage(hwmons: &[&Hwmon]) -> Vec<StorageSnapshot> {
+    let mut observations = storage_observations(Path::new("/sys/block"), hwmons);
+    let now = Instant::now();
+    let Ok(mut previous_by_id) = STORAGE_COUNTERS_LAST.lock() else {
+        return observations
+            .into_iter()
+            .map(|observation| observation.snapshot)
+            .collect();
+    };
+    let previous = std::mem::take(&mut *previous_by_id);
+    for observation in &mut observations {
+        let Some(current) = observation.counters else {
+            continue;
+        };
+        if let Some(rates) =
+            storage_rates_since(previous.get(&observation.snapshot.id), current, now)
+        {
+            observation.snapshot.read_bytes_per_sec = Some(rates.read_bytes_per_sec);
+            observation.snapshot.write_bytes_per_sec = Some(rates.write_bytes_per_sec);
+            observation.snapshot.active_time_fraction = Some(rates.active_time_fraction);
+        }
+        previous_by_id.insert(
+            observation.snapshot.id.clone(),
+            StorageCounterSample {
+                at: now,
+                counters: current,
+            },
+        );
+    }
+    observations
+        .into_iter()
+        .map(|observation| observation.snapshot)
+        .collect()
 }
 
 fn read_cpu_freq_mhz() -> Option<i64> {
@@ -706,6 +993,7 @@ fn sample_gpus(query_nvidia_metrics: bool) -> Vec<GpuSnapshot> {
             model: g.model(),
             freq_mhz: g.freq_mhz(),
             power_w: g.power_w(),
+            power_limit_w: g.power_limit_w(),
             util_pct: g.util_pct(),
             temp_c: g.temp_c(),
             vram_used_mb: g.vram_used_mb(),
@@ -718,8 +1006,8 @@ fn sample_gpus(query_nvidia_metrics: bool) -> Vec<GpuSnapshot> {
 }
 
 /// Pick out "interesting" temperatures the top-of-dashboard cards don't
-/// already surface: the ACPI thermal zone, Wi-Fi module, SSDs (both NVMe extras
-/// beyond the top-level nvme_temp_c, and any SATA drives via drivetemp).
+/// already surface: the ACPI thermal zone and Wi-Fi module. Physical-drive
+/// temperatures live in `Snapshot::storage`, which preserves disk identity.
 /// We deliberately skip k10temp / coretemp / amdgpu / nvidia / yogafan /
 /// legionix — they belong to the CPU / GPU / fan panels.
 fn sample_extra_temps(hwmons: &[&Hwmon]) -> Vec<TempEntry> {
@@ -729,7 +1017,10 @@ fn sample_extra_temps(hwmons: &[&Hwmon]) -> Vec<TempEntry> {
     // label stays "acpi" rather than guessing "chassis". Labels are i18n
     // keys resolved on the GUI side, so the daemon stays locale-agnostic
     // (systemd runs it under C locale by default).
-    if let Some(h) = hwmon_by_name(hwmons, "acpitz")
+    if let Some(h) = hwmons
+        .iter()
+        .copied()
+        .find(|h| is_acpi_hwmon_name(h.name()))
         && let Some(c) = temp1_c(h)
     {
         out.push(TempEntry {
@@ -751,34 +1042,6 @@ fn sample_extra_temps(hwmons: &[&Hwmon]) -> Vec<TempEntry> {
                 c,
             });
             break;
-        }
-    }
-    // Every NVMe drive — take the composite (first sensor) which the
-    // spec defines as the hottest of the die/controller/media triple,
-    // so a single label per drive is enough for a dashboard glance.
-    let mut nvme_idx = 1;
-    for h in hwmons {
-        if h.name() == "nvme"
-            && let Some(c) = temp1_c(h)
-        {
-            out.push(TempEntry {
-                label: format!("nvme:{nvme_idx}"),
-                c,
-            });
-            nvme_idx += 1;
-        }
-    }
-    // SATA drives via the standard `drivetemp` in-tree module.
-    let mut sata_idx = 1;
-    for h in hwmons {
-        if h.name() == "drivetemp"
-            && let Some(c) = temp1_c(h)
-        {
-            out.push(TempEntry {
-                label: format!("drive:{sata_idx}"),
-                c,
-            });
-            sata_idx += 1;
         }
     }
     out
@@ -1148,6 +1411,81 @@ impl SnapshotScope {
     }
 }
 
+#[derive(Clone, Copy)]
+struct CpuPowerLimitCandidate<'a> {
+    profile: &'a str,
+    name: &'a str,
+    current_w: f64,
+}
+
+fn select_cpu_power_limit_w(
+    active_profile: &str,
+    custom: &[CpuPowerLimitCandidate<'_>],
+    standard: &[CpuPowerLimitCandidate<'_>],
+) -> Option<f32> {
+    let candidates = if active_profile == "custom" {
+        custom
+    } else {
+        standard
+    };
+    let mut matches = candidates
+        .iter()
+        .filter(|candidate| candidate.profile == active_profile && candidate.name == "ppt_pl1_spl");
+    let candidate = matches.next()?;
+    if matches.next().is_some() || !candidate.current_w.is_finite() || candidate.current_w <= 0.0 {
+        return None;
+    }
+    let watts = candidate.current_w as f32;
+    (watts.is_finite() && watts > 0.0).then_some(watts)
+}
+
+/// Replace the cached configured CPU limit from one verified authoritative
+/// inventory. Custom uses only firmware-attribute `current`; every other
+/// profile uses only the unique matching standard-profile tunable `current`.
+pub fn cache_authoritative_cpu_power_limit(
+    active_profile: &str,
+    custom_attributes: &[crate::attributes::Attribute],
+    standard_tunables: &[crate::profile_tuning::ProfileTunable],
+) -> Option<f32> {
+    let custom = custom_attributes
+        .iter()
+        .map(|attribute| CpuPowerLimitCandidate {
+            profile: "custom",
+            name: &attribute.name,
+            current_w: attribute.current as f64,
+        })
+        .collect::<Vec<_>>();
+    let standard = standard_tunables
+        .iter()
+        .map(|tunable| CpuPowerLimitCandidate {
+            profile: &tunable.profile,
+            name: &tunable.name,
+            current_w: tunable.current as f64,
+        })
+        .collect::<Vec<_>>();
+    let selected = select_cpu_power_limit_w(active_profile, &custom, &standard);
+    let mut cached = CPU_POWER_LIMIT_W
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *cached = selected;
+    selected
+}
+
+/// Invalidate configured CPU-limit telemetry before a mutation can make the
+/// authoritative provider state diverge from the last verified read-back.
+pub fn clear_cpu_power_limit_cache() {
+    let mut cached = CPU_POWER_LIMIT_W
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *cached = None;
+}
+
+fn cached_cpu_power_limit_w() -> Option<f32> {
+    *CPU_POWER_LIMIT_W
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Complete inventory for explicit status/diagnostics refreshes.
 pub fn snapshot() -> Result<Snapshot> {
     snapshot_with_scope(SnapshotScope::Full)
@@ -1190,10 +1528,12 @@ fn snapshot_with_scope(scope: SnapshotScope) -> Result<Snapshot> {
     let (package_power_w, core_power_w) = sample_cpu_power_w();
     snap.cpu_power_w = package_power_w;
     snap.cpu_core_power_w = core_power_w;
+    snap.cpu_power_limit_w = cached_cpu_power_limit_w();
 
     let (mem_used, mem_total) = sample_mem();
     snap.mem_used_gib = mem_used;
     snap.mem_total_gib = mem_total;
+    snap.memory_temp_c = sample_memory_temp_c(&hwmons);
 
     snap.rapid_charge = observe_optional_firmware_probe(
         "ideapad_laptop.rapid_charge",
@@ -1213,6 +1553,7 @@ fn snapshot_with_scope(scope: SnapshotScope) -> Result<Snapshot> {
     );
 
     snap.extra_temps = sample_extra_temps(&hwmons);
+    snap.storage = sample_storage(&hwmons);
 
     if crate::firmware::wmi_bridge::available() {
         snap.fan_curve = observe_firmware_probe(
@@ -1303,6 +1644,137 @@ mod tray_cache_tests {
     }
 
     #[test]
+    fn acpi_temperature_accepts_kernel_disambiguated_hwmon_names() {
+        assert!(is_acpi_hwmon_name("acpitz"));
+        assert!(is_acpi_hwmon_name("acpitz_0"));
+        assert!(is_acpi_hwmon_name("acpitz_platform"));
+        assert!(!is_acpi_hwmon_name("acpitz0"));
+        assert!(!is_acpi_hwmon_name("acpi"));
+    }
+
+    #[test]
+    fn memory_temperature_uses_only_exact_dimm_thermal_sources() {
+        assert_eq!(
+            select_memory_temp_c([
+                ("k10temp", Some(91.0)),
+                ("acpitz", Some(83.0)),
+                ("spd5118", Some(47.4)),
+                ("jc42", Some(51.6)),
+                ("spd5118_extra", Some(99.0)),
+            ]),
+            Some(52)
+        );
+        assert_eq!(
+            select_memory_temp_c([("k10temp", Some(91.0)), ("nvme", Some(70.0))]),
+            None
+        );
+    }
+
+    #[test]
+    fn memory_temperature_ignores_unreadable_and_non_finite_values() {
+        assert_eq!(
+            select_memory_temp_c([
+                ("spd5118", None),
+                ("spd5118", Some(f64::NAN)),
+                ("jc42", Some(f64::INFINITY)),
+                ("jc42", Some(f64::NEG_INFINITY)),
+            ]),
+            None
+        );
+        assert_eq!(
+            select_memory_temp_c([("spd5118", Some(f64::NAN)), ("jc42", Some(42.2)),]),
+            Some(42)
+        );
+    }
+
+    #[test]
+    fn memory_temperature_is_backward_compatible_and_omits_absence() {
+        let legacy: Snapshot = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(legacy.memory_temp_c, None);
+        assert!(
+            serde_json::to_value(&legacy)
+                .unwrap()
+                .get("memory_temp_c")
+                .is_none()
+        );
+
+        let sampled: Snapshot =
+            serde_json::from_value(serde_json::json!({ "memory_temp_c": 48 })).unwrap();
+        assert_eq!(sampled.memory_temp_c, Some(48));
+    }
+
+    #[test]
+    fn block_stat_uses_documented_sector_and_io_tick_fields() {
+        let counters = parse_block_stat("10 1 20 3 40 5 60 7 0 80 9", 12).unwrap();
+        assert_eq!(
+            counters,
+            StorageCounters {
+                diskseq: 12,
+                read_sectors: 20,
+                write_sectors: 60,
+                io_ticks_ms: 80,
+            }
+        );
+        assert!(parse_block_stat("10 1 20", 12).is_none());
+        assert!(parse_block_stat("10 1 bad 3 40 5 60 7 0 80", 12).is_none());
+    }
+
+    #[test]
+    fn storage_rates_require_a_continuous_bounded_sample_pair() {
+        let start = Instant::now();
+        let previous_counters = StorageCounters {
+            diskseq: 7,
+            read_sectors: 100,
+            write_sectors: 200,
+            io_ticks_ms: 1_000,
+        };
+        let previous = StorageCounterSample {
+            at: start,
+            counters: previous_counters,
+        };
+        let current = StorageCounters {
+            diskseq: 7,
+            read_sectors: 108,
+            write_sectors: 204,
+            io_ticks_ms: 1_500,
+        };
+
+        assert!(storage_rates_since(None, current, start + Duration::from_secs(2)).is_none());
+        assert_eq!(
+            storage_rates_since(Some(&previous), current, start + Duration::from_secs(2)),
+            Some(StorageRates {
+                read_bytes_per_sec: 2_048,
+                write_bytes_per_sec: 1_024,
+                active_time_fraction: 0.25,
+            })
+        );
+
+        let reattached = StorageCounters {
+            diskseq: 8,
+            ..current
+        };
+        assert!(
+            storage_rates_since(Some(&previous), reattached, start + Duration::from_secs(2))
+                .is_none()
+        );
+        let reset = StorageCounters {
+            read_sectors: 99,
+            ..current
+        };
+        assert!(
+            storage_rates_since(Some(&previous), reset, start + Duration::from_secs(2)).is_none()
+        );
+        assert!(
+            storage_rates_since(
+                Some(&previous),
+                current,
+                start + STORAGE_RATE_MAX_INTERVAL + Duration::from_millis(1)
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
     fn extra_channels_become_auxiliary_only_beside_a_known_role() {
         let mut identified = vec![
             fan(Some(FanRole::Cpu), 1),
@@ -1325,6 +1797,84 @@ mod tray_cache_tests {
         .unwrap();
         assert_eq!(snapshot.fans, vec![3100, 3200]);
         assert!(snapshot.fan_readings.is_empty());
+    }
+
+    #[test]
+    fn legacy_snapshot_without_storage_defaults_to_empty() {
+        let snapshot: Snapshot = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(snapshot.storage.is_empty());
+        assert_eq!(snapshot.cpu_power_limit_w, None);
+        assert_eq!(snapshot.memory_temp_c, None);
+    }
+
+    #[test]
+    fn cpu_limit_selector_uses_only_exact_custom_pl1_current() {
+        let custom = [
+            CpuPowerLimitCandidate {
+                profile: "custom",
+                name: "ppt_pl1_spl",
+                current_w: 45.0,
+            },
+            CpuPowerLimitCandidate {
+                profile: "custom",
+                name: "ppt_pl2_sppt",
+                current_w: 80.0,
+            },
+        ];
+        let standard = [CpuPowerLimitCandidate {
+            profile: "custom",
+            name: "ppt_pl1_spl",
+            current_w: 99.0,
+        }];
+        assert_eq!(
+            select_cpu_power_limit_w("custom", &custom, &standard),
+            Some(45.0)
+        );
+    }
+
+    #[test]
+    fn cpu_limit_selector_uses_unique_exact_active_standard_profile() {
+        let standard = [
+            CpuPowerLimitCandidate {
+                profile: "balanced",
+                name: "ppt_pl1_spl",
+                current_w: 54.0,
+            },
+            CpuPowerLimitCandidate {
+                profile: "performance",
+                name: "ppt_pl1_spl",
+                current_w: 72.0,
+            },
+            CpuPowerLimitCandidate {
+                profile: "performance",
+                name: "ppt_pl3_fppt",
+                current_w: 120.0,
+            },
+        ];
+        assert_eq!(
+            select_cpu_power_limit_w("performance", &[], &standard),
+            Some(72.0)
+        );
+    }
+
+    #[test]
+    fn cpu_limit_selector_rejects_missing_ambiguous_and_invalid_values() {
+        let candidate = |current_w| CpuPowerLimitCandidate {
+            profile: "balanced",
+            name: "ppt_pl1_spl",
+            current_w,
+        };
+        assert_eq!(select_cpu_power_limit_w("balanced", &[], &[]), None);
+        assert_eq!(
+            select_cpu_power_limit_w("balanced", &[], &[candidate(45.0), candidate(46.0)]),
+            None
+        );
+        for invalid in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(
+                select_cpu_power_limit_w("balanced", &[], &[candidate(invalid)]),
+                None
+            );
+        }
     }
 
     #[test]

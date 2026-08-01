@@ -5,9 +5,112 @@
 //! interface: iGPU, dGPU, or both. Multi-GPU by construction — `discover()`
 //! returns a `Vec` with one entry per detected card.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 
 use amdgpu_sysfs::gpu_handle::GpuHandle;
+
+/// A cached `None` records that the device's normal telemetry source did not
+/// advertise a usable limit. Cache access and invalidation are memory-only:
+/// hardware reads happen separately during ordinary GPU discovery.
+#[derive(Default)]
+struct GpuPowerLimitCache {
+    revision: u64,
+    entries: HashMap<String, Option<f32>>,
+}
+
+static GPU_POWER_LIMIT_CACHE: LazyLock<Mutex<GpuPowerLimitCache>> =
+    LazyLock::new(|| Mutex::new(GpuPowerLimitCache::default()));
+
+fn cached_gpu_power_limit(pci_id: &str) -> (u64, Option<Option<f32>>) {
+    let cache = GPU_POWER_LIMIT_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    (cache.revision, cache.entries.get(pci_id).copied())
+}
+
+fn cache_gpu_power_limit_if_current(revision: u64, pci_id: &str, limit_w: Option<f32>) -> bool {
+    let mut cache = GPU_POWER_LIMIT_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if cache.revision != revision {
+        return false;
+    }
+    cache.entries.insert(pci_id.to_string(), limit_w);
+    true
+}
+
+/// Invalidate the presentation-only power-limit cache for one PCI function.
+///
+/// This is a pure in-memory operation and never reads sysfs or invokes a
+/// vendor tool. The next normal telemetry discovery may repopulate the entry.
+pub fn invalidate_gpu_power_limit_cache(pci_id: &str) {
+    let mut cache = GPU_POWER_LIMIT_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    cache.entries.remove(pci_id);
+    cache.revision = cache.revision.wrapping_add(1);
+}
+
+/// Clear every presentation-only cached GPU power limit.
+///
+/// This is intended for mutation boundaries where more than one device's cap
+/// may have changed. It never reads hardware or invokes a vendor tool.
+pub fn clear_gpu_power_limit_cache() {
+    let mut cache = GPU_POWER_LIMIT_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    cache.entries.clear();
+    cache.revision = cache.revision.wrapping_add(1);
+}
+
+fn valid_power_limit_w(value: f32) -> Option<f32> {
+    value
+        .is_finite()
+        .then_some(value)
+        .filter(|value| *value > 0.0)
+}
+
+fn pci_id_for(device_path: &Path) -> String {
+    std::fs::canonicalize(device_path)
+        .ok()
+        .and_then(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| device_path.to_string_lossy().into_owned())
+}
+
+fn first_hwmon(device_path: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(device_path.join("hwmon"))
+        .ok()?
+        .flatten()
+        .next()
+        .map(|entry| entry.path())
+}
+
+fn read_hwmon_power_limit_w(device_path: &Path) -> Option<f32> {
+    let raw = std::fs::read_to_string(first_hwmon(device_path)?.join("power1_cap")).ok()?;
+    let microwatts = raw.trim().parse::<f32>().ok()?;
+    valid_power_limit_w(microwatts / 1_000_000.0)
+}
+
+fn discover_sysfs_power_limit(pci_id: &str, device_path: &Path) -> Option<f32> {
+    let (revision, cached) = cached_gpu_power_limit(pci_id);
+    if let Some(cached) = cached {
+        return cached;
+    }
+
+    // Keep the cache mutex out of sysfs I/O. A simultaneous first discovery
+    // may perform the same harmless read twice, but cannot serialize on I/O.
+    let discovered = read_hwmon_power_limit_w(device_path);
+    if cache_gpu_power_limit_if_current(revision, pci_id, discovered) {
+        discovered
+    } else {
+        None
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GpuKind {
@@ -42,6 +145,10 @@ pub trait GpuTelemetry {
     fn boot_vga(&self) -> Option<bool>;
     fn freq_mhz(&self) -> Option<i64>;
     fn power_w(&self) -> Option<f32>;
+    /// Current configured board power limit in watts, captured during normal
+    /// discovery. Calling this accessor never queries hardware or a vendor
+    /// process.
+    fn power_limit_w(&self) -> Option<f32>;
     fn util_pct(&self) -> Option<f32>;
     fn temp_c(&self) -> Option<i64>;
     fn vram_used_mb(&self) -> Option<u64>;
@@ -78,15 +185,21 @@ fn read_boot_vga(device_path: &Path) -> Option<bool> {
 pub struct AmdGpu {
     handle: GpuHandle,
     device_path: PathBuf,
+    power_limit_w: Option<f32>,
 }
 
 impl AmdGpu {
     fn new(device_path: PathBuf) -> Option<Self> {
+        let pci_id = pci_id_for(&device_path);
         match GpuHandle::new_from_path(device_path.clone()) {
-            Ok(handle) => Some(Self {
-                handle,
-                device_path,
-            }),
+            Ok(handle) => {
+                let power_limit_w = discover_sysfs_power_limit(&pci_id, &device_path);
+                Some(Self {
+                    handle,
+                    device_path,
+                    power_limit_w,
+                })
+            }
             Err(e) => {
                 log::debug!("amdgpu-sysfs: init {device_path:?} failed: {e}");
                 None
@@ -96,11 +209,7 @@ impl AmdGpu {
 
     /// First hwmon subdir under `device/hwmon/`.
     fn hwmon(&self) -> Option<PathBuf> {
-        std::fs::read_dir(self.device_path.join("hwmon"))
-            .ok()?
-            .flatten()
-            .next()
-            .map(|e| e.path())
+        first_hwmon(&self.device_path)
     }
 
     fn hwmon_i64(&self, file: &str) -> Option<i64> {
@@ -154,11 +263,7 @@ impl GpuTelemetry for AmdGpu {
     }
 
     fn id(&self) -> String {
-        // Resolve symlink to get the PCI address (e.g. .../0000:04:00.0).
-        std::fs::canonicalize(&self.device_path)
-            .ok()
-            .and_then(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()))
-            .unwrap_or_else(|| self.device_path.to_string_lossy().into_owned())
+        pci_id_for(&self.device_path)
     }
 
     fn freq_mhz(&self) -> Option<i64> {
@@ -170,6 +275,10 @@ impl GpuTelemetry for AmdGpu {
         // power1_average is in microwatts.
         self.hwmon_i64("power1_average")
             .map(|uw| uw as f32 / 1_000_000.0)
+    }
+
+    fn power_limit_w(&self) -> Option<f32> {
+        self.power_limit_w
     }
 
     fn util_pct(&self) -> Option<f32> {
@@ -218,6 +327,7 @@ pub struct NvidiaGpu {
     temp_c: Option<i64>,
     util_pct: Option<f32>,
     power_w: Option<f32>,
+    power_limit_w: Option<f32>,
     freq_mhz: Option<i64>,
     vram_used_mb: Option<u64>,
     vram_total_mb: Option<u64>,
@@ -230,6 +340,7 @@ impl NvidiaGpu {
             .and_then(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()))?;
         let power_state = read_power_state(&device_path);
         let runtime_status = read_runtime_status(&device_path);
+        let (cache_revision, cached_power_limit) = cached_gpu_power_limit(&pci_id);
         let mut gpu = Self {
             pci_id: pci_id.clone(),
             device_path: device_path.clone(),
@@ -239,6 +350,7 @@ impl NvidiaGpu {
             temp_c: None,
             util_pct: None,
             power_w: None,
+            power_limit_w: cached_power_limit.flatten(),
             freq_mhz: None,
             vram_used_mb: None,
             vram_total_mb: None,
@@ -252,13 +364,10 @@ impl NvidiaGpu {
             );
             return Some(gpu);
         }
+        let query_power_limit = cached_power_limit.is_none();
+        let query = nvidia_smi_query(query_power_limit);
         let out = match std::process::Command::new("nvidia-smi")
-            .args([
-                "-i",
-                &pci_id,
-                "--query-gpu=name,temperature.gpu,utilization.gpu,power.draw,clocks.gr,memory.used,memory.total",
-                "--format=csv,noheader,nounits",
-            ])
+            .args(["-i", &pci_id, &query, "--format=csv,noheader,nounits"])
             .output()
         {
             Ok(o) if o.status.success() => o.stdout,
@@ -276,6 +385,12 @@ impl NvidiaGpu {
         };
         let line = String::from_utf8_lossy(&out).trim().to_string();
         let cols: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
+        if query_power_limit {
+            let power_limit_w = parse_nvidia_power_limit(&cols);
+            if cache_gpu_power_limit_if_current(cache_revision, &pci_id, power_limit_w) {
+                gpu.power_limit_w = power_limit_w;
+            }
+        }
         if cols.len() < 7 {
             log::debug!("nvidia-smi short output: {line:?}");
             return Some(gpu);
@@ -313,6 +428,9 @@ impl GpuTelemetry for NvidiaGpu {
     fn power_w(&self) -> Option<f32> {
         self.power_w
     }
+    fn power_limit_w(&self) -> Option<f32> {
+        self.power_limit_w
+    }
     fn util_pct(&self) -> Option<f32> {
         self.util_pct
     }
@@ -345,10 +463,13 @@ pub struct GenericGpu {
     device_path: PathBuf,
     driver: String,
     vendor_id: Option<u16>,
+    power_limit_w: Option<f32>,
 }
 
 impl GenericGpu {
     fn new(device_path: PathBuf, driver: String) -> Option<Self> {
+        let pci_id = pci_id_for(&device_path);
+        let power_limit_w = discover_sysfs_power_limit(&pci_id, &device_path);
         let vendor_id = std::fs::read_to_string(device_path.join("vendor"))
             .ok()
             .and_then(|s| {
@@ -359,15 +480,12 @@ impl GenericGpu {
             device_path,
             driver,
             vendor_id,
+            power_limit_w,
         })
     }
 
     fn hwmon(&self) -> Option<PathBuf> {
-        std::fs::read_dir(self.device_path.join("hwmon"))
-            .ok()?
-            .flatten()
-            .next()
-            .map(|e| e.path())
+        first_hwmon(&self.device_path)
     }
 
     fn hwmon_i64(&self, file: &str) -> Option<i64> {
@@ -406,10 +524,7 @@ impl GpuTelemetry for GenericGpu {
         }
     }
     fn id(&self) -> String {
-        std::fs::canonicalize(&self.device_path)
-            .ok()
-            .and_then(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()))
-            .unwrap_or_else(|| self.device_path.to_string_lossy().into_owned())
+        pci_id_for(&self.device_path)
     }
     fn power_state(&self) -> Option<String> {
         read_power_state(&self.device_path)
@@ -426,6 +541,9 @@ impl GpuTelemetry for GenericGpu {
     fn power_w(&self) -> Option<f32> {
         self.hwmon_i64("power1_average")
             .map(|uw| uw as f32 / 1_000_000.0)
+    }
+    fn power_limit_w(&self) -> Option<f32> {
+        self.power_limit_w
     }
     fn util_pct(&self) -> Option<f32> {
         None
@@ -587,6 +705,11 @@ impl GpuTelemetry for SuspendedNvidiaGpu {
     fn power_w(&self) -> Option<f32> {
         None
     }
+    fn power_limit_w(&self) -> Option<f32> {
+        // A PCI-only NVIDIA function must never surface stale cached vendor
+        // telemetry, even if it was bound and active earlier in this boot.
+        None
+    }
     fn util_pct(&self) -> Option<f32> {
         None
     }
@@ -606,4 +729,159 @@ fn driver_of(dev: &Path) -> Option<String> {
         .ok()?
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
+}
+
+fn nvidia_smi_query(include_power_limit: bool) -> String {
+    let mut fields = String::from(
+        "name,temperature.gpu,utilization.gpu,power.draw,clocks.gr,memory.used,memory.total",
+    );
+    if include_power_limit {
+        fields.push_str(",power.limit");
+    }
+    format!("--query-gpu={fields}")
+}
+
+fn parse_nvidia_power_limit(columns: &[&str]) -> Option<f32> {
+    columns
+        .get(7)
+        .and_then(|value| value.parse::<f32>().ok())
+        .and_then(valid_power_limit_w)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
+    static CACHE_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn new() -> Self {
+            let sequence = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "legionix-hal-gpu-telemetry-{}-{sequence}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&path).expect("create telemetry test directory");
+            Self(path)
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn cache_for_test(pci_id: &str, value: Option<f32>) {
+        let (revision, _) = cached_gpu_power_limit(pci_id);
+        assert!(cache_gpu_power_limit_if_current(revision, pci_id, value));
+    }
+
+    fn cached_for_test(pci_id: &str) -> Option<Option<f32>> {
+        cached_gpu_power_limit(pci_id).1
+    }
+
+    #[test]
+    fn cache_distinguishes_known_absence_and_supports_both_invalidations() {
+        let _guard = CACHE_TEST_LOCK.lock().expect("lock cache test");
+        clear_gpu_power_limit_cache();
+        cache_for_test("0000:01:00.0", Some(115.0));
+        cache_for_test("0000:02:00.0", None);
+
+        assert_eq!(cached_for_test("0000:01:00.0"), Some(Some(115.0)));
+        assert_eq!(cached_for_test("0000:02:00.0"), Some(None));
+
+        invalidate_gpu_power_limit_cache("0000:01:00.0");
+        assert_eq!(cached_for_test("0000:01:00.0"), None);
+        assert_eq!(cached_for_test("0000:02:00.0"), Some(None));
+
+        clear_gpu_power_limit_cache();
+        assert_eq!(cached_for_test("0000:02:00.0"), None);
+    }
+
+    #[test]
+    fn sysfs_limit_is_cached_until_explicit_invalidation() {
+        let _guard = CACHE_TEST_LOCK.lock().expect("lock cache test");
+        clear_gpu_power_limit_cache();
+        let root = TestDir::new();
+        let hwmon = root.0.join("hwmon/hwmon0");
+        std::fs::create_dir_all(&hwmon).expect("create fake hwmon");
+        let cap = hwmon.join("power1_cap");
+        std::fs::write(&cap, "80000000\n").expect("write initial cap");
+
+        let pci_id = "test:sysfs-limit";
+        assert_eq!(discover_sysfs_power_limit(pci_id, &root.0), Some(80.0));
+        std::fs::write(&cap, "95000000\n").expect("replace cap");
+        assert_eq!(discover_sysfs_power_limit(pci_id, &root.0), Some(80.0));
+
+        invalidate_gpu_power_limit_cache(pci_id);
+        assert_eq!(discover_sysfs_power_limit(pci_id, &root.0), Some(95.0));
+
+        for invalid in ["NaN\n", "inf\n", "0\n", "-1000000\n"] {
+            std::fs::write(&cap, invalid).expect("replace cap with invalid value");
+            invalidate_gpu_power_limit_cache(pci_id);
+            assert_eq!(discover_sysfs_power_limit(pci_id, &root.0), None);
+        }
+        clear_gpu_power_limit_cache();
+    }
+
+    #[test]
+    fn power_limit_parsers_reject_unusable_values() {
+        for raw in ["N/A", "NaN", "inf", "0", "-1"] {
+            let columns = ["gpu", "40", "0", "20", "1000", "10", "100", raw];
+            assert_eq!(parse_nvidia_power_limit(&columns), None, "raw={raw}");
+        }
+        let short = ["gpu", "40", "0", "20", "1000", "10", "100"];
+        assert_eq!(parse_nvidia_power_limit(&short), None);
+
+        let valid = ["gpu", "40", "0", "20", "1000", "10", "100", "115.5"];
+        assert_eq!(parse_nvidia_power_limit(&valid), Some(115.5));
+        assert_eq!(valid_power_limit_w(f32::NEG_INFINITY), None);
+    }
+
+    #[test]
+    fn nvidia_cache_miss_only_extends_the_existing_metrics_query() {
+        assert_eq!(
+            nvidia_smi_query(false),
+            "--query-gpu=name,temperature.gpu,utilization.gpu,power.draw,clocks.gr,memory.used,memory.total"
+        );
+        assert_eq!(
+            nvidia_smi_query(true),
+            "--query-gpu=name,temperature.gpu,utilization.gpu,power.draw,clocks.gr,memory.used,memory.total,power.limit"
+        );
+    }
+
+    #[test]
+    fn pci_only_nvidia_never_returns_a_stale_cached_limit() {
+        let _guard = CACHE_TEST_LOCK.lock().expect("lock cache test");
+        clear_gpu_power_limit_cache();
+        cache_for_test("0000:01:00.0", Some(115.0));
+        let gpu = SuspendedNvidiaGpu {
+            pci_id: "0000:01:00.0".to_string(),
+            device_path: PathBuf::from("/nonexistent/test-pci-device"),
+        };
+
+        assert_eq!(gpu.power_limit_w(), None);
+        clear_gpu_power_limit_cache();
+    }
+
+    #[test]
+    fn invalidation_discards_an_in_flight_old_result() {
+        let _guard = CACHE_TEST_LOCK.lock().expect("lock cache test");
+        clear_gpu_power_limit_cache();
+        let (old_revision, _) = cached_gpu_power_limit("0000:01:00.0");
+
+        clear_gpu_power_limit_cache();
+
+        assert!(!cache_gpu_power_limit_if_current(
+            old_revision,
+            "0000:01:00.0",
+            Some(115.0)
+        ));
+        assert_eq!(cached_for_test("0000:01:00.0"), None);
+    }
 }

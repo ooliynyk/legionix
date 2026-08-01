@@ -1,7 +1,7 @@
 // Dashboard telemetry grid: the CPU domain card, the per-GPU cards row and
 // the cooling / system-temps / RAM+battery row. Pure presentation — every
 // value arrives as a property from the page.
-import { UiText, FanEntry, TempEntry, GpuEntry } from "../types.slint";
+import { UiText, FanEntry, TempEntry, GpuEntry, StorageEntry } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { Icon } from "icon.slint";
 
@@ -139,54 +139,101 @@ export component GpuTelemetryCard inherits DomainCard {
             font-size: Theme.font-caption;
             wrap: word-wrap;
         }
-        // Two metric columns keep both GPU cards side-by-side without turning
-        // the dashboard into a tall mobile-style stack at normal desktop size.
-        HorizontalLayout {
-            spacing: Theme.control-gap;
-            MetricRow {
-                min-width: 0px;
-                horizontal-stretch: 1;
-                label: root.t.utilization;
-                value: root.gpu.util;
-                unit: "%";
-                fraction: root.gpu.util-frac;
-            }
-            MetricRow {
-                min-width: 0px;
-                horizontal-stretch: 1;
-                label: root.t.frequency;
-                value: root.gpu.freq;
-                unit: "MHz";
-                fraction: root.gpu.freq-frac;
-            }
+        // The two GPU cards stay side-by-side. Within each card every scale
+        // gets a full row, so localized labels and values stay readable.
+        gpu-util-meter := MetricRow {
+            label: root.t.utilization;
+            value: root.gpu.util;
+            unit: "%";
+            fraction: root.gpu.util-frac;
         }
-        HorizontalLayout {
-            spacing: Theme.control-gap;
-            MetricRow {
-                min-width: 0px;
-                horizontal-stretch: 1;
-                label: root.t.temperature;
-                value: root.gpu.temp;
-                unit: "°C";
-                fraction: root.gpu.temp-frac;
-            }
-            if root.gpu.has-vram : gpu-vram-meter := MetricRow {
-                min-width: 0px;
-                horizontal-stretch: 1;
-                label: "VRAM";
-                value: root.gpu.vram-used + " / " + root.gpu.vram-total;
-                unit: "MiB";
-                fraction: root.gpu.vram-frac;
-            }
+        gpu-freq-meter := MetricRow {
+            label: root.t.frequency;
+            value: root.gpu.freq;
+            unit: "MHz";
+            fraction: root.gpu.freq-frac;
         }
-        // Power is the bottom-most row: unlike the other scales it has no
-        // progress bar, so keeping it last gives both GPU cards one stable
-        // visual baseline.
+        gpu-temp-meter := MetricRow {
+            label: root.t.temperature;
+            value: root.gpu.temp;
+            unit: "°C";
+            fraction: root.gpu.temp-frac;
+        }
+        if root.gpu.has-vram : gpu-vram-meter := MetricRow {
+            label: "VRAM";
+            value: root.gpu.vram-used + " / " + root.gpu.vram-total;
+            unit: "MiB";
+            fraction: root.gpu.vram-frac;
+        }
+        // Power stays at the bottom so both GPU cards retain one stable
+        // visual baseline whether its authoritative limit is known or not.
         Rectangle { vertical-stretch: 1; }
         gpu-power-meter := MetricRow {
             label: root.t.power-w;
             value: root.gpu.power;
             unit: "W";
+            fraction: root.gpu.power-frac;
+        }
+    }
+}
+
+// A storage card keeps per-device facts together: physical capacity, device
+// temperature, recent I/O rate and active time. These are not filesystem
+// free-space or saturation estimates.
+export component StorageTelemetryCard inherits DomainCard {
+    in property <UiText> t;
+    in property <[StorageEntry]> storage;
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 8px;
+        DomainHeader {
+            icon-source: @image-url("../../assets/icons/hard-drive.svg");
+            title: root.t.storage;
+        }
+        for drive[i] in root.storage : storage-entry := VerticalLayout {
+            min-width: 0px;
+            spacing: 8px;
+            if i > 0 : Rectangle {
+                height: 1px;
+                background: Theme.bg-track;
+            }
+            Text {
+                min-width: 0px;
+                text: drive.title;
+                color: Theme.text-primary;
+                font-size: Theme.font-body;
+                font-weight: 600;
+                overflow: elide;
+                accessible-label: drive.title;
+            }
+            MetricRow {
+                label: root.t.temperature;
+                value: drive.temperature;
+                unit: "°C";
+                fraction: drive.temperature-frac;
+            }
+            MetricRow {
+                label: root.t.capacity;
+                value: drive.capacity;
+                unit: drive.capacity-unit;
+            }
+            MetricRow {
+                label: root.t.read;
+                value: drive.read;
+                unit: drive.read-unit;
+            }
+            MetricRow {
+                label: root.t.write;
+                value: drive.write;
+                unit: drive.write-unit;
+            }
+            MetricRow {
+                label: root.t.activity;
+                value: drive.activity;
+                unit: "%";
+                fraction: drive.activity-frac;
+            }
         }
     }
 }
@@ -198,8 +245,11 @@ export component DashboardTelemetry inherits VerticalLayout {
     in property <string> cpu-util;
     in property <string> cpu-power;
     in property <bool> has-cpu-power: false;
+    in property <float> cpu-power-frac: -1;
     in property <string> mem-used;
     in property <string> mem-total;
+    in property <string> mem-temp;
+    in property <bool> has-mem-temp: false;
     in property <[FanEntry]> fans;
     in property <[TempEntry]> extra-temps;
     in property <[GpuEntry]> gpus;
@@ -208,6 +258,7 @@ export component DashboardTelemetry inherits VerticalLayout {
     in property <string> cpu-model;
     in property <float> cpu-util-frac;
     in property <float> mem-frac;
+    in property <float> mem-temp-frac: -1;
     in property <float> battery-frac;
     in property <float> cpu-temp-frac;
     in property <float> cpu-freq-frac;
@@ -218,12 +269,24 @@ export component DashboardTelemetry inherits VerticalLayout {
 
     spacing: 14px;
 
-    // CPU gets its own row. Putting CPU + iGPU + dGPU into one fixed
-    // horizontal row compressed all three cards at the supported minimum
-    // width and made localized headers/metrics overlap.
-    VerticalLayout {
-        spacing: 12px;
-        DomainCard {
+    // One real two-column grid keeps every telemetry row on the same shared
+    // x boundaries: CPU/Cooling, the two GPU cards, then the RAM/Power group
+    // alongside System.
+    // Zero preferred widths prevent long hardware labels from moving the
+    // divider differently in a later row.
+    telemetry-grid := GridLayout {
+        min-width: 0px;
+        horizontal-stretch: 1;
+        vertical-stretch: 0;
+        spacing-horizontal: Theme.control-gap;
+        spacing-vertical: Theme.control-gap;
+
+        cpu-card := DomainCard {
+            row: 0;
+            col: 0;
+            min-width: 0px;
+            preferred-width: 0px;
+            horizontal-stretch: 1;
             VerticalLayout {
                 padding: 14px;
                 spacing: 8px;
@@ -232,41 +295,41 @@ export component DashboardTelemetry inherits VerticalLayout {
                     title: root.t.cpu;
                     subtitle: root.cpu-model;
                 }
-                MetricRow { label: root.t.utilization; value: root.cpu-util; unit: "%"; fraction: root.cpu-util-frac; }
-                MetricRow { label: root.t.frequency; value: root.cpu-freq; unit: "MHz"; fraction: root.cpu-freq-frac; }
-                MetricRow { label: root.t.temperature; value: root.cpu-temp; unit: "°C"; fraction: root.cpu-temp-frac; }
-                if root.has-cpu-power : MetricRow { label: root.t.power-w; value: root.cpu-power; unit: "W"; }
+                // Each CPU scale gets a complete row, matching the GPU
+                // cards and keeping localized labels readable at 780 px.
+                cpu-util-meter := MetricRow {
+                    label: root.t.utilization;
+                    value: root.cpu-util;
+                    unit: "%";
+                    fraction: root.cpu-util-frac;
+                }
+                cpu-freq-meter := MetricRow {
+                    label: root.t.frequency;
+                    value: root.cpu-freq;
+                    unit: "MHz";
+                    fraction: root.cpu-freq-frac;
+                }
+                cpu-temp-meter := MetricRow {
+                    label: root.t.temperature;
+                    value: root.cpu-temp;
+                    unit: "°C";
+                    fraction: root.cpu-temp-frac;
+                }
+                Rectangle { vertical-stretch: 1; }
+                if root.has-cpu-power : MetricRow {
+                    label: root.t.power-w;
+                    value: root.cpu-power;
+                    unit: "W";
+                    fraction: root.cpu-power-frac;
+                }
             }
         }
-        gpu-row := HorizontalLayout {
-            min-width: 0px;
-            horizontal-stretch: 1;
-            spacing: Theme.control-gap;
-            // Do not centre content-sized GPU cards. Equal zero preferred
-            // widths let the row split every available pixel evenly, just
-            // like the paired dashboard cards below it.
-            for g[i] in root.gpus : gpu-card := GpuTelemetryCard {
-                min-width: 0px;
-                preferred-width: 0px;
-                horizontal-stretch: 1;
-                vertical-stretch: 1;
-                t: root.t;
-                gpu: g;
-            }
-        }
-    }
 
-    // ── Secondary telemetry: two readable columns, never three cramped ones
-    // Cooling keeps ONLY fans; every non-CPU/GPU temperature moves to a
-    // new System card so a single kernel driver (acpitz, mt7921, nvme…)
-    // doesn't muddy the "how hard are the fans working" view. Memory and
-    // battery share a second compact row, so each card keeps room for labels.
-    VerticalLayout {
-        spacing: Theme.control-gap;
-        HorizontalLayout {
-        spacing: Theme.control-gap;
-        DomainCard {
+        cooling-card := DomainCard {
+            row: 0;
+            col: 1;
             min-width: 0px;
+            preferred-width: 0px;
             horizontal-stretch: 1;
             VerticalLayout {
                 padding: 14px;
@@ -282,6 +345,7 @@ export component DashboardTelemetry inherits VerticalLayout {
                     fraction: f.fraction;
                 }
                 if root.fans.length == 0 : Text {
+                    min-width: 0px;
                     text: root.t.fans-unavailable;
                     color: Theme.text-secondary;
                     font-size: Theme.font-caption;
@@ -289,36 +353,51 @@ export component DashboardTelemetry inherits VerticalLayout {
                 }
             }
         }
-        DomainCard {
+
+        gpu-row := HorizontalLayout {
+            row: 1;
+            col: 0;
+            colspan: 2;
             min-width: 0px;
+            preferred-width: 0px;
             horizontal-stretch: 1;
-            VerticalLayout {
-                padding: 14px;
-                spacing: 8px;
-                DomainHeader {
-                    icon-source: @image-url("../../assets/icons/thermometer.svg");
-                    title: root.t.system;
-                }
-                for t[i] in root.extra-temps : MetricRow {
-                    label: t.label;
-                    value: t.value;
-                    unit: "°C";
-                    fraction: t.fraction;
-                }
+            spacing: Theme.control-gap;
+            // Do not centre content-sized GPU cards. Equal zero preferred
+            // widths let the row split every available pixel evenly, just
+            // like the paired dashboard cards below it.
+            for g[i] in root.gpus : gpu-card := GpuTelemetryCard {
+                min-width: 0px;
+                preferred-width: 0px;
+                horizontal-stretch: 1;
+                vertical-stretch: 1;
+                t: root.t;
+                gpu: g;
             }
         }
-        }
-        HorizontalLayout {
+
+        // RAM and power remain distinct cards, grouped vertically inside the
+        // left grid column. This keeps their outer boundaries identical to
+        // CPU/iGPU while avoiding unreadable quarter-width cards.
+        ram-power-group := VerticalLayout {
+            row: 2;
+            col: 0;
+            min-width: 0px;
+            preferred-width: 0px;
+            horizontal-stretch: 1;
+            vertical-stretch: 0;
             spacing: Theme.control-gap;
-            DomainCard {
+
+            ram-card := DomainCard {
                 min-width: 0px;
+                preferred-width: 0px;
                 horizontal-stretch: 1;
+                vertical-stretch: 0;
                 VerticalLayout {
-                    padding: 12px;
-                    spacing: 6px;
+                    padding: 14px;
+                    spacing: 8px;
                     DomainHeader {
                         icon-source: @image-url("../../assets/icons/memory-stick.svg");
-                        title: "RAM";
+                        title: root.t.ram;
                     }
                     MetricRow {
                         label: root.t.utilization;
@@ -326,94 +405,139 @@ export component DashboardTelemetry inherits VerticalLayout {
                         unit: "GiB";
                         fraction: root.mem-frac;
                     }
+                    if root.has-mem-temp : MetricRow {
+                        label: root.t.temperature;
+                        value: root.mem-temp;
+                        unit: "°C";
+                        fraction: root.mem-temp-frac;
+                    }
                 }
             }
-            DomainCard {
+
+            power-card := DomainCard {
                 min-width: 0px;
+                preferred-width: 0px;
                 horizontal-stretch: 1;
-                HorizontalLayout {
-                    padding: 12px;
-                    spacing: 12px;
-                    // Vertical battery visualization — narrower here since
-                    // the whole card is compact.
-                    Rectangle {
-                        width: 18px;
+                vertical-stretch: 0;
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 8px;
+                    DomainHeader {
+                        icon-source: @image-url("../../assets/icons/battery.svg");
+                        title: root.t.power;
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.control-gap;
+                        // The battery remains a dedicated, compact power card.
                         Rectangle {
-                            y: 5px;
-                            x: 0;
-                            width: parent.width;
-                            height: parent.height - 5px;
-                            border-width: 2px;
-                            border-color: Theme.text-secondary;
-                            border-radius: 3px;
+                            width: 18px;
+                            Rectangle {
+                                y: 5px;
+                                x: 0;
+                                width: parent.width;
+                                height: parent.height - 5px;
+                                border-width: 2px;
+                                border-color: Theme.text-secondary;
+                                border-radius: 3px;
+                            }
+                            Rectangle {
+                                y: 0;
+                                x: (parent.width - 8px) / 2;
+                                width: 8px;
+                                height: 4px;
+                                background: Theme.text-secondary;
+                                border-radius: 1px;
+                            }
+                            Rectangle {
+                                property <length> body-h: parent.height - 5px - 4px;
+                                y: 5px + 2px + self.body-h * (1 - clamp(root.battery-frac, 0.0, 1.0));
+                                x: 2px;
+                                width: parent.width - 4px;
+                                height: self.body-h * clamp(root.battery-frac, 0.0, 1.0);
+                                background: Theme.accent;
+                                border-radius: 2px;
+                            }
                         }
-                        Rectangle {
-                            y: 0;
-                            x: (parent.width - 8px) / 2;
-                            width: 8px;
-                            height: 4px;
-                            background: Theme.text-secondary;
-                            border-radius: 1px;
-                        }
-                        Rectangle {
-                            property <length> body-h: parent.height - 5px - 4px;
-                            y: 5px + 2px + self.body-h * (1 - clamp(root.battery-frac, 0.0, 1.0));
-                            x: 2px;
-                            width: parent.width - 4px;
-                            height: self.body-h * clamp(root.battery-frac, 0.0, 1.0);
-                            background: Theme.accent;
-                            border-radius: 2px;
+                        VerticalLayout {
+                            min-width: 0px;
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            Text {
+                                min-width: 0px;
+                                text: root.t.battery;
+                                color: Theme.text-primary;
+                                font-size: Theme.font-body;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            HorizontalLayout {
+                                Text {
+                                    min-width: 0px;
+                                    text: root.t.charge;
+                                    color: Theme.text-secondary;
+                                    font-size: Theme.font-small;
+                                    horizontal-stretch: 1;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: root.battery + " %";
+                                    color: Theme.text-primary;
+                                    font-size: Theme.font-caption;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: right;
+                                }
+                            }
+                            HorizontalLayout {
+                                Text {
+                                    min-width: 0px;
+                                    text: root.t.power-source;
+                                    color: Theme.text-secondary;
+                                    font-size: Theme.font-small;
+                                    horizontal-stretch: 1;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: root.ac-state;
+                                    color: Theme.text-primary;
+                                    font-size: Theme.font-caption;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: right;
+                                    overflow: elide;
+                                }
+                            }
                         }
                     }
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        spacing: 4px;
-                        Text {
-                            text: root.t.battery;
-                            color: Theme.text-primary;
-                            font-size: Theme.font-body;
-                            font-weight: 700;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        HorizontalLayout {
-                            Text {
-                                text: root.t.charge;
-                                color: Theme.text-secondary;
-                                font-size: Theme.font-small;
-                                horizontal-stretch: 1;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                            Text {
-                                text: root.battery + " %";
-                                color: Theme.text-primary;
-                                font-size: Theme.font-caption;
-                                font-weight: 600;
-                                vertical-alignment: center;
-                                horizontal-alignment: right;
-                            }
-                        }
-                        HorizontalLayout {
-                            Text {
-                                text: root.t.power-source;
-                                color: Theme.text-secondary;
-                                font-size: Theme.font-small;
-                                horizontal-stretch: 1;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                            Text {
-                                text: root.ac-state;
-                                color: Theme.text-primary;
-                                font-size: Theme.font-caption;
-                                font-weight: 600;
-                                vertical-alignment: center;
-                                horizontal-alignment: right;
-                                overflow: elide;
-                            }
-                        }
-                    }
+                }
+            }
+        }
+
+        // System contains chassis and wireless temperatures. Per-device disk
+        // I/O lives in the separate Storage card below the action controls,
+        // so a long drive inventory cannot push those controls off screen.
+        system-card := DomainCard {
+            row: 2;
+            col: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            horizontal-stretch: 1;
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding: 14px;
+                spacing: 8px;
+                DomainHeader {
+                    icon-source: @image-url("../../assets/icons/thermometer.svg");
+                    title: root.t.system;
+                }
+                for t[i] in root.extra-temps : system-metric := MetricRow {
+                    label: t.label;
+                    value: t.value;
+                    unit: "°C";
+                    fraction: t.fraction;
                 }
             }
         }

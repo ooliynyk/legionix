@@ -250,6 +250,46 @@ fn set_mock_localized_content(app: &AppWindow, lang: Lang) {
     ]));
     app.set_preset_source_labels(strings(preset_sources));
     app.set_bat_status(battery_status.into());
+    app.set_extra_temps(ModelRc::new(VecModel::from(vec![
+        TempEntry {
+            label: "ACPI".into(),
+            value: "42".into(),
+            fraction: 0.42,
+        },
+        TempEntry {
+            label: "Wi-Fi".into(),
+            value: "55".into(),
+            fraction: 0.55,
+        },
+    ])));
+    app.set_storage(ModelRc::new(VecModel::from(vec![
+        StorageEntry {
+            title: "Samsung SSD 990 PRO 2TB".into(),
+            temperature: "49".into(),
+            capacity: "1.8".into(),
+            capacity_unit: "TiB".into(),
+            read: "312".into(),
+            read_unit: "MiB/s".into(),
+            write: "28".into(),
+            write_unit: "MiB/s".into(),
+            activity: "18".into(),
+            activity_frac: 0.18,
+            temperature_frac: 0.49,
+        },
+        StorageEntry {
+            title: "WD Black SN850X 1TB".into(),
+            temperature: "46".into(),
+            capacity: "954".into(),
+            capacity_unit: "GiB".into(),
+            read: "0".into(),
+            read_unit: "B/s".into(),
+            write: "0".into(),
+            write_unit: "B/s".into(),
+            activity: "0".into(),
+            activity_frac: 0.0,
+            temperature_frac: 0.46,
+        },
+    ])));
     app.set_gpus(ModelRc::new(VecModel::from(vec![
         GpuEntry {
             subtitle: "AMD Radeon 610M".into(),
@@ -266,6 +306,7 @@ fn set_mock_localized_content(app: &AppWindow, lang: Lang) {
             util_frac: 0.08,
             temp_frac: 0.51,
             vram_frac: 0.0,
+            power_frac: 0.08,
             has_vram: false,
         },
         GpuEntry {
@@ -283,6 +324,7 @@ fn set_mock_localized_content(app: &AppWindow, lang: Lang) {
             util_frac: 0.02,
             temp_frac: 0.53,
             vram_frac: 0.09,
+            power_frac: 0.09,
             has_vram: true,
         },
     ])));
@@ -359,12 +401,16 @@ fn seed_mock_state(app: &AppWindow) {
     app.set_cpu_util("37".into());
     app.set_cpu_power("48.2".into());
     app.set_has_cpu_power(true);
+    app.set_cpu_power_frac(0.66);
     app.set_cpu_util_frac(0.37);
     app.set_cpu_temp_frac(0.62);
     app.set_cpu_freq_frac(0.78);
     app.set_mem_used("18.6".into());
     app.set_mem_total("32.0".into());
+    app.set_mem_temp("46".into());
+    app.set_has_mem_temp(true);
     app.set_mem_frac(0.58);
+    app.set_mem_temp_frac(0.46);
     app.set_nvme_temp("49".into());
     app.set_battery("78".into());
     app.set_battery_frac(0.78);
@@ -384,11 +430,6 @@ fn seed_mock_state(app: &AppWindow) {
             fraction: 0.45,
         },
     ])));
-    app.set_extra_temps(ModelRc::new(VecModel::from(vec![TempEntry {
-        label: "NVMe".into(),
-        value: "49".into(),
-        fraction: 0.49,
-    }])));
     app.set_active_preset_index(0);
     app.set_active_preset_name("perf opt".into());
     app.set_selected_preset_index(0);

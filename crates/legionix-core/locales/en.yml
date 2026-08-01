@@ -18,6 +18,8 @@ app:
 card:
   cpu: CPU
   gpu: GPU
+  ram: RAM
+  storage: Storage
   gpu_active: Active (D0)
   gpu_suspended: Suspended (D3)
   gpu_state_unknown: Runtime state changing or unavailable
@@ -34,6 +36,10 @@ card:
   used: Used
   total: Total
   temperature: Temperature
+  capacity: Capacity
+  read: Read
+  write: Write
+  activity: Activity
   cooling: Cooling
   fan_n: "Fan %{n}"
   fan_cpu: CPU fan
