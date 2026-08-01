@@ -8,8 +8,9 @@ use legionix_hal::gpu::{consumers, drm, firmware, hygiene, modules, pci};
 
 use super::mode::GpuMode;
 use super::model::{
-    DisplayOutput, DriverBinding, GpuConsumer, GpuDevice, GpuRole, ModeExpectation, OutputKind,
-    OutputState, PowerState,
+    ConsumerFactScan, ConsumerHolderFact, ConsumerProcessFact, DgpuOpenNodeDetail, DisplayOutput,
+    DriverBinding, GpuConsumer, GpuDevice, GpuRole, ModeExpectation, OutputKind, OutputState,
+    PowerState, is_protected_process_name,
 };
 use super::ports::*;
 
@@ -221,18 +222,65 @@ impl DriverPort for DriverAdapter {
 
 pub struct ConsumerAdapter;
 
+fn process_fact(process: consumers::ProcessFacts) -> ConsumerProcessFact {
+    ConsumerProcessFact {
+        pid: process.pid,
+        ppid: process.ppid,
+        start_time_ticks: process.start_time_ticks,
+        uid: process.uid,
+        comm: process.comm,
+        exe: process.exe,
+        command: process.cmdline,
+        cgroup: process.cgroup,
+    }
+}
+
+fn consumer_fact_scan() -> PortResult<ConsumerFactScan> {
+    let found = consumers::dgpu_consumers_checked().map_err(describe)?;
+    Ok(ConsumerFactScan {
+        scan_complete: found.scan_complete,
+        holders: found
+            .consumers
+            .into_iter()
+            .map(|holder| ConsumerHolderFact {
+                process: process_fact(holder.process),
+                open_nodes: holder
+                    .open_nodes
+                    .into_iter()
+                    .map(|node| DgpuOpenNodeDetail {
+                        fd: node.fd,
+                        target: node.target,
+                    })
+                    .collect(),
+                ancestors: holder.ancestors.into_iter().map(process_fact).collect(),
+                ancestor_chain_complete: holder.ancestor_chain_complete,
+            })
+            .collect(),
+    })
+}
+
 impl ConsumerPort for ConsumerAdapter {
     fn consumers(&self) -> PortResult<Vec<GpuConsumer>> {
-        let found = consumers::dgpu_consumers_checked().map_err(describe)?;
+        let found = consumer_fact_scan()?;
+        if !found.scan_complete {
+            return Err("dGPU consumer scan was incomplete".into());
+        }
         Ok(found
+            .holders
             .into_iter()
             .map(|holder| GpuConsumer {
-                system_owned: consumers::is_system_dgpu_holder(&holder.name)
-                    || consumers::is_system_dgpu_holder(&holder.leader_name),
-                pid: holder.pid,
-                name: holder.name,
+                // The legacy summary names exact FD holders only. Detailed
+                // ancestry classification belongs to the caller-scoped
+                // inventory, where a proved application boundary exists.
+                system_owned: is_protected_process_name(&holder.process.comm),
+                pid: holder.process.pid,
+                name: holder.process.comm,
             })
             .collect())
+    }
+
+    fn consumer_facts(&self) -> PortResult<ConsumerFactScan> {
+        consumer_fact_scan()
     }
 }
 

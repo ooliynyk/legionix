@@ -1,0 +1,428 @@
+// Detailed dGPU holder inventory. Process roots and termination eligibility
+// are authored by legionixd; this component only presents its verified
+// records and returns serialized selectors through callbacks.
+import { Button, ScrollView } from "std-widgets.slint";
+import { DgpuConsumerEntry, UiText } from "../types.slint";
+import { Theme } from "../theme.slint";
+
+component TabButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback selected;
+
+    height: Theme.control-height;
+    min-width: 0px;
+    horizontal-stretch: 1;
+    border-radius: 7px;
+    background: root.active ? Theme.bg-hover : transparent;
+    border-width: root.active ? Theme.border-width : 0px;
+    border-color: Theme.border;
+
+    Text {
+        width: parent.width - Theme.control-gap;
+        x: Theme.control-gap / 2;
+        text: root.label;
+        color: root.active ? Theme.text-primary : Theme.text-secondary;
+        font-size: Theme.font-body;
+        font-weight: root.active ? 700 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    TouchArea {
+        accessible-role: button;
+        accessible-label: root.label;
+        mouse-cursor: pointer;
+        clicked => { root.selected(); }
+    }
+}
+
+component DetailLine inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+
+    spacing: 2px;
+    Text {
+        min-width: 0px;
+        text: root.label;
+        color: Theme.text-muted;
+        font-size: Theme.font-small;
+        font-weight: 600;
+        overflow: elide;
+    }
+    Text {
+        min-width: 0px;
+        text: root.value;
+        color: Theme.text-secondary;
+        font-size: Theme.font-small;
+        wrap: word-wrap;
+        overflow: elide;
+        accessible-label: root.value;
+    }
+}
+
+component ConsumerRow inherits Rectangle {
+    in property <UiText> t;
+    in property <DgpuConsumerEntry> entry;
+    in property <bool> system-tab: false;
+    in property <string> expanded-command-token: "";
+    in property <string> pending-close-token: "";
+    in property <bool> action-running: false;
+    callback request-close(string);
+    callback confirm-close(string);
+    callback cancel-close;
+    callback copy-command(string);
+    callback toggle-command(string);
+
+    background: Theme.bg-hover-alt;
+    border-radius: Theme.card-radius;
+    border-width: Theme.border-width;
+    border-color: Theme.border;
+
+    VerticalLayout {
+        padding: Theme.card-padding;
+        spacing: Theme.control-gap / 2;
+        HorizontalLayout {
+            spacing: Theme.control-gap;
+            VerticalLayout {
+                min-width: 0px;
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Text {
+                    min-width: 0px;
+                    text: root.entry.name;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-body;
+                    font-weight: 700;
+                    overflow: elide;
+                    accessible-label: root.entry.name;
+                }
+                Text {
+                    min-width: 0px;
+                    text: root.entry.pid > 0
+                        ? root.t.dgpu-pid + ": " + root.entry.pid
+                        : root.t.dgpu-pid + ": " + root.t.dgpu-value-unavailable;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    overflow: elide;
+                }
+            }
+            if root.entry.can-close && !root.system-tab
+                && root.pending-close-token != root.entry.token : Button {
+                text: root.t.dgpu-close-app;
+                accessible-label: self.text;
+                enabled: !root.action-running;
+                clicked => { root.request-close(root.entry.token); }
+            }
+        }
+
+        if root.entry.can-close && !root.system-tab
+            && root.pending-close-token == root.entry.token : Rectangle {
+            background: Theme.settings-warning-bg;
+            border-radius: 8px;
+            VerticalLayout {
+                padding: Theme.control-gap / 2;
+                spacing: Theme.control-gap / 2;
+                Text {
+                    min-width: 0px;
+                    text: root.t.dgpu-close-warning;
+                    color: Theme.text-warn;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: Theme.control-gap;
+                    Button {
+                        text: root.t.preset-cancel;
+                        accessible-label: self.text;
+                        enabled: !root.action-running;
+                        clicked => { root.cancel-close(); }
+                    }
+                    Button {
+                        text: root.t.dgpu-close-confirm;
+                        accessible-label: self.text;
+                        primary: true;
+                        enabled: !root.action-running;
+                        clicked => { root.confirm-close(root.entry.token); }
+                    }
+                }
+            }
+        }
+
+        if root.entry.can-close : DetailLine {
+            label: root.t.dgpu-executable;
+            value: root.entry.executable;
+        }
+        if root.entry.can-close : DetailLine {
+            label: root.t.dgpu-cgroup;
+            value: root.entry.cgroup;
+        }
+        if root.entry.can-close : DetailLine {
+            label: root.t.dgpu-holder-pids;
+            value: root.entry.holder-pids;
+        }
+        if root.entry.can-close : DetailLine {
+            label: root.t.dgpu-open-nodes;
+            value: root.entry.open-nodes;
+        }
+        if root.entry.protection-reason != "" : DetailLine {
+            label: root.t.dgpu-protection-reason;
+            value: root.entry.protection-reason;
+        }
+
+        if root.entry.can-close : VerticalLayout {
+            spacing: 2px;
+            Text {
+                min-width: 0px;
+                text: root.t.dgpu-command;
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                font-weight: 600;
+                overflow: elide;
+            }
+            if !root.entry.has-command : Text {
+                min-width: 0px;
+                text: root.t.dgpu-command-hidden;
+                color: Theme.text-secondary;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+            if root.entry.has-command : Text {
+                min-width: 0px;
+                text: root.entry.command;
+                color: Theme.text-primary;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+                overflow: elide;
+                height: root.expanded-command-token == root.entry.token
+                    ? self.preferred-height
+                    : min(self.preferred-height, Theme.font-small * 3);
+                accessible-label: root.entry.command;
+            }
+            if root.entry.has-command : HorizontalLayout {
+                alignment: end;
+                spacing: Theme.control-gap;
+                Button {
+                    text: root.expanded-command-token == root.entry.token
+                        ? root.t.dgpu-hide-command
+                        : root.t.dgpu-show-command;
+                    accessible-label: self.text;
+                    clicked => { root.toggle-command(root.entry.token); }
+                }
+                Button {
+                    text: root.t.dgpu-copy-command;
+                    accessible-label: self.text;
+                    clicked => { root.copy-command(root.entry.command); }
+                }
+            }
+        }
+        if !root.entry.can-close : Text {
+            min-width: 0px;
+            text: root.t.dgpu-protected-details-hidden;
+            color: Theme.text-secondary;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component DgpuConsumersDialog inherits Rectangle {
+    in property <UiText> t;
+    in property <bool> shown: false;
+    in property <bool> loading: false;
+    in property <bool> action-running: false;
+    in property <bool> scan-complete: true;
+    in property <[DgpuConsumerEntry]> user-consumers: [];
+    in property <[DgpuConsumerEntry]> system-consumers: [];
+    in-out property <int> active-tab: 0;
+    in-out property <string> expanded-command-token: "";
+    in-out property <string> pending-close-token: "";
+    in-out property <bool> close-all-confirming: false;
+    callback close;
+    callback refresh;
+    callback request-close(string);
+    callback confirm-close(string);
+    callback cancel-close;
+    callback request-close-all;
+    callback confirm-close-all;
+    callback copy-command(string);
+    out property <bool> layout-ok:
+        dialog-card.x >= 0px
+        && dialog-card.y >= 0px
+        && dialog-card.x + dialog-card.width <= root.width
+        && dialog-card.y + dialog-card.height <= root.height;
+
+    visible: root.shown;
+    background: Theme.modal-scrim;
+
+    dialog-card := Rectangle {
+        width: min(880px, max(0px, parent.width - 48px));
+        height: min(680px, max(0px, parent.height - 48px));
+        border-radius: Theme.card-radius;
+        background: Theme.bg-card;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+
+        VerticalLayout {
+            padding: Theme.card-padding + Theme.control-gap / 2;
+            spacing: Theme.control-gap;
+            HorizontalLayout {
+                spacing: Theme.control-gap;
+                Text {
+                    min-width: 0px;
+                    horizontal-stretch: 1;
+                    text: root.t.dgpu-view-holders;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-heading;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Button {
+                    text: root.t.dgpu-refresh-holders;
+                    accessible-label: self.text;
+                    enabled: !root.loading && !root.action-running;
+                    clicked => { root.refresh(); }
+                }
+                Button {
+                    text: root.t.dgpu-close;
+                    accessible-label: self.text;
+                    enabled: !root.action-running;
+                    clicked => { root.close(); }
+                }
+            }
+            Rectangle {
+                height: Theme.control-height + Theme.control-gap;
+                border-radius: 8px;
+                background: Theme.settings-tabs-bg;
+                HorizontalLayout {
+                    padding: Theme.control-gap / 2;
+                    spacing: Theme.control-gap / 2;
+                    TabButton {
+                        active: root.active-tab == 0;
+                        label: root.t.dgpu-apps-tab + " (" + root.user-consumers.length + ")";
+                        selected => { root.active-tab = 0; }
+                    }
+                    TabButton {
+                        active: root.active-tab == 1;
+                        label: root.t.dgpu-system-holders-tab + " (" + root.system-consumers.length + ")";
+                        selected => { root.active-tab = 1; }
+                    }
+                }
+            }
+            if root.loading : Text {
+                min-width: 0px;
+                vertical-stretch: 1;
+                text: root.t.dgpu-holders-loading;
+                color: Theme.text-secondary;
+                font-size: Theme.font-body;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if !root.loading : ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    min-width: 0px;
+                    spacing: Theme.control-gap;
+                    if !root.scan-complete : Text {
+                        min-width: 0px;
+                        text: root.t.dgpu-protection-scan-incomplete;
+                        color: Theme.text-warn;
+                        font-size: Theme.font-small;
+                        wrap: word-wrap;
+                    }
+                        if root.active-tab == 0 && root.user-consumers.length == 0 : Text {
+                            min-width: 0px;
+                            text: root.t.dgpu-no-user-holders;
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-body;
+                            wrap: word-wrap;
+                        }
+                        if root.active-tab == 1 && root.system-consumers.length == 0 : Text {
+                            min-width: 0px;
+                            text: root.t.dgpu-no-system-holders;
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-body;
+                            wrap: word-wrap;
+                        }
+                        if root.active-tab == 0 : VerticalLayout {
+                            spacing: Theme.control-gap;
+                            for entry in root.user-consumers : ConsumerRow {
+                                t: root.t;
+                                entry: entry;
+                                expanded-command-token: root.expanded-command-token;
+                                pending-close-token: root.pending-close-token;
+                                action-running: root.action-running;
+                                request-close(token) => { root.request-close(token); }
+                                confirm-close(token) => { root.confirm-close(token); }
+                                cancel-close => { root.cancel-close(); }
+                                copy-command(command) => { root.copy-command(command); }
+                                toggle-command(token) => {
+                                    root.expanded-command-token = root.expanded-command-token == token
+                                        ? "" : token;
+                                }
+                            }
+                        }
+                        if root.active-tab == 1 : VerticalLayout {
+                            spacing: Theme.control-gap;
+                            for entry in root.system-consumers : ConsumerRow {
+                                t: root.t;
+                                entry: entry;
+                                system-tab: true;
+                                expanded-command-token: root.expanded-command-token;
+                                pending-close-token: root.pending-close-token;
+                                action-running: root.action-running;
+                                copy-command(command) => { root.copy-command(command); }
+                                toggle-command(token) => {
+                                    root.expanded-command-token = root.expanded-command-token == token
+                                        ? "" : token;
+                                }
+                            }
+                        }
+                }
+            }
+            if root.active-tab == 0 && root.user-consumers.length > 0 : Rectangle {
+                background: root.close-all-confirming ? Theme.settings-warning-bg : transparent;
+                border-radius: 8px;
+                VerticalLayout {
+                    padding: root.close-all-confirming ? Theme.control-gap / 2 : 0px;
+                    spacing: Theme.control-gap / 2;
+                    if root.close-all-confirming : Text {
+                        min-width: 0px;
+                        text: root.t.dgpu-close-warning;
+                        color: Theme.text-warn;
+                        font-size: Theme.font-small;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: Theme.control-gap;
+                        if root.close-all-confirming : Button {
+                            text: root.t.preset-cancel;
+                            accessible-label: self.text;
+                            enabled: !root.action-running;
+                            clicked => { root.cancel-close(); }
+                        }
+                        Button {
+                            text: root.close-all-confirming
+                                ? root.t.dgpu-close-all-confirm
+                                : root.t.dgpu-close-all;
+                            accessible-label: self.text;
+                            primary: root.close-all-confirming;
+                            enabled: !root.action-running;
+                            clicked => {
+                                if (root.close-all-confirming) {
+                                    root.confirm-close-all();
+                                } else {
+                                    root.request-close-all();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

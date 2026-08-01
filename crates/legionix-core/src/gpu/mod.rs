@@ -19,6 +19,8 @@ mod service_tests;
 pub use adapters::{SystemGpuService, system_service};
 pub use mode::GpuMode;
 pub use model::{
-    Advisory, DisplayOutput, DriverBinding, DriverStatus, ExpectationVerdict, GpuDevice, GpuRole,
-    GpuSnapshot, ModeRequest, OutputKind, OutputState, PowerState, ReconcileReport,
+    Advisory, ConsumerCaller, DgpuConsumerGroup, DgpuConsumerIdentity, DgpuConsumerInventory,
+    DgpuConsumerProtection, DgpuHolderDetail, DgpuOpenNodeDetail, DisplayOutput, DriverBinding,
+    DriverStatus, ExpectationVerdict, GpuDevice, GpuRole, GpuSnapshot, ModeRequest, OutputKind,
+    OutputState, PowerState, ReconcileReport,
 };

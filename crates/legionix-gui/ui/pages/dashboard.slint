@@ -43,7 +43,6 @@ export component DashboardPage inherits VerticalLayout {
     in property <float> cpu-temp-frac;
     in property <float> fan-frac;
     in property <float> cpu-freq-frac;
-    in property <bool> compact-gpu-cards: false;
     callback open-perf-page;
     callback open-gpu-settings;
     in property <bool> bridge-available: false;
@@ -107,7 +106,6 @@ export component DashboardPage inherits VerticalLayout {
         cpu-freq-frac: root.cpu-freq-frac;
         cpu-temp-frac: root.cpu-temp-frac;
         gpus: root.gpus;
-        compact-gpu-cards: root.compact-gpu-cards;
         fans: root.fans;
         extra-temps: root.extra-temps;
         mem-used: root.mem-used;
@@ -256,24 +254,41 @@ export component DashboardPage inherits VerticalLayout {
                     tint: Theme.text-secondary;
                     size: 18px;
                 }
-                VerticalLayout {
-                    spacing: 3px;
-                    alignment: center;
-                    horizontal-stretch: 1;
+                Text {
                     min-width: 0px;
-                    Text {
-                        text: root.t.gpu-mode;
-                        color: Theme.text-primary;
-                        font-size: Theme.font-body;
-                        font-weight: 500;
-                        overflow: elide;
-                    }
-                    Text {
-                        text: root.t.gpu-mode-desc;
-                        color: Theme.text-muted;
-                        font-size: Theme.font-small;
-                        wrap: word-wrap;
-                    }
+                    horizontal-stretch: 1;
+                    text: root.t.gpu-mode;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-body;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                GpuModeSelector {
+                    // Keep the selector on the compact header line. The long
+                    // explanation is full-width below, so it cannot squeeze
+                    // this action at Ukrainian 1.4× text scale.
+                    width: min(
+                        Theme.dashboard-action-control-width,
+                        max(150px, root.width / 3),
+                    );
+                    control-width: self.width;
+                    show-status-notice: false;
+                    t: root.t;
+                    gpu-mode-index: root.gpu-mode-index;
+                    gpu-mode-options: root.gpu-mode-options;
+                    gpu-mode-option-labels: root.gpu-mode-option-labels;
+                    gpu-mode-option-icons: root.gpu-mode-option-icons;
+                    gpu-mode-switching: root.gpu-mode-switching;
+                    gpu-mode-detail: root.gpu-mode-detail;
+                    gpu-mode-detail-error: root.gpu-mode-detail-error;
+                    gpu-reboot-pending: root.gpu-reboot-pending;
+                    stale-output-holds-discrete: root.stale-output-holds-discrete;
+                    compositor-restart-available: root.compositor-restart-available;
+                    has-igpu: root.has-igpu;
+                    reboot-system => { root.reboot-system(); }
+                    restart-compositor => { root.restart-compositor(); }
+                    set-gpu-mode(mode) => { root.set-gpu-mode(mode); }
                 }
                 VerticalLayout {
                     alignment: center;
@@ -310,32 +325,13 @@ export component DashboardPage inherits VerticalLayout {
                         }
                     }
                 }
-                GpuModeSelector {
-                    // Keep the selector in the action row. Its old dedicated
-                    // row made the primary GPU action look like it had slipped
-                    // below its own description.
-                    width: min(
-                        Theme.dashboard-action-control-width,
-                        max(160px, root.width / 3),
-                    );
-                    control-width: self.width;
-                    show-status-notice: false;
-                    t: root.t;
-                    gpu-mode-index: root.gpu-mode-index;
-                    gpu-mode-options: root.gpu-mode-options;
-                    gpu-mode-option-labels: root.gpu-mode-option-labels;
-                    gpu-mode-option-icons: root.gpu-mode-option-icons;
-                    gpu-mode-switching: root.gpu-mode-switching;
-                    gpu-mode-detail: root.gpu-mode-detail;
-                    gpu-mode-detail-error: root.gpu-mode-detail-error;
-                    gpu-reboot-pending: root.gpu-reboot-pending;
-                    stale-output-holds-discrete: root.stale-output-holds-discrete;
-                    compositor-restart-available: root.compositor-restart-available;
-                    has-igpu: root.has-igpu;
-                    reboot-system => { root.reboot-system(); }
-                    restart-compositor => { root.restart-compositor(); }
-                    set-gpu-mode(mode) => { root.set-gpu-mode(mode); }
-                }
+            }
+            Text {
+                min-width: 0px;
+                text: root.t.gpu-mode-desc;
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
             }
             if root.gpu-mode-switching : SettingsNotice {
                 text: root.t.gpu-mode-sending;

@@ -22,9 +22,10 @@ kernel or firmware surface, no policy of any kind.
   user files whose device pin named a `cardN` missing from the current boot —
   but `cardN` is per-boot and this product's own iGPU-only mode legitimately
   removes a card, so that could rename a login profile.
-- `gpu/consumers.rs` is read-only. The product never signals another process:
-  matching a compositor by name is case- and truncation-sensitive, and getting
-  it wrong once meant SIGTERM to the session.
+- `gpu/consumers.rs` is a read-only mechanical scanner: it reports exact open
+  dGPU nodes plus bounded `/proc` identity and ancestry facts. It never groups,
+  classifies, authorizes or signals a process; any process-control action is
+  daemon-owned and must start from its own fresh scan.
 - **Nothing imposes display routing.** No `KWIN_DRM_DEVICES`, no Xorg
   `PrimaryGPU` policy, no Mutter udev tags. Firmware's `boot_vga` already
   tells every compositor which GPU to prefer; the product observes and

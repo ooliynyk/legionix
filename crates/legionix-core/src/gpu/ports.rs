@@ -6,7 +6,7 @@
 //! absence from ignorance.
 
 use super::mode::GpuMode;
-use super::model::{DisplayOutput, GpuConsumer, GpuDevice, ModeExpectation};
+use super::model::{ConsumerFactScan, DisplayOutput, GpuConsumer, GpuDevice, ModeExpectation};
 
 pub type PortResult<T> = Result<T, String>;
 
@@ -58,11 +58,14 @@ pub trait DriverPort {
 
 /// Processes holding the discrete GPU open.
 ///
-/// Read-only by design: the product reports holders so the user can close
-/// them, and never signals a process itself. Terminating one used to risk the
-/// compositor, the seat manager, or an IDE's unsaved work.
+/// Read-only mechanical inventory. Any process-control layer must perform a
+/// fresh scan and independently authorize and verify the stable identity.
 pub trait ConsumerPort {
     fn consumers(&self) -> PortResult<Vec<GpuConsumer>>;
+
+    fn consumer_facts(&self) -> PortResult<ConsumerFactScan> {
+        Err("detailed dGPU consumer inventory is unavailable".into())
+    }
 }
 
 /// Removal of display-routing files earlier versions of this product

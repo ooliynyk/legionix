@@ -4,8 +4,42 @@ import { Theme } from "../theme.slint";
 import { ActionButton } from "action-button.slint";
 import { SettingsRow } from "settings-row.slint";
 import { SettingsNotice } from "settings-notice.slint";
+import { Tooltip } from "../tooltip.slint";
+
+component RuleValue inherits Rectangle {
+    in property <string> value;
+    in property <color> value-color: Theme.text-primary;
+
+    min-width: 0px;
+    min-height: Theme.control-height;
+
+    Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.value;
+        color: root.value-color;
+        font-size: Theme.font-body;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    tip-area := TouchArea {
+        changed has-hover => {
+            if self.has-hover && root.value != "" {
+                Tooltip.pending-text = root.value;
+                Tooltip.danger = false;
+                Tooltip.anchor-x = self.absolute-position.x;
+                Tooltip.anchor-y = self.absolute-position.y;
+                Tooltip.anchor-w = self.width;
+                Tooltip.anchor-h = self.height;
+            } else {
+                Tooltip.pending-text = "";
+            }
+        }
+    }
+}
 
 export component SettingsGeneral inherits VerticalLayout {
+    min-width: 0px;
     in property <UiText> t;
     in property <int> language-index;
     in property <bool> autostart;
@@ -261,30 +295,21 @@ export component SettingsGeneral inherits VerticalLayout {
                 wrap: word-wrap;
             }
             for r[i] in root.app-rules : HorizontalLayout {
+                min-width: 0px;
                 spacing: 12px;
-                Text {
-                    text: r.pattern;
-                    color: Theme.text-primary;
-                    font-size: Theme.font-body;
-                    vertical-alignment: center;
+                RuleValue {
+                    value: r.pattern;
+                    horizontal-stretch: 2;
+                }
+                RuleValue {
+                    value: r.profile;
+                    value-color: Theme.text-secondary;
                     horizontal-stretch: 1;
-                    overflow: elide;
                 }
-                Text {
-                    text: r.profile;
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-body;
-                    vertical-alignment: center;
-                    horizontal-stretch: 0;
-                    overflow: elide;
-                }
-                if r.preset != "" : Text {
-                    text: "· " + r.preset;
-                    color: Theme.accent;
-                    font-size: Theme.font-body;
-                    vertical-alignment: center;
-                    horizontal-stretch: 0;
-                    overflow: elide;
+                if r.preset != "" : RuleValue {
+                    value: r.preset;
+                    value-color: Theme.accent;
+                    horizontal-stretch: 1;
                 }
                 remove-area := TouchArea {
                     width: 28px;
@@ -302,27 +327,17 @@ export component SettingsGeneral inherits VerticalLayout {
                     }
                 }
             }
-            new-rule := LineEdit {
-                accessible-label: root.t.app-rules-placeholder;
-                placeholder-text: root.t.app-rules-placeholder;
-            }
             HorizontalLayout {
+                min-width: 0px;
                 spacing: 12px;
-                new-rule-profile := ComboBox {
-                    accessible-label: root.t.platform-profile;
-                    width: Theme.settings-combo-width;
-                    model: root.rule-profile-options;
+                new-rule := LineEdit {
+                    min-width: 0px;
+                    horizontal-stretch: 1;
+                    accessible-label: root.t.app-rules-placeholder;
+                    placeholder-text: root.t.app-rules-placeholder;
                 }
-                new-rule-preset := ComboBox {
-                    accessible-label: root.t.preset-active;
-                    visible: new-rule-profile.current-index + 1
-                        == root.custom-profile-option-index
-                        && root.automation-preset-options.length > 1;
-                    width: self.visible ? Theme.settings-combo-width : 0px;
-                    model: root.automation-preset-options;
-                }
-                Rectangle { horizontal-stretch: 1; }
                 ActionButton {
+                    width: min(Theme.settings-combo-width, parent.width / 3);
                     label: root.t.app-rules-add;
                     enabled: new-rule.text != "";
                     clicked => {
@@ -332,6 +347,27 @@ export component SettingsGeneral inherits VerticalLayout {
                             new-rule-preset.current-index);
                         new-rule.text = "";
                     }
+                }
+            }
+            HorizontalLayout {
+                min-width: 0px;
+                spacing: Theme.control-gap;
+                new-rule-profile := ComboBox {
+                    accessible-label: root.t.platform-profile;
+                    width: new-rule-preset.visible
+                        ? (parent.width - Theme.control-gap) / 2
+                        : parent.width;
+                    model: root.rule-profile-options;
+                }
+                new-rule-preset := ComboBox {
+                    accessible-label: root.t.preset-active;
+                    visible: new-rule-profile.current-index + 1
+                        == root.custom-profile-option-index
+                        && root.automation-preset-options.length > 1;
+                    width: self.visible
+                        ? (parent.width - Theme.control-gap) / 2
+                        : 0px;
+                    model: root.automation-preset-options;
                 }
             }
         }

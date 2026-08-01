@@ -27,25 +27,66 @@
     <canvas id="canvas"></canvas>
     <script type="module">
       import init, {
+        audit_set_dgpu_dialog,
         audit_set_state,
         audit_set_settings_tab,
         audit_state_json,
       } from "./pkg/legionix_ui_preview.js";
-      init()
-        .catch((error) => {
-          // Slint's WASM event loop may yield through a documented control-flow
-          // exception after the instance and canvas are already initialized.
-          if (!String(error).includes("Using exceptions for control flow")) {
-            console.error(error);
+
+      let initError = null;
+      const safely = (operation, fallback) => {
+        try {
+          return operation();
+        } catch (error) {
+          initError = String(error);
+          return fallback;
+        }
+      };
+
+      // Install the semantic API before starting Slint. Its browser event loop
+      // can deliberately yield via an exception, so initialization is not a
+      // reliable promise-completion boundary even though the component is live.
+      window.legionixAudit = {
+        setState: (page, languageIndex, fontIndex) =>
+          safely(() => {
+            audit_set_state(page, languageIndex, fontIndex);
+            return true;
+          }, false),
+        setSettingsTab: (tab) =>
+          safely(() => {
+            audit_set_settings_tab(tab);
+            return true;
+          }, false),
+        setDgpuDialog: (shown, tab = 0) =>
+          safely(() => {
+            audit_set_dgpu_dialog(shown, tab);
+            return true;
+          }, false),
+        state: () => safely(
+          () => JSON.parse(audit_state_json()),
+          { ready: false, initializing: true, error: initError },
+        ),
+        waitReady: async (timeoutMs = 5000) => {
+          const deadline = performance.now() + timeoutMs;
+          while (performance.now() < deadline) {
+            const state = window.legionixAudit.state();
+            if (state.ready) return state;
+            await new Promise((resolve) => setTimeout(resolve, 25));
           }
-        })
-        .then(() => {
-          window.legionixAudit = {
-            setState: audit_set_state,
-            setSettingsTab: audit_set_settings_tab,
-            state: () => JSON.parse(audit_state_json()),
-          };
-        });
+          return window.legionixAudit.state();
+        },
+      };
+
+      try {
+        await init();
+      } catch (error) {
+        initError = String(error);
+        // Slint uses this exception to transfer control to its browser event
+        // loop after the component and canvas are already initialized.
+        if (!initError.includes("Using exceptions for control flow")) {
+          console.error(error);
+        }
+      }
     </script>
   </body>
 </html>

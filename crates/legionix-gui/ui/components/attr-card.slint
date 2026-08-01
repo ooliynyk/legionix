@@ -256,12 +256,17 @@ export component AttrCard inherits Rectangle {
     callback edited(string, int);
     background: Theme.bg-card;
     border-radius: 10px;
+    min-width: 0px;
 
     HorizontalLayout {
         padding: 14px;
         spacing: 14px;
         VerticalLayout {
-            width: 320px;
+            // Keep the explanatory copy useful without taking a fixed 320 px
+            // bite out of the slider at narrow page widths.
+            min-width: 0px;
+            max-width: Theme.settings-appearance-selector-width;
+            horizontal-stretch: 2;
             spacing: 4px;
             alignment: center;
             Text {
@@ -270,18 +275,23 @@ export component AttrCard inherits Rectangle {
                 font-size: Theme.font-body;
                 font-weight: 500;
                 wrap: word-wrap;
+                overflow: elide;
             }
             Text {
                 text: root.a.desc;
                 color: Theme.text-muted;
                 font-size: Theme.font-small;
                 wrap: word-wrap;
+                overflow: elide;
+                max-height: Theme.settings-description-max-height;
             }
         }
         VerticalLayout {
-            horizontal-stretch: 1;
+            min-width: 0px;
+            horizontal-stretch: 3;
             alignment: center;
             TrackSlider {
+                min-width: 0px;
                 label: root.a.title;
                 min: root.a.min;
                 max: root.a.max;
@@ -298,7 +308,7 @@ export component AttrCard inherits Rectangle {
         }
 
         Rectangle {
-            width: 120px;
+            width: Theme.control-height * 2.5;
             value-ta := TouchArea {
                 changed has-hover => {
                     if (self.has-hover && root.a.warning != "") {

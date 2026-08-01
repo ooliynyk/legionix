@@ -10,6 +10,7 @@ import { SettingsNotice } from "settings-notice.slint";
 
 export component SettingsGpu inherits VerticalLayout {
     in property <UiText> t;
+    in property <bool> gpu-state-available: false;
     in property <bool> bridge-available: false;
     in property <int> gpu-mode: 0;
     in property <int> gpu-mode-index: 0;
@@ -24,9 +25,6 @@ export component SettingsGpu inherits VerticalLayout {
     in property <bool> gpu-reboot-pending: false;
     in property <string> dgpu-consumers-text: "";
     in property <bool> has-dgpu-consumers: false;
-    in property <bool> dgpu-consumers-many: false;
-    in property <bool> system-dgpu-consumers-many: false;
-    in-out property <bool> dgpu-consumers-expanded: false;
     in property <string> system-dgpu-consumers-text: "";
     in property <bool> has-system-dgpu-consumers: false;
     in property <bool> has-dgpu: false;
@@ -50,9 +48,23 @@ export component SettingsGpu inherits VerticalLayout {
     callback set-nvidia-boot-blacklisted(bool);
     callback set-nvidia-framebuffer-boot-vga-only(bool);
     callback restart-compositor();
+    callback open-dgpu-consumers();
 
     spacing: Theme.control-gap;
     min-width: 0px;
+
+    if !root.gpu-state-available : GraphicsSection {
+        title: root.t.gpu-state-unavailable;
+        description: root.t.gpu-state-unavailable-desc;
+    }
+
+    if root.gpu-state-available
+        && !root.bridge-available
+        && !root.has-dgpu
+        && !root.nvidia-boot-blacklisted : GraphicsSection {
+        title: root.t.gpu-no-controls;
+        description: root.t.gpu-no-controls-desc;
+    }
 
     if root.bridge-available && root.gpu-mode-options.length > 0 : GraphicsSection {
         title: root.t.gpu-mode;
@@ -138,15 +150,30 @@ export component SettingsGpu inherits VerticalLayout {
         SectionRule { }
 
         VerticalLayout {
-            spacing: Theme.control-gap;
-            Text {
-                text: root.t.dgpu-consumers;
-                color: Theme.text-secondary;
-                font-size: Theme.font-small;
-                font-weight: 600;
-                overflow: elide;
+            spacing: Theme.control-gap / 2;
+            HorizontalLayout {
+                spacing: Theme.control-gap;
+                Text {
+                    min-width: 0px;
+                    horizontal-stretch: 1;
+                    text: root.t.dgpu-consumers;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-small;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Button {
+                    text: root.t.dgpu-view-holders;
+                    accessible-label: self.text;
+                    clicked => { root.open-dgpu-consumers(); }
+                }
             }
+            // Keep this card as an at-a-glance summary. The complete
+            // process tree, command lines and close actions live in the
+            // dedicated dialog where none of them have to be compressed.
             Text {
+                min-width: 0px;
                 text: root.has-dgpu-consumers
                     ? root.dgpu-consumers-text
                     : root.t.dgpu-no-consumers;
@@ -154,42 +181,19 @@ export component SettingsGpu inherits VerticalLayout {
                     ? Theme.text-primary
                     : Theme.text-muted;
                 font-size: Theme.font-small;
-                wrap: word-wrap;
                 overflow: elide;
-                height: root.dgpu-consumers-expanded
-                    ? self.preferred-height
-                    : Theme.font-body + Theme.control-gap / 3;
+                accessible-label: root.has-dgpu-consumers
+                    ? root.dgpu-consumers-text
+                    : root.t.dgpu-no-consumers;
             }
             if root.has-system-dgpu-consumers : Text {
+                min-width: 0px;
                 text: root.t.dgpu-system-consumers + ": "
                     + root.system-dgpu-consumers-text;
                 color: Theme.text-warn;
                 font-size: Theme.font-small;
-                wrap: word-wrap;
                 overflow: elide;
-                height: root.dgpu-consumers-expanded
-                    ? self.preferred-height
-                    : Theme.font-body + Theme.control-gap / 3;
-            }
-            if (root.has-dgpu-consumers && root.dgpu-consumers-many)
-                || (root.has-system-dgpu-consumers
-                    && root.system-dgpu-consumers-many) : Text {
-                text: root.dgpu-consumers-expanded
-                    ? root.t.dgpu-show-less
-                    : root.t.dgpu-show-all;
-                color: Theme.accent;
-                font-size: Theme.font-small;
-                font-weight: 700;
-                horizontal-alignment: right;
-                overflow: elide;
-                TouchArea {
-                    accessible-role: button;
-                    accessible-label: parent.text;
-                    clicked => {
-                        root.dgpu-consumers-expanded =
-                            !root.dgpu-consumers-expanded;
-                    }
-                }
+                accessible-label: self.text;
             }
         }
 
@@ -215,11 +219,13 @@ export component SettingsGpu inherits VerticalLayout {
         }
     }
 
-    if root.has-nvidia-dgpu : GraphicsSection {
+    // Keep next-boot recovery visible even when firmware currently hides the
+    // NVIDIA PCI function. A checked blacklist must never hide its own undo.
+    if root.has-nvidia-dgpu || root.nvidia-boot-blacklisted : GraphicsSection {
         title: root.t.dgpu-driver;
         description: root.t.dgpu-driver-desc;
 
-        VerticalLayout {
+        if root.has-nvidia-dgpu : VerticalLayout {
             spacing: Theme.control-gap / 2;
             Text {
                 text: root.t.dgpu-power;

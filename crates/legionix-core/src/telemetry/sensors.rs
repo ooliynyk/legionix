@@ -1255,11 +1255,12 @@ fn snapshot_with_scope(scope: SnapshotScope) -> Result<Snapshot> {
     let has_nvidia_workload = scope.includes_dgpu_consumers()
         && legionix_hal::gpu::consumers::dgpu_consumers_checked()
             .inspect_err(|error| log::warn!("NVIDIA consumer scan unavailable: {error}"))
-            .map(|consumers| {
-                consumers.iter().any(|consumer| {
-                    !legionix_hal::gpu::consumers::is_system_dgpu_holder(&consumer.name)
-                        && !is_nvidia_metrics_observer(&consumer.name)
-                })
+            .map(|scan| {
+                scan.scan_complete
+                    && scan.consumers.iter().any(|consumer| {
+                        !crate::gpu::model::is_protected_process_name(&consumer.process.comm)
+                            && !is_nvidia_metrics_observer(&consumer.process.comm)
+                    })
             })
             .unwrap_or(false);
     let query_nvidia_metrics = should_query_nvidia_metrics(

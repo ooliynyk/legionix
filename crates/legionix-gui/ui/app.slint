@@ -1,6 +1,6 @@
 import { Slider, ComboBox, Switch, ScrollView, Palette } from "std-widgets.slint";
 import {
-    AppRuleRow, AttrRow, InfoRow, UiText, FanEntry, TempEntry, GpuEntry,
+    AppRuleRow, AttrRow, InfoRow, UiText, FanEntry, TempEntry, GpuEntry, DgpuConsumerEntry,
     FanCurvePoint, NoticeEntry,
 } from "types.slint";
 import { Theme } from "theme.slint";
@@ -13,6 +13,7 @@ import { ActionButton } from "components/action-button.slint";
 import { AttrCard } from "components/attr-card.slint";
 import { ConflictDialog } from "components/conflict-dialog.slint";
 import { RestartCompositorDialog } from "components/restart-compositor-dialog.slint";
+import { DgpuConsumersDialog } from "components/dgpu-consumers-dialog.slint";
 import { ClampDialog } from "components/clamp-dialog.slint";
 import { InstallUpdateDialog } from "components/install-update-dialog.slint";
 import { InstallerProgressDialog } from "components/installer-progress-dialog.slint";
@@ -68,7 +69,8 @@ export component AppWindow inherits Window {
         conflict-dialog.layout-ok
         && clamp-dialog.layout-ok
         && preset-leave-dialog.layout-ok
-        && restart-compositor-dialog.layout-ok;
+        && restart-compositor-dialog.layout-ok
+        && dgpu-consumers-dialog.layout-ok;
     out property <length> settings-scroll-viewport-y: 0px;
     out property <length> settings-scroll-bottom-y: 0px;
     out property <bool> performance-preset-layout-ok: true;
@@ -502,6 +504,7 @@ export component AppWindow inherits Window {
 
     // GPU working modes are populated from firmware capability probes.
     in property <bool> bridge-available: false;
+    in-out property <bool> gpu-state-available: false;
     in property <int> gpu-mode: 0;
     in property <int> gpu-mode-index: 0;
     in property <[int]> gpu-mode-options: [];
@@ -531,13 +534,23 @@ export component AppWindow inherits Window {
     in property <bool> has-system-dgpu-consumers: false;
     in property <string> dgpu-consumers-text: "";
     in property <bool> has-dgpu-consumers: false;
-    in property <bool> dgpu-consumers-many: false;
-    in-out property <bool> dgpu-consumers-expanded: false;
-    in property <bool> system-dgpu-consumers-many: false;
+    in property <[DgpuConsumerEntry]> dgpu-user-consumers: [];
+    in property <[DgpuConsumerEntry]> dgpu-system-consumers: [];
+    in-out property <bool> dgpu-consumers-dialog-shown: false;
+    in-out property <bool> dgpu-consumers-dialog-loading: false;
+    in-out property <bool> dgpu-consumers-action-running: false;
+    in property <bool> dgpu-consumers-scan-complete: true;
+    in-out property <int> dgpu-consumers-dialog-tab: 0;
+    in-out property <string> dgpu-expanded-command-token: "";
+    in-out property <string> dgpu-pending-close-token: "";
+    in-out property <bool> dgpu-close-all-confirming: false;
     callback set-gpu-mode(int);
     callback deactivate-dgpu();
-    callback kill-dgpu-consumers();
-    callback restart-dgpu-consumers-on-igpu();
+    callback open-dgpu-consumers-dialog();
+    callback refresh-dgpu-consumers-dialog();
+    callback confirm-close-dgpu-consumer(string);
+    callback confirm-close-all-dgpu-consumers();
+    callback copy-dgpu-consumer-command(string);
     callback set-fan-curve();
     callback reset-fan-curve();
     callback edit-fan-curve-point(int, int);
@@ -573,14 +586,19 @@ export component AppWindow inherits Window {
             background: Theme.bg-nav;
             clip: true;
 
-            // Model — centred against the window, independent of siblings.
+            // Reserve equal side zones for the wordmark and profile controls.
+            // The model can then elide inside a real width instead of painting
+            // through either header control at high text scale.
             if root.device-model != "" : Text {
-                x: (parent.width - self.width) / 2;
+                x: min(260px, parent.width / 3);
+                width: max(0px, parent.width - 2 * min(260px, parent.width / 3));
                 y: (parent.height - self.height) / 2;
                 text: root.device-model;
                 color: Theme.text-secondary;
                 font-size: Theme.font-body;
+                horizontal-alignment: center;
                 overflow: elide;
+                accessible-label: root.device-model;
             }
 
             HorizontalLayout {
@@ -923,13 +941,9 @@ export component AppWindow inherits Window {
                 cpu-temp-frac: root.cpu-temp-frac;
                 fan-frac: root.fan-frac;
                 cpu-freq-frac: root.cpu-freq-frac;
-                // The navigation rail is outside this viewport.  Base the
-                // breakpoint on the width the cards can actually use.
-                compact-gpu-cards: page-viewport.width < 864px;
                 open-perf-page => { root.request-page(1); }
                 open-gpu-settings => {
                     root.request-page(5);
-                    root.request-page(3);
                 }
                 profile: root.profile;
                 profile-index: root.profile-index;
@@ -1090,6 +1104,7 @@ export component AppWindow inherits Window {
             // Graphics
             if root.page == 5 : GraphicsPage {
                 t: root.t;
+                gpu-state-available: root.gpu-state-available;
                 bridge-available: root.bridge-available;
                 gpu-mode: root.gpu-mode;
                 gpu-mode-index: root.gpu-mode-index;
@@ -1104,9 +1119,6 @@ export component AppWindow inherits Window {
                 gpu-reboot-pending: root.gpu-reboot-pending;
                 dgpu-consumers-text: root.dgpu-consumers-text;
                 has-dgpu-consumers: root.has-dgpu-consumers;
-                dgpu-consumers-many: root.dgpu-consumers-many;
-                system-dgpu-consumers-many: root.system-dgpu-consumers-many;
-                dgpu-consumers-expanded <=> root.dgpu-consumers-expanded;
                 system-dgpu-consumers-text: root.system-dgpu-consumers-text;
                 has-system-dgpu-consumers: root.has-system-dgpu-consumers;
                 has-dgpu: root.has-dgpu;
@@ -1132,6 +1144,15 @@ export component AppWindow inherits Window {
                     root.set-nvidia-framebuffer-boot-vga-only(v);
                 }
                 restart-compositor => { root.compositor-restart-shown = true; }
+                open-dgpu-consumers => {
+                    root.dgpu-consumers-dialog-shown = true;
+                    root.dgpu-consumers-dialog-loading = true;
+                    root.dgpu-consumers-dialog-tab = 0;
+                    root.dgpu-expanded-command-token = "";
+                    root.dgpu-pending-close-token = "";
+                    root.dgpu-close-all-confirming = false;
+                    root.open-dgpu-consumers-dialog();
+                }
             }
 
             // Settings
@@ -1429,6 +1450,43 @@ export component AppWindow inherits Window {
             root.confirm-restart-compositor();
         }
         cancel => { root.compositor-restart-shown = false; }
+    }
+    dgpu-consumers-dialog := DgpuConsumersDialog {
+        t: root.t;
+        shown: root.dgpu-consumers-dialog-shown;
+        loading: root.dgpu-consumers-dialog-loading;
+        action-running: root.dgpu-consumers-action-running;
+        scan-complete: root.dgpu-consumers-scan-complete;
+        user-consumers: root.dgpu-user-consumers;
+        system-consumers: root.dgpu-system-consumers;
+        active-tab <=> root.dgpu-consumers-dialog-tab;
+        expanded-command-token <=> root.dgpu-expanded-command-token;
+        pending-close-token <=> root.dgpu-pending-close-token;
+        close-all-confirming <=> root.dgpu-close-all-confirming;
+        close => {
+            root.dgpu-consumers-dialog-shown = false;
+            root.dgpu-pending-close-token = "";
+            root.dgpu-close-all-confirming = false;
+        }
+        refresh => {
+            root.dgpu-consumers-dialog-loading = true;
+            root.refresh-dgpu-consumers-dialog();
+        }
+        request-close(token) => {
+            root.dgpu-pending-close-token = token;
+            root.dgpu-close-all-confirming = false;
+        }
+        confirm-close(token) => { root.confirm-close-dgpu-consumer(token); }
+        cancel-close => {
+            root.dgpu-pending-close-token = "";
+            root.dgpu-close-all-confirming = false;
+        }
+        request-close-all => {
+            root.dgpu-pending-close-token = "";
+            root.dgpu-close-all-confirming = true;
+        }
+        confirm-close-all => { root.confirm-close-all-dgpu-consumers(); }
+        copy-command(command) => { root.copy-dgpu-consumer-command(command); }
     }
     conflict-dialog := ConflictDialog {
         t: root.t;

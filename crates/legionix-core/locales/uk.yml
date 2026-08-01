@@ -197,8 +197,46 @@ system:
   dgpu_consumers: Додатки що юзають dGPU
   dgpu_system_consumers: "Системні/сесійні утримувачі (їх небезпечно закривати тут)"
   dgpu_no_consumers: Наразі жоден додаток не тримає dGPU відкритою.
-  dgpu_show_all: Показати всі
-  dgpu_show_less: Згорнути
+  dgpu_view_holders: Переглянути утримувачі dGPU
+  dgpu_holders_loading: Перевіряю утримувачі dGPU…
+  dgpu_apps_tab: Застосунки
+  dgpu_system_holders_tab: Системні утримувачі
+  dgpu_no_user_holders: Жоден користувацький застосунок зараз не тримає dGPU відкритою.
+  dgpu_no_system_holders: Захищених системних утримувачів зараз не виявлено.
+  dgpu_pid: PID
+  dgpu_executable: Виконуваний файл
+  dgpu_command: Команда запуску
+  dgpu_command_hidden: Командний рядок захищеного процесу приховано.
+  dgpu_protected_details_hidden: Деталі процесу приховано, бо цей утримувач захищений.
+  dgpu_cgroup: Cgroup
+  dgpu_holder_pids: PID-утримувачі dGPU
+  dgpu_open_nodes: Відкриті вузли dGPU
+  dgpu_protection_reason: Захист
+  dgpu_close_app: Закрити застосунок
+  dgpu_close_all: Закрити всі застосунки
+  dgpu_close_confirm: Підтвердити закриття
+  dgpu_close_all_confirm: Підтвердити закриття всіх застосунків
+  dgpu_close_warning: Закриття застосунку може втратити незбережені дані. Legionix лише просить його закритися і ніколи не завершує примусово.
+  dgpu_copy_command: Скопіювати повну команду
+  dgpu_show_command: Показати повну команду
+  dgpu_hide_command: Згорнути команду
+  dgpu_refresh_holders: Оновити
+  dgpu_close: Закрити
+  dgpu_value_unavailable: Недоступно
+  dgpu_close_requested: Запит на закриття надіслано. Застосунок може лишатися у списку, доки не звільнить dGPU.
+  dgpu_close_not_requested: Жоден застосунок не закрито, бо його стан змінився або не підтвердився. Онови список утримувачів.
+  dgpu_command_copied: Повну команду скопійовано
+  gpu_state_unavailable: Стан GPU недоступний
+  gpu_state_unavailable_desc: Legionix не зміг прочитати поточний стан GPU, тому не показує контроли, які можуть бути небезпечними.
+  gpu_no_controls: Немає доступних GPU-контролів
+  gpu_no_controls_desc: На цьому завантаженні зараз немає доступної дискретної GPU або firmware-контролів GPU.
+  dgpu_protection_scan_incomplete: Сканування процесів неповне, тому цей утримувач тут не можна закрити.
+  dgpu_protection_missing_facts: Не вдалося перевірити ідентичність процесу, тому цей утримувач тут не можна закрити.
+  dgpu_protection_ambiguous: Legionix не зміг визначити один безпечний корінь застосунку для цього утримувача.
+  dgpu_protection_foreign_user: Цей утримувач належить іншому користувачу і тут не закривається.
+  dgpu_protection_root_owned: Цей root-процес тут не закривається.
+  dgpu_protection_system: Цей процес сеансу або системи тут не закривається.
+  dgpu_protection_caller: Цей утримувач належить Legionix або його виклику і тут не закривається.
   dgpu_driver: Драйвер NVIDIA
   dgpu_driver_desc: "Вибери, чи завантажувати NVIDIA зараз, чи не завантажувати її під час наступних стартів. Вивантаження перевіряє, чи може dGPU заснути без перезавантаження; блокування економить заряд у простої, доки ти не вимкнеш його й не перезавантажишся."
   dgpu_power: Поточна сесія
@@ -212,7 +250,7 @@ system:
   dgpu_no_igpu_warning: "Інтегрованої GPU не виявлено. Вимкнення дискретної залишило б систему без відображення — контроли заблоковано."
   gpu_stale_output: "Зовнішній екран на %{outputs} відключено, але сеанс робочого стола досі тримає цей вихід відкритим. Дискретна відеокарта лишається під живленням до перезапуску сеансу."
   gpu_advisory_framebuffer_boot_vga: "Рекомендується залишити framebuffer лише на boot_vga: це дозволяє NVIDIA заснути після від’єднання HDMI."
-  gpu_framebuffer: Framebuffer
+  gpu_framebuffer: Показувати консоль запуску ядра тільки на Boot VGA
   gpu_framebuffer_desc: "Framebuffer — рання поверхня зображення ядра до запуску робочого столу. На завантаженні, де iGPU є основною для дисплея, NVIDIA його не потребує; застосування цієї політики на наступний старт може прибрати клієнт NVIDIA, який не дає dGPU заснути після від’єднання HDMI."
   gpu_framebuffer_boot_vga: "Framebuffer тільки на boot_vga"
   gpu_framebuffer_boot_vga_desc: "Рекомендується в Hybrid, коли AMD — Boot VGA: рання консоль працює через AMD, а NVIDIA лишається доступною для ігор і програм. Застосуй, якщо хочеш, щоб RTX засинала після від’єднання HDMI; діє після перезавантаження."

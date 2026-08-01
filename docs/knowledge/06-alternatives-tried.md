@@ -111,8 +111,10 @@ everything the user had open.
 
 **Real fix.** Walk up the parent chain from each `/dev/nvidia*` holder
 to find the **user app root**. Stop condition: parent process is a
-session frame (`systemd --user`, `dbus-daemon`, user shell). SIGTERM
-that specific PID, wait 5s, escalate to SIGKILL if still alive.
+session frame (`systemd --user`, `dbus-daemon`, user shell). Only after an
+explicit user confirmation, fresh caller-scoped scan, and boot/PID/start-time/
+UID identity recheck, send one `SIGTERM` to that exact PID through pidfd.
+There is no PGID signal, wait loop, `SIGKILL` escalation, or relaunch.
 
 Chromium's GPU worker is a subprocess of the browser main process — so
 walking up finds the main process, and killing THAT properly frees the
@@ -227,8 +229,9 @@ session".
 
 **Why we removed it.** iGPU-primary is orthogonal to session-instant
 deactivate. Putting it in the deactivate menu implied "you must do
-this to deactivate" — misleading. Now iGPU-primary is a standalone
-Switch under the Discrete GPU card. Cleaner mental model.
+this to deactivate" — misleading. The product exposes neither manual
+iGPU-primary routing nor restart-on-iGPU: both misrepresent what the
+firmware/session can safely guarantee.
 
 ---
 

@@ -1,22 +1,34 @@
 //! legionixd — system daemon exposing Legion controls on the system D-Bus.
 //!
 //! Service: `dev.legionix`, object `/dev/legionix`. Read methods are open;
-//! write methods require polkit authorization for `dev.legionix.manage`
-//! (active local sessions are allowed without a password by the shipped policy).
+//! hardware writes require `dev.legionix.manage`; caller-scoped dGPU process
+//! control uses the separate `dev.legionix.terminate-dgpu-apps` polkit action.
+//! Active local sessions are allowed by the shipped policy.
 
+use zbus::fdo::DBusProxy;
 use zbus::message::Header;
 use zbus::{connection, fdo, interface};
 use zbus_polkit::policykit1::{AuthorityProxy, CheckAuthorizationFlags, Subject};
 
+use legionix_core::gpu::{
+    ConsumerCaller, DgpuConsumerIdentity, DgpuConsumerInventory, DgpuHolderDetail,
+};
 use legionix_core::{attributes, preset, profile::ProfileInterface, profile_tuning, sensors};
-use std::collections::BTreeMap;
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 const ACTION_ID: &str = "dev.legionix.manage";
+const TERMINATE_DGPU_APPS_ACTION_ID: &str = "dev.legionix.terminate-dgpu-apps";
+const TERMINATION_RESCAN_DELAY: Duration = Duration::from_millis(400);
+const MAX_TERMINATION_TARGETS: usize = 128;
 
 struct Service {
     authority: AuthorityProxy<'static>,
+    dbus: DBusProxy<'static>,
     mutation_lock: Arc<Mutex<()>>,
     telemetry_cache: Arc<Mutex<TelemetryCache>>,
 }
@@ -30,13 +42,17 @@ const TELEMETRY_CACHE_TTL: Duration = Duration::from_millis(500);
 
 impl Service {
     async fn authorize(&self, header: &Header<'_>) -> fdo::Result<()> {
+        self.authorize_action(header, ACTION_ID).await
+    }
+
+    async fn authorize_action(&self, header: &Header<'_>, action_id: &str) -> fdo::Result<()> {
         let subject = Subject::new_for_message_header(header)
             .map_err(|e| fdo::Error::AuthFailed(format!("bad caller: {e}")))?;
         let result = self
             .authority
             .check_authorization(
                 &subject,
-                ACTION_ID,
+                action_id,
                 &std::collections::HashMap::new(),
                 CheckAuthorizationFlags::AllowUserInteraction.into(),
                 "",
@@ -48,6 +64,28 @@ impl Service {
         } else {
             Err(fdo::Error::AccessDenied("not authorized".into()))
         }
+    }
+
+    async fn caller(&self, header: &Header<'_>) -> fdo::Result<ConsumerCaller> {
+        let sender = header
+            .sender()
+            .cloned()
+            .ok_or_else(|| fdo::Error::AccessDenied("caller has no unique bus name".into()))?;
+        let uid = self
+            .dbus
+            .get_connection_unix_user(sender.clone().into())
+            .await
+            .map_err(|error| {
+                fdo::Error::AccessDenied(format!("cannot resolve caller user: {error}"))
+            })?;
+        let pid = self
+            .dbus
+            .get_connection_unix_process_id(sender.into())
+            .await
+            .map_err(|error| {
+                fdo::Error::AccessDenied(format!("cannot resolve caller process: {error}"))
+            })?;
+        Ok(ConsumerCaller { uid, pid })
     }
 
     fn lock_mutations(&self) -> fdo::Result<MutexGuard<'_, ()>> {
@@ -64,6 +102,335 @@ impl Service {
             .filter(|(at, _)| at.elapsed() < TELEMETRY_CACHE_TTL)
             .map(|(_, snapshot)| snapshot.clone())
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum DgpuTerminationStatus {
+    Signalled,
+    Stale,
+    Protected,
+    Skipped,
+}
+
+#[derive(Debug, Serialize)]
+struct DgpuTerminationOutcome {
+    identity: DgpuConsumerIdentity,
+    status: DgpuTerminationStatus,
+    reason: Option<String>,
+    remaining_holders: Vec<DgpuHolderDetail>,
+}
+
+#[derive(Debug, Serialize)]
+struct DgpuTerminationResponse {
+    outcomes: Vec<DgpuTerminationOutcome>,
+    inventory: DgpuConsumerInventory,
+}
+
+fn parse_proc_stat_start_time(raw: &str) -> Option<u64> {
+    let rparen = raw.rfind(')')?;
+    // The suffix starts at field 3 (`state`), so starttime (field 22) is 19.
+    raw[rparen + 1..].split_whitespace().nth(19)?.parse().ok()
+}
+
+fn parse_proc_stat_parent(raw: &str) -> Option<u32> {
+    let rparen = raw.rfind(')')?;
+    // The suffix starts at field 3 (`state`), so ppid (field 4) is 1.
+    raw[rparen + 1..].split_whitespace().nth(1)?.parse().ok()
+}
+
+fn parse_proc_status_uid(raw: &str) -> Option<u32> {
+    raw.lines()
+        .find_map(|line| line.strip_prefix("Uid:"))?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+
+fn read_process_identity(pid: u32) -> io::Result<(u64, u32)> {
+    let root = std::path::PathBuf::from("/proc").join(pid.to_string());
+    let start_time_ticks = std::fs::read_to_string(root.join("stat"))
+        .ok()
+        .and_then(|raw| parse_proc_stat_start_time(&raw))
+        .ok_or_else(|| io::Error::other("process start time is unavailable"))?;
+    let uid = std::fs::read_to_string(root.join("status"))
+        .ok()
+        .and_then(|raw| parse_proc_status_uid(&raw))
+        .ok_or_else(|| io::Error::other("process user is unavailable"))?;
+    Ok((start_time_ticks, uid))
+}
+
+fn current_boot_id() -> io::Result<String> {
+    Ok(std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?
+        .trim()
+        .to_owned())
+}
+
+fn identity_matches_proc(identity: &DgpuConsumerIdentity) -> bool {
+    identity_matches_observed(
+        identity,
+        current_boot_id().ok().as_deref(),
+        read_process_identity(identity.root_pid).ok(),
+    )
+}
+
+fn identity_matches_observed(
+    identity: &DgpuConsumerIdentity,
+    boot_id: Option<&str>,
+    process_identity: Option<(u64, u32)>,
+) -> bool {
+    boot_id == Some(identity.boot_id.as_str())
+        && process_identity == Some((identity.start_time_ticks, identity.uid))
+}
+
+fn process_is_self_or_ancestor(target_pid: u32, caller_pid: u32) -> bool {
+    process_is_self_or_ancestor_by(target_pid, caller_pid, |pid| {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        parse_proc_stat_parent(&stat)
+    })
+}
+
+fn process_is_self_or_ancestor_by(
+    target_pid: u32,
+    caller_pid: u32,
+    mut parent_of: impl FnMut(u32) -> Option<u32>,
+) -> bool {
+    let mut pid = caller_pid;
+    for _ in 0..64 {
+        if pid == target_pid {
+            return true;
+        }
+        let Some(parent) = parent_of(pid) else {
+            // Uncertainty protects the caller: no signal follows.
+            return true;
+        };
+        if parent == 0 {
+            return false;
+        }
+        if parent == pid {
+            return true;
+        }
+        pid = parent;
+    }
+    true
+}
+
+fn pidfd_open(pid: u32) -> io::Result<OwnedFd> {
+    // SAFETY: pidfd_open has no pointer arguments. A non-negative return is a
+    // newly owned file descriptor, transferred exactly once into OwnedFd.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the successful syscall returned a new descriptor owned here.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd as i32) })
+}
+
+fn pidfd_send_sigterm(pidfd: &OwnedFd) -> io::Result<()> {
+    // SAFETY: a valid pidfd is supplied, siginfo is null as permitted by the
+    // syscall contract, and no memory is read or written by this call.
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_pidfd_send_signal,
+            pidfd.as_raw_fd(),
+            libc::SIGTERM,
+            std::ptr::null::<libc::siginfo_t>(),
+            0,
+        )
+    };
+    if result < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+fn termination_outcome(
+    identity: DgpuConsumerIdentity,
+    status: DgpuTerminationStatus,
+    reason: impl Into<Option<String>>,
+) -> DgpuTerminationOutcome {
+    DgpuTerminationOutcome {
+        identity,
+        status,
+        reason: reason.into(),
+        remaining_holders: Vec::new(),
+    }
+}
+
+fn terminate_dgpu_consumers_locked(
+    caller: ConsumerCaller,
+    requested: Vec<DgpuConsumerIdentity>,
+) -> Result<DgpuTerminationResponse, String> {
+    if requested.len() > MAX_TERMINATION_TARGETS {
+        return Err(format!(
+            "too many dGPU application identities (maximum {MAX_TERMINATION_TARGETS})"
+        ));
+    }
+
+    let service = gpu_service();
+    // This first fresh inventory fixes the batch's authority set. A process
+    // which appears later is reported by the final inventory but never added
+    // as a target implicitly.
+    let confirmed = service.detailed_consumers(caller)?;
+    let mut seen = BTreeSet::new();
+    let requested: Vec<_> = requested
+        .into_iter()
+        .filter(|identity| {
+            seen.insert((
+                identity.boot_id.clone(),
+                identity.root_pid,
+                identity.start_time_ticks,
+                identity.uid,
+            ))
+        })
+        .collect();
+    let mut outcomes = Vec::with_capacity(requested.len());
+
+    for identity in requested {
+        let Some(confirmed_group) = confirmed
+            .groups
+            .iter()
+            .find(|group| group.identity.as_ref() == Some(&identity))
+        else {
+            outcomes.push(termination_outcome(
+                identity,
+                DgpuTerminationStatus::Stale,
+                Some("identity was not present in the confirmed inventory".into()),
+            ));
+            continue;
+        };
+        if identity.uid != caller.uid || confirmed_group.protection.is_some() {
+            outcomes.push(termination_outcome(
+                identity,
+                DgpuTerminationStatus::Protected,
+                Some("application identity is not eligible for this caller".into()),
+            ));
+            continue;
+        }
+
+        // Repeat the complete domain scan immediately before this individual
+        // action. The UI inventory and even the initial batch scan are never
+        // process-control authority.
+        let fresh = match service.detailed_consumers(caller) {
+            Ok(inventory) => inventory,
+            Err(error) => {
+                outcomes.push(termination_outcome(
+                    identity,
+                    DgpuTerminationStatus::Skipped,
+                    Some(format!("fresh holder scan failed: {error}")),
+                ));
+                continue;
+            }
+        };
+        let Some(group) = fresh
+            .groups
+            .iter()
+            .find(|group| group.identity.as_ref() == Some(&identity))
+        else {
+            outcomes.push(termination_outcome(
+                identity,
+                DgpuTerminationStatus::Stale,
+                Some("application identity changed before the action".into()),
+            ));
+            continue;
+        };
+        if group.protection.is_some() || !fresh.scan_complete {
+            outcomes.push(termination_outcome(
+                identity,
+                DgpuTerminationStatus::Protected,
+                Some("fresh holder facts are incomplete or protected".into()),
+            ));
+            continue;
+        }
+        if process_is_self_or_ancestor(identity.root_pid, caller.pid) {
+            outcomes.push(termination_outcome(
+                identity,
+                DgpuTerminationStatus::Protected,
+                Some("application identity contains the calling process".into()),
+            ));
+            continue;
+        }
+        if !identity_matches_proc(&identity) {
+            outcomes.push(termination_outcome(
+                identity,
+                DgpuTerminationStatus::Stale,
+                Some("process identity no longer matches /proc".into()),
+            ));
+            continue;
+        }
+        let pidfd = match pidfd_open(identity.root_pid) {
+            Ok(pidfd) => pidfd,
+            Err(error) => {
+                outcomes.push(termination_outcome(
+                    identity,
+                    DgpuTerminationStatus::Skipped,
+                    Some(format!("cannot open a stable process handle: {error}")),
+                ));
+                continue;
+            }
+        };
+        // Close the small race between the /proc read and pidfd_open. The
+        // pidfd itself then pins the exact process identity across signalling.
+        if process_is_self_or_ancestor(identity.root_pid, caller.pid) {
+            outcomes.push(termination_outcome(
+                identity,
+                DgpuTerminationStatus::Protected,
+                Some("application identity contains the calling process".into()),
+            ));
+            continue;
+        }
+        if !identity_matches_proc(&identity) {
+            outcomes.push(termination_outcome(
+                identity,
+                DgpuTerminationStatus::Stale,
+                Some("process identity changed while opening its handle".into()),
+            ));
+            continue;
+        }
+        match pidfd_send_sigterm(&pidfd) {
+            Ok(()) => outcomes.push(termination_outcome(
+                identity,
+                DgpuTerminationStatus::Signalled,
+                None,
+            )),
+            Err(error) => outcomes.push(termination_outcome(
+                identity,
+                DgpuTerminationStatus::Skipped,
+                Some(format!("SIGTERM delivery failed: {error}")),
+            )),
+        }
+    }
+
+    if outcomes
+        .iter()
+        .any(|outcome| outcome.status == DgpuTerminationStatus::Signalled)
+    {
+        std::thread::sleep(TERMINATION_RESCAN_DELAY);
+    }
+    let inventory = service
+        .detailed_consumers(caller)
+        .unwrap_or_else(|_| DgpuConsumerInventory {
+            boot_id: current_boot_id().unwrap_or_default(),
+            scan_complete: false,
+            groups: Vec::new(),
+        });
+    for outcome in &mut outcomes {
+        if outcome.status != DgpuTerminationStatus::Signalled {
+            continue;
+        }
+        outcome.remaining_holders = inventory
+            .groups
+            .iter()
+            .find(|group| group.identity.as_ref() == Some(&outcome.identity))
+            .map(|group| group.holders.clone())
+            .unwrap_or_default();
+    }
+    Ok(DgpuTerminationResponse {
+        outcomes,
+        inventory,
+    })
 }
 
 fn apply_tunable_map(attrs: BTreeMap<String, i64>) -> Vec<serde_json::Value> {
@@ -684,6 +1051,108 @@ impl Service {
         gpu_json(&snapshot)
     }
 
+    /// Caller-scoped dGPU application inventory. Unlike the summary in
+    /// GpuState, this can include command lines, cgroups and exact open nodes,
+    /// so it is never exposed as an unauthenticated read.
+    async fn detailed_dgpu_consumers(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+    ) -> fdo::Result<String> {
+        self.authorize_action(&header, ACTION_ID).await?;
+        let caller = self.caller(&header).await?;
+        let mutation_lock = Arc::clone(&self.mutation_lock);
+        let inventory = blocking::unblock(move || {
+            let _mutation = mutation_lock
+                .lock()
+                .map_err(|_| "hardware mutation lock poisoned".to_string())?;
+            gpu_service().detailed_consumers(caller)
+        })
+        .await
+        .map_err(gpu_error)?;
+        gpu_json(&inventory)
+    }
+
+    /// Request graceful closure selected by an untrusted stable identity.
+    /// Fresh caller-scoped scans decide eligibility; delivery is SIGTERM
+    /// through pidfd and no escalation follows.
+    async fn terminate_dgpu_consumer(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        identity_json: String,
+    ) -> fdo::Result<String> {
+        self.authorize_action(&header, TERMINATE_DGPU_APPS_ACTION_ID)
+            .await?;
+        let caller = self.caller(&header).await?;
+        let identity: DgpuConsumerIdentity = serde_json::from_str(&identity_json)
+            .map_err(|error| fdo::Error::InvalidArgs(format!("bad dGPU identity JSON: {error}")))?;
+        let target_pid = identity.root_pid;
+        log::info!(
+            "D-Bus TerminateDgpuConsumer request: caller_uid={}; caller_pid={}; target_pid={target_pid}",
+            caller.uid,
+            caller.pid
+        );
+        let mutation_lock = Arc::clone(&self.mutation_lock);
+        let response = blocking::unblock(move || {
+            let _mutation = mutation_lock
+                .lock()
+                .map_err(|_| "hardware mutation lock poisoned".to_string())?;
+            terminate_dgpu_consumers_locked(caller, vec![identity])
+        })
+        .await
+        .map_err(gpu_error)?;
+        log::info!(
+            "D-Bus TerminateDgpuConsumer result: target_pid={target_pid}; status={:?}",
+            response.outcomes.first().map(|outcome| outcome.status)
+        );
+        gpu_json(&response)
+    }
+
+    /// Request graceful closure for a confirmed set of client-supplied
+    /// selectors. Newly appearing applications are never added implicitly.
+    async fn terminate_dgpu_consumers(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        identities_json: String,
+    ) -> fdo::Result<String> {
+        self.authorize_action(&header, TERMINATE_DGPU_APPS_ACTION_ID)
+            .await?;
+        let caller = self.caller(&header).await?;
+        let identities: Vec<DgpuConsumerIdentity> = serde_json::from_str(&identities_json)
+            .map_err(|error| {
+                fdo::Error::InvalidArgs(format!("bad dGPU identities JSON: {error}"))
+            })?;
+        if identities.len() > MAX_TERMINATION_TARGETS {
+            return Err(fdo::Error::InvalidArgs(format!(
+                "too many dGPU application identities (maximum {MAX_TERMINATION_TARGETS})"
+            )));
+        }
+        log::info!(
+            "D-Bus TerminateDgpuConsumers request: caller_uid={}; caller_pid={}; targets={}",
+            caller.uid,
+            caller.pid,
+            identities.len()
+        );
+        let mutation_lock = Arc::clone(&self.mutation_lock);
+        let response = blocking::unblock(move || {
+            let _mutation = mutation_lock
+                .lock()
+                .map_err(|_| "hardware mutation lock poisoned".to_string())?;
+            terminate_dgpu_consumers_locked(caller, identities)
+        })
+        .await
+        .map_err(gpu_error)?;
+        let signalled = response
+            .outcomes
+            .iter()
+            .filter(|outcome| outcome.status == DgpuTerminationStatus::Signalled)
+            .count();
+        log::info!(
+            "D-Bus TerminateDgpuConsumers result: targets={}; signalled={signalled}",
+            response.outcomes.len()
+        );
+        gpu_json(&response)
+    }
+
     /// Ask firmware for a working mode (0=Hybrid, 1=iGPU-only, 2=Auto,
     /// 3=dGPU-only) and report the outcome as JSON.
     ///
@@ -780,14 +1249,6 @@ impl Service {
         }
         result.map_err(gpu_error)
     }
-
-    /// Free the discrete GPU from user applications by terminating them.
-    /// Session and system holders are never signalled; only a logout releases
-    /// those. Returns the PIDs actually signalled.
-
-    /// Terminate the discrete GPU's user applications and relaunch them with
-    /// the vendor offload variables stripped, so they return on the integrated
-    /// GPU. The relaunch is best-effort; the release is not.
 
     /// Remove the vendor driver from the running kernel so the device closes
     /// entirely. Gated by the domain: it refuses while the driver owns a lit
@@ -984,9 +1445,12 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::{
-        fan_curve_profile_allowed, fan_curve_profile_error, tunable_outcomes_complete,
-        tunables_profile_allowed, validate_requested_attribute,
+        fan_curve_profile_allowed, fan_curve_profile_error, identity_matches_observed,
+        parse_proc_stat_parent, parse_proc_stat_start_time, parse_proc_status_uid,
+        process_is_self_or_ancestor_by, tunable_outcomes_complete, tunables_profile_allowed,
+        validate_requested_attribute,
     };
+    use legionix_core::gpu::DgpuConsumerIdentity;
 
     #[test]
     fn fan_curve_accepts_only_exact_custom_profile() {
@@ -997,6 +1461,76 @@ mod tests {
         let message = fan_curve_profile_error("performance");
         assert!(message.contains("custom"));
         assert!(message.contains("performance"));
+    }
+
+    #[test]
+    fn proc_identity_parsers_handle_spaces_and_parentheses_in_comm() {
+        let mut fields = vec!["S", "7"];
+        fields.extend(std::iter::repeat_n("0", 17));
+        fields.push("12345");
+        let stat = format!("42 (worker (gpu)) {}", fields.join(" "));
+        assert_eq!(parse_proc_stat_parent(&stat), Some(7));
+        assert_eq!(parse_proc_stat_start_time(&stat), Some(12345));
+        assert_eq!(
+            parse_proc_status_uid("Name:\tx\nUid:\t1000\t1001\t1001\t1001\n"),
+            Some(1000)
+        );
+    }
+
+    #[test]
+    fn complete_process_identity_rejects_each_stale_dimension() {
+        let identity = DgpuConsumerIdentity {
+            boot_id: "boot-a".into(),
+            root_pid: 42,
+            start_time_ticks: 12345,
+            uid: 1000,
+        };
+        assert!(identity_matches_observed(
+            &identity,
+            Some("boot-a"),
+            Some((12345, 1000))
+        ));
+        assert!(!identity_matches_observed(
+            &identity,
+            Some("boot-b"),
+            Some((12345, 1000))
+        ));
+        assert!(!identity_matches_observed(
+            &identity,
+            Some("boot-a"),
+            Some((12346, 1000))
+        ));
+        assert!(!identity_matches_observed(
+            &identity,
+            Some("boot-a"),
+            Some((12345, 0))
+        ));
+        assert!(!identity_matches_observed(&identity, None, None));
+    }
+
+    #[test]
+    fn caller_or_ancestor_selector_is_always_protected() {
+        let parent_of = |pid| match pid {
+            40 => Some(30),
+            30 => Some(20),
+            20 => Some(1),
+            1 => Some(0),
+            _ => None,
+        };
+        assert!(process_is_self_or_ancestor_by(40, 40, parent_of));
+        assert!(process_is_self_or_ancestor_by(20, 40, parent_of));
+        assert!(!process_is_self_or_ancestor_by(99, 40, parent_of));
+    }
+
+    #[test]
+    fn caller_ancestry_uncertainty_fails_closed() {
+        assert!(process_is_self_or_ancestor_by(10, 40, |_| None));
+        assert!(process_is_self_or_ancestor_by(10, 40, |pid| {
+            Some(if pid == 40 { 30 } else { 40 })
+        }));
+        assert!(process_is_self_or_ancestor_by(10, 40, |pid| {
+            Some(pid.saturating_add(1))
+        }));
     }
 
     #[test]
@@ -1126,6 +1660,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     zbus::block_on(async {
         let connection = connection::Connection::system().await?;
         let authority = AuthorityProxy::new(&connection).await?;
+        let dbus = DBusProxy::new(&connection).await?;
 
         let _conn = connection::Builder::system()?
             .name("dev.legionix")?
@@ -1133,6 +1668,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "/dev/legionix",
                 Service {
                     authority,
+                    dbus,
                     mutation_lock: Arc::new(Mutex::new(())),
                     telemetry_cache: Arc::new(Mutex::new(TelemetryCache::default())),
                 },

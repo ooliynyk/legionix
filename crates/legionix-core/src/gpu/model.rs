@@ -116,6 +116,168 @@ pub struct GpuConsumer {
     pub system_owned: bool,
 }
 
+/// Mechanical process identity collected during one explicit holder scan.
+/// Optional fields stay optional so a process racing with `/proc` reads is
+/// visible but can never accidentally become actionable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConsumerProcessFact {
+    pub pid: u32,
+    pub ppid: Option<u32>,
+    pub start_time_ticks: Option<u64>,
+    pub uid: Option<u32>,
+    pub comm: String,
+    pub exe: Option<String>,
+    pub command: Option<Vec<String>>,
+    pub cgroup: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DgpuOpenNodeDetail {
+    pub fd: u32,
+    pub target: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConsumerHolderFact {
+    pub process: ConsumerProcessFact,
+    pub open_nodes: Vec<DgpuOpenNodeDetail>,
+    pub ancestors: Vec<ConsumerProcessFact>,
+    pub ancestor_chain_complete: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConsumerFactScan {
+    pub holders: Vec<ConsumerHolderFact>,
+    pub scan_complete: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConsumerCaller {
+    pub uid: u32,
+    pub pid: u32,
+}
+
+/// Stable token a process-control layer must re-check against a fresh scan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DgpuConsumerIdentity {
+    pub boot_id: String,
+    pub root_pid: u32,
+    pub start_time_ticks: u64,
+    pub uid: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DgpuConsumerProtection {
+    ScanIncomplete,
+    MissingProcessFacts,
+    AmbiguousParentChain,
+    ForeignUser,
+    RootOwned,
+    SessionOrSystemProcess,
+    CallerProcess,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DgpuHolderDetail {
+    pub pid: u32,
+    pub start_time_ticks: Option<u64>,
+    pub name: String,
+    pub open_nodes: Vec<DgpuOpenNodeDetail>,
+}
+
+/// One logical user application or one protected/system holder group.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DgpuConsumerGroup {
+    /// Present only for a positively proved caller-owned application.
+    pub identity: Option<DgpuConsumerIdentity>,
+    /// Zero for a protected group so privileged procfs data is not disclosed.
+    pub root_pid: u32,
+    pub uid: Option<u32>,
+    pub name: String,
+    pub executable: Option<String>,
+    pub command: Option<Vec<String>>,
+    pub cgroup: Option<Vec<String>>,
+    pub holders: Vec<DgpuHolderDetail>,
+    /// `None` means mechanically eligible for a later authorization layer.
+    /// Core never authorizes or signals a process itself.
+    pub protection: Option<DgpuConsumerProtection>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DgpuConsumerInventory {
+    pub boot_id: String,
+    pub scan_complete: bool,
+    pub groups: Vec<DgpuConsumerGroup>,
+}
+
+fn comm_matches(name: &str, expected: &str) -> bool {
+    const TASK_COMM_VISIBLE_BYTES: usize = 15;
+    let name = name.trim();
+    name.eq_ignore_ascii_case(expected)
+        || (expected.len() > TASK_COMM_VISIBLE_BYTES
+            && expected.is_ascii()
+            && name.eq_ignore_ascii_case(&expected[..TASK_COMM_VISIBLE_BYTES]))
+}
+
+/// A process name is only ever additional protection. A name match never
+/// establishes application ownership or eligibility.
+pub fn is_protected_process_name(name: &str) -> bool {
+    [
+        "systemd",
+        "init",
+        "dbus-daemon",
+        "dbus-broker",
+        "systemd-logind",
+        "seatd",
+        "elogind",
+        "greetd",
+        "nvidia-powerd",
+        "nvidia-persistenced",
+        "kwin_wayland",
+        "kwin_wayland_wrapper",
+        "kwin_x11",
+        "kwin",
+        "plasmashell",
+        "mutter",
+        "mutter-x11-frames",
+        "gnome-shell",
+        "sway",
+        "swaybg",
+        "Hyprland",
+        "river",
+        "niri",
+        "cosmic-comp",
+        "weston",
+        "labwc",
+        "wayfire",
+        "Xorg",
+        "Xwayland",
+        "cinnamon",
+        "cinnamon-launcher",
+        "xfwm4",
+        "xfce4-session",
+        "xdg-desktop-portal",
+        "xdg-desktop-portal-wlr",
+        "xdg-desktop-portal-gnome",
+        "xdg-desktop-portal-kde",
+        "xdg-desktop-portal-hyprland",
+        "pipewire",
+        "wireplumber",
+        "sddm",
+        "sddm-greeter",
+        "sddm-helper",
+        "gdm",
+        "gdm-session-worker",
+        "gdm-x-session",
+        "gdm-wayland-session",
+        "lightdm",
+        "ly",
+    ]
+    .iter()
+    .any(|expected| comm_matches(name, expected))
+}
+
 /// What the product told firmware to do and whether that boot happened yet.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModeExpectation {

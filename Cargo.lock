@@ -3117,6 +3117,7 @@ dependencies = [
  "blocking",
  "flexi_logger",
  "legionix-core",
+ "libc",
  "log",
  "serde",
  "serde_json",

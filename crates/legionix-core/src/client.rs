@@ -30,6 +30,9 @@ pub trait Manager {
     fn set_camera_power(&self, enabled: bool) -> zbus::Result<()>;
     fn set_usb_charging(&self, enabled: bool) -> zbus::Result<()>;
     fn gpu_state(&self, scan_consumers: bool) -> zbus::Result<String>;
+    fn detailed_dgpu_consumers(&self) -> zbus::Result<String>;
+    fn terminate_dgpu_consumer(&self, identity_json: &str) -> zbus::Result<String>;
+    fn terminate_dgpu_consumers(&self, identities_json: &str) -> zbus::Result<String>;
     fn request_gpu_mode(&self, mode: u32) -> zbus::Result<String>;
     fn reconcile_gpu(&self) -> zbus::Result<String>;
     fn reprobe_gpu_devices(&self) -> zbus::Result<String>;

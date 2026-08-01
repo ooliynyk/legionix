@@ -12,8 +12,11 @@
 use super::advisor;
 use super::mode::{GpuMode, transition_effect};
 use super::model::{
+    ConsumerCaller, ConsumerFactScan, ConsumerHolderFact, ConsumerProcessFact, DgpuConsumerGroup,
+    DgpuConsumerIdentity, DgpuConsumerInventory, DgpuConsumerProtection, DgpuHolderDetail,
     DriverBinding, DriverRemovalBlock, DriverStatus, ExpectationVerdict, GpuRole, GpuSnapshot,
     HygieneAction, ModeExpectation, ModeRequest, OutputKind, OutputState, ReconcileReport,
+    is_protected_process_name,
 };
 use super::ports::{
     ConsumerPort, DevicePort, DisplayPort, DriverPort, ExpectationStore, FirmwareModePort,
@@ -134,6 +137,15 @@ where
             &boot_id,
         );
         Ok(snapshot)
+    }
+
+    /// Build a read-only, caller-scoped inventory for an authenticated layer.
+    /// This method neither authorizes nor controls processes. Any later action
+    /// must repeat the scan and match the complete stable identity.
+    pub fn detailed_consumers(&self, caller: ConsumerCaller) -> PortResult<DgpuConsumerInventory> {
+        let scan = self.consumers.consumer_facts()?;
+        let boot_id = self.expectations.current_boot_id()?;
+        Ok(group_dgpu_consumers(scan, caller, boot_id))
     }
 
     /// Ask firmware for a mode.
@@ -351,6 +363,210 @@ where
             "refusing to act: no integrated GPU with a bound driver owns a lit internal panel"
                 .into(),
         )
+    }
+}
+
+fn known_shell_boundary(process: &ConsumerProcessFact) -> bool {
+    let Some(exe) = process.exe.as_deref() else {
+        return false;
+    };
+    let executable = std::path::Path::new(exe)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    matches!(
+        executable,
+        "sh" | "bash" | "dash" | "zsh" | "fish" | "ksh" | "tcsh"
+    ) && process.comm.eq_ignore_ascii_case(executable)
+}
+
+fn known_session_boundary(process: &ConsumerProcessFact) -> bool {
+    if process.pid == 1 && matches!(process.comm.as_str(), "systemd" | "init") {
+        return true;
+    }
+    if matches!(process.comm.as_str(), "dbus-daemon" | "dbus-broker") {
+        return true;
+    }
+    let init_scope = process.cgroup.as_ref().is_some_and(|groups| {
+        groups
+            .iter()
+            .any(|group| group.ends_with("/init.scope") || group == "/init.scope")
+    });
+    (process.comm == "systemd" && init_scope) || known_shell_boundary(process)
+}
+
+fn proven_user_app_scope(process: &ConsumerProcessFact, uid: u32) -> bool {
+    let app_prefix = format!("/user.slice/user-{uid}.slice/user@{uid}.service/app.slice/");
+    process.cgroup.as_ref().is_some_and(|groups| {
+        groups.iter().any(|group| {
+            group
+                .strip_prefix(&app_prefix)
+                .is_some_and(|application| !application.is_empty() && !application.starts_with('/'))
+        })
+    })
+}
+
+fn stable_process(process: &ConsumerProcessFact) -> bool {
+    process.start_time_ticks.is_some()
+        && process.uid.is_some()
+        && process.exe.as_deref().is_some_and(|exe| !exe.is_empty())
+        && process
+            .cgroup
+            .as_ref()
+            .is_some_and(|groups| !groups.is_empty())
+        && !process.comm.is_empty()
+}
+
+fn classify_holder(
+    holder: &ConsumerHolderFact,
+    caller: ConsumerCaller,
+    scan_complete: bool,
+) -> (&ConsumerProcessFact, Option<DgpuConsumerProtection>) {
+    let direct = &holder.process;
+    if !scan_complete {
+        return (direct, Some(DgpuConsumerProtection::ScanIncomplete));
+    }
+    let Some(uid) = direct.uid else {
+        return (direct, Some(DgpuConsumerProtection::MissingProcessFacts));
+    };
+    if uid == 0 {
+        return (direct, Some(DgpuConsumerProtection::RootOwned));
+    }
+    if uid != caller.uid {
+        return (direct, Some(DgpuConsumerProtection::ForeignUser));
+    }
+    if !stable_process(direct) {
+        return (direct, Some(DgpuConsumerProtection::MissingProcessFacts));
+    }
+    if known_session_boundary(direct) || is_protected_process_name(&direct.comm) {
+        return (direct, Some(DgpuConsumerProtection::SessionOrSystemProcess));
+    }
+    if !holder.ancestor_chain_complete {
+        return (direct, Some(DgpuConsumerProtection::AmbiguousParentChain));
+    }
+
+    let mut root = direct;
+    let mut expected_parent = direct.ppid;
+    let mut found_boundary = false;
+    for ancestor in &holder.ancestors {
+        if expected_parent != Some(ancestor.pid) || !stable_process(ancestor) {
+            return (direct, Some(DgpuConsumerProtection::MissingProcessFacts));
+        }
+        if known_session_boundary(ancestor) {
+            found_boundary = true;
+            break;
+        }
+        if ancestor.uid != Some(uid) {
+            return (direct, Some(DgpuConsumerProtection::ForeignUser));
+        }
+        if is_protected_process_name(&ancestor.comm) {
+            return (direct, Some(DgpuConsumerProtection::SessionOrSystemProcess));
+        }
+        root = ancestor;
+        expected_parent = ancestor.ppid;
+    }
+    if !found_boundary {
+        return (direct, Some(DgpuConsumerProtection::AmbiguousParentChain));
+    }
+    if !proven_user_app_scope(root, uid) {
+        return (root, Some(DgpuConsumerProtection::SessionOrSystemProcess));
+    }
+    if root.pid == caller.pid
+        || direct.pid == caller.pid
+        || holder.ancestors.iter().any(|entry| entry.pid == caller.pid)
+    {
+        return (root, Some(DgpuConsumerProtection::CallerProcess));
+    }
+    (root, None)
+}
+
+/// Pure grouping over one mechanical scan. PGID/SID are deliberately absent
+/// from both its input and its decisions.
+pub fn group_dgpu_consumers(
+    scan: ConsumerFactScan,
+    caller: ConsumerCaller,
+    boot_id: String,
+) -> DgpuConsumerInventory {
+    let mut groups: Vec<DgpuConsumerGroup> = Vec::new();
+    for holder in scan.holders {
+        let (root, protection) = classify_holder(&holder, caller, scan.scan_complete);
+        let key = (root.pid, root.start_time_ticks, root.uid);
+        let detail = DgpuHolderDetail {
+            pid: holder.process.pid,
+            start_time_ticks: holder.process.start_time_ticks,
+            name: holder.process.comm.clone(),
+            open_nodes: holder.open_nodes.clone(),
+        };
+        if let Some(group) = groups.iter_mut().find(|group| {
+            (
+                group.root_pid,
+                group.identity.as_ref().map(|id| id.start_time_ticks),
+                group.uid,
+            ) == key
+        }) {
+            if group.protection.is_none() {
+                group.protection = protection;
+            }
+            group.holders.push(detail);
+            continue;
+        }
+        let identity = match (root.start_time_ticks, root.uid) {
+            (Some(start_time_ticks), Some(uid)) if !boot_id.is_empty() => {
+                Some(DgpuConsumerIdentity {
+                    boot_id: boot_id.clone(),
+                    root_pid: root.pid,
+                    start_time_ticks,
+                    uid,
+                })
+            }
+            _ => None,
+        };
+        groups.push(DgpuConsumerGroup {
+            identity,
+            root_pid: root.pid,
+            uid: root.uid,
+            name: root.comm.clone(),
+            executable: root.exe.clone(),
+            // Even same-UID argv is removed below if any protection applies.
+            command: (root.uid == Some(caller.uid))
+                .then(|| root.command.clone())
+                .flatten(),
+            cgroup: root.cgroup.clone(),
+            holders: vec![detail],
+            protection,
+        });
+    }
+    for group in &mut groups {
+        if group.protection.is_some() {
+            // The privileged daemon can read procfs fields which are hidden
+            // from its caller. A protected group remains visible only as a
+            // coarse process name and its protection reason.
+            group.identity = None;
+            group.root_pid = 0;
+            group.uid = None;
+            group.executable = None;
+            group.command = None;
+            group.cgroup = None;
+            group.holders.clear();
+            continue;
+        }
+        group.holders.sort_by_key(|holder| holder.pid);
+        for holder in &mut group.holders {
+            holder
+                .open_nodes
+                .sort_by(|left, right| left.target.cmp(&right.target).then(left.fd.cmp(&right.fd)));
+            holder.open_nodes.dedup();
+        }
+    }
+    groups.sort_by(|left, right| {
+        left.name
+            .cmp(&right.name)
+            .then(left.root_pid.cmp(&right.root_pid))
+    });
+    DgpuConsumerInventory {
+        boot_id,
+        scan_complete: scan.scan_complete,
+        groups,
     }
 }
 

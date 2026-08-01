@@ -10,6 +10,7 @@ import { SettingsGpu } from "../components/settings-gpu.slint";
 export component GraphicsPage inherits Rectangle {
     min-width: 0px;
     in property <UiText> t;
+    in property <bool> gpu-state-available: false;
 
     in property <bool> bridge-available: false;
     in property <int> gpu-mode: 0;
@@ -25,9 +26,6 @@ export component GraphicsPage inherits Rectangle {
     in property <bool> gpu-reboot-pending: false;
     in property <string> dgpu-consumers-text: "";
     in property <bool> has-dgpu-consumers: false;
-    in property <bool> dgpu-consumers-many: false;
-    in property <bool> system-dgpu-consumers-many: false;
-    in-out property <bool> dgpu-consumers-expanded: false;
     in property <string> system-dgpu-consumers-text: "";
     in property <bool> has-system-dgpu-consumers: false;
     in property <bool> has-dgpu: false;
@@ -49,6 +47,7 @@ export component GraphicsPage inherits Rectangle {
     callback set-nvidia-boot-blacklisted(bool);
     callback set-nvidia-framebuffer-boot-vga-only(bool);
     callback restart-compositor();
+    callback open-dgpu-consumers();
 
     // Paint an opaque page-sized surface: switching the page index alone does
     // not guarantee every renderer invalidates the previous page's pixels.
@@ -96,6 +95,7 @@ export component GraphicsPage inherits Rectangle {
                 spacing: Theme.control-gap;
                 SettingsGpu {
                     t: root.t;
+                    gpu-state-available: root.gpu-state-available;
                     bridge-available: root.bridge-available;
                     gpu-mode: root.gpu-mode;
                     gpu-mode-index: root.gpu-mode-index;
@@ -110,9 +110,6 @@ export component GraphicsPage inherits Rectangle {
                     gpu-reboot-pending: root.gpu-reboot-pending;
                     dgpu-consumers-text: root.dgpu-consumers-text;
                     has-dgpu-consumers: root.has-dgpu-consumers;
-                    dgpu-consumers-many: root.dgpu-consumers-many;
-                    system-dgpu-consumers-many: root.system-dgpu-consumers-many;
-                    dgpu-consumers-expanded <=> root.dgpu-consumers-expanded;
                     system-dgpu-consumers-text: root.system-dgpu-consumers-text;
                     has-system-dgpu-consumers: root.has-system-dgpu-consumers;
                     has-dgpu: root.has-dgpu;
@@ -138,6 +135,7 @@ export component GraphicsPage inherits Rectangle {
                         root.set-nvidia-framebuffer-boot-vga-only(v);
                     }
                     restart-compositor => { root.restart-compositor(); }
+                    open-dgpu-consumers => { root.open-dgpu-consumers(); }
                 }
             }
         }

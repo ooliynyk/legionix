@@ -1,7 +1,7 @@
 import { Switch, ScrollView } from "std-widgets.slint";
 import { UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
-import { Icon } from "../components/icon.slint";
+import { Tooltip } from "../tooltip.slint";
 
 // Reusable little stat cell — "label" over "value" on a rounded background.
 component StatCell inherits Rectangle {
@@ -11,6 +11,7 @@ component StatCell inherits Rectangle {
     background: Theme.bg-card;
     border-radius: 10px;
     min-height: 70px;
+    min-width: 0px;
     VerticalLayout {
         padding: 14px;
         spacing: 4px;
@@ -29,6 +30,20 @@ component StatCell inherits Rectangle {
             font-weight: 600;
             wrap: no-wrap;
             overflow: elide;
+        }
+    }
+    value-tip := TouchArea {
+        changed has-hover => {
+            if self.has-hover && root.value != "" {
+                Tooltip.pending-text = root.value;
+                Tooltip.danger = false;
+                Tooltip.anchor-x = self.absolute-position.x;
+                Tooltip.anchor-y = self.absolute-position.y;
+                Tooltip.anchor-w = self.width;
+                Tooltip.anchor-h = self.height;
+            } else {
+                Tooltip.pending-text = "";
+            }
         }
     }
 }
@@ -60,6 +75,9 @@ export component BatteryPage inherits VerticalLayout {
     in property <bool> rapid-charge: false;
     callback set-rapid-charge(bool);
 
+    private property <bool> compact-metrics:
+        root.width < Theme.settings-combo-width * 4;
+
     padding: Theme.page-padding;
     spacing: Theme.page-spacing;
 
@@ -80,6 +98,7 @@ export component BatteryPage inherits VerticalLayout {
                     // Vertical battery visualization matching the LLT hero
                     // (rounded body, tab, fill grows from bottom).
                     VerticalLayout {
+                        min-width: 0px;
                         alignment: center;
                         horizontal-stretch: 0;
                         Rectangle {
@@ -121,6 +140,7 @@ export component BatteryPage inherits VerticalLayout {
                         horizontal-stretch: 1;
                         spacing: 6px;
                         HorizontalLayout {
+                            min-width: 0px;
                             spacing: 8px;
                             alignment: start;
                             Text {
@@ -129,10 +149,12 @@ export component BatteryPage inherits VerticalLayout {
                                 font-size: Theme.font-big;
                                 font-weight: 700;
                                 vertical-alignment: bottom;
+                                overflow: elide;
                             }
                             VerticalLayout {
+                                min-width: 0px;
                                 alignment: end;
-                                horizontal-stretch: 0;
+                                horizontal-stretch: 1;
                                 Text {
                                     text: root.bat-status;
                                     color: Theme.text-secondary;
@@ -141,22 +163,60 @@ export component BatteryPage inherits VerticalLayout {
                                 }
                             }
                         }
-                        HorizontalLayout {
+                        if !root.compact-metrics : HorizontalLayout {
+                            min-width: 0px;
                             spacing: 16px;
                             alignment: start;
                             if root.has-bat-power : Text {
+                                min-width: 0px;
+                                horizontal-stretch: 1;
                                 text: root.t.bat-rate + ": " + root.bat-power;
                                 color: Theme.text-secondary;
                                 font-size: Theme.font-caption;
                                 overflow: elide;
                             }
                             if root.has-system-power : Text {
+                                min-width: 0px;
+                                horizontal-stretch: 1;
                                 text: root.t.system-power + ": " + root.system-power;
                                 color: Theme.text-secondary;
                                 font-size: Theme.font-caption;
                                 overflow: elide;
                             }
                             Text {
+                                min-width: 0px;
+                                horizontal-stretch: 1;
+                                text: root.t.power-source + ": " + root.ac-state;
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-caption;
+                                overflow: elide;
+                            }
+                        }
+                        if root.compact-metrics : VerticalLayout {
+                            min-width: 0px;
+                            spacing: 4px;
+                            HorizontalLayout {
+                                min-width: 0px;
+                                spacing: Theme.control-gap;
+                                if root.has-bat-power : Text {
+                                    min-width: 0px;
+                                    horizontal-stretch: 1;
+                                    text: root.t.bat-rate + ": " + root.bat-power;
+                                    color: Theme.text-secondary;
+                                    font-size: Theme.font-caption;
+                                    overflow: elide;
+                                }
+                                if root.has-system-power : Text {
+                                    min-width: 0px;
+                                    horizontal-stretch: 1;
+                                    text: root.t.system-power + ": " + root.system-power;
+                                    color: Theme.text-secondary;
+                                    font-size: Theme.font-caption;
+                                    overflow: elide;
+                                }
+                            }
+                            Text {
+                                min-width: 0px;
                                 text: root.t.power-source + ": " + root.ac-state;
                                 color: Theme.text-secondary;
                                 font-size: Theme.font-caption;
@@ -167,8 +227,9 @@ export component BatteryPage inherits VerticalLayout {
                 }
             }
 
-            // Health + capacity summary — 4 stat cells in a row.
-            HorizontalLayout {
+            // Four columns when there is room; a dense two-column grid at
+            // the minimum window width and large text scales.
+            if !root.compact-metrics : HorizontalLayout {
                 spacing: 12px;
                 StatCell { label: root.t.bat-health;          value: root.bat-health-pct; }
                 // Actual full-charge capacity, not the momentary charge —
@@ -177,15 +238,39 @@ export component BatteryPage inherits VerticalLayout {
                 StatCell { label: root.t.bat-capacity-design; value: root.bat-energy-design; }
                 StatCell { label: root.t.bat-cycles;          value: root.bat-cycles; }
             }
+            if root.compact-metrics : HorizontalLayout {
+                spacing: 12px;
+                StatCell { label: root.t.bat-health;       value: root.bat-health-pct; }
+                StatCell { label: root.t.bat-capacity-now; value: root.bat-energy-full; }
+            }
+            if root.compact-metrics : HorizontalLayout {
+                spacing: 12px;
+                StatCell { label: root.t.bat-capacity-design; value: root.bat-energy-design; }
+                StatCell { label: root.t.bat-cycles;          value: root.bat-cycles; }
+            }
             // Secondary stats — voltage / temp (if firmware exposes it) /
             // model / technology.
-            HorizontalLayout {
+            if !root.compact-metrics : HorizontalLayout {
                 spacing: 12px;
                 StatCell { label: root.t.bat-voltage;    value: root.bat-voltage; }
                 if root.bat-temp != "—" && root.bat-temp != "" : StatCell {
                     label: root.t.bat-temp;
                     value: root.bat-temp;
                 }
+                StatCell { label: root.t.bat-model;      value: root.bat-model; }
+                StatCell { label: root.t.bat-technology; value: root.bat-tech; }
+            }
+            if root.compact-metrics && root.bat-temp != "—" && root.bat-temp != "" : HorizontalLayout {
+                spacing: 12px;
+                StatCell { label: root.t.bat-voltage; value: root.bat-voltage; }
+                StatCell { label: root.t.bat-temp;    value: root.bat-temp; }
+            }
+            if root.compact-metrics && (root.bat-temp == "—" || root.bat-temp == "") : StatCell {
+                label: root.t.bat-voltage;
+                value: root.bat-voltage;
+            }
+            if root.compact-metrics : HorizontalLayout {
+                spacing: 12px;
                 StatCell { label: root.t.bat-model;      value: root.bat-model; }
                 StatCell { label: root.t.bat-technology; value: root.bat-tech; }
             }
@@ -199,10 +284,11 @@ export component BatteryPage inherits VerticalLayout {
                     padding: 18px;
                     spacing: 12px;
                     VerticalLayout {
+                        min-width: 0px;
                         spacing: 2px;
                         alignment: center;
                         Text { text: root.t.conservation; color: Theme.text-primary; font-size: Theme.font-nav; overflow: elide; }
-                        Text { text: root.t.conservation-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
+                        Text { text: root.t.conservation-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; overflow: elide; }
                     }
                     Switch { accessible-label: root.t.conservation; checked: root.conservation; toggled => { root.set-conservation(self.checked); } }
                 }
@@ -215,10 +301,11 @@ export component BatteryPage inherits VerticalLayout {
                     padding: 18px;
                     spacing: 12px;
                     VerticalLayout {
+                        min-width: 0px;
                         spacing: 2px;
                         alignment: center;
                         Text { text: root.t.rapid-charge; color: Theme.text-primary; font-size: Theme.font-nav; overflow: elide; }
-                        Text { text: root.t.rapid-charge-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
+                        Text { text: root.t.rapid-charge-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; overflow: elide; }
                     }
                     Switch { accessible-label: root.t.rapid-charge; checked: root.rapid-charge; toggled => { root.set-rapid-charge(self.checked); } }
                 }

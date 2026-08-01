@@ -1,134 +1,140 @@
-//! Processes holding the discrete GPU open.
+//! Mechanical facts about processes holding the discrete GPU open.
 //!
-//! Read-only: the product reports who holds the device and never signals
-//! anyone. Freeing it is the user's decision, taken in their own apps.
+//! This module only reads `/proc` and DRM device identity. It neither infers
+//! application ownership nor performs process control.
 
-/// A userspace process holding the discrete GPU open, typically through
-/// `/dev/nvidia0`, `/dev/nvidia-modeset` or `/dev/nvidia-uvm`.
-///
-/// `pgid` groups related workers with their parent — an IDE's
-/// `cef_server --type=gpu-process` is grouped under the browser process, which
-/// is grouped under the IDE's launch group. Signalling the group leader shuts
-/// the tree down instead of letting the parent respawn the child.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct DGpuConsumer {
+use std::collections::HashSet;
+use std::io;
+use std::path::Path;
+
+const MAX_ANCESTORS: usize = 64;
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProcessFacts {
     pub pid: u32,
-    pub name: String,
-    pub pgid: u32,
-    pub leader_name: String,
+    pub ppid: Option<u32>,
+    pub start_time_ticks: Option<u64>,
+    pub uid: Option<u32>,
+    pub comm: String,
+    pub exe: Option<String>,
+    pub cmdline: Option<Vec<String>>,
+    pub cgroup: Option<Vec<String>>,
 }
 
-/// Parse `/proc/<pid>/stat` — returns (ppid, pgid, sid). The `comm`
-/// field is surrounded by parentheses and can contain spaces, so we
-/// split after the last `)` and take positional fields from there.
-fn stat_of_pid(pid: u32) -> Option<(u32, u32, u32)> {
-    let raw = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DGpuOpenNode {
+    pub fd: u32,
+    pub target: String,
+}
+
+/// One exact process with one or more dGPU device nodes open.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DGpuConsumer {
+    pub process: ProcessFacts,
+    pub open_nodes: Vec<DGpuOpenNode>,
+    /// Mechanical parent records, nearest parent first.
+    pub ancestors: Vec<ProcessFacts>,
+    /// False when a parent vanished, was unreadable, or the bound was reached.
+    pub ancestor_chain_complete: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DGpuConsumerScan {
+    pub consumers: Vec<DGpuConsumer>,
+    /// False when at least one `/proc/<pid>/fd` directory could not be read.
+    pub scan_complete: bool,
+}
+
+fn parse_stat(raw: &str) -> Option<(u32, u64)> {
     let rparen = raw.rfind(')')?;
-    let after = &raw[rparen + 1..];
-    let mut parts = after.split_whitespace();
-    let _state = parts.next()?;
-    let ppid: u32 = parts.next()?.parse().ok()?;
-    let pgid: u32 = parts.next()?.parse().ok()?;
-    let sid: u32 = parts.next()?.parse().ok()?;
-    Some((ppid, pgid, sid))
+    let parts: Vec<_> = raw[rparen + 1..].split_whitespace().collect();
+    // parts[0] is state (field 3), ppid is field 4 and starttime field 22.
+    Some((parts.get(1)?.parse().ok()?, parts.get(19)?.parse().ok()?))
 }
 
-fn comm_of_pid(pid: u32) -> String {
-    std::fs::read_to_string(format!("/proc/{pid}/comm"))
+fn uid_from_status(raw: &str) -> Option<u32> {
+    raw.lines()
+        .find_map(|line| line.strip_prefix("Uid:"))?
+        .split_whitespace()
+        .next()?
+        .parse()
         .ok()
-        .map(|s| s.trim().to_string())
-        .unwrap_or_default()
 }
 
-/// Walk up the parent chain until we find the "user-visible root" of
-/// this app — the first PID whose parent is a session infrastructure
-/// process (init, systemd-user, a shell, a display manager). That
-/// process IS the launch of the user's app; its own children (workers,
-/// GPU processes, JCEF cef_server chains, …) will die with it when we
-/// send SIGTERM. Safer than killing the whole process group because we
-/// stop at the app's outer boundary instead of engulfing whatever else
-
-/// Process names that we deliberately never touch when clearing dGPU
-/// consumers — killing them would either take the whole user session down
-/// (compositors, display managers, session bus) or disable the driver's
-/// own runtime PM (`nvidia-powerd`). BIOS treats their hold as "the
-/// system needs the GPU", which is exactly what we want.
-fn comm_matches(name: &str, expected: &str) -> bool {
-    // The kernel truncates comm to 15 visible bytes, and real binaries differ
-    // in case from any table we write by hand (`Hyprland`, `Xorg`). Both
-    // mistakes used to make a session component look like an ordinary app.
-    const TASK_COMM_VISIBLE_BYTES: usize = 15;
-    let name = name.trim();
-    name.eq_ignore_ascii_case(expected)
-        || (expected.len() > TASK_COMM_VISIBLE_BYTES
-            && expected.is_ascii()
-            && name.eq_ignore_ascii_case(&expected[..TASK_COMM_VISIBLE_BYTES]))
+fn nul_fields(raw: Vec<u8>) -> Vec<String> {
+    raw.split(|byte| *byte == 0)
+        .filter(|field| !field.is_empty())
+        .map(|field| String::from_utf8_lossy(field).into_owned())
+        .collect()
 }
 
-/// Session and system components that must never be signalled to free the
-/// discrete GPU: killing them takes the whole session, the seat, or the
-/// driver's own power management with it. Only a logout or a reboot releases
-/// their hold, which the caller reports instead of acting on.
-pub fn is_system_dgpu_holder(name: &str) -> bool {
-    [
-        // Seat, session and login management. logind and seatd hand DRM
-        // devices to the compositor, so they can legitimately hold a node.
-        "systemd-logind",
-        "seatd",
-        "elogind",
-        "greetd",
-        // NVIDIA's own bookkeeping daemons.
-        "nvidia-powerd",
-        "nvidia-persistenced",
-        // Wayland and X11 compositors and session hosts.
-        "kwin_wayland",
-        "kwin_wayland_wrapper",
-        "kwin_x11",
-        "kwin",
-        "plasmashell",
-        "mutter",
-        "mutter-x11-frames",
-        "gnome-shell",
-        "sway",
-        "swaybg",
-        "Hyprland",
-        "river",
-        "niri",
-        "cosmic-comp",
-        "weston",
-        "labwc",
-        "wayfire",
-        "Xorg",
-        "Xwayland",
-        "cinnamon",
-        "cinnamon-launcher",
-        "xfwm4",
-        "xfce4-session",
-        // Session services that render or route buffers for everyone else.
-        "xdg-desktop-portal",
-        "xdg-desktop-portal-wlr",
-        "xdg-desktop-portal-gnome",
-        "xdg-desktop-portal-kde",
-        "xdg-desktop-portal-hyprland",
-        "pipewire",
-        "wireplumber",
-        // Display managers.
-        "sddm",
-        "sddm-greeter",
-        "sddm-helper",
-        "gdm",
-        "gdm-session-worker",
-        "gdm-x-session",
-        "gdm-wayland-session",
-        "lightdm",
-        "ly",
-    ]
-    .iter()
-    .any(|expected| comm_matches(name, expected))
+fn process_facts(proc_root: &Path, pid: u32) -> ProcessFacts {
+    let root = proc_root.join(pid.to_string());
+    let stat = std::fs::read_to_string(root.join("stat"))
+        .ok()
+        .and_then(|raw| parse_stat(&raw));
+    ProcessFacts {
+        pid,
+        ppid: stat.map(|value| value.0),
+        start_time_ticks: stat.map(|value| value.1),
+        uid: std::fs::read_to_string(root.join("status"))
+            .ok()
+            .and_then(|raw| uid_from_status(&raw)),
+        comm: std::fs::read_to_string(root.join("comm"))
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .unwrap_or_default(),
+        exe: std::fs::read_link(root.join("exe"))
+            .ok()
+            .map(|path| path.to_string_lossy().into_owned()),
+        cmdline: std::fs::read(root.join("cmdline")).ok().map(nul_fields),
+        cgroup: std::fs::read_to_string(root.join("cgroup"))
+            .ok()
+            .map(|raw| {
+                raw.lines()
+                    .filter_map(|line| line.rsplit_once(':').map(|(_, path)| path.to_owned()))
+                    .collect()
+            }),
+    }
 }
 
-fn nvidia_drm_device_nodes() -> std::io::Result<std::collections::HashSet<String>> {
-    let mut nodes = std::collections::HashSet::new();
+fn ancestor_facts(proc_root: &Path, process: &ProcessFacts) -> (Vec<ProcessFacts>, bool) {
+    let mut ancestors = Vec::new();
+    let Some(mut parent_pid) = process.ppid else {
+        return (ancestors, false);
+    };
+    for _ in 0..MAX_ANCESTORS {
+        if parent_pid == 0 {
+            return (ancestors, true);
+        }
+        let parent = process_facts(proc_root, parent_pid);
+        if parent.start_time_ticks.is_none() || parent.uid.is_none() || parent.comm.is_empty() {
+            return (ancestors, false);
+        }
+        let next = parent.ppid;
+        ancestors.push(parent);
+        match next {
+            Some(pid) if pid != parent_pid => parent_pid = pid,
+            Some(_) | None => return (ancestors, false),
+        }
+    }
+    (ancestors, false)
+}
+
+fn is_nvidia_character_node(target: &str) -> bool {
+    matches!(
+        target,
+        "/dev/nvidiactl" | "/dev/nvidia-modeset" | "/dev/nvidia-uvm" | "/dev/nvidia-uvm-tools"
+    ) || target
+        .strip_prefix("/dev/nvidia")
+        .is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
+        || target
+            .strip_prefix("/dev/nvidia-caps/")
+            .is_some_and(|suffix| !suffix.is_empty() && !suffix.contains('/'))
+}
+
+fn nvidia_drm_device_nodes() -> io::Result<HashSet<String>> {
+    let mut nodes = HashSet::new();
     for entry in std::fs::read_dir("/sys/class/drm")? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -144,9 +150,7 @@ fn nvidia_drm_device_nodes() -> std::io::Result<std::collections::HashSet<String
         let device_path = entry.path().join("device");
         let nvidia = match std::fs::read_to_string(device_path.join("vendor")) {
             Ok(value) => value.trim().eq_ignore_ascii_case("0x10de"),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound && !device_path.exists() => {
-                false
-            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound && !device_path.exists() => false,
             Err(error) => return Err(error),
         };
         if nvidia {
@@ -156,58 +160,97 @@ fn nvidia_drm_device_nodes() -> std::io::Result<std::collections::HashSet<String
     Ok(nodes)
 }
 
-/// Enumerate every process with an open fd on NVIDIA's character or DRM
-/// nodes. Other users' fds are only visible when
-/// this runs as root (i.e. from `legionixd`); called from an unprivileged
-/// process it will just miss those PIDs, which the UI can flag.
-pub fn dgpu_consumers_checked() -> std::io::Result<Vec<DGpuConsumer>> {
-    let mut out = Vec::new();
-    let drm_nodes = nvidia_drm_device_nodes()?;
-    let entries = std::fs::read_dir("/proc")?;
-    for entry in entries {
+fn scan_proc(proc_root: &Path, drm_nodes: &HashSet<String>) -> io::Result<DGpuConsumerScan> {
+    let mut consumers = Vec::new();
+    let mut scan_complete = true;
+    for entry in std::fs::read_dir(proc_root)? {
         let entry = entry?;
-        let name = entry.file_name();
-        let name_str = name.to_string_lossy();
-        let pid: u32 = match name_str.parse() {
-            Ok(v) => v,
-            Err(_) => continue,
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+            continue;
         };
-        let fd_dir = entry.path().join("fd");
-        let fds = match std::fs::read_dir(&fd_dir) {
-            Ok(f) => f,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error),
+        let fds = match std::fs::read_dir(entry.path().join("fd")) {
+            Ok(fds) => fds,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => {
+                scan_complete = false;
+                continue;
+            }
         };
-        let mut holds = false;
+        let mut open_nodes = Vec::new();
         for fd in fds {
             let fd = match fd {
                 Ok(fd) => fd,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(error) => return Err(error),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(_) => {
+                    scan_complete = false;
+                    continue;
+                }
             };
             let target = match std::fs::read_link(fd.path()) {
-                Ok(target) => target,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(error) => return Err(error),
+                Ok(target) => target.to_string_lossy().into_owned(),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(_) => {
+                    scan_complete = false;
+                    continue;
+                }
             };
-            let target = target.to_string_lossy();
-            if target.starts_with("/dev/nvidia") || drm_nodes.contains(target.as_ref()) {
-                holds = true;
-                break;
+            if is_nvidia_character_node(&target) || drm_nodes.contains(&target) {
+                let fd = fd.file_name().to_string_lossy().parse().unwrap_or(u32::MAX);
+                open_nodes.push(DGpuOpenNode { fd, target });
             }
         }
-        if holds {
-            let comm = comm_of_pid(pid);
-            let (pgid, leader_name) = stat_of_pid(pid)
-                .map(|(_, pgid, _)| (pgid, comm_of_pid(pgid)))
-                .unwrap_or((pid, comm.clone()));
-            out.push(DGpuConsumer {
-                pid,
-                name: comm,
-                pgid,
-                leader_name,
-            });
+        if open_nodes.is_empty() {
+            continue;
         }
+        open_nodes
+            .sort_by(|left, right| left.target.cmp(&right.target).then(left.fd.cmp(&right.fd)));
+        let process = process_facts(proc_root, pid);
+        let (ancestors, ancestor_chain_complete) = ancestor_facts(proc_root, &process);
+        consumers.push(DGpuConsumer {
+            process,
+            open_nodes,
+            ancestors,
+            ancestor_chain_complete,
+        });
     }
-    Ok(out)
+    consumers.sort_by_key(|consumer| consumer.process.pid);
+    Ok(DGpuConsumerScan {
+        consumers,
+        scan_complete,
+    })
+}
+
+/// Enumerate exact dGPU node holders and their bounded mechanical ancestry.
+pub fn dgpu_consumers_checked() -> io::Result<DGpuConsumerScan> {
+    scan_proc(Path::new("/proc"), &nvidia_drm_device_nodes()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stat_parser_ignores_spaces_and_parentheses_in_comm() {
+        let mut fields = vec!["S", "7"];
+        fields.extend(std::iter::repeat_n("0", 17));
+        fields.push("12345");
+        let raw = format!("42 (worker (gpu)) {}", fields.join(" "));
+        assert_eq!(parse_stat(&raw), Some((7, 12345)));
+    }
+
+    #[test]
+    fn node_match_is_exact_not_an_arbitrary_nvidia_prefix() {
+        assert!(is_nvidia_character_node("/dev/nvidia0"));
+        assert!(is_nvidia_character_node("/dev/nvidiactl"));
+        assert!(!is_nvidia_character_node("/dev/nvidia-not-a-device"));
+        assert!(!is_nvidia_character_node("/tmp/dev/nvidia0"));
+    }
+
+    #[test]
+    fn uid_parser_uses_real_uid() {
+        assert_eq!(
+            uid_from_status("Name:\tx\nUid:\t1000\t1001\t1001\t1001\n"),
+            Some(1000)
+        );
+    }
 }

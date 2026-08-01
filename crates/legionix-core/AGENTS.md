@@ -51,6 +51,14 @@ Sysfs/firmware access layer + shared state. No UI, no D-Bus service code
   `/proc/*/fd`. Explicit full-status refreshes may inventory dGPU consumers;
   hardware/process mutations must independently perform a fresh, fail-closed
   HAL scan immediately before acting.
+- **dGPU application identity**: detailed holder inventory groups only through
+  a bounded, same-UID parent chain ending at a proved session boundary, and
+  eligibility additionally requires an exact caller-owned `app.slice`
+  membership. Its stable token is boot ID + root PID + process start time +
+  UID. Missing, foreign, root-owned, protected or ambiguous holders remain
+  visible only by coarse name and protection reason; never disclose their
+  privileged proc details or make them eligible. PGID and SID are not
+  application identity.
 - **Physical battery identity**: laptop charge status must ignore
   device-scoped peripheral batteries (`scope=Device`). Never combine BAT0
   energy/rate with a mouse or keyboard battery's status.

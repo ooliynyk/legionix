@@ -5,6 +5,8 @@
 //! mock data so browser automation can inspect every page and text scale
 //! without touching hardware.
 
+#[cfg(target_arch = "wasm32")]
+use slint::Model;
 use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel};
 
 slint::include_modules!();
@@ -35,6 +37,18 @@ pub mod i18n {
 mod strings;
 
 use i18n::Lang;
+
+// `page` is an input on the production component rather than an enum. Keep a
+// small forward-compatible ceiling for browser probes so newly-added pages can
+// be exercised without silently falling back to Graphics, while rejecting
+// obviously accidental values.
+#[cfg(target_arch = "wasm32")]
+const MAX_AUDIT_PAGE_INDEX: i32 = 31;
+
+#[cfg(target_arch = "wasm32")]
+fn audit_page_index(page: i32) -> i32 {
+    page.clamp(0, MAX_AUDIT_PAGE_INDEX)
+}
 
 fn font_scale(index: i32) -> f32 {
     match index {
@@ -427,6 +441,10 @@ fn seed_mock_state(app: &AppWindow) {
     app.set_profile_on_battery_index(1);
     app.set_autostart(true);
     app.set_bridge_available(true);
+    // The preview fixture represents a successfully read GPU snapshot. Keep
+    // the unavailable-state fallback reserved for an explicit transport
+    // failure, rather than making the normal Graphics page appear empty.
+    app.set_gpu_state_available(true);
     app.set_gpu_mode(0);
     app.set_gpu_mode_index(0);
     app.set_gpu_mode_options(ModelRc::new(VecModel::from(vec![0, 1, 2, 3])));
@@ -449,10 +467,101 @@ fn seed_mock_state(app: &AppWindow) {
     ])));
     app.set_nvidia_loaded(true);
     app.set_nvidia_unload_blocked(true);
-    app.set_dgpu_consumers_text("• firefox\n• gamescope".into());
+    app.set_dgpu_consumers_text(
+        concat!(
+            "• Firefox Developer Edition — Web Content GPU Process\n",
+            "• Steam Runtime (steamwebhelper)\n",
+            "• gamescope-session-plus-with-an-intentionally-long-display-name\n",
+            "• Blender 4.5 LTS — Cycles render worker\n",
+            "• OBS Studio — PipeWire capture and NVENC output"
+        )
+        .into(),
+    );
     app.set_has_dgpu_consumers(true);
-    app.set_system_dgpu_consumers_text("• kwin_wayland\n• Xwayland".into());
+    app.set_system_dgpu_consumers_text(
+        concat!(
+            "• kwin_wayland — KDE Plasma Wayland compositor\n",
+            "• Xwayland — compatibility display server\n",
+            "• nvidia-powerd — NVIDIA dynamic power management service"
+        )
+        .into(),
+    );
     app.set_has_system_dgpu_consumers(true);
+    app.set_dgpu_user_consumers(ModelRc::new(VecModel::from(vec![
+        DgpuConsumerEntry {
+            token: "preview-firefox-18421-933281".into(),
+            name: "Firefox Developer Edition".into(),
+            pid: 18_421,
+            executable: "/usr/lib/firefox-developer-edition/firefox".into(),
+            command: concat!(
+                "/usr/lib/firefox-developer-edition/firefox --profile ",
+                "/home/demo/.mozilla/firefox/visual-lab-profile --new-window ",
+                "https://example.invalid/a/deterministic/very/long/path/for/overflow/testing"
+            )
+            .into(),
+            has_command: true,
+            cgroup: "/user.slice/user-1000.slice/user@1000.service/app.slice/app-org.mozilla.firefox.scope".into(),
+            holder_pids: "18421, 18503, 18519".into(),
+            open_nodes: "/dev/nvidiactl ×2\n/dev/nvidia0 ×1\n/dev/nvidia-uvm ×1".into(),
+            protection_reason: "".into(),
+            can_close: true,
+        },
+        DgpuConsumerEntry {
+            token: "preview-blender-20777-1049821".into(),
+            name: "Blender 4.5 LTS — Cycles render worker with a long project title".into(),
+            pid: 20_777,
+            executable: "/usr/bin/blender".into(),
+            command: "/usr/bin/blender /home/demo/Projects/Legionix/benchmark-scenes/classroom-production-final-v27.blend --cycles-device OPTIX".into(),
+            has_command: true,
+            cgroup: "/user.slice/user-1000.slice/user@1000.service/app.slice/app-blender.scope".into(),
+            holder_pids: "20777, 20804".into(),
+            open_nodes: "/dev/nvidiactl ×1\n/dev/nvidia0 ×3\n/dev/nvidia-uvm ×2".into(),
+            protection_reason: "".into(),
+            can_close: true,
+        },
+        DgpuConsumerEntry {
+            token: "preview-ambiguous-24003-1182003".into(),
+            name: "Containerized video transcoder".into(),
+            pid: 24_003,
+            executable: "/usr/bin/ffmpeg".into(),
+            command: "/usr/bin/ffmpeg -hwaccel cuda -i deterministic-input.mkv -c:v h264_nvenc output.mkv".into(),
+            has_command: true,
+            cgroup: "/user.slice/user-1000.slice/user@1000.service/app.slice/transient.scope".into(),
+            holder_pids: "24003".into(),
+            open_nodes: "/dev/nvidiactl ×1\n/dev/nvidia0 ×1".into(),
+            protection_reason: "Application root could not be verified safely.".into(),
+            can_close: false,
+        },
+    ])));
+    app.set_dgpu_system_consumers(ModelRc::new(VecModel::from(vec![
+        DgpuConsumerEntry {
+            token: "preview-kwin-1312-71801".into(),
+            name: "kwin_wayland".into(),
+            pid: 0,
+            executable: "".into(),
+            command: "".into(),
+            has_command: false,
+            cgroup: "".into(),
+            holder_pids: "".into(),
+            open_nodes: "".into(),
+            protection_reason: "Protected graphical session component; process details are hidden."
+                .into(),
+            can_close: false,
+        },
+        DgpuConsumerEntry {
+            token: "preview-powerd-881-44012".into(),
+            name: "nvidia-powerd".into(),
+            pid: 0,
+            executable: "".into(),
+            command: "".into(),
+            has_command: false,
+            cgroup: "".into(),
+            holder_pids: "".into(),
+            open_nodes: "".into(),
+            protection_reason: "Protected system service; process details are hidden.".into(),
+            can_close: false,
+        },
+    ])));
 
     set_mock_language(app, Lang::Uk, 2);
 }
@@ -565,6 +674,21 @@ fn wire_preview_controls(app: &AppWindow) {
             app.set_gpu_mode_index(mode);
         }
     });
+
+    let weak = app.as_weak();
+    app.on_open_dgpu_consumers_dialog(move || {
+        if let Some(app) = weak.upgrade() {
+            // The deterministic models are already seeded; completing the
+            // preview-only loading state merely reveals those fixtures.
+            app.set_dgpu_consumers_dialog_loading(false);
+        }
+    });
+    let weak = app.as_weak();
+    app.on_refresh_dgpu_consumers_dialog(move || {
+        if let Some(app) = weak.upgrade() {
+            app.set_dgpu_consumers_dialog_loading(false);
+        }
+    });
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -591,7 +715,7 @@ pub fn audit_set_state(page: i32, language_index: i32, font_index: i32) {
         set_mock_language(&app, lang, language_index);
         app.set_font_scale_index(font_index);
         app.set_text_scale(font_scale(font_index));
-        app.set_page(page.clamp(0, 4));
+        app.set_page(audit_page_index(page));
         slint::platform::update_timers_and_animations();
         app.window().request_redraw();
     });
@@ -611,16 +735,42 @@ pub fn audit_set_settings_tab(tab: i32) {
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
+pub fn audit_set_dgpu_dialog(shown: bool, tab: i32) {
+    PREVIEW_APP.with(|slot| {
+        if let Some(app) = slot.borrow().as_ref().and_then(slint::Weak::upgrade) {
+            app.set_dgpu_consumers_dialog_shown(shown);
+            app.set_dgpu_consumers_dialog_tab(tab.clamp(0, 1));
+            app.set_dgpu_pending_close_token("".into());
+            app.set_dgpu_close_all_confirming(false);
+            slint::platform::update_timers_and_animations();
+            app.window().request_redraw();
+        }
+    });
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
 pub fn audit_state_json() -> String {
     PREVIEW_APP.with(|slot| {
         let Some(app) = slot.borrow().as_ref().and_then(slint::Weak::upgrade) else {
             return r#"{"ready":false}"#.into();
         };
+        let page = app.get_page();
+        let page_name = match page {
+            0 => "dashboard",
+            1 => "performance",
+            2 => "battery",
+            3 => "settings",
+            4 => "system",
+            5 => "graphics",
+            _ => "unknown",
+        };
         format!(
             concat!(
-                r#"{{"ready":true,"page":{},"language_index":{},"font_index":{},"text_scale":{},"viewport_width":{},"viewport_height":{},"dashboard_layout_ok":{},"dashboard_gpu_cards_stacked":{},"performance_layout_ok":{},"settings_layout_ok":{},"settings_general_label_fits":{},"settings_appearance_label_fits":{},"settings_icons_centered":{},"settings_tabs_width":{},"settings_general_right":{},"settings_appearance_x":{},"settings_appearance_right":{},"dialog_layout_ok":{}}}"#
+                r#"{{"ready":true,"page":{},"page_name":"{}","language_index":{},"font_index":{},"text_scale":{},"viewport_width":{},"viewport_height":{},"dashboard_layout_ok":{},"dashboard_gpu_cards_stacked":{},"performance_layout_ok":{},"settings_layout_ok":{},"settings_general_label_fits":{},"settings_appearance_label_fits":{},"settings_icons_centered":{},"settings_tabs_width":{},"settings_general_right":{},"settings_appearance_x":{},"settings_appearance_right":{},"dialog_layout_ok":{},"viewport":{{"width":{},"height":{}}},"dashboard":{{"layout_ok":{},"gpu_cards_stacked":{},"gpu_count":{},"fan_count":{},"advisory_count":{}}},"performance":{{"layout_ok":{},"apply_enabled":{},"preset_count":{},"cpu_attr_count":{},"gpu_attr_count":{},"firmware_attr_count":{},"fan_curve_point_count":{},"fan_curve_readout_valid":{},"firmware_editor_visible":{}}},"battery":{{"has_battery_power":{},"has_system_power":{},"has_rapid_charge":{},"conservation":{}}},"settings":{{"active_tab":{},"layout_ok":{},"general_label_fits":{},"appearance_label_fits":{},"icons_centered":{},"tabs_width":{},"general_right":{},"appearance_x":{},"appearance_right":{},"scroll_viewport_y":{},"scroll_bottom_y":{},"app_rule_count":{}}},"system":{{"info_row_count":{}}},"graphics":{{"state_available":{},"page_shows_dgpu":{},"has_igpu":{},"has_dgpu":{},"has_nvidia_dgpu":{},"nvidia_loaded":{},"user_consumers":{},"system_consumers":{},"user_fixture_chars":{},"system_fixture_chars":{}}},"dgpu_dialog":{{"visible":{},"active_tab":{},"user_count":{},"system_count":{},"loading":{},"action_running":{},"command_expanded":{},"pending_close":{},"close_all_confirming":{}}},"dialogs":{{"layout_ok":{},"preset_leave_visible":{},"conflict_visible":{},"update_visible":{},"compositor_restart_visible":{}}}}}"#
             ),
-            app.get_page(),
+            page,
+            page_name,
             app.get_language_index(),
             app.get_font_scale_index(),
             app.get_text_scale(),
@@ -638,6 +788,63 @@ pub fn audit_state_json() -> String {
             app.get_settings_appearance_tab_x(),
             app.get_settings_appearance_tab_right(),
             app.get_preset_dialog_layout_ok(),
+            app.get_layout_viewport_width(),
+            app.get_layout_viewport_height(),
+            app.get_dashboard_action_layout_ok(),
+            app.get_dashboard_gpu_cards_stacked(),
+            app.get_gpus().row_count(),
+            app.get_fans().row_count(),
+            app.get_gpu_advisories().row_count(),
+            app.get_performance_preset_layout_ok(),
+            app.get_performance_preset_apply_enabled(),
+            app.get_presets().row_count(),
+            app.get_cpu_attrs().row_count(),
+            app.get_gpu_attrs().row_count(),
+            app.get_firmware_profile_attrs().row_count(),
+            app.get_fan_curve_visible_point_count(),
+            app.get_fan_curve_readout_valid(),
+            app.get_firmware_profile_editor_visible(),
+            app.get_has_bat_power(),
+            app.get_has_system_power(),
+            app.get_has_rapid_charge(),
+            app.get_conservation(),
+            app.get_settings_active_tab(),
+            app.get_settings_tab_layout_ok(),
+            app.get_settings_general_label_fits(),
+            app.get_settings_appearance_label_fits(),
+            app.get_settings_tab_icons_centered(),
+            app.get_settings_tabs_width(),
+            app.get_settings_general_tab_right(),
+            app.get_settings_appearance_tab_x(),
+            app.get_settings_appearance_tab_right(),
+            app.get_settings_scroll_viewport_y(),
+            app.get_settings_scroll_bottom_y(),
+            app.get_app_rules().row_count(),
+            app.get_sysinfo().row_count(),
+            app.get_gpu_state_available(),
+            app.get_graphics_page_shows_dgpu(),
+            app.get_has_igpu(),
+            app.get_has_dgpu(),
+            app.get_has_nvidia_dgpu(),
+            app.get_nvidia_loaded(),
+            app.get_has_dgpu_consumers(),
+            app.get_has_system_dgpu_consumers(),
+            app.get_dgpu_consumers_text().chars().count(),
+            app.get_system_dgpu_consumers_text().chars().count(),
+            app.get_dgpu_consumers_dialog_shown(),
+            app.get_dgpu_consumers_dialog_tab(),
+            app.get_dgpu_user_consumers().row_count(),
+            app.get_dgpu_system_consumers().row_count(),
+            app.get_dgpu_consumers_dialog_loading(),
+            app.get_dgpu_consumers_action_running(),
+            !app.get_dgpu_expanded_command_token().is_empty(),
+            !app.get_dgpu_pending_close_token().is_empty(),
+            app.get_dgpu_close_all_confirming(),
+            app.get_preset_dialog_layout_ok(),
+            app.get_preset_leave_dialog_visible(),
+            app.get_conflict_shown(),
+            app.get_install_update_shown(),
+            app.get_compositor_restart_shown(),
         )
     })
 }

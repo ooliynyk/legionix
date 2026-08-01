@@ -197,8 +197,46 @@ system:
   dgpu_consumers: Apps using dGPU
   dgpu_system_consumers: "System/session holders (not safe to close here)"
   dgpu_no_consumers: No application currently holds the dGPU open.
-  dgpu_show_all: Show all
-  dgpu_show_less: Show less
+  dgpu_view_holders: View dGPU holders
+  dgpu_holders_loading: Checking dGPU holders…
+  dgpu_apps_tab: Applications
+  dgpu_system_holders_tab: System holders
+  dgpu_no_user_holders: No user application currently holds the dGPU open.
+  dgpu_no_system_holders: No protected system holder is currently reported.
+  dgpu_pid: PID
+  dgpu_executable: Executable
+  dgpu_command: Command
+  dgpu_command_hidden: Command line is hidden for a protected process.
+  dgpu_protected_details_hidden: Process details are hidden because this holder is protected.
+  dgpu_cgroup: Cgroup
+  dgpu_holder_pids: dGPU holder PIDs
+  dgpu_open_nodes: Open dGPU nodes
+  dgpu_protection_reason: Protection
+  dgpu_close_app: Close app
+  dgpu_close_all: Close all apps
+  dgpu_close_confirm: Confirm close
+  dgpu_close_all_confirm: Confirm close all apps
+  dgpu_close_warning: Closing an app can lose unsaved work. Legionix only asks it to close; it never force-kills it.
+  dgpu_copy_command: Copy full command
+  dgpu_show_command: Show full command
+  dgpu_hide_command: Collapse command
+  dgpu_refresh_holders: Refresh
+  dgpu_close: Close
+  dgpu_value_unavailable: Unavailable
+  dgpu_close_requested: Close request sent. The app may stay listed until it releases the dGPU.
+  dgpu_close_not_requested: No app was closed because its state changed or could not be verified. Refresh the holder list.
+  dgpu_command_copied: Full command copied
+  gpu_state_unavailable: GPU state is unavailable
+  gpu_state_unavailable_desc: Legionix could not read the current GPU state, so it is not showing controls that may be unsafe.
+  gpu_no_controls: No configurable GPU controls detected
+  gpu_no_controls_desc: No discrete GPU or firmware GPU controls are currently available on this boot.
+  dgpu_protection_scan_incomplete: The process scan was incomplete, so this holder cannot be closed here.
+  dgpu_protection_missing_facts: The process identity could not be verified, so this holder cannot be closed here.
+  dgpu_protection_ambiguous: Legionix could not identify one safe application root for this holder.
+  dgpu_protection_foreign_user: This holder belongs to another user and cannot be closed here.
+  dgpu_protection_root_owned: This root-owned holder cannot be closed here.
+  dgpu_protection_system: This session or system process cannot be closed here.
+  dgpu_protection_caller: This holder belongs to Legionix or its caller and cannot be closed here.
   dgpu_driver: NVIDIA driver
   dgpu_driver_desc: "Choose whether NVIDIA is loaded now or prevented from loading at future boots. Unloading tests whether the dGPU can reach low power without a restart; blocking it saves idle power until you turn it off and reboot."
   dgpu_power: Current session
@@ -212,7 +250,7 @@ system:
   dgpu_no_igpu_warning: "No integrated GPU detected. Disabling the discrete GPU would leave no display device — controls are locked."
   gpu_stale_output: "The external display on %{outputs} was unplugged, but the desktop session still holds that output open. The discrete GPU stays powered until the session restarts."
   gpu_advisory_framebuffer_boot_vga: "Recommendation: keep the framebuffer only on boot_vga so NVIDIA can suspend after HDMI is unplugged."
-  gpu_framebuffer: Framebuffer
+  gpu_framebuffer: Show the kernel boot console only on Boot VGA
   gpu_framebuffer_desc: "The framebuffer is the kernel's early display surface before the desktop starts. On an iGPU-primary boot NVIDIA does not need it; applying this policy for the next boot can remove an NVIDIA client that prevents the dGPU from suspending after HDMI is unplugged."
   gpu_framebuffer_boot_vga: "Framebuffer only on boot_vga"
   gpu_framebuffer_boot_vga_desc: "Recommended in Hybrid when AMD is Boot VGA: the early console stays on AMD while NVIDIA remains available for games and apps. Apply this if you want the RTX to power down after HDMI is unplugged; it takes effect after a restart."

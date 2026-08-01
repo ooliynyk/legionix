@@ -13,6 +13,7 @@ zbus_polkit.workspace = true
 log.workspace = true
 flexi_logger.workspace = true
 blocking.workspace = true
+libc.workspace = true
 
 [lints]
 workspace = true

@@ -217,6 +217,76 @@ fn submit_gpu_mode(weak: slint::Weak<AppWindow>, raw: i32) {
     });
 }
 
+/// Load the authenticated detailed dGPU inventory for the modal. The public
+/// snapshot intentionally carries only short names, so command lines never
+/// leak through a routine telemetry refresh.
+fn refresh_dgpu_consumers_dialog(weak: slint::Weak<AppWindow>) {
+    std::thread::spawn(move || {
+        let result = gpu_view::detailed_consumers();
+        let _ = weak.upgrade_in_event_loop(move |app| {
+            app.set_dgpu_consumers_dialog_loading(false);
+            match result {
+                Ok(inventory) => {
+                    gpu_view::apply_detailed_consumers(
+                        &app,
+                        &inventory,
+                        crate::i18n::effective_lang(),
+                    );
+                }
+                Err(error) => {
+                    log::warn!("UI detailed dGPU holder inventory failed: {error}");
+                    service::status_error(&app, t!("status.error", detail = error).into_owned());
+                }
+            }
+        });
+    });
+}
+
+enum DgpuTerminationRequest {
+    One(String),
+    All(String),
+}
+
+/// Request graceful closure through legionixd, then replace the modal model
+/// with a fresh authoritative scan. The GUI never signals a PID itself.
+fn submit_dgpu_termination(weak: slint::Weak<AppWindow>, request: DgpuTerminationRequest) {
+    std::thread::spawn(move || {
+        let result = match request {
+            DgpuTerminationRequest::One(identity) => gpu_view::terminate_consumer(&identity),
+            DgpuTerminationRequest::All(identities) => gpu_view::terminate_consumers(&identities),
+        };
+        let inventory = if result.is_ok() {
+            gpu_view::detailed_consumers().ok()
+        } else {
+            None
+        };
+        let _ = weak.upgrade_in_event_loop(move |app| {
+            app.set_dgpu_consumers_action_running(false);
+            app.set_dgpu_pending_close_token("".into());
+            app.set_dgpu_close_all_confirming(false);
+            app.set_dgpu_consumers_dialog_loading(false);
+            match result {
+                Ok(true) => {
+                    service::status_success(&app, t!("system.dgpu_close_requested").into_owned())
+                }
+                Ok(false) => {
+                    service::status_error(&app, t!("system.dgpu_close_not_requested").into_owned())
+                }
+                Err(error) => {
+                    log::warn!("UI dGPU application close request failed: {error}");
+                    service::status_error(&app, t!("status.error", detail = error).into_owned());
+                }
+            }
+            if let Some(inventory) = inventory {
+                gpu_view::apply_detailed_consumers(&app, &inventory, crate::i18n::effective_lang());
+            }
+            // Also refresh the low-detail Graphics-card summary and domain
+            // gates. This scan is explicit user action, never periodic work.
+            gpu_view::refresh(app.as_weak(), true);
+        });
+    });
+}
+
 fn camera_error_is_stable_unsupported(error: &str) -> bool {
     error.contains("firmware did not apply requested operation")
         || error.contains("operation is not supported by this firmware")
@@ -1448,6 +1518,78 @@ impl AppState {
                         service::refresh_sensors(&app);
                     });
                 });
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_open_dgpu_consumers_dialog(move || {
+                refresh_dgpu_consumers_dialog(weak.clone());
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_refresh_dgpu_consumers_dialog(move || {
+                refresh_dgpu_consumers_dialog(weak.clone());
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_confirm_close_dgpu_consumer(move |identity| {
+                let Some(app) = weak.upgrade() else { return };
+                if app.get_dgpu_consumers_action_running() {
+                    return;
+                }
+                app.set_dgpu_consumers_action_running(true);
+                app.set_dgpu_consumers_dialog_loading(true);
+                submit_dgpu_termination(
+                    weak.clone(),
+                    DgpuTerminationRequest::One(identity.to_string()),
+                );
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_confirm_close_all_dgpu_consumers(move || {
+                let Some(app) = weak.upgrade() else { return };
+                if app.get_dgpu_consumers_action_running() {
+                    return;
+                }
+                let identities = match gpu_view::closeable_identity_batch(&app) {
+                    Ok(identities) if identities != "[]" => identities,
+                    Ok(_) => {
+                        app.set_dgpu_close_all_confirming(false);
+                        service::status_error(
+                            &app,
+                            t!("system.dgpu_close_not_requested").into_owned(),
+                        );
+                        return;
+                    }
+                    Err(error) => {
+                        app.set_dgpu_close_all_confirming(false);
+                        service::status_error(
+                            &app,
+                            t!("status.error", detail = error).into_owned(),
+                        );
+                        return;
+                    }
+                };
+                app.set_dgpu_consumers_action_running(true);
+                app.set_dgpu_consumers_dialog_loading(true);
+                submit_dgpu_termination(weak.clone(), DgpuTerminationRequest::All(identities));
+            });
+        }
+        {
+            let weak = self.weak.clone();
+            app.on_copy_dgpu_consumer_command(move |command| {
+                let Some(app) = weak.upgrade() else { return };
+                match set_clipboard_text("dGPU application command", command.to_string()) {
+                    Ok(()) => {
+                        service::status_success(&app, t!("system.dgpu_command_copied").into_owned())
+                    }
+                    Err(error) => {
+                        service::status_error(&app, t!("status.error", detail = error).into_owned())
+                    }
+                }
             });
         }
         {

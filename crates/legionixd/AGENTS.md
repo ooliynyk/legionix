@@ -36,6 +36,12 @@ an active local session to manage settings without passwords.
 - `GpuState` holds the mutation lock like every other GPU method: an
   unsynchronized snapshot can pair pre-mutation topology with post-mutation
   module state, and the GUI derives control availability from that pairing.
+- Detailed dGPU holder data is caller-scoped and polkit-authorized. Process
+  control treats every boot/PID/starttime/UID selector from the client as
+  untrusted, repeats the complete scan under the mutation lock, and sends
+  SIGTERM only through a pidfd after matching `/proc` again. It never targets
+  a PID/PGID from caller input directly, falls back to `kill(2)`, escalates to
+  SIGKILL, or relaunches.
 
 ## Verification
 

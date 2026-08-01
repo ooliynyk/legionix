@@ -1169,6 +1169,7 @@ mod layout_tests {
         let app = AppWindow::new().expect("create headless AppWindow");
         app.set_page(0);
         app.set_bridge_available(true);
+        app.set_gpu_state_available(true);
         app.set_gpu_mode_options(ModelRc::new(VecModel::from(vec![0, 1, 2, 3])));
         app.set_gpu_mode_option_labels(ModelRc::new(VecModel::from(vec![
             "Hybrid".into(),
@@ -1182,9 +1183,7 @@ mod layout_tests {
         app.set_dgpu_status_text("Active (D0)".into());
         app.set_dgpu_deactivation_supported(true);
         app.set_has_dgpu_consumers(true);
-        app.set_dgpu_consumers_many(true);
         app.set_has_system_dgpu_consumers(true);
-        app.set_system_dgpu_consumers_many(true);
         app.set_profile("custom".into());
         app.set_presets(ModelRc::new(VecModel::from(vec![
             "Balanced custom".into(),
@@ -1254,8 +1253,8 @@ mod layout_tests {
         app.window().set_size(PhysicalSize::new(980, 1400));
         slint::platform::update_timers_and_animations();
         assert!(
-            app.get_dashboard_gpu_cards_stacked(),
-            "GPU cards must stack while the page viewport is narrower than the wide-card breakpoint"
+            !app.get_dashboard_gpu_cards_stacked(),
+            "GPU cards must remain side-by-side at the supported dashboard width"
         );
 
         ElementHandle::find_by_accessible_label(&app, "GPU mode")

@@ -6,14 +6,15 @@
 //! statement is not in the snapshot, the GUI does not make it.
 
 use legionix_core::gpu::{
-    Advisory, DriverBinding, ExpectationVerdict, GpuMode, GpuSnapshot, ModeRequest, PowerState,
-    ReconcileReport,
+    Advisory, DgpuConsumerGroup, DgpuConsumerIdentity, DgpuConsumerInventory,
+    DgpuConsumerProtection, DriverBinding, ExpectationVerdict, GpuMode, GpuSnapshot, ModeRequest,
+    PowerState, ReconcileReport,
 };
 use legionix_core::i18n::Lang;
 use legionix_core::{client, t};
-use slint::{Image, ModelRc, SharedString, VecModel};
+use slint::{Image, Model, ModelRc, SharedString, VecModel};
 
-use crate::{AppWindow, NoticeEntry};
+use crate::{AppWindow, DgpuConsumerEntry, NoticeEntry};
 
 /// Notice tone shared with `SettingsNotice`: 0 muted, 1 info, 2 warning,
 /// 3 error.
@@ -175,6 +176,189 @@ pub fn reconcile() -> Result<ReconcileReport, String> {
     serde_json::from_str(&json).map_err(|error| format!("unreadable reconcile report: {error}"))
 }
 
+/// Read the detailed daemon-verified dGPU holder inventory. This is
+/// deliberately separate from `GpuState`: command lines and open nodes stay
+/// behind the authenticated D-Bus method.
+pub fn detailed_consumers() -> Result<DgpuConsumerInventory, String> {
+    let proxy = client::connect().ok_or_else(|| t!("status.daemon_not_running").into_owned())?;
+    let json = proxy
+        .detailed_dgpu_consumers()
+        .map_err(|error| error.to_string())?;
+    serde_json::from_str(&json)
+        .map_err(|error| format!("unreadable dGPU holder inventory: {error}"))
+}
+
+/// Ask daemon to gracefully close one previously displayed app identity.
+/// `true` means the daemon delivered SIGTERM through a pidfd; it is not a
+/// claim that all dGPU fds have already been released.
+pub fn terminate_consumer(identity_json: &str) -> Result<bool, String> {
+    let proxy = client::connect().ok_or_else(|| t!("status.daemon_not_running").into_owned())?;
+    let response = proxy
+        .terminate_dgpu_consumer(identity_json)
+        .map_err(|error| error.to_string())?;
+    Ok(response_has_signalled(&response))
+}
+
+/// Ask daemon to close only the exact batch the user confirmed in the dialog.
+pub fn terminate_consumers(identity_json: &str) -> Result<bool, String> {
+    let proxy = client::connect().ok_or_else(|| t!("status.daemon_not_running").into_owned())?;
+    let response = proxy
+        .terminate_dgpu_consumers(identity_json)
+        .map_err(|error| error.to_string())?;
+    Ok(response_has_signalled(&response))
+}
+
+fn response_has_signalled(response: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(response)
+        .ok()
+        .and_then(|value| value.get("outcomes").cloned())
+        .and_then(|outcomes| outcomes.as_array().cloned())
+        .is_some_and(|outcomes| {
+            outcomes.iter().any(|outcome| {
+                outcome.get("status").and_then(serde_json::Value::as_str) == Some("signalled")
+            })
+        })
+}
+
+fn protection_text(protection: DgpuConsumerProtection, lang: Lang) -> String {
+    let key = match protection {
+        DgpuConsumerProtection::ScanIncomplete => "system.dgpu_protection_scan_incomplete",
+        DgpuConsumerProtection::MissingProcessFacts => "system.dgpu_protection_missing_facts",
+        DgpuConsumerProtection::AmbiguousParentChain => "system.dgpu_protection_ambiguous",
+        DgpuConsumerProtection::ForeignUser => "system.dgpu_protection_foreign_user",
+        DgpuConsumerProtection::RootOwned => "system.dgpu_protection_root_owned",
+        DgpuConsumerProtection::SessionOrSystemProcess => "system.dgpu_protection_system",
+        DgpuConsumerProtection::CallerProcess => "system.dgpu_protection_caller",
+    };
+    t!(key, locale = lang.code()).into_owned()
+}
+
+fn quote_command_arg(arg: &str) -> String {
+    if arg.is_empty() {
+        return "''".into();
+    }
+    if arg
+        .chars()
+        .any(|character| character.is_whitespace() || matches!(character, '\'' | '"' | '\\'))
+    {
+        format!("'{}'", arg.replace('\'', "'\"'\"'"))
+    } else {
+        arg.to_owned()
+    }
+}
+
+fn holder_pids(group: &DgpuConsumerGroup, unavailable: &str) -> String {
+    let values: Vec<String> = group
+        .holders
+        .iter()
+        .map(|holder| format!("{} ({})", holder.pid, holder.name))
+        .collect();
+    if values.is_empty() {
+        unavailable.into()
+    } else {
+        values.join(", ")
+    }
+}
+
+fn open_nodes(group: &DgpuConsumerGroup, unavailable: &str) -> String {
+    let values: Vec<String> = group
+        .holders
+        .iter()
+        .flat_map(|holder| {
+            holder
+                .open_nodes
+                .iter()
+                .map(move |node| format!("{}: {} (fd {})", holder.pid, node.target, node.fd))
+        })
+        .collect();
+    if values.is_empty() {
+        unavailable.into()
+    } else {
+        values.join("\n")
+    }
+}
+
+fn entry_from_group(group: &DgpuConsumerGroup, lang: Lang) -> DgpuConsumerEntry {
+    let unavailable = t!("system.dgpu_value_unavailable", locale = lang.code()).into_owned();
+    let command = group
+        .command
+        .as_ref()
+        .map(|arguments| {
+            arguments
+                .iter()
+                .map(|argument| quote_command_arg(argument))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .unwrap_or_default();
+    let token = group
+        .identity
+        .as_ref()
+        .filter(|_| group.protection.is_none())
+        .and_then(|identity| serde_json::to_string(identity).ok())
+        .unwrap_or_default();
+    let can_close = !token.is_empty();
+    DgpuConsumerEntry {
+        token: token.into(),
+        name: group.name.clone().into(),
+        pid: group.root_pid as i32,
+        executable: group
+            .executable
+            .clone()
+            .unwrap_or_else(|| unavailable.clone())
+            .into(),
+        command: command.clone().into(),
+        has_command: !command.is_empty(),
+        cgroup: group
+            .cgroup
+            .as_ref()
+            .filter(|paths| !paths.is_empty())
+            .map(|paths| paths.join("\n"))
+            .unwrap_or_else(|| unavailable.clone())
+            .into(),
+        holder_pids: holder_pids(group, &unavailable).into(),
+        open_nodes: open_nodes(group, &unavailable).into(),
+        protection_reason: group
+            .protection
+            .map(|protection| protection_text(protection, lang))
+            .unwrap_or_default()
+            .into(),
+        can_close,
+    }
+}
+
+/// Render the detailed inventory without changing the summary carried by the
+/// public GPU snapshot. A protected group always lands in the read-only tab.
+pub fn apply_detailed_consumers(app: &AppWindow, inventory: &DgpuConsumerInventory, lang: Lang) {
+    let mut user = Vec::new();
+    let mut system = Vec::new();
+    app.set_dgpu_consumers_scan_complete(inventory.scan_complete);
+    for group in &inventory.groups {
+        let entry = entry_from_group(group, lang);
+        if group.protection.is_none() && entry.can_close {
+            user.push(entry);
+        } else {
+            system.push(entry);
+        }
+    }
+    app.set_dgpu_user_consumers(ModelRc::new(VecModel::from(user)));
+    app.set_dgpu_system_consumers(ModelRc::new(VecModel::from(system)));
+}
+
+/// Serialize exactly the entries currently shown as closeable. The daemon
+/// independently revalidates each one, so this is selection data, not trust.
+pub fn closeable_identity_batch(app: &AppWindow) -> Result<String, String> {
+    let identities = app
+        .get_dgpu_user_consumers()
+        .iter()
+        .filter(|entry| entry.can_close && !entry.token.is_empty())
+        .map(|entry| serde_json::from_str::<DgpuConsumerIdentity>(&entry.token))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| format!("invalid dGPU identity in dialog: {error}"))?;
+    serde_json::to_string(&identities)
+        .map_err(|error| format!("could not encode dGPU application identities: {error}"))
+}
+
 /// Localized sentence for a completed mode request.
 pub fn outcome_text(outcome: &ModeRequest, lang: Lang) -> String {
     match outcome {
@@ -235,6 +419,7 @@ pub fn reconcile_text(report: &ReconcileReport, lang: Lang) -> Option<String> {
 /// Logs one line whenever the advisory set changes, so a support bundle shows
 /// exactly what the user was being told without flooding on every refresh.
 pub fn apply(app: &AppWindow, snapshot: &GpuSnapshot, lang: Lang) {
+    app.set_gpu_state_available(true);
     log_state_change(snapshot);
     let modes = &snapshot.supported_modes;
     app.set_bridge_available(!modes.is_empty());
@@ -344,19 +529,13 @@ fn apply_consumers(app: &AppWindow, snapshot: &GpuSnapshot) {
         list.dedup();
     }
     app.set_has_dgpu_consumers(!user.is_empty());
-    app.set_dgpu_consumers_many(user.len() > 2);
-    app.set_dgpu_consumers_text(bullet_list(&user).into());
+    app.set_dgpu_consumers_text(compact_list(&user).into());
     app.set_has_system_dgpu_consumers(!system.is_empty());
-    app.set_system_dgpu_consumers_many(system.len() > 2);
-    app.set_system_dgpu_consumers_text(bullet_list(&system).into());
+    app.set_system_dgpu_consumers_text(compact_list(&system).into());
 }
 
-fn bullet_list(names: &[String]) -> String {
-    names
-        .iter()
-        .map(|name| format!("• {name}"))
-        .collect::<Vec<_>>()
-        .join("\n")
+fn compact_list(names: &[String]) -> String {
+    names.join(", ")
 }
 
 /// Report a changed GPU picture once, not on every refresh.
@@ -389,6 +568,7 @@ fn log_state_change(snapshot: &GpuSnapshot) {
 pub fn refresh(weak: slint::Weak<AppWindow>, scan_consumers: bool) {
     std::thread::spawn(move || {
         let Some(snapshot) = fetch(scan_consumers) else {
+            let _ = weak.upgrade_in_event_loop(|app| app.set_gpu_state_available(false));
             return;
         };
         let _ = weak.upgrade_in_event_loop(move |app| {

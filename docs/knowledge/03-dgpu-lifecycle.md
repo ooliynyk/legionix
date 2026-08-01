@@ -100,7 +100,12 @@ come from one function (`core::gpu::service::driver_removal_block`). It refuses
 when the panel has no integrated owner, when the binding could not be read, when
 the discrete GPU may drive a connected output — an unreadable `enabled`
 attribute counts as lit — or when any holder remains, the compositor included.
-The product never signals a holder; it lists them so the user can close them.
+The normal Graphics snapshot never signals a holder. An explicit **View dGPU
+holders** dialog asks the daemon for a caller-scoped detailed inventory and
+separates eligible user applications from protected system/session holders. On
+an explicit confirmation, the daemon may make one graceful close request only
+for a freshly verified eligible user-app root; it never terminates anything as
+a side effect of telemetry, unload preflight, or firmware actions.
 If a later `rmmod` fails after an earlier dependency was removed, HAL reloads
 exactly the removed modules with their original parameters (`nvidia_drm` comes
 back with `modeset=1`) and verifies by set comparison, reporting any incomplete
@@ -181,27 +186,33 @@ Why not use PGID (process group)? Because sessions often share a PGID
 across unrelated apps (all children of a shell). Killing by PGID took
 out siblings.
 
-## Consumer termination — SIGTERM, not SIGKILL
+## Consumer close — one SIGTERM through pidfd
 
-Send `SIGTERM` (15), wait up to 5 seconds for graceful exit, escalate
-to `SIGKILL` (9) only if still alive. Applications get a chance to
-save state. `SIGKILL` immediately would risk lost work.
+The detailed holder dialog is deliberately an explicit, separately authorized
+operation. Before delivering a signal, legionixd takes the mutation lock,
+rescans the holder tree, and requires every client-supplied selector to still
+match its boot ID, PID, `/proc` start-time ticks, and UID. It also
+rejects the caller itself or an ancestor, protected/session/system roots,
+foreign or root-owned processes, incomplete scans, and ambiguous parent
+chains.
+Eligibility is positive rather than name-based: the root must also be under
+the caller's exact `user.slice/user-UID.slice/user@UID.service/app.slice`
+hierarchy. Session, init, manager and background scopes remain read-only even
+when their process name is unfamiliar.
 
-## Restart consumers on iGPU
+The protected tab intentionally exposes only a coarse holder name and its
+protection reason. It does not reveal a PID, executable, cgroup, open node,
+command line or identity that the root daemon could read despite procfs
+privacy restrictions.
 
-Same walk to find app roots. For each root, extract its `/proc/PID/cmdline`
-and `/proc/PID/environ`, kill it, then respawn with iGPU env prefix:
-
-```
-DRI_PRIME=1
-__NV_PRIME_RENDER_OFFLOAD=0
-__VK_LAYER_NV_optimus=non_NVIDIA_only
-```
-
-Respawn happens as the user (from `PKEXEC_UID` inside legionixd), not
-root. Uses `su - "$uname" -c "setsid ${env_str} ${cmd} < /dev/null &"`
-so the child detaches from the daemon's stderr and stays running after
-legionixd returns.
+For the remaining exact user-app root, the daemon opens a pidfd and sends one
+`SIGTERM` (15) through that pidfd. There is no process-group signal, wait-loop,
+`SIGKILL` escalation, driver unload, or automatic retry. A successful response
+means only that the graceful-close request was delivered; the fresh inventory
+may still show the app until it releases all dGPU nodes. Commands may be copied
+from the dialog for inspection, but Legionix never relaunches an app on iGPU:
+restarting would lose unsaved state and cannot faithfully reconstruct the
+original desktop/session environment.
 
 ## SuspendedNvidiaGpu — PCI fallback discovery
 

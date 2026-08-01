@@ -18,6 +18,7 @@ component MetricRow inherits VerticalLayout {
     HorizontalLayout {
         spacing: 6px;
         Text {
+            min-width: 0px;
             text: root.label;
             color: Theme.text-secondary;
             font-size: Theme.font-caption;
@@ -27,6 +28,7 @@ component MetricRow inherits VerticalLayout {
             overflow: elide;
         }
         Text {
+            min-width: 0px;
             text: root.unit == "" ? root.value : root.value + " " + root.unit;
             color: Theme.text-primary;
             font-size: Theme.font-body;
@@ -60,53 +62,60 @@ component DomainCard inherits Rectangle {
     @children
 }
 
-component DomainHeader inherits HorizontalLayout {
+// Keep identity separate from the long hardware model. A single horizontal
+// line made the model compete with the Boot VGA badge at narrow widths.
+component DomainHeader inherits VerticalLayout {
     in property <image> icon-source;
     in property <string> title;
     in property <string> subtitle;
     in property <string> badge: "";
 
-    spacing: 8px;
-    VerticalLayout {
-        alignment: center;
-        horizontal-stretch: 0;
-        Icon { source: root.icon-source; tint: Theme.text-secondary; size: 16px; }
-    }
-    Text {
-        text: root.title;
-        color: Theme.text-primary;
-        font-size: Theme.font-nav;
-        font-weight: 700;
-        vertical-alignment: center;
-        overflow: elide;
-    }
-    if root.badge != "" : Rectangle {
-        height: Theme.success-badge-height;
-        border-width: Theme.border-width;
-        border-color: Theme.text-success;
-        border-radius: Theme.success-badge-height / 2;
-        background: Theme.settings-success-bg;
-        HorizontalLayout {
-            padding-left: Theme.success-badge-padding;
-            padding-right: Theme.success-badge-padding;
-            Text {
-                text: root.badge;
-                color: Theme.text-success;
-                font-size: Theme.font-small;
-                font-weight: 700;
-                vertical-alignment: center;
-                overflow: elide;
+    spacing: 3px;
+    HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            Icon { source: root.icon-source; tint: Theme.text-secondary; size: 16px; }
+        }
+        Text {
+            min-width: 0px;
+            text: root.title;
+            color: Theme.text-primary;
+            font-size: Theme.font-nav;
+            font-weight: 700;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.badge != "" : Rectangle {
+            height: Theme.success-badge-height;
+            border-width: Theme.border-width;
+            border-color: Theme.text-success;
+            border-radius: Theme.success-badge-height / 2;
+            background: Theme.settings-success-bg;
+            HorizontalLayout {
+                padding-left: Theme.success-badge-padding;
+                padding-right: Theme.success-badge-padding;
+                Text {
+                    text: root.badge;
+                    color: Theme.text-success;
+                    font-size: Theme.font-small;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
             }
         }
+        Rectangle { horizontal-stretch: 1; }
     }
-    Rectangle { horizontal-stretch: 1; }
-    Text {
+    if root.subtitle != "" : Text {
+        min-width: 0px;
         text: root.subtitle;
         color: Theme.text-muted;
         font-size: Theme.font-small;
         vertical-alignment: center;
-        horizontal-alignment: right;
         overflow: elide;
+        accessible-label: root.subtitle;
     }
 }
 
@@ -124,21 +133,57 @@ export component GpuTelemetryCard inherits DomainCard {
             badge: root.gpu.boot-vga ? root.t.gpu-boot-vga : "";
         }
         if root.gpu.status != "" : Text {
+            min-width: 0px;
             text: root.gpu.status;
             color: root.gpu.active ? Theme.text-warn : Theme.text-muted;
             font-size: Theme.font-caption;
             wrap: word-wrap;
         }
-        MetricRow { label: root.t.utilization; value: root.gpu.util; unit: "%"; fraction: root.gpu.util-frac; }
-        MetricRow { label: root.t.frequency; value: root.gpu.freq; unit: "MHz"; fraction: root.gpu.freq-frac; }
-        MetricRow { label: root.t.temperature; value: root.gpu.temp; unit: "°C"; fraction: root.gpu.temp-frac; }
+        // Two metric columns keep both GPU cards side-by-side without turning
+        // the dashboard into a tall mobile-style stack at normal desktop size.
+        HorizontalLayout {
+            spacing: Theme.control-gap;
+            MetricRow {
+                min-width: 0px;
+                horizontal-stretch: 1;
+                label: root.t.utilization;
+                value: root.gpu.util;
+                unit: "%";
+                fraction: root.gpu.util-frac;
+            }
+            MetricRow {
+                min-width: 0px;
+                horizontal-stretch: 1;
+                label: root.t.frequency;
+                value: root.gpu.freq;
+                unit: "MHz";
+                fraction: root.gpu.freq-frac;
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.control-gap;
+            MetricRow {
+                min-width: 0px;
+                horizontal-stretch: 1;
+                label: root.t.temperature;
+                value: root.gpu.temp;
+                unit: "°C";
+                fraction: root.gpu.temp-frac;
+            }
+            MetricRow {
+                min-width: 0px;
+                horizontal-stretch: 1;
+                label: root.t.power-w;
+                value: root.gpu.power;
+                unit: "W";
+            }
+        }
         if root.gpu.has-vram : MetricRow {
             label: "VRAM";
             value: root.gpu.vram-used + " / " + root.gpu.vram-total;
             unit: "MiB";
             fraction: root.gpu.vram-frac;
         }
-        MetricRow { label: root.t.power-w; value: root.gpu.power; unit: "W"; }
     }
 }
 
@@ -162,14 +207,10 @@ export component DashboardTelemetry inherits VerticalLayout {
     in property <float> battery-frac;
     in property <float> cpu-temp-frac;
     in property <float> cpu-freq-frac;
-    in property <bool> compact-gpu-cards: false;
-    // The responsive breakpoint is the layout contract: wide cards share a
-    // row only once each has enough room; narrower allocations stack them.
-    out property <bool> gpu-cards-stacked: root.compact-gpu-cards;
+    out property <bool> gpu-cards-stacked: false;
     out property <bool> gpu-cards-fit:
         root.gpus.length < 2
-        || root.gpu-cards-stacked
-        || root.width >= 864px - 2 * Theme.page-padding;
+        || root.width >= 2 * 264px + Theme.control-gap;
 
     spacing: 14px;
 
@@ -193,38 +234,30 @@ export component DashboardTelemetry inherits VerticalLayout {
                 if root.has-cpu-power : MetricRow { label: root.t.power-w; value: root.cpu-power; unit: "W"; }
             }
         }
-        if !root.compact-gpu-cards : HorizontalLayout {
+        HorizontalLayout {
             spacing: 12px;
             alignment: center;
             for g[i] in root.gpus : GpuTelemetryCard {
-                // Let the row allocate its current width. A fixed cap made
-                // the cards look disconnected from the dashboard on wide
-                // windows and left needless empty space.
                 min-width: 0px;
                 horizontal-stretch: 1;
                 t: root.t;
                 gpu: g;
             }
         }
-        if root.compact-gpu-cards : VerticalLayout {
-            spacing: 12px;
-            for g[i] in root.gpus : GpuTelemetryCard {
-                t: root.t;
-                gpu: g;
-            }
-        }
     }
 
-    // ── Row 2: Cooling (fans) + System (misc thermals) + RAM/Battery stack
+    // ── Secondary telemetry: two readable columns, never three cramped ones
     // Cooling keeps ONLY fans; every non-CPU/GPU temperature moves to a
     // new System card so a single kernel driver (acpitz, mt7921, nvme…)
-    // doesn't muddy the "how hard are the fans working" view. RAM and
-    // Battery are less critical at a glance, so they collapse into a
-    // narrow stacked column that shares the row height.
-    HorizontalLayout {
-        spacing: 12px;
+    // doesn't muddy the "how hard are the fans working" view. Memory and
+    // battery share a second compact row, so each card keeps room for labels.
+    VerticalLayout {
+        spacing: Theme.control-gap;
+        HorizontalLayout {
+        spacing: Theme.control-gap;
         DomainCard {
-            horizontal-stretch: 2;
+            min-width: 0px;
+            horizontal-stretch: 1;
             VerticalLayout {
                 padding: 14px;
                 spacing: 8px;
@@ -247,7 +280,8 @@ export component DashboardTelemetry inherits VerticalLayout {
             }
         }
         DomainCard {
-            horizontal-stretch: 2;
+            min-width: 0px;
+            horizontal-stretch: 1;
             VerticalLayout {
                 padding: 14px;
                 spacing: 8px;
@@ -263,10 +297,12 @@ export component DashboardTelemetry inherits VerticalLayout {
                 }
             }
         }
-        VerticalLayout {
-            horizontal-stretch: 2;
-            spacing: 12px;
+        }
+        HorizontalLayout {
+            spacing: Theme.control-gap;
             DomainCard {
+                min-width: 0px;
+                horizontal-stretch: 1;
                 VerticalLayout {
                     padding: 12px;
                     spacing: 6px;
@@ -283,6 +319,8 @@ export component DashboardTelemetry inherits VerticalLayout {
                 }
             }
             DomainCard {
+                min-width: 0px;
+                horizontal-stretch: 1;
                 HorizontalLayout {
                     padding: 12px;
                     spacing: 12px;
