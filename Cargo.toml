@@ -15,7 +15,7 @@ members = [
 # Keep the workspace/product metadata version available in Cargo.toml. Each
 # crate below declares its own stable package version instead of inheriting
 # this value, so product releases do not invalidate all crate identities.
-version = "0.4.35"
+version = "0.4.36"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/ooliynyk/legionix"
