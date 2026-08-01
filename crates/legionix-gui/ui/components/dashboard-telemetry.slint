@@ -170,19 +170,23 @@ export component GpuTelemetryCard inherits DomainCard {
                 unit: "°C";
                 fraction: root.gpu.temp-frac;
             }
-            MetricRow {
+            if root.gpu.has-vram : gpu-vram-meter := MetricRow {
                 min-width: 0px;
                 horizontal-stretch: 1;
-                label: root.t.power-w;
-                value: root.gpu.power;
-                unit: "W";
+                label: "VRAM";
+                value: root.gpu.vram-used + " / " + root.gpu.vram-total;
+                unit: "MiB";
+                fraction: root.gpu.vram-frac;
             }
         }
-        if root.gpu.has-vram : MetricRow {
-            label: "VRAM";
-            value: root.gpu.vram-used + " / " + root.gpu.vram-total;
-            unit: "MiB";
-            fraction: root.gpu.vram-frac;
+        // Power is the bottom-most row: unlike the other scales it has no
+        // progress bar, so keeping it last gives both GPU cards one stable
+        // visual baseline.
+        Rectangle { vertical-stretch: 1; }
+        gpu-power-meter := MetricRow {
+            label: root.t.power-w;
+            value: root.gpu.power;
+            unit: "W";
         }
     }
 }

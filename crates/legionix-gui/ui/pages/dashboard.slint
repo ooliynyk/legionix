@@ -264,32 +264,9 @@ export component DashboardPage inherits VerticalLayout {
                     vertical-alignment: center;
                     overflow: elide;
                 }
-                GpuModeSelector {
-                    // Keep the selector on the compact header line. The long
-                    // explanation is full-width below, so it cannot squeeze
-                    // this action at Ukrainian 1.4× text scale.
-                    width: min(
-                        Theme.dashboard-action-control-width,
-                        max(150px, root.width / 3),
-                    );
-                    control-width: self.width;
-                    show-status-notice: false;
-                    t: root.t;
-                    gpu-mode-index: root.gpu-mode-index;
-                    gpu-mode-options: root.gpu-mode-options;
-                    gpu-mode-option-labels: root.gpu-mode-option-labels;
-                    gpu-mode-option-icons: root.gpu-mode-option-icons;
-                    gpu-mode-switching: root.gpu-mode-switching;
-                    gpu-mode-detail: root.gpu-mode-detail;
-                    gpu-mode-detail-error: root.gpu-mode-detail-error;
-                    gpu-reboot-pending: root.gpu-reboot-pending;
-                    stale-output-holds-discrete: root.stale-output-holds-discrete;
-                    compositor-restart-available: root.compositor-restart-available;
-                    has-igpu: root.has-igpu;
-                    reboot-system => { root.reboot-system(); }
-                    restart-compositor => { root.restart-compositor(); }
-                    set-gpu-mode(mode) => { root.set-gpu-mode(mode); }
-                }
+                // Keep the settings affordance on the same side of its
+                // selector as the Power Mode card: content, settings, then
+                // the value-changing control.
                 VerticalLayout {
                     alignment: center;
                     horizontal-stretch: 0;
@@ -324,6 +301,32 @@ export component DashboardPage inherits VerticalLayout {
                             }
                         }
                     }
+                }
+                gpu-mode-selector := GpuModeSelector {
+                    // Keep the selector on the compact header line. The long
+                    // explanation is full-width below, so it cannot squeeze
+                    // this action at Ukrainian 1.4× text scale.
+                    width: min(
+                        Theme.dashboard-action-control-width,
+                        max(150px, root.width / 3),
+                    );
+                    control-width: self.width;
+                    show-status-notice: false;
+                    t: root.t;
+                    gpu-mode-index: root.gpu-mode-index;
+                    gpu-mode-options: root.gpu-mode-options;
+                    gpu-mode-option-labels: root.gpu-mode-option-labels;
+                    gpu-mode-option-icons: root.gpu-mode-option-icons;
+                    gpu-mode-switching: root.gpu-mode-switching;
+                    gpu-mode-detail: root.gpu-mode-detail;
+                    gpu-mode-detail-error: root.gpu-mode-detail-error;
+                    gpu-reboot-pending: root.gpu-reboot-pending;
+                    stale-output-holds-discrete: root.stale-output-holds-discrete;
+                    compositor-restart-available: root.compositor-restart-available;
+                    has-igpu: root.has-igpu;
+                    reboot-system => { root.reboot-system(); }
+                    restart-compositor => { root.restart-compositor(); }
+                    set-gpu-mode(mode) => { root.set-gpu-mode(mode); }
                 }
             }
             Text {

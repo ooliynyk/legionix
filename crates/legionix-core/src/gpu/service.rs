@@ -480,6 +480,43 @@ fn classify_holder(
     (root, None)
 }
 
+/// A group must retain the strictest classification of every holder that
+/// merged into it. In particular, a same-UID session process may expose only
+/// diagnostic PIDs, but a later incomplete or ambiguous holder must restore
+/// full redaction independent of scan order.
+fn protection_priority(protection: DgpuConsumerProtection) -> u8 {
+    match protection {
+        DgpuConsumerProtection::SessionOrSystemProcess => 1,
+        DgpuConsumerProtection::CallerProcess => 2,
+        DgpuConsumerProtection::ForeignUser => 3,
+        DgpuConsumerProtection::RootOwned => 4,
+        DgpuConsumerProtection::AmbiguousParentChain => 5,
+        DgpuConsumerProtection::MissingProcessFacts => 6,
+        DgpuConsumerProtection::ScanIncomplete => 7,
+    }
+}
+
+fn merge_protection(
+    existing: Option<DgpuConsumerProtection>,
+    incoming: Option<DgpuConsumerProtection>,
+) -> Option<DgpuConsumerProtection> {
+    match (existing, incoming) {
+        (None, other) | (other, None) => other,
+        (Some(existing), Some(incoming)) => {
+            if protection_priority(existing) >= protection_priority(incoming) {
+                Some(existing)
+            } else {
+                Some(incoming)
+            }
+        }
+    }
+}
+
+fn same_uid_system_group(group: &DgpuConsumerGroup, caller: ConsumerCaller) -> bool {
+    group.protection == Some(DgpuConsumerProtection::SessionOrSystemProcess)
+        && group.uid == Some(caller.uid)
+}
+
 /// Pure grouping over one mechanical scan. PGID/SID are deliberately absent
 /// from both its input and its decisions.
 pub fn group_dgpu_consumers(
@@ -504,9 +541,7 @@ pub fn group_dgpu_consumers(
                 group.uid,
             ) == key
         }) {
-            if group.protection.is_none() {
-                group.protection = protection;
-            }
+            group.protection = merge_protection(group.protection, protection);
             group.holders.push(detail);
             continue;
         }
@@ -540,14 +575,26 @@ pub fn group_dgpu_consumers(
         if group.protection.is_some() {
             // The privileged daemon can read procfs fields which are hidden
             // from its caller. A protected group remains visible only as a
-            // coarse process name and its protection reason.
+            // coarse process name and its protection reason. The sole narrow
+            // exception is a positively proved same-UID session/system
+            // group: its PID and holder PID/name pairs are useful diagnostics
+            // and do not create any process-control authority.
+            let show_same_uid_system_pids = same_uid_system_group(group, caller);
             group.identity = None;
-            group.root_pid = 0;
             group.uid = None;
             group.executable = None;
             group.command = None;
             group.cgroup = None;
-            group.holders.clear();
+            if show_same_uid_system_pids {
+                group.holders.sort_by_key(|holder| holder.pid);
+                for holder in &mut group.holders {
+                    holder.start_time_ticks = None;
+                    holder.open_nodes.clear();
+                }
+            } else {
+                group.root_pid = 0;
+                group.holders.clear();
+            }
             continue;
         }
         group.holders.sort_by_key(|holder| holder.pid);

@@ -191,7 +191,9 @@ pub struct DgpuHolderDetail {
 pub struct DgpuConsumerGroup {
     /// Present only for a positively proved caller-owned application.
     pub identity: Option<DgpuConsumerIdentity>,
-    /// Zero for a protected group so privileged procfs data is not disclosed.
+    /// Root PID selected by the grouping scan. It is zero after protected
+    /// redaction, except for a positively proved same-UID session/system
+    /// group where it is a read-only diagnostic and never an action target.
     pub root_pid: u32,
     pub uid: Option<u32>,
     pub name: String,

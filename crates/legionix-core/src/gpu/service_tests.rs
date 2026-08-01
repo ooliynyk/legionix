@@ -934,7 +934,7 @@ fn holder(
     }
 }
 
-fn assert_protected_group_is_redacted(
+fn assert_fully_redacted_group(
     group: &super::model::DgpuConsumerGroup,
     protection: DgpuConsumerProtection,
 ) {
@@ -947,6 +947,27 @@ fn assert_protected_group_is_redacted(
     assert!(group.cgroup.is_none());
     assert!(group.holders.is_empty());
     assert!(!group.name.is_empty());
+}
+
+fn assert_same_uid_system_group_is_read_only(group: &super::model::DgpuConsumerGroup) {
+    assert_eq!(
+        group.protection,
+        Some(DgpuConsumerProtection::SessionOrSystemProcess)
+    );
+    assert!(group.identity.is_none());
+    assert_ne!(group.root_pid, 0);
+    assert!(group.uid.is_none());
+    assert!(group.executable.is_none());
+    assert!(group.command.is_none());
+    assert!(group.cgroup.is_none());
+    assert!(!group.holders.is_empty());
+    assert!(!group.name.is_empty());
+    for holder in &group.holders {
+        assert_ne!(holder.pid, 0);
+        assert!(!holder.name.is_empty());
+        assert!(holder.start_time_ticks.is_none());
+        assert!(holder.open_nodes.is_empty());
+    }
 }
 
 #[test]
@@ -995,10 +1016,10 @@ fn protected_process_name_can_only_disable_the_group() {
         ConsumerCaller { uid: 1000, pid: 99 },
         "boot-a".into(),
     );
-    assert_protected_group_is_redacted(
-        &inventory.groups[0],
-        DgpuConsumerProtection::SessionOrSystemProcess,
-    );
+    assert_same_uid_system_group_is_read_only(&inventory.groups[0]);
+    assert_eq!(inventory.groups[0].root_pid, 30);
+    assert_eq!(inventory.groups[0].holders[0].pid, 30);
+    assert_eq!(inventory.groups[0].holders[0].name, "kwin_wayland");
 }
 
 #[test]
@@ -1022,10 +1043,7 @@ fn dbus_session_boundary_is_always_protected() {
             ConsumerCaller { uid: 1000, pid: 99 },
             "boot-a".into(),
         );
-        assert_protected_group_is_redacted(
-            &inventory.groups[0],
-            DgpuConsumerProtection::SessionOrSystemProcess,
-        );
+        assert_same_uid_system_group_is_read_only(&inventory.groups[0]);
     }
 }
 
@@ -1046,10 +1064,7 @@ fn session_and_manager_scopes_are_never_application_roots() {
             ConsumerCaller { uid: 1000, pid: 99 },
             "boot-a".into(),
         );
-        assert_protected_group_is_redacted(
-            &inventory.groups[0],
-            DgpuConsumerProtection::SessionOrSystemProcess,
-        );
+        assert_same_uid_system_group_is_read_only(&inventory.groups[0]);
     }
 }
 
@@ -1068,10 +1083,7 @@ fn app_slice_must_match_the_exact_user_manager_hierarchy() {
         ConsumerCaller { uid: 1000, pid: 99 },
         "boot-a".into(),
     );
-    assert_protected_group_is_redacted(
-        &inventory.groups[0],
-        DgpuConsumerProtection::SessionOrSystemProcess,
-    );
+    assert_same_uid_system_group_is_read_only(&inventory.groups[0]);
 }
 
 #[test]
@@ -1106,13 +1118,13 @@ fn foreign_uid_and_missing_chain_are_fail_closed() {
         .iter()
         .find(|group| group.protection == Some(DgpuConsumerProtection::ForeignUser))
         .expect("foreign group");
-    assert_protected_group_is_redacted(foreign_group, DgpuConsumerProtection::ForeignUser);
+    assert_fully_redacted_group(foreign_group, DgpuConsumerProtection::ForeignUser);
     let ambiguous_group = inventory
         .groups
         .iter()
         .find(|group| group.protection == Some(DgpuConsumerProtection::AmbiguousParentChain))
         .expect("ambiguous group");
-    assert_protected_group_is_redacted(
+    assert_fully_redacted_group(
         ambiguous_group,
         DgpuConsumerProtection::AmbiguousParentChain,
     );
@@ -1132,7 +1144,7 @@ fn root_owned_inventory_is_coarse_and_redacted() {
         ConsumerCaller { uid: 1000, pid: 99 },
         "boot-a".into(),
     );
-    assert_protected_group_is_redacted(&inventory.groups[0], DgpuConsumerProtection::RootOwned);
+    assert_fully_redacted_group(&inventory.groups[0], DgpuConsumerProtection::RootOwned);
 }
 
 #[test]
@@ -1156,13 +1168,13 @@ fn missing_facts_and_the_caller_process_are_redacted() {
         .iter()
         .find(|group| group.protection == Some(DgpuConsumerProtection::MissingProcessFacts))
         .expect("missing-facts group");
-    assert_protected_group_is_redacted(missing_group, DgpuConsumerProtection::MissingProcessFacts);
+    assert_fully_redacted_group(missing_group, DgpuConsumerProtection::MissingProcessFacts);
     let caller_group = inventory
         .groups
         .iter()
         .find(|group| group.protection == Some(DgpuConsumerProtection::CallerProcess))
         .expect("caller group");
-    assert_protected_group_is_redacted(caller_group, DgpuConsumerProtection::CallerProcess);
+    assert_fully_redacted_group(caller_group, DgpuConsumerProtection::CallerProcess);
 }
 
 #[test]
@@ -1179,8 +1191,48 @@ fn incomplete_global_scan_disables_every_group() {
         ConsumerCaller { uid: 1000, pid: 99 },
         "boot-a".into(),
     );
-    assert_protected_group_is_redacted(
-        &inventory.groups[0],
-        DgpuConsumerProtection::ScanIncomplete,
-    );
+    assert_fully_redacted_group(&inventory.groups[0], DgpuConsumerProtection::ScanIncomplete);
+}
+
+#[test]
+fn mixed_system_and_ambiguous_holders_are_fully_redacted_regardless_of_order() {
+    let session = ConsumerHolderFact {
+        process: process(30, 10, "kwin_wayland", 1000),
+        open_nodes: vec![DgpuOpenNodeDetail {
+            fd: 7,
+            target: "/dev/dri/renderD129".into(),
+        }],
+        ancestors: vec![systemd_boundary(1000)],
+        ancestor_chain_complete: true,
+    };
+    let ambiguous = ConsumerHolderFact {
+        // Same mechanical root key as `session`, but no trustworthy parent
+        // chain. The result must not depend on which one is scanned first.
+        process: process(30, 10, "ordinary-worker", 1000),
+        open_nodes: vec![DgpuOpenNodeDetail {
+            fd: 8,
+            target: "/dev/dri/renderD129".into(),
+        }],
+        ancestors: Vec::new(),
+        ancestor_chain_complete: false,
+    };
+
+    for holders in [
+        vec![session.clone(), ambiguous.clone()],
+        vec![ambiguous, session],
+    ] {
+        let inventory = group_dgpu_consumers(
+            ConsumerFactScan {
+                holders,
+                scan_complete: true,
+            },
+            ConsumerCaller { uid: 1000, pid: 99 },
+            "boot-a".into(),
+        );
+        assert_eq!(inventory.groups.len(), 1);
+        assert_fully_redacted_group(
+            &inventory.groups[0],
+            DgpuConsumerProtection::AmbiguousParentChain,
+        );
+    }
 }

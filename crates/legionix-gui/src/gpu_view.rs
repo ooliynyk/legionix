@@ -581,7 +581,9 @@ pub fn refresh(weak: slint::Weak<AppWindow>, scan_consumers: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use legionix_core::gpu::{DriverStatus, GpuDevice, GpuRole};
+    use legionix_core::gpu::{
+        DgpuConsumerGroup, DgpuHolderDetail, DgpuOpenNodeDetail, DriverStatus, GpuDevice, GpuRole,
+    };
 
     fn snapshot(devices: Vec<GpuDevice>) -> GpuSnapshot {
         GpuSnapshot {
@@ -723,5 +725,34 @@ mod tests {
         assert!(noop.contains(&mode_label(GpuMode::Hybrid, lang)));
         assert_ne!(applied, reboot);
         assert_ne!(applied, noop);
+    }
+
+    #[test]
+    fn same_uid_system_entry_shows_diagnostic_pids_without_a_close_token() {
+        let entry = entry_from_group(
+            &DgpuConsumerGroup {
+                identity: None,
+                root_pid: 4421,
+                uid: None,
+                name: "kwin_wayland".into(),
+                executable: None,
+                command: None,
+                cgroup: None,
+                holders: vec![DgpuHolderDetail {
+                    pid: 4421,
+                    start_time_ticks: None,
+                    name: "kwin_wayland".into(),
+                    open_nodes: Vec::<DgpuOpenNodeDetail>::new(),
+                }],
+                protection: Some(DgpuConsumerProtection::SessionOrSystemProcess),
+            },
+            Lang::En,
+        );
+
+        assert_eq!(entry.pid, 4421);
+        assert_eq!(entry.holder_pids, "4421 (kwin_wayland)");
+        assert!(entry.token.is_empty());
+        assert!(!entry.can_close);
+        assert!(!entry.protection_reason.is_empty());
     }
 }

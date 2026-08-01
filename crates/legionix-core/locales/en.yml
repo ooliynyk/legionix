@@ -165,7 +165,7 @@ system:
   copy_all: Copy all
   copied_row: "Copied: %{name}"
   copied_all: System information copied
-  dgpu_group: Discrete GPU
+  dgpu_group: dGPU status
   dgpu_group_desc: "See whether the discrete GPU can actually sleep: this combines its driver and PCI power state with the applications or system/session holders keeping it open."
   gpu_mode: GPU mode
   gpu_mode_desc: "Firmware chooses which GPU owns the display path. Hybrid and Auto keep the dGPU available on demand; iGPU-only saves idle power but loses outputs wired to NVIDIA; dGPU-only routes the desktop through NVIDIA and uses more power. Switching the physical route needs a restart."
@@ -207,7 +207,7 @@ system:
   dgpu_executable: Executable
   dgpu_command: Command
   dgpu_command_hidden: Command line is hidden for a protected process.
-  dgpu_protected_details_hidden: Process details are hidden because this holder is protected.
+  dgpu_protected_details_hidden: Potentially sensitive process details are hidden.
   dgpu_cgroup: Cgroup
   dgpu_holder_pids: dGPU holder PIDs
   dgpu_open_nodes: Open dGPU nodes

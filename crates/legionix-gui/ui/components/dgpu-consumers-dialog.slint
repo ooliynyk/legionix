@@ -158,7 +158,10 @@ component ConsumerRow inherits Rectangle {
             label: root.t.dgpu-cgroup;
             value: root.entry.cgroup;
         }
-        if root.entry.can-close : DetailLine {
+        // Same-user session/system groups expose only a diagnostic PID/name
+        // projection. It remains read-only because `can-close` is still
+        // false and no selector token is present.
+        if root.entry.can-close || (root.system-tab && root.entry.pid > 0) : DetailLine {
             label: root.t.dgpu-holder-pids;
             value: root.entry.holder-pids;
         }

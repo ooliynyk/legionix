@@ -637,6 +637,51 @@ mod layout_tests {
         left_size.width
     }
 
+    fn assert_gpu_metric_order(app: &AppWindow, case: LayoutCase) {
+        let mut cards: Vec<_> =
+            ElementHandle::find_by_element_id(app, "DashboardTelemetry::gpu-card").collect();
+        let mut vram_meters: Vec<_> =
+            ElementHandle::find_by_element_id(app, "GpuTelemetryCard::gpu-vram-meter").collect();
+        let mut power_meters: Vec<_> =
+            ElementHandle::find_by_element_id(app, "GpuTelemetryCard::gpu-power-meter").collect();
+        for elements in [&mut cards, &mut vram_meters, &mut power_meters] {
+            elements.sort_by(|left, right| {
+                left.absolute_position()
+                    .x
+                    .total_cmp(&right.absolute_position().x)
+            });
+        }
+        assert_eq!(
+            vram_meters.len(),
+            cards.len(),
+            "fixture GPU cards must expose VRAM scales for {case:?}"
+        );
+        assert_eq!(
+            power_meters.len(),
+            cards.len(),
+            "every GPU card must expose a power row for {case:?}"
+        );
+
+        for ((card, vram), power) in cards.iter().zip(vram_meters).zip(power_meters) {
+            let card_position = card.absolute_position();
+            let card_size = card.size();
+            let vram_position = vram.absolute_position();
+            let power_position = power.absolute_position();
+            let power_size = power.size();
+            assert!(
+                vram_position.y < power_position.y,
+                "VRAM scale must appear before power for {case:?}"
+            );
+            assert!(
+                (power_position.y + power_size.height
+                    - (card_position.y + card_size.height - 14.0))
+                    .abs()
+                    <= 0.5,
+                "power row must stay at the card bottom for {case:?}"
+            );
+        }
+    }
+
     fn assert_dashboard_telemetry_fits(app: &AppWindow, case: LayoutCase) {
         app.set_page(0);
         app.set_t(strings::ui_text(case.lang));
@@ -657,6 +702,7 @@ mod layout_tests {
             "dashboard telemetry layout failed for {case:?}"
         );
         gpu_card_width(app, case);
+        assert_gpu_metric_order(app, case);
     }
 
     fn assert_performance_toolbar_fits(app: &AppWindow, case: LayoutCase) {

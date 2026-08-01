@@ -200,10 +200,12 @@ the caller's exact `user.slice/user-UID.slice/user@UID.service/app.slice`
 hierarchy. Session, init, manager and background scopes remain read-only even
 when their process name is unfamiliar.
 
-The protected tab intentionally exposes only a coarse holder name and its
-protection reason. It does not reveal a PID, executable, cgroup, open node,
-command line or identity that the root daemon could read despite procfs
-privacy restrictions.
+The protected tab normally exposes only a coarse holder name and its
+protection reason. The sole diagnostic exception is a positively proved
+same-UID session/system holder: it may show the group PID and holder PID/name
+pairs. It still never exposes an identity, process start time, executable,
+cgroup, open node or command line that the root daemon could read despite
+procfs privacy restrictions, and it cannot be closed from Legionix.
 
 For the remaining exact user-app root, the daemon opens a pidfd and sends one
 `SIGTERM` (15) through that pidfd. There is no process-group signal, wait-loop,
