@@ -268,7 +268,8 @@ fn set_mock_localized_content(app: &AppWindow, lang: Lang) {
             temperature: "49".into(),
             capacity: "1.3 TiB / 1.8 TiB".into(),
             capacity_frac: 0.72,
-            io: "312 MiB/s / 28 MiB/s".into(),
+            read_rate: "312 MiB/s".into(),
+            write_rate: "28 MiB/s".into(),
             utilization: "18".into(),
             utilization_frac: 0.18,
             temperature_frac: 0.49,
@@ -278,7 +279,8 @@ fn set_mock_localized_content(app: &AppWindow, lang: Lang) {
             temperature: "46".into(),
             capacity: "391 GiB / 954 GiB".into(),
             capacity_frac: 0.41,
-            io: "0 B/s / 0 B/s".into(),
+            read_rate: "0 B/s".into(),
+            write_rate: "0 B/s".into(),
             utilization: "0".into(),
             utilization_frac: 0.0,
             temperature_frac: 0.46,
@@ -855,7 +857,7 @@ pub fn audit_state_json() -> String {
         });
         format!(
             concat!(
-                r#"{{"ready":true,"page":{},"page_name":"{}","language_index":{},"font_index":{},"text_scale":{},"viewport_width":{},"viewport_height":{},"dashboard_layout_ok":{},"dashboard_gpu_cards_stacked":{},"performance_layout_ok":{},"settings_layout_ok":{},"settings_general_label_fits":{},"settings_appearance_label_fits":{},"settings_icons_centered":{},"settings_tabs_width":{},"settings_general_right":{},"settings_appearance_x":{},"settings_appearance_right":{},"dialog_layout_ok":{},"viewport":{{"width":{},"height":{}}},"dashboard":{{"layout_ok":{},"gpu_cards_stacked":{},"gpu_count":{},"fan_count":{},"storage_count":{},"storage_capacity_frac_valid":{},"advisory_count":{}}},"performance":{{"layout_ok":{},"apply_enabled":{},"preset_count":{},"cpu_attr_count":{},"gpu_attr_count":{},"firmware_attr_count":{},"fan_curve_point_count":{},"fan_curve_readout_valid":{},"firmware_editor_visible":{}}},"battery":{{"has_battery_power":{},"has_system_power":{},"has_rapid_charge":{},"conservation":{}}},"settings":{{"active_tab":{},"layout_ok":{},"general_label_fits":{},"appearance_label_fits":{},"icons_centered":{},"tabs_width":{},"general_right":{},"appearance_x":{},"appearance_right":{},"scroll_viewport_y":{},"scroll_bottom_y":{},"app_rule_count":{}}},"system":{{"info_row_count":{}}},"graphics":{{"state_available":{},"page_shows_dgpu":{},"has_igpu":{},"has_dgpu":{},"has_nvidia_dgpu":{},"nvidia_loaded":{},"user_consumers":{},"system_consumers":{},"user_fixture_chars":{},"system_fixture_chars":{},"can_enable_discrete_graphics":{},"discrete_graphics_enabling":{},"recovery_control_visible":{},"recovery_control_enabled":{},"normal_mode_selector_visible":{}}},"dgpu_dialog":{{"visible":{},"active_tab":{},"user_count":{},"system_count":{},"loading":{},"action_running":{},"command_expanded":{},"pending_close":{},"close_all_confirming":{}}},"dialogs":{{"layout_ok":{},"preset_leave_visible":{},"conflict_visible":{},"update_visible":{},"compositor_restart_visible":{}}}}}"#
+                r#"{{"ready":true,"page":{},"page_name":"{}","language_index":{},"font_index":{},"text_scale":{},"viewport_width":{},"viewport_height":{},"dashboard_layout_ok":{},"dashboard_gpu_cards_stacked":{},"performance_layout_ok":{},"settings_layout_ok":{},"settings_general_label_fits":{},"settings_appearance_label_fits":{},"settings_icons_centered":{},"settings_tabs_width":{},"settings_general_right":{},"settings_appearance_x":{},"settings_appearance_right":{},"dialog_layout_ok":{},"viewport":{{"width":{},"height":{}}},"dashboard":{{"layout_ok":{},"gpu_cards_stacked":{},"gpu_count":{},"fan_count":{},"storage_count":{},"storage_capacity_frac_valid":{},"advisory_count":{}}},"performance":{{"layout_ok":{},"apply_enabled":{},"preset_count":{},"cpu_attr_count":{},"gpu_attr_count":{},"firmware_attr_count":{},"fan_curve_point_count":{},"fan_curve_readout_valid":{},"firmware_editor_visible":{}}},"battery":{{"has_battery_power":{},"has_system_power":{},"has_rapid_charge":{},"conservation":{}}},"settings":{{"active_tab":{},"layout_ok":{},"general_label_fits":{},"appearance_label_fits":{},"icons_centered":{},"tabs_width":{},"general_right":{},"appearance_x":{},"appearance_right":{},"scroll_viewport_y":{},"scroll_bottom_y":{},"app_rule_count":{}}},"system":{{"info_row_count":{}}},"graphics":{{"state_available":{},"page_shows_dgpu":{},"has_igpu":{},"has_dgpu":{},"has_nvidia_dgpu":{},"nvidia_loaded":{},"user_consumers":{},"system_consumers":{},"user_fixture_chars":{},"system_fixture_chars":{},"can_enable_discrete_graphics":{},"discrete_graphics_enabling":{},"recovery_control_visible":{},"recovery_control_enabled":{},"normal_mode_selector_visible":{}}},"dgpu_dialog":{{"visible":{},"active_tab":{},"user_count":{},"system_count":{},"loading":{},"action_running":{},"command_expanded":{},"pending_close":{},"close_all_confirming":{}}},"dialogs":{{"layout_ok":{},"preset_leave_visible":{},"conflict_visible":{},"update_visible":{}}}}}"#
             ),
             page,
             page_name,
@@ -939,7 +941,6 @@ pub fn audit_state_json() -> String {
             app.get_preset_leave_dialog_visible(),
             app.get_conflict_shown(),
             app.get_install_update_shown(),
-            app.get_compositor_restart_shown(),
         )
     })
 }

@@ -1,6 +1,6 @@
-import { Button } from "std-widgets.slint";
 import { UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
+import { DialogShell } from "dialog-shell.slint";
 
 export component InstallerProgressDialog inherits Rectangle {
     in property <UiText> t;
@@ -16,9 +16,6 @@ export component InstallerProgressDialog inherits Rectangle {
     callback close();
     callback restart-now();
     callback copy-log();
-
-    visible: root.shown;
-    background: #00000090;
 
     // A tiny pulsing indicator to make it obvious the process is alive even
     // when a phase takes a while (e.g. DKMS build). Slint's `animate` on
@@ -52,36 +49,28 @@ export component InstallerProgressDialog inherits Rectangle {
         }
     }
 
-    // The modal is an input barrier as well as a visual overlay. Without an
-    // actual input item here, wheel events can fall through to the dashboard
-    // ScrollView behind the dialog.
-    modal-shield := TouchArea {
-        width: parent.width;
-        height: parent.height;
-        clicked => { }
-        scroll-event(event) => { return accept; }
-    }
-
-    Rectangle {
-        // Keep the original dialog footprint. The journal, not the whole
-        // modal, owns the spare working area.
-        width: 560px;
-        height: 460px;
-        border-radius: 12px;
-        background: Theme.bg-card;
-        border-width: 1px;
-        border-color: Theme.border;
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        drop-shadow-blur: 20px;
-        drop-shadow-color: #000000a0;
-
-        VerticalLayout {
-            padding: 20px;
-            spacing: 12px;
+    shell := DialogShell {
+        shown: root.shown;
+        workspace: true;
+        first-text: root.t.installer-copy-log;
+        first-enabled: root.log-tail != "";
+        second-visible: root.finished;
+        second-text: root.finished && root.ok
+            ? (root.reboot-required
+                ? root.t.installer-reboot-later
+                : root.t.installer-restart-later)
+            : root.t.installer-close;
+        primary-visible: root.finished && root.ok;
+        primary-text: root.reboot-required
+            ? root.t.installer-reboot-now
+            : root.t.installer-restart-now;
+        first => { root.copy-log(); }
+        second => { root.close(); }
+        primary => { root.restart-now(); }
 
             // Title row with a live status dot on the left.
             HorizontalLayout {
+                min-width: 0px;
                 spacing: 10px;
                 alignment: start;
                 Rectangle {
@@ -97,6 +86,7 @@ export component InstallerProgressDialog inherits Rectangle {
                     opacity: root.finished ? 1.0 : (0.35 + 0.65 * abs(root.pulse - 0.5) * 2);
                 }
                 Text {
+                    min-width: 0px;
                     text: root.t.installer-title;
                     color: Theme.text-primary;
                     font-size: Theme.font-heading;
@@ -108,6 +98,7 @@ export component InstallerProgressDialog inherits Rectangle {
 
             // Step counter + current-step label.
             HorizontalLayout {
+                min-width: 0px;
                 spacing: 6px;
                 Text {
                     text: "\{root.step}/\{root.step-total} ·";
@@ -116,6 +107,7 @@ export component InstallerProgressDialog inherits Rectangle {
                     vertical-alignment: center;
                 }
                 Text {
+                    min-width: 0px;
                     text: root.step-label != "" ? root.step-label : root.t.installer-running;
                     color: Theme.text-primary;
                     font-size: Theme.font-body;
@@ -166,9 +158,7 @@ export component InstallerProgressDialog inherits Rectangle {
                 // Consume the remaining dialog space from the first frame.
                 // `vertical-stretch` alone lets this collapse to its short
                 // content height until the installer emits enough output.
-                height: parent.height - (root.finished && root.ok && root.reboot-required
-                    ? 260px
-                    : 220px);
+                vertical-stretch: 1;
                 log-viewport := Rectangle {
                     x: 0;
                     y: 0;
@@ -274,32 +264,5 @@ export component InstallerProgressDialog inherits Rectangle {
                 wrap: word-wrap;
             }
 
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: end;
-                Button {
-                    text: root.t.installer-copy-log;
-                    enabled: root.log-tail != "";
-                    clicked => { root.copy-log(); }
-                }
-                if root.finished && root.ok : Button {
-                    text: root.reboot-required
-                        ? root.t.installer-reboot-later
-                        : root.t.installer-restart-later;
-                    clicked => { root.close(); }
-                }
-                if root.finished && root.ok : Button {
-                    text: root.reboot-required
-                        ? root.t.installer-reboot-now
-                        : root.t.installer-restart-now;
-                    primary: true;
-                    clicked => { root.restart-now(); }
-                }
-                if root.finished && !root.ok : Button {
-                    text: root.t.installer-close;
-                    clicked => { root.close(); }
-                }
-            }
-        }
     }
 }

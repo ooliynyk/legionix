@@ -39,7 +39,6 @@ export component GraphicsPage inherits Rectangle {
     in property <bool> nvidia-framebuffer-boot-vga-only: false;
     in property <bool> framebuffer-switching: false;
     in property <bool> stale-output-holds-discrete: false;
-    in property <bool> compositor-restart-available: false;
     in property <bool> dgpu-deactivation-supported: false;
     in property <bool> has-igpu: true;
     callback set-gpu-mode(int);
@@ -49,7 +48,6 @@ export component GraphicsPage inherits Rectangle {
     callback set-nvidia-loaded(bool);
     callback set-nvidia-boot-blacklisted(bool);
     callback set-nvidia-framebuffer-boot-vga-only(bool);
-    callback restart-compositor();
     callback open-dgpu-consumers();
     callback force-close-dgpu-consumers();
 
@@ -127,7 +125,6 @@ export component GraphicsPage inherits Rectangle {
                     nvidia-framebuffer-boot-vga-only: root.nvidia-framebuffer-boot-vga-only;
                     framebuffer-switching: root.framebuffer-switching;
                     stale-output-holds-discrete: root.stale-output-holds-discrete;
-                    compositor-restart-available: root.compositor-restart-available;
                     dgpu-deactivation-supported: root.dgpu-deactivation-supported;
                     has-igpu: root.has-igpu;
                     set-gpu-mode(mode) => { root.set-gpu-mode(mode); }
@@ -141,7 +138,6 @@ export component GraphicsPage inherits Rectangle {
                     set-nvidia-framebuffer-boot-vga-only(v) => {
                         root.set-nvidia-framebuffer-boot-vga-only(v);
                     }
-                    restart-compositor => { root.restart-compositor(); }
                     open-dgpu-consumers => { root.open-dgpu-consumers(); }
                     force-close-dgpu-consumers => {
                         root.force-close-dgpu-consumers();

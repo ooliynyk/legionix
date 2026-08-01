@@ -2,6 +2,7 @@ import { AttrRow } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { Tooltip } from "../tooltip.slint";
 import { Icon } from "./icon.slint";
+import { FormRow } from "form-row.slint";
 
 component TrackSlider inherits Rectangle {
     in property <string> label;
@@ -249,110 +250,83 @@ component TrackSlider inherits Rectangle {
     }
 }
 
-export component AttrCard inherits Rectangle {
+export component AttrCard inherits FormRow {
     in property <AttrRow> a;
     in property <string> applied-label;
     in property <string> applied-tick-hint;
     callback edited(string, int);
-    background: Theme.bg-card;
-    border-radius: 10px;
-    min-width: 0px;
 
-    HorizontalLayout {
-        padding: 14px;
-        spacing: 14px;
-        VerticalLayout {
-            // Keep the explanatory copy useful without taking a fixed 320 px
-            // bite out of the slider at narrow page widths.
+    title: root.a.title;
+    description: root.a.desc;
+
+    VerticalLayout {
+        min-width: 0px;
+        horizontal-stretch: 3;
+        alignment: center;
+        TrackSlider {
             min-width: 0px;
-            max-width: Theme.settings-appearance-selector-width;
-            horizontal-stretch: 2;
-            spacing: 4px;
-            alignment: center;
-            Text {
-                text: root.a.title;
-                color: Theme.text-primary;
-                font-size: Theme.font-body;
-                font-weight: 500;
-                wrap: word-wrap;
-                overflow: elide;
-            }
-            Text {
-                text: root.a.desc;
-                color: Theme.text-muted;
-                font-size: Theme.font-small;
-                wrap: word-wrap;
-                overflow: elide;
-                max-height: Theme.settings-description-max-height;
+            label: root.a.title;
+            min: root.a.min;
+            max: root.a.max;
+            fw-min: root.a.fw-min;
+            fw-max: root.a.fw-max;
+            step: root.a.step;
+            value: root.a.value;
+            live: root.a.live;
+            unit: root.a.unit;
+            dirty: root.a.dirty;
+            applied-tick-hint: root.applied-tick-hint;
+            edited(v) => { root.edited(root.a.name, v); }
+        }
+    }
+
+    Rectangle {
+        width: Theme.control-height * 2.5;
+        value-ta := TouchArea {
+            changed has-hover => {
+                if (self.has-hover && root.a.warning != "") {
+                    Tooltip.pending-text = root.a.warning;
+                    Tooltip.danger = true;
+                    Tooltip.anchor-x = self.absolute-position.x;
+                    Tooltip.anchor-y = self.absolute-position.y;
+                    Tooltip.anchor-w = self.width;
+                    Tooltip.anchor-h = self.height;
+                } else {
+                    Tooltip.pending-text = "";
+                }
             }
         }
         VerticalLayout {
-            min-width: 0px;
-            horizontal-stretch: 3;
             alignment: center;
-            TrackSlider {
-                min-width: 0px;
-                label: root.a.title;
-                min: root.a.min;
-                max: root.a.max;
-                fw-min: root.a.fw-min;
-                fw-max: root.a.fw-max;
-                step: root.a.step;
-                value: root.a.value;
-                live: root.a.live;
-                unit: root.a.unit;
-                dirty: root.a.dirty;
-                applied-tick-hint: root.applied-tick-hint;
-                edited(v) => { root.edited(root.a.name, v); }
-            }
-        }
-
-        Rectangle {
-            width: Theme.control-height * 2.5;
-            value-ta := TouchArea {
-                changed has-hover => {
-                    if (self.has-hover && root.a.warning != "") {
-                        Tooltip.pending-text = root.a.warning;
-                        Tooltip.danger = true;
-                        Tooltip.anchor-x = self.absolute-position.x;
-                        Tooltip.anchor-y = self.absolute-position.y;
-                        Tooltip.anchor-w = self.width;
-                        Tooltip.anchor-h = self.height;
-                    } else {
-                        Tooltip.pending-text = "";
-                    }
+            spacing: Theme.border-width * 4;
+            HorizontalLayout {
+                alignment: end;
+                spacing: Theme.border-width * 4;
+                if root.a.out-of-range : Icon {
+                    source: @image-url("../../assets/icons/alert-triangle.svg");
+                    tint: Theme.text-error;
+                    size: Theme.font-nav-glyph;
                 }
-            }
-            VerticalLayout {
-                alignment: center;
-                spacing: 4px;
-                HorizontalLayout {
-                    alignment: end;
-                    spacing: 4px;
-                    if root.a.out-of-range : Icon {
-                        source: @image-url("../../assets/icons/alert-triangle.svg");
-                        tint: Theme.text-error;
-                        size: 16px;
-                    }
-                    Text {
-                        text: "\{root.a.value} \{root.a.unit}";
-                        color: root.a.out-of-range
-                            ? Theme.text-error
-                            : (root.a.dirty ? Theme.text-dirty : Theme.text-primary);
-                        font-size: Theme.font-attr-value;
-                        font-weight: 600;
-                        vertical-alignment: center;
-                        horizontal-alignment: right;
-                        overflow: elide;
-                    }
-                }
-                if root.a.value != root.a.live : Text {
-                    text: root.applied-label + ": \{root.a.live} \{root.a.unit}";
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-small;
+                Text {
+                    min-width: 0px;
+                    text: "\{root.a.value} \{root.a.unit}";
+                    color: root.a.out-of-range
+                        ? Theme.text-error
+                        : (root.a.dirty ? Theme.text-dirty : Theme.text-primary);
+                    font-size: Theme.font-attr-value;
+                    font-weight: 600;
+                    vertical-alignment: center;
                     horizontal-alignment: right;
                     overflow: elide;
                 }
+            }
+            if root.a.value != root.a.live : Text {
+                min-width: 0px;
+                text: root.applied-label + ": \{root.a.live} \{root.a.unit}";
+                color: Theme.text-secondary;
+                font-size: Theme.font-small;
+                horizontal-alignment: right;
+                overflow: elide;
             }
         }
     }

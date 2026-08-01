@@ -1,0 +1,108 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { DialogActionGroup } from "dialog-action-group.slint";
+import { DialogFrame, DialogFrameVariant } from "dialog-frame.slint";
+
+// Shared modal frame. Consumers provide body content and action intent; the
+// shell owns viewport bounds, card chrome, scrolling, padding, and actions.
+export component DialogShell inherits Rectangle {
+    in property <bool> shown: false;
+    in property <string> title;
+    // Workspaces (such as installer progress) use the shell's bounded working
+    // height; compact prompts shrink to their body content.
+    in property <bool> workspace: false;
+    // Short two-action prompts use the shell's narrow preset. Callers select a
+    // documented layout variant rather than passing arbitrary card geometry.
+    in property <bool> narrow: false;
+
+    in property <string> first-text;
+    in property <string> second-text;
+    in property <string> primary-text;
+    in property <bool> first-visible: first-text != "";
+    in property <bool> second-visible: second-text != "";
+    in property <bool> primary-visible: primary-text != "";
+    in property <bool> actions-enabled: true;
+    in property <bool> first-enabled: true;
+    in property <bool> second-enabled: true;
+    in property <bool> primary-enabled: true;
+    callback first;
+    callback second;
+    callback primary;
+
+    out property <bool> layout-ok:
+        frame.layout-ok
+        && body-scroll.viewport-width <= body-scroll.width;
+
+    property <length> available-card-height: min(
+        root.workspace ? 460px : max(0px, root.height - Theme.page-padding * 2),
+        max(0px, root.height - Theme.page-padding * 2)
+    );
+    property <length> title-height:
+        root.title == "" ? 0px : title-text.preferred-height;
+    property <length> body-limit: max(
+        0px,
+        root.available-card-height
+            - Theme.card-padding * 2
+            - root.title-height
+            - actions.height
+            - Theme.control-gap * 2
+    );
+
+    frame := DialogFrame {
+        shown: root.shown;
+        variant: root.narrow
+            ? DialogFrameVariant.narrow
+            : root.workspace
+                ? DialogFrameVariant.workspace
+                : DialogFrameVariant.compact;
+
+        shell-content := VerticalLayout {
+            width: parent.width;
+            padding: Theme.card-padding;
+            spacing: Theme.control-gap;
+
+            title-text := Text {
+                min-width: 0px;
+                height: root.title == "" ? 0px : self.preferred-height;
+                text: root.title;
+                color: Theme.text-primary;
+                font-size: Theme.font-heading;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+
+            body-scroll := ScrollView {
+                min-width: 0px;
+                height: root.workspace
+                    ? root.body-limit
+                    : min(body-layout.preferred-height, root.body-limit);
+                horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                viewport-width: self.width;
+                viewport-height: max(self.height, body-layout.preferred-height);
+
+                body-layout := VerticalLayout {
+                    min-width: 0px;
+                    width: body-scroll.width;
+                    spacing: Theme.control-gap;
+                    @children
+                }
+            }
+
+            actions := DialogActionGroup {
+                first-text: root.first-text;
+                second-text: root.second-text;
+                primary-text: root.primary-text;
+                first-visible: root.first-visible;
+                second-visible: root.second-visible;
+                primary-visible: root.primary-visible;
+                actions-enabled: root.actions-enabled;
+                first-enabled: root.first-enabled;
+                second-enabled: root.second-enabled;
+                primary-enabled: root.primary-enabled;
+                first => { root.first(); }
+                second => { root.second(); }
+                primary => { root.primary(); }
+            }
+        }
+    }
+}

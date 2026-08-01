@@ -1,7 +1,7 @@
 import { LineEdit } from "std-widgets.slint";
 import { UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
-import { ActionButton } from "action-button.slint";
+import { DialogActionGroup } from "dialog-action-group.slint";
 
 component ColorSwatch inherits Rectangle {
     in property <color> swatch;
@@ -313,19 +313,12 @@ export component PresetTrayColorPicker inherits VerticalLayout {
             }
         }
     }
-    HorizontalLayout {
-        spacing: Theme.control-gap * 2 / 3;
-        ActionButton {
-            label: root.t.preset-tray-color-default;
-            secondary: true;
-            horizontal-stretch: 1;
-            clicked => { root.set-color(""); }
-        }
-        ActionButton {
-            label: root.t.preset-tray-color-apply;
-            horizontal-stretch: 1;
-            enabled: color-input.text != "";
-            clicked => { root.set-color(color-input.text); }
-        }
+    DialogActionGroup {
+        first-visible: false;
+        second-text: root.t.preset-tray-color-default;
+        primary-text: root.t.preset-tray-color-apply;
+        primary-enabled: color-input.text != "";
+        second => { root.set-color(""); }
+        primary => { root.set-color(color-input.text); }
     }
 }

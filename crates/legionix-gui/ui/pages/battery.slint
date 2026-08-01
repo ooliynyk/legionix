@@ -2,19 +2,20 @@ import { Switch, ScrollView } from "std-widgets.slint";
 import { UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { Tooltip } from "../tooltip.slint";
+import { AppSelect, SelectWidthPolicy } from "../components/solid-dropdown.slint";
+import { SectionCard } from "../components/section-card.slint";
+import { SettingsRow } from "../components/settings-row.slint";
 
 // Reusable little stat cell — "label" over "value" on a rounded background.
-component StatCell inherits Rectangle {
+component StatCell inherits SectionCard {
     in property <string> label;
     in property <string> value;
 
-    background: Theme.bg-card;
-    border-radius: 10px;
     min-height: 70px;
     min-width: 0px;
     VerticalLayout {
-        padding: 14px;
-        spacing: 4px;
+        padding: Theme.card-padding;
+        spacing: Theme.border-width * 4;
         alignment: center;
         Text {
             text: root.label;
@@ -48,6 +49,62 @@ component StatCell inherits Rectangle {
     }
 }
 
+// AC and battery automation are the same interaction over different stored
+// targets. Keep one adaptive row contract so localized labels, selector
+// widths and optional Custom-preset controls cannot drift apart.
+component AutomaticPowerMode inherits SectionCard {
+    in property <string> control-label;
+    in property <string> control-description;
+    in property <string> preset-label;
+    in property <[string]> mode-options;
+    in property <[string]> preset-options;
+    in property <int> custom-mode-index: -1;
+    in property <int> mode-index;
+    in property <int> preset-index;
+    callback mode-selected(int);
+    callback preset-selected(int);
+
+    min-width: 0px;
+    min-height: mode-layout.preferred-height;
+
+    mode-layout := VerticalLayout {
+        padding: Theme.card-padding;
+        min-width: 0px;
+        spacing: Theme.control-gap;
+        Text {
+            min-width: 0px;
+            text: root.control-label;
+            color: Theme.text-primary;
+            font-size: Theme.font-nav;
+            overflow: elide;
+        }
+        Text {
+            min-width: 0px;
+            text: root.control-description;
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+            overflow: elide;
+            max-height: Theme.settings-description-max-height;
+        }
+        AppSelect {
+            a11y-label: root.control-label;
+            width-policy: SelectWidthPolicy.fill;
+            model: root.mode-options;
+            current-index: root.mode-index;
+            selected(_, index) => { root.mode-selected(index); }
+        }
+        if root.mode-index == root.custom-mode-index
+            && root.preset-options.length > 1 : AppSelect {
+            a11y-label: root.control-label + " — " + root.preset-label;
+            width-policy: SelectWidthPolicy.fill;
+            model: root.preset-options;
+            current-index: root.preset-index;
+            selected(_, index) => { root.preset-selected(index); }
+        }
+    }
+}
+
 export component BatteryPage inherits VerticalLayout {
     min-width: 0px;
     in property <UiText> t;
@@ -74,6 +131,18 @@ export component BatteryPage inherits VerticalLayout {
     in property <bool> has-rapid-charge: false;
     in property <bool> rapid-charge: false;
     callback set-rapid-charge(bool);
+    in property <[string]> auto-profile-options;
+    in property <[string]> automation-preset-options;
+    // Index in auto-profile-options (which includes Off at zero).
+    in property <int> custom-profile-option-index: -1;
+    in property <int> profile-on-ac-index;
+    in property <int> preset-on-ac-index;
+    in property <int> profile-on-battery-index;
+    in property <int> preset-on-battery-index;
+    callback set-profile-on-ac(int);
+    callback set-preset-on-ac(int);
+    callback set-profile-on-battery(int);
+    callback set-preset-on-battery(int);
 
     private property <bool> compact-metrics:
         root.width < Theme.settings-combo-width * 4;
@@ -88,9 +157,7 @@ export component BatteryPage inherits VerticalLayout {
             spacing: 16px;
 
             // Hero card — big battery icon + charge %, status, rate.
-            Rectangle {
-                background: Theme.bg-card;
-                border-radius: 12px;
+            SectionCard {
                 min-height: 160px;
                 HorizontalLayout {
                     padding: 24px;
@@ -276,39 +343,49 @@ export component BatteryPage inherits VerticalLayout {
             }
 
             // Existing charge policy toggles.
-            Rectangle {
-                background: Theme.bg-card;
-                border-radius: 12px;
-                min-height: 72px;
-                HorizontalLayout {
-                    padding: 18px;
-                    spacing: 12px;
-                    VerticalLayout {
-                        min-width: 0px;
-                        spacing: 2px;
-                        alignment: center;
-                        Text { text: root.t.conservation; color: Theme.text-primary; font-size: Theme.font-nav; overflow: elide; }
-                        Text { text: root.t.conservation-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; overflow: elide; }
-                    }
-                    Switch { accessible-label: root.t.conservation; checked: root.conservation; toggled => { root.set-conservation(self.checked); } }
+            SettingsRow {
+                title: root.t.conservation;
+                description: root.t.conservation-desc;
+                Switch {
+                    accessible-label: root.t.conservation;
+                    checked: root.conservation;
+                    toggled => { root.set-conservation(self.checked); }
                 }
             }
-            if root.has-rapid-charge : Rectangle {
-                background: Theme.bg-card;
-                border-radius: 12px;
-                min-height: 72px;
-                HorizontalLayout {
-                    padding: 18px;
-                    spacing: 12px;
-                    VerticalLayout {
-                        min-width: 0px;
-                        spacing: 2px;
-                        alignment: center;
-                        Text { text: root.t.rapid-charge; color: Theme.text-primary; font-size: Theme.font-nav; overflow: elide; }
-                        Text { text: root.t.rapid-charge-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; overflow: elide; }
-                    }
-                    Switch { accessible-label: root.t.rapid-charge; checked: root.rapid-charge; toggled => { root.set-rapid-charge(self.checked); } }
+            if root.has-rapid-charge : SettingsRow {
+                title: root.t.rapid-charge;
+                description: root.t.rapid-charge-desc;
+                Switch {
+                    accessible-label: root.t.rapid-charge;
+                    checked: root.rapid-charge;
+                    toggled => { root.set-rapid-charge(self.checked); }
                 }
+            }
+
+            AutomaticPowerMode {
+                control-label: root.t.auto-profile-ac;
+                control-description: root.t.auto-profile-desc;
+                preset-label: root.t.preset-active;
+                mode-options: root.auto-profile-options;
+                preset-options: root.automation-preset-options;
+                custom-mode-index: root.custom-profile-option-index;
+                mode-index: root.profile-on-ac-index;
+                preset-index: root.preset-on-ac-index;
+                mode-selected(i) => { root.set-profile-on-ac(i); }
+                preset-selected(i) => { root.set-preset-on-ac(i); }
+            }
+
+            AutomaticPowerMode {
+                control-label: root.t.auto-profile-battery;
+                control-description: root.t.auto-profile-desc;
+                preset-label: root.t.preset-active;
+                mode-options: root.auto-profile-options;
+                preset-options: root.automation-preset-options;
+                custom-mode-index: root.custom-profile-option-index;
+                mode-index: root.profile-on-battery-index;
+                preset-index: root.preset-on-battery-index;
+                mode-selected(i) => { root.set-profile-on-battery(i); }
+                preset-selected(i) => { root.set-preset-on-battery(i); }
             }
             Rectangle { }
         }

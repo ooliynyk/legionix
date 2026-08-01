@@ -1,0 +1,76 @@
+import { Theme } from "../theme.slint";
+
+// Safe modal footprints. Callers select a semantic variant and never pass
+// arbitrary card geometry.
+export enum DialogFrameVariant {
+    narrow,
+    compact,
+    workspace,
+    wide,
+}
+
+// Outer modal frame only: scrim, input barrier, viewport bounds and card
+// chrome. Consumers retain ownership of their internal scroll/footer model.
+export component DialogFrame inherits Rectangle {
+    in property <bool> shown: false;
+    in property <DialogFrameVariant> variant: DialogFrameVariant.compact;
+
+    out property <length> frame-x: card.x;
+    out property <length> frame-y: card.y;
+    out property <length> frame-width: card.width;
+    out property <length> frame-height: card.height;
+    out property <bool> layout-ok:
+        card.x >= 0px
+        && card.y >= 0px
+        && card.x + card.width <= root.width
+        && card.y + card.height <= root.height;
+
+    property <length> viewport-margin: Theme.page-padding;
+    property <length> max-card-height:
+        max(0px, root.height - root.viewport-margin * 2);
+    property <length> preferred-card-width:
+        root.variant == DialogFrameVariant.narrow
+            ? 480px
+            : root.variant == DialogFrameVariant.workspace
+                ? 560px
+                : root.variant == DialogFrameVariant.wide
+                    ? 880px
+                    : 620px;
+    property <length> fixed-card-height:
+        root.variant == DialogFrameVariant.workspace
+            ? 460px
+            : root.variant == DialogFrameVariant.wide
+                ? 680px
+                : 0px;
+
+    visible: root.shown;
+    background: Theme.modal-scrim;
+
+    // The card is declared after the shield, so it stays interactive while
+    // the rest of the modal blocks pointer and wheel input to the page.
+    TouchArea {
+        enabled: root.shown;
+        clicked => { }
+        scroll-event(event) => { return accept; }
+    }
+
+    card := Rectangle {
+        width: min(
+            root.preferred-card-width,
+            max(0px, parent.width - root.viewport-margin * 2)
+        );
+        height: root.fixed-card-height > 0px
+            ? min(root.fixed-card-height, root.max-card-height)
+            : min(root.max-card-height, self.preferred-height);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Theme.bg-card;
+        border-radius: Theme.card-radius;
+        border-width: Theme.border-width;
+        border-color: Theme.border;
+        drop-shadow-blur: Theme.card-padding;
+        drop-shadow-color: Theme.popup-shadow;
+
+        @children
+    }
+}

@@ -266,10 +266,6 @@ system:
   gpu_framebuffer_boot_vga: "Framebuffer only on boot_vga"
   gpu_framebuffer_boot_vga_desc: "Recommended in Hybrid when AMD is Boot VGA: the early console stays on AMD while NVIDIA remains available for games and apps. Apply this if you want the RTX to power down after HDMI is unplugged; it takes effect after a restart."
   gpu_framebuffer_reboot: "Framebuffer policy changed. Reboot to apply it."
-  gpu_restart_compositor: Restart the desktop
-  gpu_restart_compositor_confirm: "Restarts the desktop shell to release the discrete GPU. Measured on this desktop: most KDE and Qt applications reconnect and keep running, the panels come back by themselves within seconds, and the Legionix window closes and reopens. Applications running through Xwayland do close, so save unsaved work first. The session itself and your login are untouched."
-  gpu_restart_compositor_done: "Desktop restarted; the discrete GPU can power down again."
-  gpu_restart_compositor_unavailable: "This desktop does not run its compositor under a supervisor, so restarting it would end the session."
 installer:
   title: Applying update
   step_of: "Step %{n} of %{total}"

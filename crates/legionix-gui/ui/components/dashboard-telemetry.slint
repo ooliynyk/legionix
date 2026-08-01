@@ -3,135 +3,21 @@
 // value arrives as a property from the page.
 import { UiText, FanEntry, TempEntry, GpuEntry, StorageEntry } from "../types.slint";
 import { Theme } from "../theme.slint";
-import { Icon } from "icon.slint";
+import { AppCard } from "app-card.slint";
+import { CollectionCard, CollectionEntry, CollectionSeparator } from "collection-card.slint";
+import { MetricRow } from "metric-row.slint";
 
-// Compact metric row: [label + value] on top, optional progress bar directly
-// underneath. The bar spans the full row width so it scales with the card.
-component MetricRow inherits VerticalLayout {
-    in property <string> label;
-    in property <string> value;
-    in property <string> unit;
-    in property <float> fraction: -1;
-
-    spacing: 4px;
-
-    HorizontalLayout {
-        spacing: 6px;
-        Text {
-            min-width: 0px;
-            text: root.label;
-            color: Theme.text-secondary;
-            font-size: Theme.font-caption;
-            vertical-alignment: center;
-            horizontal-alignment: left;
-            horizontal-stretch: 1;
-            overflow: elide;
-        }
-        Text {
-            min-width: 0px;
-            text: root.unit == "" ? root.value : root.value + " " + root.unit;
-            color: Theme.text-primary;
-            font-size: Theme.font-body;
-            font-weight: 600;
-            vertical-alignment: center;
-            horizontal-alignment: right;
-            overflow: elide;
-        }
-    }
-
-    if root.fraction >= 0 : Rectangle {
-        height: 4px;
-        border-radius: 2px;
-        background: Theme.bg-track;
-        Rectangle {
-            x: 0;
-            y: 0;
-            width: parent.width * clamp(root.fraction, 0.0, 1.0);
-            height: parent.height;
-            border-radius: 2px;
-            background: Theme.accent;
-        }
-    }
-}
-
-// A metrics card for one hardware domain.
-component DomainCard inherits Rectangle {
-    background: Theme.bg-card;
-    border-radius: 12px;
-
-    @children
-}
-
-// Keep identity separate from the long hardware model. A single horizontal
-// line made the model compete with the Boot VGA badge at narrow widths.
-component DomainHeader inherits VerticalLayout {
-    in property <image> icon-source;
-    in property <string> title;
-    in property <string> subtitle;
-    in property <string> badge: "";
-
-    spacing: 3px;
-    HorizontalLayout {
-        spacing: 8px;
-        VerticalLayout {
-            alignment: center;
-            horizontal-stretch: 0;
-            Icon { source: root.icon-source; tint: Theme.text-secondary; size: 16px; }
-        }
-        Text {
-            min-width: 0px;
-            text: root.title;
-            color: Theme.text-primary;
-            font-size: Theme.font-nav;
-            font-weight: 700;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        if root.badge != "" : Rectangle {
-            height: Theme.success-badge-height;
-            border-width: Theme.border-width;
-            border-color: Theme.text-success;
-            border-radius: Theme.success-badge-height / 2;
-            background: Theme.settings-success-bg;
-            HorizontalLayout {
-                padding-left: Theme.success-badge-padding;
-                padding-right: Theme.success-badge-padding;
-                Text {
-                    text: root.badge;
-                    color: Theme.text-success;
-                    font-size: Theme.font-small;
-                    font-weight: 700;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-            }
-        }
-        Rectangle { horizontal-stretch: 1; }
-    }
-    if root.subtitle != "" : Text {
-        min-width: 0px;
-        text: root.subtitle;
-        color: Theme.text-muted;
-        font-size: Theme.font-small;
-        vertical-alignment: center;
-        overflow: elide;
-        accessible-label: root.subtitle;
-    }
-}
-
-export component GpuTelemetryCard inherits DomainCard {
+export component GpuTelemetryCard inherits AppCard {
     in property <UiText> t;
     in property <GpuEntry> gpu;
 
+    icon-source: @image-url("../../assets/icons/gpu.svg");
+    title: root.t.gpu;
+    subtitle: root.gpu.subtitle;
+    badge: root.gpu.boot-vga ? root.t.gpu-boot-vga : "";
+
     VerticalLayout {
-        padding: 14px;
         spacing: 8px;
-        DomainHeader {
-            icon-source: @image-url("../../assets/icons/gpu.svg");
-            title: root.t.gpu;
-            subtitle: root.gpu.subtitle;
-            badge: root.gpu.boot-vga ? root.t.gpu-boot-vga : "";
-        }
         if root.gpu.status != "" : Text {
             min-width: 0px;
             text: root.gpu.status;
@@ -177,40 +63,102 @@ export component GpuTelemetryCard inherits DomainCard {
     }
 }
 
-// One compact card per physical disk. Filesystem capacity is shown only when
-// backend ancestry proves the mounted filesystems belong to that disk.
-export component StorageTelemetryCard inherits DomainCard {
+// I/O is deliberately not a scale: these are instantaneous rates with no
+// authoritative ceiling. Keep read and write as separate values so units do
+// not turn a localized label/value pair into a pile of slash separators.
+component StorageIoRow inherits VerticalLayout {
     in property <UiText> t;
-    in property <StorageEntry> drive;
+    in property <string> read-rate;
+    in property <string> write-rate;
+
+    spacing: 4px;
+
+    Text {
+        min-width: 0px;
+        text: root.t.read + " | " + root.t.write;
+        color: Theme.text-secondary;
+        font-size: Theme.font-caption;
+        overflow: elide;
+    }
+    HorizontalLayout {
+        min-width: 0px;
+        spacing: 6px;
+        Text {
+            min-width: 0px;
+            text: root.read-rate;
+            color: Theme.text-primary;
+            font-size: Theme.font-body;
+            font-weight: 600;
+            horizontal-alignment: right;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        Text {
+            text: "|";
+            color: Theme.text-muted;
+            font-size: Theme.font-body;
+            horizontal-stretch: 0;
+        }
+        Text {
+            min-width: 0px;
+            text: root.write-rate;
+            color: Theme.text-primary;
+            font-size: Theme.font-body;
+            font-weight: 600;
+            horizontal-alignment: left;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+    }
+}
+
+// One storage domain card owns every discovered physical disk. Entries grow
+// vertically inside the dashboard's page-level ScrollView, so adding drives
+// never squeezes them into progressively narrower columns.
+export component StorageTelemetryCard inherits CollectionCard {
+    in property <UiText> t;
+    in property <[StorageEntry]> drives;
+
+    icon-source: @image-url("../../assets/icons/hard-drive.svg");
+    title: root.t.storage;
 
     VerticalLayout {
-        padding: 14px;
-        spacing: 8px;
-        DomainHeader {
-            icon-source: @image-url("../../assets/icons/hard-drive.svg");
-            title: root.t.storage;
-            subtitle: root.drive.title;
-        }
-        capacity-meter := MetricRow {
-            label: root.t.capacity;
-            value: root.drive.capacity;
-            fraction: root.drive.capacity-frac;
-        }
-        utilization-meter := MetricRow {
-            label: root.t.utilization;
-            value: root.drive.utilization;
-            unit: "%";
-            fraction: root.drive.utilization-frac;
-        }
-        io-meter := MetricRow {
-            label: root.t.read + " / " + root.t.write;
-            value: root.drive.io;
-        }
-        MetricRow {
-            label: root.t.temperature;
-            value: root.drive.temperature;
-            unit: "°C";
-            fraction: root.drive.temperature-frac;
+        spacing: 0px;
+        for drive[i] in root.drives : storage-entry := CollectionEntry {
+            item-index: i;
+            item-count: root.drives.length;
+            if i > 0 : storage-separator := CollectionSeparator { }
+            Text {
+                min-width: 0px;
+                text: drive.title;
+                color: Theme.text-primary;
+                font-size: Theme.font-body;
+                font-weight: 700;
+                overflow: elide;
+                accessible-label: drive.title;
+            }
+            capacity-meter := MetricRow {
+                label: root.t.capacity;
+                value: drive.capacity;
+                fraction: drive.capacity-frac;
+            }
+            utilization-meter := MetricRow {
+                label: root.t.utilization;
+                value: drive.utilization;
+                unit: "%";
+                fraction: drive.utilization-frac;
+            }
+            temperature-meter := MetricRow {
+                label: root.t.temperature;
+                value: drive.temperature;
+                unit: "°C";
+                fraction: drive.temperature-frac;
+            }
+            io-meter := StorageIoRow {
+                t: root.t;
+                read-rate: drive.read-rate;
+                write-rate: drive.write-rate;
+            }
         }
     }
 }
@@ -249,7 +197,7 @@ export component DashboardTelemetry inherits VerticalLayout {
 
     // One real two-column grid keeps every telemetry row on the same shared
     // x boundaries: CPU/Cooling, the two GPU cards, RAM/Power with System,
-    // then the equal adaptive storage cards.
+    // then one full-width storage domain card.
     // Zero preferred widths prevent long hardware labels from moving the
     // divider differently in a later row.
     telemetry-grid := GridLayout {
@@ -259,20 +207,17 @@ export component DashboardTelemetry inherits VerticalLayout {
         spacing-horizontal: Theme.control-gap;
         spacing-vertical: Theme.control-gap;
 
-        cpu-card := DomainCard {
+        cpu-card := AppCard {
             row: 0;
             col: 0;
             min-width: 0px;
             preferred-width: 0px;
             horizontal-stretch: 1;
+            icon-source: @image-url("../../assets/icons/cpu.svg");
+            title: root.t.cpu;
+            subtitle: root.cpu-model;
             VerticalLayout {
-                padding: 14px;
                 spacing: 8px;
-                DomainHeader {
-                    icon-source: @image-url("../../assets/icons/cpu.svg");
-                    title: root.t.cpu;
-                    subtitle: root.cpu-model;
-                }
                 // Each CPU scale gets a complete row, matching the GPU
                 // cards and keeping localized labels readable at 780 px.
                 cpu-util-meter := MetricRow {
@@ -303,19 +248,16 @@ export component DashboardTelemetry inherits VerticalLayout {
             }
         }
 
-        cooling-card := DomainCard {
+        cooling-card := AppCard {
             row: 0;
             col: 1;
             min-width: 0px;
             preferred-width: 0px;
             horizontal-stretch: 1;
+            icon-source: @image-url("../../assets/icons/fan.svg");
+            title: root.t.cooling;
             VerticalLayout {
-                padding: 14px;
                 spacing: 8px;
-                DomainHeader {
-                    icon-source: @image-url("../../assets/icons/fan.svg");
-                    title: root.t.cooling;
-                }
                 for f[i] in root.fans : MetricRow {
                     label: f.label;
                     value: f.rpm;
@@ -365,18 +307,15 @@ export component DashboardTelemetry inherits VerticalLayout {
             vertical-stretch: 0;
             spacing: Theme.control-gap;
 
-            ram-card := DomainCard {
+            ram-card := AppCard {
                 min-width: 0px;
                 preferred-width: 0px;
                 horizontal-stretch: 1;
                 vertical-stretch: 0;
+                icon-source: @image-url("../../assets/icons/memory-stick.svg");
+                title: root.t.ram;
                 VerticalLayout {
-                    padding: 14px;
                     spacing: 8px;
-                    DomainHeader {
-                        icon-source: @image-url("../../assets/icons/memory-stick.svg");
-                        title: root.t.ram;
-                    }
                     MetricRow {
                         label: root.t.utilization;
                         value: root.mem-used + " / " + root.mem-total;
@@ -392,18 +331,15 @@ export component DashboardTelemetry inherits VerticalLayout {
                 }
             }
 
-            power-card := DomainCard {
+            power-card := AppCard {
                 min-width: 0px;
                 preferred-width: 0px;
                 horizontal-stretch: 1;
                 vertical-stretch: 0;
+                icon-source: @image-url("../../assets/icons/battery.svg");
+                title: root.t.power;
                 VerticalLayout {
-                    padding: 14px;
                     spacing: 8px;
-                    DomainHeader {
-                        icon-source: @image-url("../../assets/icons/battery.svg");
-                        title: root.t.power;
-                    }
                     HorizontalLayout {
                         spacing: Theme.control-gap;
                         // The battery remains a dedicated, compact power card.
@@ -495,20 +431,17 @@ export component DashboardTelemetry inherits VerticalLayout {
         }
 
         // System contains chassis and wireless temperatures.
-        system-card := DomainCard {
+        system-card := AppCard {
             row: 2;
             col: 1;
             min-width: 0px;
             preferred-width: 0px;
             horizontal-stretch: 1;
             vertical-stretch: 1;
+            icon-source: @image-url("../../assets/icons/thermometer.svg");
+            title: root.t.system;
             VerticalLayout {
-                padding: 14px;
                 spacing: 8px;
-                DomainHeader {
-                    icon-source: @image-url("../../assets/icons/thermometer.svg");
-                    title: root.t.system;
-                }
                 for t[i] in root.extra-temps : system-metric := MetricRow {
                     label: t.label;
                     value: t.value;
@@ -518,22 +451,16 @@ export component DashboardTelemetry inherits VerticalLayout {
             }
         }
 
-        if root.storage.length > 0 : storage-row := HorizontalLayout {
+        storage-card := StorageTelemetryCard {
             row: 3;
             col: 0;
             colspan: 2;
             min-width: 0px;
             preferred-width: 0px;
             horizontal-stretch: 1;
-            spacing: Theme.control-gap;
-            for drive[i] in root.storage : storage-card := StorageTelemetryCard {
-                min-width: 0px;
-                preferred-width: 0px;
-                horizontal-stretch: 1;
-                vertical-stretch: 1;
-                t: root.t;
-                drive: drive;
-            }
+            vertical-stretch: 0;
+            t: root.t;
+            drives: root.storage;
         }
     }
 }

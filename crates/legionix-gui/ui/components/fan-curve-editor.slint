@@ -1,8 +1,9 @@
 // Performance fan-curve editor: profile guard, interactive chart and actions.
 import { UiText, FanCurvePoint } from "../types.slint";
 import { Theme } from "../theme.slint";
-import { ActionButton } from "action-button.slint";
+import { ActionGroup } from "dialog-action-group.slint";
 import { FanCurveChart } from "fan-curve-chart.slint";
+import { SettingsNotice } from "settings-notice.slint";
 
 export component FanCurveEditor inherits VerticalLayout {
     in property <UiText> t;
@@ -30,25 +31,11 @@ export component FanCurveEditor inherits VerticalLayout {
         font-weight: 700;
         overflow: elide;
     }
-    if root.fan-curve-supported && !root.custom-profile-active : Rectangle {
-        min-height: Theme.control-height + 2 * Theme.card-padding;
-        background: Theme.bg-warn;
-        border-radius: Theme.card-radius;
-        border-width: Theme.border-width;
-        border-color: Theme.border;
-        Text {
-            x: Theme.card-padding;
-            y: Theme.card-padding;
-            width: parent.width - 2 * Theme.card-padding;
-            height: parent.height - 2 * Theme.card-padding;
-            text: root.custom-profile-available
-                ? root.t.fan-curve-custom-required
-                : root.t.fan-curve-custom-unavailable;
-            color: root.custom-profile-available ? Theme.text-warn : Theme.text-muted;
-            font-size: Theme.font-body;
-            wrap: word-wrap;
-            vertical-alignment: center;
-        }
+    if root.fan-curve-supported && !root.custom-profile-active : SettingsNotice {
+        text: root.custom-profile-available
+            ? root.t.fan-curve-custom-required
+            : root.t.fan-curve-custom-unavailable;
+        tone: root.custom-profile-available ? 2 : 0;
     }
 
     if root.fan-curve-supported : curve-chart := FanCurveChart {
@@ -73,45 +60,20 @@ export component FanCurveEditor inherits VerticalLayout {
         font-size: Theme.font-small;
         wrap: word-wrap;
     }
-    if root.fan-curve-supported : HorizontalLayout {
-        spacing: Theme.control-gap;
-        alignment: start;
-        ActionButton {
-            width: root.custom-profile-active
-                ? Theme.fan-curve-primary-action-width
-                : Theme.fan-curve-switch-action-width;
-            label: root.custom-profile-active
-                ? root.t.fan-curve-apply
-                : root.t.fan-curve-switch-apply;
-            enabled: root.fan-curve-dirty
-                && !root.fan-curve-applying
-                && (root.custom-profile-active || root.custom-profile-available);
-            clicked => { root.set-fan-curve(); }
-        }
-        ActionButton {
-            width: Theme.fan-curve-secondary-action-width;
-            label: root.t.fan-curve-reset;
-            secondary: true;
-            enabled: !root.fan-curve-applying;
-            clicked => { root.reset-fan-curve(); }
-        }
+    if root.fan-curve-supported : ActionGroup {
+        first-text: root.t.fan-curve-reset;
+        primary-text: root.custom-profile-active
+            ? root.t.fan-curve-apply
+            : root.t.fan-curve-switch-apply;
+        actions-enabled: !root.fan-curve-applying;
+        primary-enabled: root.fan-curve-dirty
+            && (root.custom-profile-active || root.custom-profile-available);
+        first => { root.reset-fan-curve(); }
+        primary => { root.set-fan-curve(); }
     }
-    if !root.fan-curve-supported : Rectangle {
-        height: Theme.control-height + 2 * Theme.card-padding;
-        border-radius: Theme.card-radius;
-        background: Theme.bg-card;
-        border-width: Theme.border-width;
-        border-color: Theme.border;
-        Text {
-            text: root.t.fan-curve-unsupported;
-            color: Theme.text-muted;
-            font-size: Theme.font-body;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-            width: parent.width;
-            height: parent.height;
-            overflow: elide;
-        }
+    if !root.fan-curve-supported : SettingsNotice {
+        text: root.t.fan-curve-unsupported;
+        tone: 0;
     }
     if root.fan-curve-supported : Rectangle { height: Theme.control-gap; }
 }

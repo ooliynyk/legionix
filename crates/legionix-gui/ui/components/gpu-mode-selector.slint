@@ -2,10 +2,10 @@
 // own section chrome, while this component keeps capability state, mutation
 // gating and read-back feedback identical.
 import { NoticeEntry, UiText } from "../types.slint";
-import { Button } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
+import { ActionButton } from "action-button.slint";
 import { SettingsNotice } from "settings-notice.slint";
-import { SolidDropdown } from "solid-dropdown.slint";
+import { AppSelect, SelectWidthPolicy } from "solid-dropdown.slint";
 
 export component GpuModeSelector inherits VerticalLayout {
     in property <UiText> t;
@@ -23,34 +23,28 @@ export component GpuModeSelector inherits VerticalLayout {
     // True while firmware holds a mode that only a restart can put in effect.
     in property <bool> gpu-reboot-pending: false;
     // True while an output the compositor left programmed keeps the discrete
-    // GPU powered, and a supervisor exists to bring a fresh compositor back.
+    // GPU powered.
     in property <bool> stale-output-holds-discrete: false;
-    in property <bool> compositor-restart-available: false;
     in property <bool> show-status-notice: true;
-    in property <length> control-width: 320px;
+    in property <SelectWidthPolicy> select-width-policy: SelectWidthPolicy.trailing;
     callback set-gpu-mode(int);
     callback enable-discrete-graphics();
     callback reboot-system();
-    callback restart-compositor();
 
     spacing: Theme.control-gap;
     min-width: 0px;
 
-    HorizontalLayout {
+    if root.can-enable-discrete-graphics : ActionButton {
+        horizontal-stretch: 1;
+        label: root.t.enable-discrete-graphics;
+        enabled: !root.discrete-graphics-enabling && !root.gpu-mode-switching;
+        clicked => { root.enable-discrete-graphics(); }
+    }
+    if !root.can-enable-discrete-graphics : HorizontalLayout {
         alignment: end;
-        if root.can-enable-discrete-graphics : Button {
-            min-width: 0px;
-            horizontal-stretch: 1;
-            max-width: root.control-width;
-            text: root.t.enable-discrete-graphics;
-            accessible-label: self.text;
-            primary: true;
-            enabled: !root.discrete-graphics-enabling && !root.gpu-mode-switching;
-            clicked => { root.enable-discrete-graphics(); }
-        }
-        if !root.can-enable-discrete-graphics : SolidDropdown {
+        AppSelect {
+            width-policy: root.select-width-policy;
             a11y-label: root.t.gpu-mode;
-            width: root.control-width;
             // Never gate the selector on topology: firmware decides whether a
             // transition is accepted, and a dGPU-only boot that hides the iGPU
             // must still offer the transition back.
@@ -88,28 +82,11 @@ export component GpuModeSelector inherits VerticalLayout {
             tone: advisory.tone;
         }
     }
-    // Both affordances sit under the statement that asks for them, right-aligned
-    // like the selector above, so the column reads as one control group. Only
-    // ever one of them applies: a pending mode needs a reboot, a stale output
-    // needs a fresh compositor.
-    if root.gpu-reboot-pending : HorizontalLayout {
-        alignment: end;
-        Button {
-            text: root.t.dgpu-reboot-action;
-            accessible-label: self.text;
-            primary: true;
-            clicked => { root.reboot-system(); }
-        }
-    }
-    if !root.gpu-reboot-pending
-        && root.stale-output-holds-discrete
-        && root.compositor-restart-available
-        : HorizontalLayout {
-        alignment: end;
-        Button {
-            text: root.t.gpu-restart-compositor;
-            accessible-label: self.text;
-            clicked => { root.restart-compositor(); }
-        }
+    // The reboot affordance sits under the statement that asks for it,
+    // right-aligned like the selector above.
+    if root.gpu-reboot-pending : ActionButton {
+        horizontal-stretch: 1;
+        label: root.t.dgpu-reboot-action;
+        clicked => { root.reboot-system(); }
     }
 }

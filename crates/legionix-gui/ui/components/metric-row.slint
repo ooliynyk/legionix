@@ -1,0 +1,53 @@
+import { Theme } from "../theme.slint";
+
+// One shrinking label/value row with an optional full-width scale beneath it.
+// A negative fraction means that no authoritative scale is available.
+export component MetricRow inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <string> unit: "";
+    in property <float> fraction: -1;
+    in property <color> scale-color: Theme.accent;
+
+    min-width: 0px;
+    spacing: 4px;
+
+    HorizontalLayout {
+        min-width: 0px;
+        spacing: 6px;
+        Text {
+            min-width: 0px;
+            text: root.label;
+            color: Theme.text-secondary;
+            font-size: Theme.font-caption;
+            vertical-alignment: center;
+            horizontal-alignment: left;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        Text {
+            min-width: 0px;
+            text: root.unit == "" ? root.value : root.value + " " + root.unit;
+            color: Theme.text-primary;
+            font-size: Theme.font-body;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+            overflow: elide;
+        }
+    }
+
+    if root.fraction >= 0 : Rectangle {
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.bg-track;
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: parent.width * clamp(root.fraction, 0.0, 1.0);
+            height: parent.height;
+            border-radius: 2px;
+            background: root.scale-color;
+        }
+    }
+}

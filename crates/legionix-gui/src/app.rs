@@ -2868,40 +2868,6 @@ impl AppState {
         }
         {
             let weak = self.weak.clone();
-            app.on_confirm_restart_compositor(move || {
-                use legionix_core::t;
-                let weak = weak.clone();
-                // Off the UI thread: the supervisor needs seconds to put the
-                // replacement in place, and this window is one of the clients
-                // that does not survive the handover.
-                std::thread::spawn(move || {
-                    let result = zbus::blocking::Connection::session()
-                        .map_err(|error| format!("session bus: {error}"))
-                        .and_then(|connection| {
-                            let compositor =
-                                crate::display_session::supervised_compositor(&connection)?;
-                            crate::display_session::restart_compositor(&connection, &compositor)
-                        });
-                    let message = match result {
-                        Ok(pid) => {
-                            log::info!("UI compositor restart complete; new pid {pid}");
-                            t!("system.gpu_restart_compositor_done").into_owned()
-                        }
-                        Err(error) => {
-                            log::warn!("UI compositor restart failed: {error}");
-                            t!("status.error", detail = error).into_owned()
-                        }
-                    };
-                    // Best effort: this process may already be gone.
-                    let _ = weak.upgrade_in_event_loop(move |app| {
-                        service::status_line(&app, message);
-                        service::refresh_sensors(&app);
-                    });
-                });
-            });
-        }
-        {
-            let weak = self.weak.clone();
             app.on_set_nvidia_loaded(move |loaded| {
                 use legionix_core::t;
                 let weak = weak.clone();

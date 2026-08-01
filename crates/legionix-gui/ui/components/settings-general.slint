@@ -1,26 +1,30 @@
-import { ComboBox, Switch, LineEdit } from "std-widgets.slint";
+import { Switch, LineEdit } from "std-widgets.slint";
 import { AppRuleRow, UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { ActionButton } from "action-button.slint";
 import { SettingsRow } from "settings-row.slint";
 import { SettingsNotice } from "settings-notice.slint";
 import { Tooltip } from "../tooltip.slint";
+import { AppSelect, SelectWidthPolicy } from "solid-dropdown.slint";
+import { SectionCard } from "section-card.slint";
+import { CollectionCard, CollectionEntry, CollectionSeparator } from "collection-card.slint";
 
 component RuleValue inherits Rectangle {
     in property <string> value;
     in property <color> value-color: Theme.text-primary;
 
     min-width: 0px;
-    min-height: Theme.control-height;
+    min-height: max(Theme.control-height, value-text.preferred-height);
 
-    Text {
+    value-text := Text {
         width: parent.width;
-        height: parent.height;
         text: root.value;
         color: root.value-color;
         font-size: Theme.font-body;
         vertical-alignment: center;
+        wrap: word-wrap;
         overflow: elide;
+        max-height: Theme.settings-description-max-height;
     }
     tip-area := TouchArea {
         changed has-hover => {
@@ -44,23 +48,14 @@ export component SettingsGeneral inherits VerticalLayout {
     in property <int> language-index;
     in property <bool> autostart;
     in property <int> dashboard-refresh-interval-ms: 2000;
-    in property <[string]> auto-profile-options;
     in property <[string]> automation-preset-options;
-    // Index in auto-profile-options (which includes Off at zero).
+    // The app-rule profile list omits Off, hence its Custom index is one less.
     in property <int> custom-profile-option-index: -1;
-    in property <int> profile-on-ac-index;
-    in property <int> preset-on-ac-index;
-    in property <int> profile-on-battery-index;
-    in property <int> preset-on-battery-index;
     in property <[AppRuleRow]> app-rules;
     in property <[string]> rule-profile-options;
     callback set-language(int);
     callback set-autostart(bool);
     callback set-dashboard-refresh-interval(int);
-    callback set-profile-on-ac(int);
-    callback set-preset-on-ac(int);
-    callback set-profile-on-battery(int);
-    callback set-preset-on-battery(int);
     callback add-app-rule(string, int, int);
     callback remove-app-rule(int);
     in property <bool> auto-update: true;
@@ -76,14 +71,12 @@ export component SettingsGeneral inherits VerticalLayout {
 
     spacing: Theme.control-gap;
 
-    if root.update-available : Rectangle {
+    if root.update-available : SectionCard {
         background: Theme.settings-warning-bg;
-        border-radius: Theme.card-radius;
-        border-width: Theme.border-width;
         border-color: Theme.action-attention;
         VerticalLayout {
-            padding: 18px;
-            spacing: 10px;
+            padding: Theme.card-padding;
+            spacing: Theme.control-gap;
             Text {
                 text: root.t.update-available-label + " " + root.update-version
                     + (root.update-published != "" ? "\n" + root.update-published : "");
@@ -103,14 +96,10 @@ export component SettingsGeneral inherits VerticalLayout {
         }
     }
 
-    Rectangle {
-        background: Theme.bg-card;
-        border-radius: Theme.card-radius;
-        border-width: Theme.border-width;
-        border-color: Theme.border;
+    SectionCard {
         VerticalLayout {
-            padding: 18px;
-            spacing: 10px;
+            padding: Theme.card-padding;
+            spacing: Theme.control-gap;
             Text { text: root.t.updates; color: Theme.text-primary; font-size: Theme.font-nav; overflow: elide; }
             Text { text: root.t.updates-desc; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
             HorizontalLayout {
@@ -130,9 +119,9 @@ export component SettingsGeneral inherits VerticalLayout {
                     Text { text: root.t.update-interval; color: Theme.text-primary; font-size: Theme.font-body; overflow: elide; }
                 }
                 Rectangle { horizontal-stretch: 1; }
-                ComboBox {
-                    accessible-label: root.t.update-interval;
-                    width: 180px;
+                AppSelect {
+                    a11y-label: root.t.update-interval;
+                    width-policy: SelectWidthPolicy.trailing;
                     enabled: root.auto-update;
                     model: [
                         "15 " + root.t.time-min,
@@ -150,14 +139,14 @@ export component SettingsGeneral inherits VerticalLayout {
                                  : root.update-check-interval-min == 360 ? 4
                                  : root.update-check-interval-min == 720 ? 5
                                  : 6;
-                    selected(v) => {
+                    selected(_, index) => {
                         root.set-update-check-interval(
-                            self.current-index == 0 ? 15
-                          : self.current-index == 1 ? 30
-                          : self.current-index == 2 ? 60
-                          : self.current-index == 3 ? 180
-                          : self.current-index == 4 ? 360
-                          : self.current-index == 5 ? 720
+                            index == 0 ? 15
+                          : index == 1 ? 30
+                          : index == 2 ? 60
+                          : index == 3 ? 180
+                          : index == 4 ? 360
+                          : index == 5 ? 720
                           : 1440);
                     }
                 }
@@ -187,21 +176,21 @@ export component SettingsGeneral inherits VerticalLayout {
     SettingsRow {
         title: root.t.language;
         description: root.t.language-desc;
-        ComboBox {
-            accessible-label: root.t.language;
-            width: 200px;
+        AppSelect {
+            a11y-label: root.t.language;
+            width-policy: SelectWidthPolicy.trailing;
             model: [root.t.automatic, "English", "Українська"];
             current-index: root.language-index;
-            selected(v) => { root.set-language(self.current-index); }
+            selected(_, index) => { root.set-language(index); }
         }
     }
 
     SettingsRow {
         title: root.t.dashboard-refresh-interval;
         description: root.t.dashboard-refresh-interval-desc;
-        ComboBox {
-            accessible-label: root.t.dashboard-refresh-interval;
-            width: 200px;
+        AppSelect {
+            a11y-label: root.t.dashboard-refresh-interval;
+            width-policy: SelectWidthPolicy.trailing;
             model: [
                 "1 " + root.t.time-sec,
                 "2 " + root.t.time-sec,
@@ -214,130 +203,87 @@ export component SettingsGeneral inherits VerticalLayout {
                          : root.dashboard-refresh-interval-ms == 3000 ? 2
                          : root.dashboard-refresh-interval-ms == 5000 ? 3
                          : 4;
-            selected(v) => {
+            selected(_, index) => {
                 root.set-dashboard-refresh-interval(
-                    self.current-index == 0 ? 1000
-                  : self.current-index == 1 ? 2000
-                  : self.current-index == 2 ? 3000
-                  : self.current-index == 3 ? 5000
+                    index == 0 ? 1000
+                  : index == 1 ? 2000
+                  : index == 2 ? 3000
+                  : index == 3 ? 5000
                   : 10000);
             }
         }
     }
 
-    SettingsRow {
-        title: root.t.auto-profile-ac;
-        description: root.t.auto-profile-desc;
-        VerticalLayout {
-            spacing: Theme.control-gap / 2;
-            ComboBox {
-                accessible-label: root.t.auto-profile-ac;
-                width: Theme.settings-combo-width;
-                model: root.auto-profile-options;
-                current-index: root.profile-on-ac-index;
-                selected(v) => { root.set-profile-on-ac(self.current-index); }
-            }
-            if root.profile-on-ac-index == root.custom-profile-option-index
-                && root.automation-preset-options.length > 1 : ComboBox {
-                accessible-label: root.t.preset-active;
-                width: Theme.settings-combo-width;
-                model: root.automation-preset-options;
-                current-index: root.preset-on-ac-index;
-                selected(v) => { root.set-preset-on-ac(self.current-index); }
-            }
-        }
-    }
+    // Rules are a true vertical collection: each pattern owns a metadata
+    // stack, so translated profile/preset names never compete for one row.
+    CollectionCard {
+        icon-source: @image-url("../../assets/icons/settings.svg");
+        title: root.t.app-rules;
 
-    SettingsRow {
-        title: root.t.auto-profile-battery;
-        description: root.t.auto-profile-desc;
         VerticalLayout {
-            spacing: Theme.control-gap / 2;
-            ComboBox {
-                accessible-label: root.t.auto-profile-battery;
-                width: Theme.settings-combo-width;
-                model: root.auto-profile-options;
-                current-index: root.profile-on-battery-index;
-                selected(v) => { root.set-profile-on-battery(self.current-index); }
-            }
-            if root.profile-on-battery-index == root.custom-profile-option-index
-                && root.automation-preset-options.length > 1 : ComboBox {
-                accessible-label: root.t.preset-active;
-                width: Theme.settings-combo-width;
-                model: root.automation-preset-options;
-                current-index: root.preset-on-battery-index;
-                selected(v) => { root.set-preset-on-battery(self.current-index); }
-            }
-        }
-    }
+            spacing: 0px;
 
-    // App-triggered rules: a list card rather than a single SettingsRow —
-    // each rule is pattern + profile + remove, plus one entry row to add.
-    Rectangle {
-        background: Theme.bg-card;
-        border-radius: Theme.card-radius;
-        border-width: Theme.border-width;
-        border-color: Theme.border;
-        VerticalLayout {
-            padding: 16px;
-            spacing: 8px;
             Text {
-                text: root.t.app-rules;
-                color: Theme.text-primary;
-                font-size: Theme.font-body;
-                font-weight: 600;
-                overflow: elide;
-            }
-            Text {
+                min-width: 0px;
                 text: root.t.app-rules-desc;
                 color: Theme.text-muted;
                 font-size: Theme.font-small;
                 wrap: word-wrap;
+                overflow: elide;
+                max-height: Theme.settings-description-max-height;
             }
-            for r[i] in root.app-rules : HorizontalLayout {
+
+            for r[i] in root.app-rules : CollectionEntry {
+                item-index: i;
+                item-count: root.app-rules.length;
                 min-width: 0px;
-                spacing: 12px;
-                RuleValue {
-                    value: r.pattern;
-                    horizontal-stretch: 2;
+
+                if i > 0 : CollectionSeparator { }
+
+                HorizontalLayout {
+                    min-width: 0px;
+                    spacing: Theme.control-gap;
+                    RuleValue {
+                        value: r.pattern;
+                        horizontal-stretch: 1;
+                    }
+                    remove-area := TouchArea {
+                        width: Theme.status-toast-close-size;
+                        height: Theme.status-toast-close-size;
+                        accessible-role: button;
+                        accessible-label: root.t.app-rules-remove;
+                        clicked => { root.remove-app-rule(i); }
+                        Text {
+                            text: "✕";
+                            color: remove-area.has-hover ? Theme.text-primary : Theme.text-muted;
+                            font-size: Theme.font-body;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            accessible-role: none;
+                        }
+                    }
                 }
+
                 RuleValue {
                     value: r.profile;
                     value-color: Theme.text-secondary;
-                    horizontal-stretch: 1;
                 }
                 if r.preset != "" : RuleValue {
                     value: r.preset;
                     value-color: Theme.accent;
-                    horizontal-stretch: 1;
-                }
-                remove-area := TouchArea {
-                    width: 28px;
-                    height: 28px;
-                    accessible-role: button;
-                    accessible-label: root.t.app-rules-remove;
-                    clicked => { root.remove-app-rule(i); }
-                    Text {
-                        text: "✕";
-                        color: remove-area.has-hover ? Theme.text-primary : Theme.text-muted;
-                        font-size: Theme.font-body;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                        accessible-role: none;
-                    }
                 }
             }
-            HorizontalLayout {
+
+            VerticalLayout {
                 min-width: 0px;
-                spacing: 12px;
+                padding-top: Theme.control-gap;
+                spacing: Theme.control-gap;
                 new-rule := LineEdit {
                     min-width: 0px;
-                    horizontal-stretch: 1;
                     accessible-label: root.t.app-rules-placeholder;
                     placeholder-text: root.t.app-rules-placeholder;
                 }
                 ActionButton {
-                    width: min(Theme.settings-combo-width, parent.width / 3);
                     label: root.t.app-rules-add;
                     enabled: new-rule.text != "";
                     clicked => {
@@ -349,24 +295,20 @@ export component SettingsGeneral inherits VerticalLayout {
                     }
                 }
             }
-            HorizontalLayout {
+            VerticalLayout {
                 min-width: 0px;
                 spacing: Theme.control-gap;
-                new-rule-profile := ComboBox {
-                    accessible-label: root.t.platform-profile;
-                    width: new-rule-preset.visible
-                        ? (parent.width - Theme.control-gap) / 2
-                        : parent.width;
+                new-rule-profile := AppSelect {
+                    a11y-label: root.t.platform-profile;
+                    width-policy: SelectWidthPolicy.fill;
                     model: root.rule-profile-options;
                 }
-                new-rule-preset := ComboBox {
-                    accessible-label: root.t.preset-active;
+                new-rule-preset := AppSelect {
+                    a11y-label: root.t.preset-active;
                     visible: new-rule-profile.current-index + 1
                         == root.custom-profile-option-index
                         && root.automation-preset-options.length > 1;
-                    width: self.visible
-                        ? (parent.width - Theme.control-gap) / 2
-                        : 0px;
+                    width-policy: SelectWidthPolicy.fill;
                     model: root.automation-preset-options;
                 }
             }

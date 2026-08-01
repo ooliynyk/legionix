@@ -538,7 +538,8 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
                     }
                     _ => -1.0,
                 },
-                io: format!("{read} {read_unit} / {write} {write_unit}").into(),
+                read_rate: format!("{read} {read_unit}").into(),
+                write_rate: format!("{write} {write_unit}").into(),
                 utilization: utilization_fraction
                     .map(|value| format!("{:.0}", value * 100.0))
                     .unwrap_or_else(|| "—".into())

@@ -1,10 +1,8 @@
 // Dashboard quick-action toggle cards: battery conservation, rapid charge,
 // Fn lock, USB charging and camera privacy.
-import { Switch } from "std-widgets.slint";
 import { UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
-import { QuickActionCard, CenteredIcon } from "quick-action-card.slint";
-import { SettingsNotice } from "settings-notice.slint";
+import { QuickToggleCard } from "quick-action-card.slint";
 
 export component DashboardQuickToggles inherits VerticalLayout {
     in property <UiText> t;
@@ -27,144 +25,49 @@ export component DashboardQuickToggles inherits VerticalLayout {
     callback set-usb-charging(bool);
     callback set-camera-privacy(bool);
 
-    spacing: 14px;
+    spacing: Theme.page-spacing;
 
     // Battery Conservation
-    conservation-card := QuickActionCard {
+    conservation-card := QuickToggleCard {
         changed y => { root.conservation-top-local = self.y; }
-        HorizontalLayout {
-            padding: 14px;
-            spacing: 14px;
-            CenteredIcon { source: @image-url("../../assets/icons/battery.svg"); tint: Theme.text-secondary; size: 18px; }
-            VerticalLayout {
-                spacing: 2px;
-                alignment: center;
-                horizontal-stretch: 1;
-                Text { text: root.t.conservation; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; overflow: elide; }
-                Text {
-                    text: root.t.conservation-desc;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-small;
-                    wrap: word-wrap;
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 0;
-                Switch { accessible-label: root.t.conservation; checked: root.conservation; toggled => { root.set-conservation(self.checked); } }
-            }
-        }
+        icon-source: @image-url("../../assets/icons/battery.svg");
+        title: root.t.conservation;
+        description: root.t.conservation-desc;
+        checked: root.conservation;
+        toggled(value) => { root.set-conservation(value); }
     }
 
-    if root.has-rapid-charge : QuickActionCard {
-        HorizontalLayout {
-            padding: 14px;
-            spacing: 14px;
-            CenteredIcon { source: @image-url("../../assets/icons/plug-zap.svg"); tint: Theme.text-secondary; size: 18px; }
-            VerticalLayout {
-                spacing: 2px;
-                alignment: center;
-                horizontal-stretch: 1;
-                Text { text: root.t.rapid-charge; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; overflow: elide; }
-                Text {
-                    text: root.t.rapid-charge-desc;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-small;
-                    wrap: word-wrap;
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 0;
-                Switch { accessible-label: root.t.rapid-charge; checked: root.rapid-charge; toggled => { root.set-rapid-charge(self.checked); } }
-            }
-        }
+    if root.has-rapid-charge : QuickToggleCard {
+        icon-source: @image-url("../../assets/icons/plug-zap.svg");
+        title: root.t.rapid-charge;
+        description: root.t.rapid-charge-desc;
+        checked: root.rapid-charge;
+        toggled(value) => { root.set-rapid-charge(value); }
     }
 
-    if root.has-fn-lock : QuickActionCard {
-        HorizontalLayout {
-            padding: 14px;
-            spacing: 14px;
-            CenteredIcon { source: @image-url("../../assets/icons/sliders-horizontal.svg"); tint: Theme.text-secondary; size: 18px; }
-            VerticalLayout {
-                spacing: 2px;
-                alignment: center;
-                horizontal-stretch: 1;
-                Text { text: root.t.fn-lock; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; overflow: elide; }
-                Text {
-                    text: root.t.fn-lock-desc;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-small;
-                    wrap: word-wrap;
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 0;
-                Switch { accessible-label: root.t.fn-lock; checked: root.fn-lock; toggled => { root.set-fn-lock(self.checked); } }
-            }
-        }
+    if root.has-fn-lock : QuickToggleCard {
+        icon-source: @image-url("../../assets/icons/sliders-horizontal.svg");
+        title: root.t.fn-lock;
+        description: root.t.fn-lock-desc;
+        checked: root.fn-lock;
+        toggled(value) => { root.set-fn-lock(value); }
     }
 
-    if root.has-usb-charging : QuickActionCard {
-        HorizontalLayout {
-            padding: 14px;
-            spacing: 14px;
-            CenteredIcon { source: @image-url("../../assets/icons/plug-zap.svg"); tint: Theme.text-secondary; size: 18px; }
-            VerticalLayout {
-                spacing: 2px;
-                alignment: center;
-                horizontal-stretch: 1;
-                Text { text: root.t.usb-charging; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; overflow: elide; }
-                Text {
-                    text: root.t.usb-charging-desc;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-small;
-                    wrap: word-wrap;
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 0;
-                Switch { accessible-label: root.t.usb-charging; checked: root.usb-charging; toggled => { root.set-usb-charging(self.checked); } }
-            }
-        }
+    if root.has-usb-charging : QuickToggleCard {
+        icon-source: @image-url("../../assets/icons/plug-zap.svg");
+        title: root.t.usb-charging;
+        description: root.t.usb-charging-desc;
+        checked: root.usb-charging;
+        toggled(value) => { root.set-usb-charging(value); }
     }
 
-    if root.has-camera-privacy : QuickActionCard {
-        VerticalLayout {
-            padding: 14px;
-            spacing: Theme.control-gap;
-            HorizontalLayout {
-                spacing: 14px;
-                CenteredIcon { source: @image-url("../../assets/icons/eye-off.svg"); tint: Theme.text-secondary; size: 18px; }
-                VerticalLayout {
-                    spacing: 2px;
-                    alignment: center;
-                    horizontal-stretch: 1;
-                    Text { text: root.t.camera-privacy; color: Theme.text-primary; font-size: Theme.font-body; font-weight: 500; overflow: elide; }
-                    if root.camera-privacy-enabled : Text {
-                        text: root.t.camera-privacy-desc;
-                        color: Theme.text-muted;
-                        font-size: Theme.font-small;
-                        wrap: word-wrap;
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    horizontal-stretch: 0;
-                    Switch {
-                        accessible-label: root.t.camera-privacy;
-                        checked: root.camera-privacy-enabled && root.camera-privacy;
-                        enabled: root.camera-privacy-enabled;
-                        toggled => { root.set-camera-privacy(self.checked); }
-                    }
-                }
-            }
-            if !root.camera-privacy-enabled : SettingsNotice {
-                text: root.t.camera-privacy-unsupported;
-                tone: 2;
-            }
-        }
+    if root.has-camera-privacy : QuickToggleCard {
+        icon-source: @image-url("../../assets/icons/eye-off.svg");
+        title: root.t.camera-privacy;
+        description: root.camera-privacy-enabled ? root.t.camera-privacy-desc : "";
+        checked: root.camera-privacy;
+        enabled: root.camera-privacy-enabled;
+        notice: root.camera-privacy-enabled ? "" : root.t.camera-privacy-unsupported;
+        toggled(value) => { root.set-camera-privacy(value); }
     }
 }

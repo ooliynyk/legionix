@@ -1,46 +1,18 @@
 // Graphics settings are a responsive list of independent policies and
 // runtime controls. Keeping each concern in its own section makes long
 // localized explanations readable and avoids a card-within-card hierarchy.
-import { Switch, Button } from "std-widgets.slint";
+import { Switch } from "std-widgets.slint";
 import { NoticeEntry, UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { GpuModeSelector } from "gpu-mode-selector.slint";
 import { GraphicsSection, SectionRule } from "settings-graphics-section.slint";
 import { SettingsNotice } from "settings-notice.slint";
-
-component DestructiveAction inherits Rectangle {
-    in property <string> text;
-    in property <bool> enabled: true;
-    callback triggered;
-
-    min-width: 0px;
-    preferred-width: action-label.preferred-width + Theme.card-padding * 2;
-    height: Theme.control-height;
-    border-radius: 7px;
-    border-width: Theme.border-width;
-    border-color: Theme.text-error;
-    background: Theme.settings-error-bg;
-    opacity: root.enabled ? 1 : 0.5;
-
-    action-label := Text {
-        x: Theme.card-padding;
-        width: parent.width - Theme.card-padding * 2;
-        text: root.text;
-        color: Theme.text-error;
-        font-size: Theme.font-body;
-        font-weight: 700;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        overflow: elide;
-    }
-    TouchArea {
-        enabled: root.enabled;
-        accessible-role: button;
-        accessible-label: root.text;
-        mouse-cursor: root.enabled ? pointer : default;
-        clicked => { root.triggered(); }
-    }
-}
+import { ActionButton } from "action-button.slint";
+import {
+    ActionGroup,
+    ActionGroupStackOrder,
+    ActionStyle,
+} from "dialog-action-group.slint";
 
 export component SettingsGpu inherits VerticalLayout {
     in property <UiText> t;
@@ -74,7 +46,6 @@ export component SettingsGpu inherits VerticalLayout {
     // True while the domain reports an output the compositor left programmed on
     // a connector the kernel calls disconnected.
     in property <bool> stale-output-holds-discrete: false;
-    in property <bool> compositor-restart-available: false;
     in property <bool> dgpu-deactivation-supported: false;
     in property <bool> has-igpu: true;
     callback set-gpu-mode(int);
@@ -84,7 +55,6 @@ export component SettingsGpu inherits VerticalLayout {
     callback set-nvidia-loaded(bool);
     callback set-nvidia-boot-blacklisted(bool);
     callback set-nvidia-framebuffer-boot-vga-only(bool);
-    callback restart-compositor();
     callback open-dgpu-consumers();
     callback force-close-dgpu-consumers();
 
@@ -124,10 +94,9 @@ export component SettingsGpu inherits VerticalLayout {
             gpu-advisories: root.gpu-advisories;
             gpu-reboot-pending: root.gpu-reboot-pending;
             stale-output-holds-discrete: root.stale-output-holds-discrete;
-            compositor-restart-available: root.compositor-restart-available;
             has-igpu: root.has-igpu;
+            horizontal-stretch: 1;
             reboot-system => { root.reboot-system(); }
-            restart-compositor => { root.restart-compositor(); }
             set-gpu-mode(mode) => {
                 root.set-gpu-mode(mode);
             }
@@ -165,24 +134,19 @@ export component SettingsGpu inherits VerticalLayout {
                 overflow: elide;
                 accessible-label: self.text;
             }
-            VerticalLayout {
-                spacing: Theme.control-gap / 2;
-                HorizontalLayout {
-                    alignment: end;
-                    Button {
-                        max-width: parent.width;
-                        text: root.t.dgpu-view-holders;
-                        accessible-label: self.text;
-                        clicked => { root.open-dgpu-consumers(); }
-                    }
-                }
-                if root.has-dgpu-consumers : HorizontalLayout {
-                    alignment: end;
-                    DestructiveAction {
-                        text: root.t.dgpu-close-all;
-                        triggered => { root.force-close-dgpu-consumers(); }
-                    }
-                }
+            // Share a row while both localized captions fit, then preserve
+            // source order in a full-width stack at constrained widths.
+            ActionGroup {
+                min-width: 0px;
+                horizontal-stretch: 1;
+                first-text: root.t.dgpu-view-holders;
+                first-style: ActionStyle.secondary;
+                second-text: root.t.dgpu-close-all;
+                second-visible: root.has-dgpu-consumers;
+                second-style: ActionStyle.danger;
+                stack-order: ActionGroupStackOrder.source-order;
+                first => { root.open-dgpu-consumers(); }
+                second => { root.force-close-dgpu-consumers(); }
             }
         }
     }
@@ -249,36 +213,31 @@ export component SettingsGpu inherits VerticalLayout {
                 font-weight: 700;
                 wrap: word-wrap;
             }
-            HorizontalLayout {
-                alignment: end;
-                Button {
-                    max-width: parent.width;
-                    text: root.nvidia-loaded
-                        ? root.t.dgpu-unload-modules
-                        : root.t.dgpu-load-modules;
-                    accessible-label: self.text;
-                    enabled: !root.gpu-mode-switching
-                        && !root.nvidia-switching
-                        && (!root.nvidia-loaded
-                            || (root.has-igpu
-                                && root.gpu-mode != 3
-                                && !root.nvidia-unload-blocked));
-                    clicked => { root.set-nvidia-loaded(!root.nvidia-loaded); }
-                }
+            ActionButton {
+                horizontal-stretch: 1;
+                label: root.nvidia-loaded
+                    ? root.t.dgpu-unload-modules
+                    : root.t.dgpu-load-modules;
+                secondary: !root.nvidia-loaded;
+                danger: root.nvidia-loaded;
+                enabled: !root.gpu-mode-switching
+                    && !root.nvidia-switching
+                    && (!root.nvidia-loaded
+                        || (root.has-igpu
+                            && root.gpu-mode != 3
+                            && !root.nvidia-unload-blocked));
+                clicked => { root.set-nvidia-loaded(!root.nvidia-loaded); }
             }
-            if root.dgpu-deactivation-supported : HorizontalLayout {
-                alignment: end;
-                Button {
-                    max-width: parent.width;
-                    text: root.t.deactivate-dgpu;
-                    accessible-label: self.text;
-                    // Firmware may still refuse while a process or display
-                    // holds the card; the daemon remains authoritative.
-                    enabled: root.has-igpu
-                        && root.gpu-mode != 3
-                        && !root.gpu-mode-switching;
-                    clicked => { root.deactivate-dgpu(); }
-                }
+            if root.dgpu-deactivation-supported : ActionButton {
+                horizontal-stretch: 1;
+                label: root.t.deactivate-dgpu;
+                danger: true;
+                // Firmware may still refuse while a process or display holds
+                // the card; the daemon remains authoritative.
+                enabled: root.has-igpu
+                    && root.gpu-mode != 3
+                    && !root.gpu-mode-switching;
+                clicked => { root.deactivate-dgpu(); }
             }
         }
         if root.nvidia-loaded && root.nvidia-unload-blocked : SettingsNotice {

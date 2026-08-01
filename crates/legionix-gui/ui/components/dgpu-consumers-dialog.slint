@@ -1,79 +1,18 @@
 // Detailed discrete-GPU holder inventory. Process roots and termination
 // eligibility are authored by legionixd; this component only presents its
 // verified records and returns serialized selectors through callbacks.
-import { Button, ScrollView } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
 import { DgpuConsumerEntry, UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
-
-component TabButton inherits Rectangle {
-    in property <string> label;
-    in property <bool> active: false;
-    callback selected;
-
-    height: Theme.control-height;
-    min-width: 0px;
-    horizontal-stretch: 1;
-    border-radius: 7px;
-    background: root.active ? Theme.bg-hover : transparent;
-    border-width: root.active ? Theme.border-width : 0px;
-    border-color: Theme.border;
-
-    Text {
-        width: parent.width - Theme.control-gap;
-        x: Theme.control-gap / 2;
-        text: root.label;
-        color: root.active ? Theme.text-primary : Theme.text-secondary;
-        font-size: Theme.font-body;
-        font-weight: root.active ? 700 : 500;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        overflow: elide;
-        accessible-role: none;
-    }
-    TouchArea {
-        accessible-role: button;
-        accessible-label: root.label;
-        mouse-cursor: pointer;
-        accessible-action-default => { root.selected(); }
-        clicked => { root.selected(); }
-    }
-}
-
-component DestructiveAction inherits Rectangle {
-    in property <string> text;
-    in property <bool> enabled: true;
-    callback triggered;
-
-    min-width: 0px;
-    preferred-width: action-label.preferred-width + Theme.card-padding * 2;
-    height: Theme.control-height;
-    border-radius: 7px;
-    border-width: Theme.border-width;
-    border-color: Theme.text-error;
-    background: Theme.settings-error-bg;
-    opacity: root.enabled ? 1 : 0.5;
-
-    action-label := Text {
-        x: Theme.card-padding;
-        width: parent.width - Theme.card-padding * 2;
-        text: root.text;
-        color: Theme.text-error;
-        font-size: Theme.font-body;
-        font-weight: 700;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        overflow: elide;
-        accessible-role: none;
-    }
-    TouchArea {
-        enabled: root.enabled;
-        accessible-role: button;
-        accessible-label: root.text;
-        mouse-cursor: pointer;
-        accessible-action-default => { root.triggered(); }
-        clicked => { root.triggered(); }
-    }
-}
+import { ActionButton } from "action-button.slint";
+import {
+    ActionGroup,
+    ActionGroupStackOrder,
+    ActionStyle,
+    DialogActionGroup,
+} from "dialog-action-group.slint";
+import { DialogFrame, DialogFrameVariant } from "dialog-frame.slint";
+import { SegmentedTabs } from "segmented-tabs.slint";
 
 component DetailLine inherits VerticalLayout {
     in property <string> label;
@@ -152,36 +91,26 @@ component ConsumerRow inherits Rectangle {
     VerticalLayout {
         padding: Theme.card-padding;
         spacing: Theme.control-gap / 2;
-        HorizontalLayout {
-            spacing: Theme.control-gap;
-            VerticalLayout {
+        VerticalLayout {
+            min-width: 0px;
+            spacing: 2px;
+            Text {
                 min-width: 0px;
-                horizontal-stretch: 1;
-                spacing: 2px;
-                Text {
-                    min-width: 0px;
-                    text: root.entry.name;
-                    color: Theme.text-primary;
-                    font-size: Theme.font-body;
-                    font-weight: 700;
-                    wrap: word-wrap;
-                    accessible-label: root.entry.name;
-                }
-                Text {
-                    min-width: 0px;
-                    text: root.entry.pid > 0
-                        ? root.t.dgpu-pid + ": " + root.entry.pid
-                        : root.t.dgpu-pid + ": " + root.t.dgpu-value-unavailable;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-small;
-                    overflow: elide;
-                }
+                text: root.entry.name;
+                color: Theme.text-primary;
+                font-size: Theme.font-body;
+                font-weight: 700;
+                wrap: word-wrap;
+                accessible-label: root.entry.name;
             }
-            if root.entry.can-close && !root.system-tab
-                && root.pending-close-token != root.entry.token : DestructiveAction {
-                text: root.t.dgpu-close-app;
-                enabled: !root.action-running;
-                triggered => { root.request-close(root.entry.token); }
+            Text {
+                min-width: 0px;
+                text: root.entry.pid > 0
+                    ? root.t.dgpu-pid + ": " + root.entry.pid
+                    : root.t.dgpu-pid + ": " + root.t.dgpu-value-unavailable;
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                overflow: elide;
             }
         }
 
@@ -201,33 +130,30 @@ component ConsumerRow inherits Rectangle {
                     font-size: Theme.font-small;
                     wrap: word-wrap;
                 }
-                HorizontalLayout {
-                    alignment: end;
-                    spacing: Theme.control-gap;
-                    Button {
-                        text: root.t.preset-cancel;
-                        accessible-label: self.text;
-                        enabled: !root.action-running;
-                        clicked => { root.cancel-close(); }
-                    }
-                    DestructiveAction {
-                        text: root.t.dgpu-close-confirm;
-                        enabled: !root.action-running;
-                        triggered => { root.confirm-close(root.entry.token); }
-                    }
+                ActionGroup {
+                    first-text: root.t.preset-cancel;
+                    primary-text: root.t.dgpu-close-confirm;
+                    primary-style: ActionStyle.danger;
+                    actions-enabled: !root.action-running;
+                    first => { root.cancel-close(); }
+                    primary => { root.confirm-close(root.entry.token); }
                 }
             }
         }
 
-        HorizontalLayout {
-            alignment: end;
-            Button {
-                text: root.details-expanded
-                    ? root.t.dgpu-hide-details
-                    : root.t.dgpu-details;
-                accessible-label: self.text;
-                clicked => { root.toggle-details(root.entry.token); }
-            }
+        ActionGroup {
+            first-text: root.t.dgpu-close-app;
+            first-visible: root.entry.can-close && !root.system-tab
+                && root.pending-close-token != root.entry.token;
+            first-enabled: !root.action-running;
+            first-style: ActionStyle.danger;
+            second-text: root.details-expanded
+                ? root.t.dgpu-hide-details
+                : root.t.dgpu-details;
+            primary-visible: false;
+            stack-order: ActionGroupStackOrder.source-order;
+            first => { root.request-close(root.entry.token); }
+            second => { root.toggle-details(root.entry.token); }
         }
 
         if root.details-expanded : VerticalLayout {
@@ -271,6 +197,15 @@ component ConsumerRow inherits Rectangle {
                     font-size: Theme.font-small;
                     wrap: word-wrap;
                 }
+                // Keep the action before a potentially multi-line command. This
+                // preserves its usable height when a long command consumes the
+                // remaining detail area in a narrow, scaled dialog.
+                if root.entry.has-command : ActionButton {
+                    horizontal-stretch: 1;
+                    label: root.t.dgpu-copy-command;
+                    secondary: true;
+                    clicked => { root.copy-command(root.entry.command); }
+                }
                 if root.entry.has-command : Text {
                     min-width: 0px;
                     text: root.entry.command;
@@ -278,14 +213,6 @@ component ConsumerRow inherits Rectangle {
                     font-size: Theme.font-small;
                     wrap: word-wrap;
                     accessible-label: root.entry.command;
-                }
-                if root.entry.has-command : HorizontalLayout {
-                    alignment: end;
-                    Button {
-                        text: root.t.dgpu-copy-command;
-                        accessible-label: self.text;
-                        clicked => { root.copy-command(root.entry.command); }
-                    }
                 }
             }
             if !root.entry.can-close : Text {
@@ -319,36 +246,20 @@ export component DgpuConsumersDialog inherits Rectangle {
     callback request-close-all;
     callback confirm-close-all;
     callback copy-command(string);
-    out property <bool> layout-ok:
-        dialog-card.x >= 0px
-        && dialog-card.y >= 0px
-        && dialog-card.x + dialog-card.width <= root.width
-        && dialog-card.y + dialog-card.height <= root.height;
+    out property <bool> layout-ok: frame.layout-ok;
 
-    visible: root.shown;
-    background: Theme.modal-scrim;
-
-    // Consume all pointer input before it can reach the page behind the
-    // modal. The dialog card is declared later and therefore remains on top.
-    TouchArea {
-        width: parent.width;
-        height: parent.height;
-        enabled: root.shown;
-    }
-
-    dialog-card := Rectangle {
-        width: min(880px, max(0px, parent.width - Theme.page-padding * 2));
-        height: min(680px, max(0px, parent.height - Theme.page-padding * 2));
-        border-radius: Theme.card-radius;
-        background: Theme.bg-card;
-        border-width: Theme.border-width;
-        border-color: Theme.border;
-        drop-shadow-blur: Theme.card-padding;
-        drop-shadow-color: Theme.popup-shadow;
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
+    frame := DialogFrame {
+        shown: root.shown;
+        variant: DialogFrameVariant.wide;
 
         VerticalLayout {
+            // DialogFrame owns the safe outer footprint; this inventory owns
+            // the full frame content area so its one inner ScrollView receives
+            // the remaining height instead of being measured as an
+            // unconstrained preferred-size child.
+            width: parent.width;
+            height: parent.height;
+            vertical-stretch: 1;
             padding: Theme.card-padding + Theme.control-gap / 2;
             spacing: Theme.control-gap;
 
@@ -364,51 +275,28 @@ export component DgpuConsumersDialog inherits Rectangle {
                     font-weight: 700;
                     wrap: word-wrap;
                 }
-                HorizontalLayout {
-                    alignment: end;
-                    spacing: Theme.control-gap;
-                    if !root.close-all-confirming : Button {
-                        text: root.t.dgpu-refresh-holders;
-                        accessible-label: self.text;
-                        enabled: !root.loading && !root.action-running;
-                        clicked => { root.refresh(); }
-                    }
-                    Button {
-                        text: root.t.dgpu-close;
-                        accessible-label: self.text;
-                        enabled: !root.action-running;
-                        clicked => { root.close(); }
-                    }
+                DialogActionGroup {
+                    first-text: root.t.dgpu-refresh-holders;
+                    first-visible: !root.close-all-confirming;
+                    first-enabled: !root.loading;
+                    primary-text: root.t.dgpu-close;
+                    actions-enabled: !root.action-running;
+                    first => { root.refresh(); }
+                    primary => { root.close(); }
                 }
             }
 
-            if !root.close-all-confirming : Rectangle {
-                height: Theme.control-height + Theme.control-gap;
-                border-radius: 8px;
-                background: Theme.settings-tabs-bg;
-                HorizontalLayout {
-                    padding: Theme.control-gap / 2;
-                    spacing: Theme.control-gap / 2;
-                    TabButton {
-                        active: root.active-tab == 0;
-                        label: root.t.dgpu-apps-tab + " (" + root.user-consumers.length + ")";
-                        selected => {
-                            root.active-tab = 0;
-                            root.pending-close-token = "";
-                            root.close-all-confirming = false;
-                            root.expanded-command-token = "";
-                        }
-                    }
-                    TabButton {
-                        active: root.active-tab == 1;
-                        label: root.t.dgpu-system-holders-tab + " (" + root.system-consumers.length + ")";
-                        selected => {
-                            root.active-tab = 1;
-                            root.pending-close-token = "";
-                            root.close-all-confirming = false;
-                            root.expanded-command-token = "";
-                        }
-                    }
+            if !root.close-all-confirming : SegmentedTabs {
+                labels: [
+                    root.t.dgpu-apps-tab + " (" + root.user-consumers.length + ")",
+                    root.t.dgpu-system-holders-tab + " (" + root.system-consumers.length + ")",
+                ];
+                selected-index <=> root.active-tab;
+                selected(index) => {
+                    root.active-tab = index;
+                    root.pending-close-token = "";
+                    root.close-all-confirming = false;
+                    root.expanded-command-token = "";
                 }
             }
 
@@ -538,20 +426,13 @@ export component DgpuConsumersDialog inherits Rectangle {
             }
 
             if !root.loading && root.close-all-confirming
-                && root.user-consumers.length > 0 : HorizontalLayout {
-                alignment: end;
-                spacing: Theme.control-gap;
-                Button {
-                    text: root.t.preset-cancel;
-                    accessible-label: self.text;
-                    enabled: !root.action-running;
-                    clicked => { root.cancel-close(); }
-                }
-                DestructiveAction {
-                    text: root.t.dgpu-close-all-confirm;
-                    enabled: !root.action-running;
-                    triggered => { root.confirm-close-all(); }
-                }
+                && root.user-consumers.length > 0 : ActionGroup {
+                first-text: root.t.preset-cancel;
+                primary-text: root.t.dgpu-close-all-confirm;
+                primary-style: ActionStyle.danger;
+                actions-enabled: !root.action-running;
+                first => { root.cancel-close(); }
+                primary => { root.confirm-close-all(); }
             }
         }
     }

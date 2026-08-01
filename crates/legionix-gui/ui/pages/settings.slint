@@ -2,78 +2,9 @@ import { ScrollView } from "std-widgets.slint";
 import { AppRuleRow, UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { Icon } from "../components/icon.slint";
+import { SegmentedTabs } from "../components/segmented-tabs.slint";
 import { SettingsGeneral } from "../components/settings-general.slint";
 import { SettingsAppearance } from "../components/settings-appearance.slint";
-
-component SettingsTab inherits Rectangle {
-    in property <string> label;
-    in property <image> icon-source;
-    in property <bool> selected;
-    out property <bool> label-fits: tab-label.preferred-width <= tab-label.width;
-    out property <bool> icon-centered:
-        abs(tab-icon.y + tab-icon.height / 2 - root.height / 2) <= 0.5px
-        && abs(tab-image.y + tab-image.height / 2 - tab-icon.height / 2) <= 0.5px;
-    out property <length> tab-icon-x: tab-icon.x;
-    callback clicked;
-
-    height: 50px;
-    min-width: 0px;
-    border-radius: Theme.card-radius - 4px;
-    border-width: root.selected ? Theme.border-width : 0px;
-    border-color: Theme.border;
-    background: root.selected
-        ? Theme.bg-card
-        : (tab-touch.has-hover ? Theme.bg-hover : transparent);
-
-    // Keep icon geometry independent from localized label width. The former
-    // layout stretched the row and left the icon visually off-centre inside
-    // the button at some text scales.
-    tab-icon := Rectangle {
-        x: 8px;
-        y: (root.height - self.height) / 2;
-        width: 24px;
-        height: 24px;
-        border-radius: 7px;
-        background: root.selected ? Theme.settings-tab-icon-bg : transparent;
-        tab-image := Icon {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            source: root.icon-source;
-            tint: root.selected ? Theme.accent : Theme.text-secondary;
-            size: 15px;
-        }
-    }
-    tab-label := Text {
-        x: tab-icon.x + tab-icon.width + 6px;
-        y: 0px;
-        width: root.width - self.x - 8px;
-        height: root.height;
-        text: root.label;
-        color: root.selected ? Theme.text-primary : Theme.text-secondary;
-        // Keep localized labels fully visible at the supported minimum
-        // width. Page content still follows the user's full text scale; this
-        // compact navigation rail is capped independently.
-        font-size: min(Theme.font-body, 15px);
-        font-weight: root.selected ? 700 : 600;
-        vertical-alignment: center;
-        overflow: elide;
-    }
-
-    if root.selected : Rectangle {
-        x: 12px;
-        y: parent.height - 3px;
-        width: parent.width - 24px;
-        height: 3px;
-        border-radius: 2px;
-        background: Theme.accent;
-    }
-
-    tab-touch := TouchArea {
-        accessible-role: button;
-        accessible-label: root.label;
-        clicked => { root.clicked(); }
-    }
-}
 
 export component SettingsPage inherits VerticalLayout {
     min-width: 0px;
@@ -86,13 +17,8 @@ export component SettingsPage inherits VerticalLayout {
     in property <int> font-scale-index;
     in property <int> theme-index;
     in property <int> tray-icon-style-index;
-    in property <[string]> auto-profile-options;
     in property <[string]> automation-preset-options;
     in property <int> custom-profile-option-index: -1;
-    in property <int> profile-on-ac-index;
-    in property <int> preset-on-ac-index;
-    in property <int> profile-on-battery-index;
-    in property <int> preset-on-battery-index;
     in property <[AppRuleRow]> app-rules;
     in property <[string]> rule-profile-options;
     callback set-language(int);
@@ -101,10 +27,6 @@ export component SettingsPage inherits VerticalLayout {
     callback set-font-scale(int);
     callback set-theme(int);
     callback set-tray-icon-style(int);
-    callback set-profile-on-ac(int);
-    callback set-preset-on-ac(int);
-    callback set-profile-on-battery(int);
-    callback set-preset-on-battery(int);
     callback add-app-rule(string, int, int);
     callback remove-app-rule(int);
 
@@ -120,22 +42,18 @@ export component SettingsPage inherits VerticalLayout {
     callback apply-update();
 
     out property <bool> tab-layout-ok:
-        general-tab.label-fits
-        && appearance-tab.label-fits
-        && general-tab.icon-centered
-        && appearance-tab.icon-centered
-        && general-tab.tab-icon-x == appearance-tab.tab-icon-x
-        && general-tab.x >= 0px
-        && general-tab.x + general-tab.width <= appearance-tab.x
-        && appearance-tab.x + appearance-tab.width <= tabs-shell.width;
-    out property <bool> general-label-fits: general-tab.label-fits;
-    out property <bool> appearance-label-fits: appearance-tab.label-fits;
-    out property <bool> tab-icons-centered:
-        general-tab.icon-centered && appearance-tab.icon-centered;
-    out property <length> tabs-width: tabs-shell.width;
-    out property <length> general-tab-right: general-tab.x + general-tab.width;
-    out property <length> appearance-tab-x: appearance-tab.x;
-    out property <length> appearance-tab-right: appearance-tab.x + appearance-tab.width;
+        settings-tabs.first-label-fits
+        && settings-tabs.second-label-fits
+        && settings-tabs.icons-centered
+        && settings-tabs.first-segment-right <= settings-tabs.second-segment-x
+        && settings-tabs.second-segment-right <= settings-tabs.width;
+    out property <bool> general-label-fits: settings-tabs.first-label-fits;
+    out property <bool> appearance-label-fits: settings-tabs.second-label-fits;
+    out property <bool> tab-icons-centered: settings-tabs.icons-centered;
+    out property <length> tabs-width: settings-tabs.width;
+    out property <length> general-tab-right: settings-tabs.first-segment-right;
+    out property <length> appearance-tab-x: settings-tabs.second-segment-x;
+    out property <length> appearance-tab-right: settings-tabs.second-segment-right;
 
     // Export the scroll contract for semantic/headless regression tests.
     out property <length> scroll-viewport-y: settings-scroll.viewport-y;
@@ -179,30 +97,14 @@ export component SettingsPage inherits VerticalLayout {
         }
     }
 
-    tabs-shell := Rectangle {
-        height: 64px;
-        min-width: 0px;
-        border-radius: Theme.card-radius;
-        border-width: Theme.border-width;
-        border-color: Theme.border;
-        background: Theme.settings-tabs-bg;
-
-        HorizontalLayout {
-            padding: 6px;
-            spacing: 6px;
-            general-tab := SettingsTab {
-                label: root.t.settings-general;
-                icon-source: @image-url("../../assets/icons/settings.svg");
-                selected: root.active-tab == 0;
-                clicked => { root.active-tab = 0; }
-            }
-            appearance-tab := SettingsTab {
-                label: root.t.settings-appearance;
-                icon-source: @image-url("../../assets/icons/palette.svg");
-                selected: root.active-tab == 1;
-                clicked => { root.active-tab = 1; }
-            }
-        }
+    settings-tabs := SegmentedTabs {
+        labels: [root.t.settings-general, root.t.settings-appearance];
+        icons: [
+            @image-url("../../assets/icons/settings.svg"),
+            @image-url("../../assets/icons/palette.svg"),
+        ];
+        selected-index <=> root.active-tab;
+        selected(index) => { root.active-tab = index; }
     }
 
     settings-scroll := ScrollView {
@@ -221,22 +123,13 @@ export component SettingsPage inherits VerticalLayout {
                 language-index: root.language-index;
                 autostart: root.autostart;
                 dashboard-refresh-interval-ms: root.dashboard-refresh-interval-ms;
-                auto-profile-options: root.auto-profile-options;
                 automation-preset-options: root.automation-preset-options;
                 custom-profile-option-index: root.custom-profile-option-index;
-                profile-on-ac-index: root.profile-on-ac-index;
-                preset-on-ac-index: root.preset-on-ac-index;
-                profile-on-battery-index: root.profile-on-battery-index;
-                preset-on-battery-index: root.preset-on-battery-index;
                 app-rules: root.app-rules;
                 rule-profile-options: root.rule-profile-options;
                 set-language(i) => { root.set-language(i); }
                 set-autostart(v) => { root.set-autostart(v); }
                 set-dashboard-refresh-interval(v) => { root.set-dashboard-refresh-interval(v); }
-                set-profile-on-ac(i) => { root.set-profile-on-ac(i); }
-                set-preset-on-ac(i) => { root.set-preset-on-ac(i); }
-                set-profile-on-battery(i) => { root.set-profile-on-battery(i); }
-                set-preset-on-battery(i) => { root.set-preset-on-battery(i); }
                 add-app-rule(p, i, preset-i) => { root.add-app-rule(p, i, preset-i); }
                 remove-app-rule(i) => { root.remove-app-rule(i); }
                 auto-update: root.auto-update;

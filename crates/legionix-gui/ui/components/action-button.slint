@@ -1,36 +1,86 @@
 import { Theme } from "../theme.slint";
 
-export component ActionButton inherits Rectangle {
+export component AppButton inherits Rectangle {
     in property <string> label;
     in property <bool> enabled: true;
+    in property <bool> primary: true;
     in property <bool> secondary: false;
+    in property <bool> danger: false;
+    in property <bool> quiet: false;
+    out property <bool> has-focus: button-focus.has-focus;
     callback clicked;
-    height: 36px;
+
+    min-width: 0px;
+    height: Theme.control-height;
+    forward-focus: button-focus;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
     border-radius: 8px;
-    border-width: root.secondary ? 1px : 0px;
-    border-color: Theme.border;
+    border-width: root.secondary || root.danger ? Theme.border-width : 0px;
+    border-color: root.danger ? Theme.text-error : Theme.border;
     background: !root.enabled
         ? Theme.bg-button
-        : root.secondary
-            ? (ta.has-hover ? Theme.bg-hover : transparent)
-            : (ta.has-hover ? Theme.accent-hover : Theme.accent);
+        : root.danger
+            ? Theme.settings-error-bg
+            : root.secondary
+                ? (ta.has-hover ? Theme.bg-hover : transparent)
+                : root.quiet
+                    ? (ta.has-hover ? Theme.bg-hover : transparent)
+                    : root.primary
+                        ? (ta.has-hover ? Theme.accent-hover : Theme.accent)
+                        : (ta.has-hover ? Theme.bg-hover : Theme.bg-button);
     ta := TouchArea {
-        accessible-role: button;
-        accessible-label: root.label;
+        accessible-role: none;
         enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
         clicked => { root.clicked(); }
     }
     Text {
         // Bind the width so `overflow: elide` can actually engage — an
         // auto-sized Text in a plain Rectangle never elides.
-        width: parent.width;
+        x: Theme.card-padding;
+        width: max(0px, parent.width - Theme.card-padding * 2);
         text: root.label;
         color: root.enabled
-            ? (root.secondary ? Theme.text-primary : Theme.text-on-accent)
+            ? (root.danger
+                ? Theme.text-error
+                : root.secondary || root.quiet || !root.primary
+                    ? Theme.text-primary
+                    : Theme.text-on-accent)
             : Theme.text-muted;
         font-size: Theme.font-body;
+        font-weight: root.danger ? 700 : 500;
         horizontal-alignment: center;
         vertical-alignment: center;
         overflow: elide;
+        accessible-role: none;
+    }
+
+    button-focus := FocusScope {
+        width: 0px;
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    if root.has-focus && root.enabled : Rectangle {
+        border-radius: root.border-radius;
+        border-width: Theme.border-width * 2;
+        border-color: Theme.accent;
     }
 }
+
+// Compatibility name for existing consumers while the UI migrates to the
+// AppButton foundation. Both names resolve to the same implementation.
+export component ActionButton inherits AppButton { }

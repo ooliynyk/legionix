@@ -1,14 +1,14 @@
 // Performance preset toolbar. Selection only previews; the accented Apply
 // icon is the sole hardware action. Low-frequency management actions live in
 // one overflow menu so the toolbar remains usable at the minimum window size.
-import { ComboBox, LineEdit } from "std-widgets.slint";
+import { LineEdit } from "std-widgets.slint";
 import { UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { Tooltip } from "../tooltip.slint";
 import { ActionButton } from "action-button.slint";
 import { Icon } from "icon.slint";
 import { PresetTrayColorPicker } from "preset-tray-color-picker.slint";
-import { SolidDropdown } from "solid-dropdown.slint";
+import { AppSelect, SelectWidthPolicy } from "solid-dropdown.slint";
 
 component IconButton inherits Rectangle {
     in property <image> source;
@@ -142,8 +142,8 @@ export component PerfPresetToolbar inherits HorizontalLayout {
         && (edit-actions.width == 0px
             || abs(edit-actions.x + edit-actions.width - root.width) <= 0.5px)
         && root.dialog-width <= root.width;
-    // Use the available toolbar width. Long localized firmware-profile labels
-    // therefore expand the ComboBox instead of being forced into a 300px box.
+    // Use the available toolbar width so long localized preset names can grow
+    // without displacing the toolbar actions.
     property <length> dialog-width: max(340px, root.width - 8px);
     property <string> rename-draft;
     property <string> tray-color-draft;
@@ -165,9 +165,9 @@ export component PerfPresetToolbar inherits HorizontalLayout {
             root.selected-preset-index >= 0 ? root.selected-preset-index : 0;
     }
 
-    combo := SolidDropdown {
+    combo := AppSelect {
         a11y-label: root.t.preset-selected;
-        width: min(280px, max(160px, root.width - 356px));
+        width-policy: SelectWidthPolicy.trailing;
         model: root.presets;
         current-index: root.selected-preset-index >= 0 ? root.selected-preset-index : 0;
         enabled: !root.preset-applying;
@@ -285,9 +285,9 @@ export component PerfPresetToolbar inherits HorizontalLayout {
                     font-size: Theme.font-caption;
                     wrap: word-wrap;
                 }
-                source-combo := ComboBox {
-                    accessible-label: root.t.preset-source;
-                    width: parent.width;
+                source-combo := AppSelect {
+                    a11y-label: root.t.preset-source;
+                    width-policy: SelectWidthPolicy.fill;
                     model: root.preset-source-labels;
                     current-index: 0;
                 }
@@ -424,6 +424,8 @@ export component PerfPresetToolbar inherits HorizontalLayout {
             border-color: Theme.border;
             drop-shadow-blur: 14px;
             drop-shadow-color: #000000a0;
+            // This remains a specialized palette/manual-hex editor rather
+            // than a categorical AppSelect.
             color-content := PresetTrayColorPicker {
                 x: 12px;
                 y: 12px;
@@ -463,14 +465,14 @@ export component PerfPresetToolbar inherits HorizontalLayout {
                     font-weight: 600;
                     wrap: word-wrap;
                 }
-                built-in-source := ComboBox {
-                    accessible-label: root.t.preset-source;
-                    width: parent.width;
+                built-in-source := AppSelect {
+                    a11y-label: root.t.preset-source;
+                    width-policy: SelectWidthPolicy.fill;
                     model: root.preset-source-labels;
                     current-index: root.preset-source-labels.length > 1 ? 1 : 0;
-                    selected(_) => {
-                        if (self.current-index > 0) {
-                            root.load-preset-source(self.current-index);
+                    selected(_, index) => {
+                        if (index > 0) {
+                            root.load-preset-source(index);
                             source-popup.close();
                         }
                     }

@@ -1,7 +1,7 @@
 import { UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { SettingsRow } from "settings-row.slint";
-import { SolidDropdown } from "solid-dropdown.slint";
+import { AppSelect, SelectWidthPolicy } from "solid-dropdown.slint";
 
 export component SettingsAppearance inherits VerticalLayout {
     in property <UiText> t;
@@ -17,9 +17,9 @@ export component SettingsAppearance inherits VerticalLayout {
     SettingsRow {
         title: root.t.theme;
         description: root.t.theme-desc;
-        SolidDropdown {
+        AppSelect {
             a11y-label: root.t.theme;
-            width: Theme.settings-appearance-selector-width;
+            width-policy: SelectWidthPolicy.trailing;
             model: [root.t.theme-auto, root.t.theme-dark, root.t.theme-light];
             current-index: root.theme-index;
             selected(_, index) => { root.set-theme(index); }
@@ -29,9 +29,9 @@ export component SettingsAppearance inherits VerticalLayout {
     SettingsRow {
         title: root.t.font-size;
         description: root.t.font-size-desc;
-        SolidDropdown {
+        AppSelect {
             a11y-label: root.t.font-size;
-            width: Theme.settings-appearance-selector-width;
+            width-policy: SelectWidthPolicy.trailing;
             model: [root.t.font-xs, root.t.font-small, root.t.font-normal, root.t.font-large, root.t.font-xl];
             current-index: root.font-scale-index;
             selected(_, index) => { root.set-font-scale(index); }
@@ -41,9 +41,9 @@ export component SettingsAppearance inherits VerticalLayout {
     SettingsRow {
         title: root.t.tray-icon-style;
         description: root.t.tray-icon-style-desc;
-        SolidDropdown {
+        AppSelect {
             a11y-label: root.t.tray-icon-style;
-            width: Theme.settings-appearance-selector-width;
+            width-policy: SelectWidthPolicy.trailing;
             expanded-grid: true;
             model: [
                 root.t.tray-icon-dial,

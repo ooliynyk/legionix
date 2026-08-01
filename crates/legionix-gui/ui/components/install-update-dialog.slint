@@ -1,6 +1,6 @@
-import { Button } from "std-widgets.slint";
 import { UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
+import { DialogShell } from "dialog-shell.slint";
 
 // Proactive prompt shown once per session when the automatic update check
 // (startup or timer) finds a newer build. "Later" dismisses for the rest of
@@ -14,71 +14,44 @@ export component InstallUpdateDialog inherits Rectangle {
     callback install-now;
     callback install-later;
 
-    visible: root.shown;
-    background: #00000090;
+    DialogShell {
+        shown: root.shown;
+        narrow: true;
+        title: root.t.updates;
+        first-visible: false;
+        second-text: root.t.restart-later;
+        primary-text: root.t.apply-update;
+        second => { root.install-later(); }
+        primary => { root.install-now(); }
 
-    Rectangle {
-        width: 480px;
-        height: 240px;
-        border-radius: 12px;
-        background: Theme.bg-card;
-        border-width: 1px;
-        border-color: Theme.border;
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        drop-shadow-blur: 20px;
-        drop-shadow-color: #000000a0;
-
-        VerticalLayout {
-            padding: 20px;
-            spacing: 12px;
-
+        HorizontalLayout {
+            min-width: 0px;
+            spacing: Theme.control-gap;
             Text {
-                text: root.t.updates;
-                color: Theme.text-primary;
-                font-size: Theme.font-heading;
-                font-weight: 600;
-                wrap: word-wrap;
-            }
-            HorizontalLayout {
-                spacing: 8px;
-                Text {
-                    text: root.t.update-available-label;
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-body;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                Text {
-                    text: root.version;
-                    color: Theme.accent;
-                    font-size: Theme.font-body;
-                    font-weight: 700;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                Rectangle { horizontal-stretch: 1; }
-            }
-            Text {
-                text: root.published;
-                color: Theme.text-muted;
-                font-size: Theme.font-caption;
+                min-width: 0px;
+                text: root.t.update-available-label;
+                color: Theme.text-secondary;
+                font-size: Theme.font-body;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
                 overflow: elide;
             }
-            Rectangle { }
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: end;
-                Button {
-                    text: root.t.restart-later;
-                    clicked => { root.install-later(); }
-                }
-                Button {
-                    text: root.t.apply-update;
-                    primary: true;
-                    clicked => { root.install-now(); }
-                }
+            Text {
+                min-width: 0px;
+                text: root.version;
+                color: Theme.accent;
+                font-size: Theme.font-body;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
             }
+        }
+        Text {
+            min-width: 0px;
+            text: root.published;
+            color: Theme.text-muted;
+            font-size: Theme.font-caption;
+            overflow: elide;
         }
     }
 }

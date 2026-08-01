@@ -82,10 +82,15 @@ component DropdownRow inherits Rectangle {
     }
 }
 
-// Shared branded selector for dashboard actions and settings. It keeps long
-// models inside a bounded, scrollable popup instead of letting the platform
-// ComboBox align the selected row above the application window.
-export component SolidDropdown inherits Rectangle {
+// Callers choose a layout intent, never individual selector geometry. Bounds
+// stay here with the shared design tokens so every categorical selector keeps
+// the same shrink and popup behavior.
+export enum SelectWidthPolicy { adaptive, fill, trailing }
+
+// Shared branded selector for categorical choices. It keeps long models
+// inside a bounded, scrollable popup instead of letting a platform selector
+// align the selected row above the application window.
+export component AppSelect inherits Rectangle {
     in property <[string]> model;
     in property <[image]> leading-icons: [];
     in-out property <int> current-index: 0;
@@ -97,20 +102,35 @@ export component SolidDropdown inherits Rectangle {
     // Long, fixed catalogs (for example tray artwork) can expose every item
     // in a compact three-column palette without relying on popup scrolling.
     in property <bool> expanded-grid: false;
-    // Selectors grow to fit their current value until this safe bound. A
-    // caller may still provide an explicit width for a deliberately compact
-    // layout; the overflow tooltip remains available in that case.
-    in property <length> selector-min-width: Theme.dashboard-action-control-width;
-    in property <length> selector-max-width: 420px;
+    // Adaptive is content-sized, fill occupies a form column, and trailing
+    // consumes the remaining compact-toolbar/card-control space.
+    in property <SelectWidthPolicy> width-policy: SelectWidthPolicy.adaptive;
     callback selected(string, int);
     property <bool> grid-mode: root.expanded-grid && root.model.length > 6;
     property <int> grid-rows: (root.model.length + 2) / 3;
+    private property <length> trailing-min-width:
+        Theme.select-adaptive-min-width - Theme.control-height - 2 * Theme.control-gap;
+    private property <length> policy-min-width:
+        root.width-policy == SelectWidthPolicy.fill
+            ? 0px
+            : root.width-policy == SelectWidthPolicy.trailing
+                ? root.trailing-min-width
+                : Theme.select-adaptive-min-width;
+    private property <length> policy-max-width:
+        root.width-policy == SelectWidthPolicy.fill
+            ? Theme.settings-appearance-palette-width
+            : root.width-policy == SelectWidthPolicy.trailing
+                ? Theme.settings-appearance-selector-width
+                : Theme.hover-tooltip-max-width;
 
     property <string> current-label: root.current-index >= 0 && root.current-index < root.model.length
         ? root.model[root.current-index]
         : "";
     property <length> natural-width: current-label-measure.preferred-width + 76px;
-    width: min(root.selector-max-width, max(root.selector-min-width, root.natural-width));
+    min-width: root.policy-min-width;
+    preferred-width: min(root.policy-max-width, max(root.policy-min-width, root.natural-width));
+    max-width: root.policy-max-width;
+    horizontal-stretch: root.width-policy == SelectWidthPolicy.adaptive ? 0 : 1;
     height: Theme.control-height;
     border-radius: 8px;
     border-width: Theme.border-width;
@@ -230,7 +250,7 @@ export component SolidDropdown inherits Rectangle {
         y: root.grid-mode ? -self.height - 4px : root.height + 4px;
         width: root.grid-mode
             ? Theme.settings-appearance-palette-width
-            : min(root.selector-max-width, max(root.width, root.natural-width));
+            : min(root.policy-max-width, max(root.width, root.natural-width));
         height: (root.grid-mode ? root.grid-rows : min(root.model.length, 6))
             * Theme.control-height + 8px;
         Rectangle {
@@ -332,3 +352,7 @@ export component SolidDropdown inherits Rectangle {
         }
     }
 }
+
+// Compatibility name for existing specialized selectors. New standard
+// categorical inputs use AppSelect so the application has one select contract.
+export component SolidDropdown inherits AppSelect { }

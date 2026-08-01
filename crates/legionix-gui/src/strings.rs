@@ -143,8 +143,6 @@ pub fn ui_text(lang: Lang) -> UiText {
         dgpu_load_modules: s("system.dgpu_load_modules", lang),
         dgpu_unload_modules: s("system.dgpu_unload_modules", lang),
         dgpu_unload_blocked: s("system.dgpu_unload_blocked", lang),
-        gpu_restart_compositor: s("system.gpu_restart_compositor", lang),
-        gpu_restart_compositor_confirm: s("system.gpu_restart_compositor_confirm", lang),
         dgpu_blacklist: s("system.dgpu_blacklist", lang),
         dgpu_blacklist_desc: s("system.dgpu_blacklist_desc", lang),
         dgpu_blacklist_needs_reboot: s("system.dgpu_blacklist_needs_reboot", lang),

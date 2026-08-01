@@ -108,7 +108,9 @@ export global Theme {
     out property <length> control-gap:      12px;
     out property <length> border-width:     1px;
     out property <length> control-height:   36px;
-    out property <length> dashboard-action-control-width: 220px;
+    // Shared lower bound for adaptive categorical selectors. It is owned by
+    // AppSelect, never by a page-specific dashboard layout.
+    out property <length> select-adaptive-min-width: 220px;
     out property <length> tray-color-swatch-size: 28px;
     out property <length> settings-combo-width: 180px;
     out property <length> system-copy-button-size: 36px;

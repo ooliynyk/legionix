@@ -1,69 +1,202 @@
-import { Button } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
+import { ActionButton } from "action-button.slint";
 
-// Three-way dialog actions remain horizontal at ordinary text sizes and
-// become full-width stacked controls before localized labels can collide.
-export component DialogActionGroup inherits Rectangle {
+export enum ActionStyle {
+    primary,
+    secondary,
+    danger,
+    quiet,
+}
+
+export enum ActionGroupStackOrder {
+    primary-first,
+    source-order,
+}
+
+// Dialog actions share one sizing and accessibility contract. Rows divide the
+// available width equally; constrained or heavily scaled layouts stack the
+// same actions at full width before translated labels can collide.
+export component ActionGroup inherits Rectangle {
     in property <string> first-text;
     in property <string> second-text;
     in property <string> primary-text;
+    in property <bool> first-visible: first-text != "";
+    in property <bool> second-visible: second-text != "";
+    in property <bool> primary-visible: primary-text != "";
     in property <bool> actions-enabled: true;
+    in property <bool> first-enabled: true;
+    in property <bool> second-enabled: true;
     in property <bool> primary-enabled: true;
-    in property <bool> stacked: Theme.text-scale >= 1.4 || root.width < 520px;
+    in property <ActionStyle> first-style: ActionStyle.secondary;
+    in property <ActionStyle> second-style: ActionStyle.secondary;
+    in property <ActionStyle> primary-style: ActionStyle.primary;
+    in property <ActionGroupStackOrder> stack-order: ActionGroupStackOrder.primary-first;
+    // Stack only when the localized labels genuinely cannot share the row.
+    // A blanket text-scale threshold wasted vertical space in wide dialogs,
+    // hiding useful disclosure content even though their actions still fit.
+    // The hidden measurements keep the responsive decision inside the shared
+    // component instead of making each caller invent a breakpoint.
+    in property <bool> stacked:
+        root.action-count > 1 && root.width < root.row-needed-width;
     callback first;
     callback second;
     callback primary;
 
-    property <length> action-height: max(Theme.control-height, Theme.font-body + 20px);
+    property <int> action-count:
+        (root.first-visible ? 1 : 0)
+        + (root.second-visible ? 1 : 0)
+        + (root.primary-visible ? 1 : 0);
+    property <length> action-height: Theme.control-height;
+    property <length> first-needed-width: root.first-visible
+        ? first-measure.preferred-width + Theme.card-padding * 2
+        : 0px;
+    property <length> second-needed-width: root.second-visible
+        ? second-measure.preferred-width + Theme.card-padding * 2
+        : 0px;
+    property <length> primary-needed-width: root.primary-visible
+        ? primary-measure.preferred-width + Theme.card-padding * 2
+        : 0px;
+    property <length> row-needed-width:
+        root.first-needed-width + root.second-needed-width + root.primary-needed-width
+        + max(0, root.action-count - 1) * Theme.control-gap;
+    property <length> row-action-width: root.action-count > 0
+        ? max(
+            0px,
+            (root.width - max(0, root.action-count - 1) * Theme.control-gap)
+                / root.action-count
+        )
+        : 0px;
     height: root.stacked
-        ? 3 * root.action-height + 16px
-        : root.action-height;
+        ? root.action-count * root.action-height
+            + max(0, root.action-count - 1) * Theme.control-gap
+        : (root.action-count > 0 ? root.action-height : 0px);
     min-width: 0px;
 
+    // Keep measurement out of the visible tree. The values use the same
+    // typography as ActionButton labels so translation length drives stacking
+    // before labels are clipped.
+    first-measure := Text {
+        x: -10000px;
+        y: -10000px;
+        visible: false;
+        text: root.first-text;
+        font-size: Theme.font-body;
+        font-weight: root.first-style == ActionStyle.danger ? 700 : 500;
+    }
+    second-measure := Text {
+        x: -10000px;
+        y: -10000px;
+        visible: false;
+        text: root.second-text;
+        font-size: Theme.font-body;
+        font-weight: root.second-style == ActionStyle.danger ? 700 : 500;
+    }
+    primary-measure := Text {
+        x: -10000px;
+        y: -10000px;
+        visible: false;
+        text: root.primary-text;
+        font-size: Theme.font-body;
+        font-weight: root.primary-style == ActionStyle.danger ? 700 : 500;
+    }
+
     if !root.stacked : HorizontalLayout {
-        spacing: 8px;
-        alignment: end;
-        Button {
+        spacing: Theme.control-gap;
+        if root.first-visible : ActionButton {
+            width: root.row-action-width;
             height: root.action-height;
-            text: root.first-text;
-            enabled: root.actions-enabled;
+            label: root.first-text;
+            primary: root.first-style == ActionStyle.primary;
+            secondary: root.first-style == ActionStyle.secondary;
+            danger: root.first-style == ActionStyle.danger;
+            quiet: root.first-style == ActionStyle.quiet;
+            enabled: root.actions-enabled && root.first-enabled;
             clicked => { root.first(); }
         }
-        Button {
+        if root.second-visible : ActionButton {
+            width: root.row-action-width;
             height: root.action-height;
-            text: root.second-text;
-            enabled: root.actions-enabled;
+            label: root.second-text;
+            primary: root.second-style == ActionStyle.primary;
+            secondary: root.second-style == ActionStyle.secondary;
+            danger: root.second-style == ActionStyle.danger;
+            quiet: root.second-style == ActionStyle.quiet;
+            enabled: root.actions-enabled && root.second-enabled;
             clicked => { root.second(); }
         }
-        Button {
+        if root.primary-visible : ActionButton {
+            width: root.row-action-width;
             height: root.action-height;
-            text: root.primary-text;
-            primary: true;
+            label: root.primary-text;
+            primary: root.primary-style == ActionStyle.primary;
+            secondary: root.primary-style == ActionStyle.secondary;
+            danger: root.primary-style == ActionStyle.danger;
+            quiet: root.primary-style == ActionStyle.quiet;
             enabled: root.actions-enabled && root.primary-enabled;
             clicked => { root.primary(); }
         }
     }
 
     if root.stacked : VerticalLayout {
-        spacing: 8px;
-        Button {
+        spacing: Theme.control-gap;
+        if root.stack-order == ActionGroupStackOrder.primary-first && root.primary-visible : ActionButton {
+            width: root.width;
             height: root.action-height;
-            text: root.primary-text;
-            primary: true;
+            label: root.primary-text;
+            primary: root.primary-style == ActionStyle.primary;
+            secondary: root.primary-style == ActionStyle.secondary;
+            danger: root.primary-style == ActionStyle.danger;
+            quiet: root.primary-style == ActionStyle.quiet;
             enabled: root.actions-enabled && root.primary-enabled;
             clicked => { root.primary(); }
         }
-        Button {
+        if root.stack-order == ActionGroupStackOrder.source-order && root.first-visible : ActionButton {
+            width: root.width;
             height: root.action-height;
-            text: root.second-text;
-            enabled: root.actions-enabled;
+            label: root.first-text;
+            primary: root.first-style == ActionStyle.primary;
+            secondary: root.first-style == ActionStyle.secondary;
+            danger: root.first-style == ActionStyle.danger;
+            quiet: root.first-style == ActionStyle.quiet;
+            enabled: root.actions-enabled && root.first-enabled;
+            clicked => { root.first(); }
+        }
+        if root.second-visible : ActionButton {
+            width: root.width;
+            height: root.action-height;
+            label: root.second-text;
+            primary: root.second-style == ActionStyle.primary;
+            secondary: root.second-style == ActionStyle.secondary;
+            danger: root.second-style == ActionStyle.danger;
+            quiet: root.second-style == ActionStyle.quiet;
+            enabled: root.actions-enabled && root.second-enabled;
             clicked => { root.second(); }
         }
-        Button {
+        if root.stack-order == ActionGroupStackOrder.primary-first && root.first-visible : ActionButton {
+            width: root.width;
             height: root.action-height;
-            text: root.first-text;
-            enabled: root.actions-enabled;
+            label: root.first-text;
+            primary: root.first-style == ActionStyle.primary;
+            secondary: root.first-style == ActionStyle.secondary;
+            danger: root.first-style == ActionStyle.danger;
+            quiet: root.first-style == ActionStyle.quiet;
+            enabled: root.actions-enabled && root.first-enabled;
             clicked => { root.first(); }
+        }
+        if root.stack-order == ActionGroupStackOrder.source-order && root.primary-visible : ActionButton {
+            width: root.width;
+            height: root.action-height;
+            label: root.primary-text;
+            primary: root.primary-style == ActionStyle.primary;
+            secondary: root.primary-style == ActionStyle.secondary;
+            danger: root.primary-style == ActionStyle.danger;
+            quiet: root.primary-style == ActionStyle.quiet;
+            enabled: root.actions-enabled && root.primary-enabled;
+            clicked => { root.primary(); }
         }
     }
 }
+
+// Compatibility name for existing dialogs. New consumers may use ActionGroup
+// directly without maintaining a separate layout implementation.
+export component DialogActionGroup inherits ActionGroup { }

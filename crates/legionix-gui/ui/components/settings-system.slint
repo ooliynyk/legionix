@@ -1,5 +1,6 @@
 import { InfoRow } from "../types.slint";
 import { Theme } from "../theme.slint";
+import { SectionCard } from "section-card.slint";
 
 // System inventory content is hosted by the top-level System page.
 export component SettingsSystem inherits VerticalLayout {
@@ -9,11 +10,8 @@ export component SettingsSystem inherits VerticalLayout {
     spacing: Theme.control-gap;
     min-width: 0px;
 
-    for r[i] in root.sysinfo : Rectangle {
+    for r[i] in root.sysinfo : SectionCard {
         background: row-touch.has-hover ? Theme.bg-hover : Theme.bg-card;
-        border-radius: Theme.card-radius;
-        border-width: Theme.border-width;
-        border-color: Theme.border;
         min-height: 62px;
 
         HorizontalLayout {

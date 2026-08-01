@@ -522,15 +522,11 @@ pub fn apply(app: &AppWindow, snapshot: &GpuSnapshot, lang: Lang) {
     app.set_nvidia_loaded(snapshot.driver.loaded());
     app.set_nvidia_boot_blacklisted(snapshot.driver.blocked_at_boot);
     app.set_nvidia_framebuffer_boot_vga_only(snapshot.framebuffer_boot_vga_only);
-    // The action is offered only where the domain saw a stuck output AND a
-    // supervisor exists to bring the compositor back. Both halves are facts,
-    // not preferences, so neither is cached across refreshes.
     let stale = snapshot
         .advisories
         .iter()
         .any(|advisory| matches!(advisory, Advisory::StaleOutputHoldsDiscrete { .. }));
     app.set_stale_output_holds_discrete(stale);
-    app.set_compositor_restart_available(stale && crate::display_session::restart_offer_ready());
 
     // The domain already decided whether removal is possible; mirroring that
     // rule here is what made the button and the daemon disagree.

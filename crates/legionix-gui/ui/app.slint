@@ -1,4 +1,4 @@
-import { Slider, ComboBox, Switch, ScrollView, Palette } from "std-widgets.slint";
+import { Slider, Switch, ScrollView, Palette } from "std-widgets.slint";
 import {
     AppRuleRow, AttrRow, InfoRow, UiText, FanEntry, TempEntry, GpuEntry, StorageEntry, DgpuConsumerEntry,
     FanCurvePoint, NoticeEntry,
@@ -7,12 +7,11 @@ import { Theme } from "theme.slint";
 import { Tooltip } from "tooltip.slint";
 import { Icon } from "components/icon.slint";
 import { NavItem } from "components/nav-item.slint";
-import { StatCard } from "components/stat-card.slint";
 import { ProfileButton } from "components/profile-button.slint";
 import { ActionButton } from "components/action-button.slint";
+import { AppSelect, SelectWidthPolicy } from "components/solid-dropdown.slint";
 import { AttrCard } from "components/attr-card.slint";
 import { ConflictDialog } from "components/conflict-dialog.slint";
-import { RestartCompositorDialog } from "components/restart-compositor-dialog.slint";
 import { DgpuConsumersDialog } from "components/dgpu-consumers-dialog.slint";
 import { ClampDialog } from "components/clamp-dialog.slint";
 import { InstallUpdateDialog } from "components/install-update-dialog.slint";
@@ -69,7 +68,6 @@ export component AppWindow inherits Window {
         conflict-dialog.layout-ok
         && clamp-dialog.layout-ok
         && preset-leave-dialog.layout-ok
-        && restart-compositor-dialog.layout-ok
         && dgpu-consumers-dialog.layout-ok;
     out property <length> settings-scroll-viewport-y: 0px;
     out property <length> settings-scroll-bottom-y: 0px;
@@ -417,7 +415,7 @@ export component AppWindow inherits Window {
     callback conflict-overwrite();
     callback conflict-rename();
     callback conflict-skip();
-    // Set by PerformancePage's ComboBox so Rust callbacks know the current
+    // Set by PerformancePage's preset selector so Rust callbacks know the current
     // target preset without having to reach into the Slint tree.
     in-out property <string> selected-preset-name;
     // Preset whose values are actually loaded into the slider rows. This can
@@ -466,14 +464,8 @@ export component AppWindow inherits Window {
     in property <bool> nvidia-framebuffer-boot-vga-only: false;
     in property <bool> framebuffer-switching: false;
     in property <bool> stale-output-holds-discrete: false;
-    in-out property <bool> compositor-restart-shown: false;
-    in property <bool> compositor-restart-available: false;
     callback set-nvidia-boot-blacklisted(bool);
     callback set-nvidia-framebuffer-boot-vga-only(bool);
-    // Clicking the action only opens the confirmation; the Rust side is
-    // reached solely through the confirmed callback.
-    callback restart-compositor();
-    callback confirm-restart-compositor();
     /// Firmware exposed a capability-gated dGPU power-off request endpoint.
     in property <bool> dgpu-deactivation-supported: false;
     /// True when at least one integrated GPU is on the system. When
@@ -690,6 +682,9 @@ export component AppWindow inherits Window {
                             alignment: center;
                             horizontal-stretch: 0;
                             TouchArea {
+                                accessible-role: button;
+                                accessible-label: root.t.update-available-label;
+                                accessible-action-default => { root.install-update-shown = true; }
                                 width: 24px;
                                 height: 24px;
                                 mouse-cursor: pointer;
@@ -701,109 +696,15 @@ export component AppWindow inherits Window {
                                 }
                             }
                         }
-                        // Clickable profile "badge" — combines gauge icon +
-                        // current effective profile into one hoverable region that pops a dropdown for
-                        // profile switching. Discoverability: hover paints
-                        // a bg tint so the user sees it's interactive.
-                        profile-badge := Rectangle {
-                            border-radius: 6px;
-                            border-width: Theme.border-width;
-                            border-color: profile-ta.has-hover ? Theme.accent : Theme.border;
-                            background: profile-ta.has-hover ? Theme.bg-hover : Theme.bg-hover-alt;
-                            // Auto-size to the inner layout so the hover-hit
-                            // area hugs the visible content instead of an
-                            // arbitrary full-width strip.
-                            width: profile-row.preferred-width + 12px;
-                            height: 30px;
-                            profile-row := HorizontalLayout {
-                                padding-left: 8px;
-                                padding-right: 8px;
-                                spacing: 8px;
-                                alignment: center;
-                                VerticalLayout { alignment: center; horizontal-stretch: 0;
-                                    Icon {
-                                        source: @image-url("../assets/icons/gauge.svg");
-                                        tint: Theme.accent;
-                                        size: 18px;
-                                    }
-                                }
-                                VerticalLayout { alignment: center; horizontal-stretch: 0;
-                                    Text {
-                                        text: root.profile-index >= 0 && root.choices-display.length > root.profile-index
-                                                ? root.choices-display[root.profile-index]
-                                                : root.profile;
-                                        color: Theme.text-primary;
-                                        font-size: Theme.font-body;
-                                        font-weight: 600;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                        overflow: elide;
-                                    }
-                                }
-                            }
-                            profile-ta := TouchArea {
-                                accessible-role: combobox;
-                                accessible-label: root.t.platform-profile;
-                                mouse-cursor: pointer;
-                                clicked => { profile-menu.show(); }
-                            }
-                            profile-menu := PopupWindow {
-                                close-policy: close-on-click-outside;
-                                x: parent.width - self.width;
-                                y: parent.height + 4px;
-                                width: 220px;
-                                height: root.choices.length * 32px + 12px;
-                                Rectangle {
-                                    background: Theme.bg-card;
-                                    border-radius: 8px;
-                                    border-width: 1px;
-                                    border-color: Theme.border;
-                                    drop-shadow-blur: 14px;
-                                    drop-shadow-color: #000000a0;
-                                    VerticalLayout {
-                                        padding: 6px;
-                                        spacing: 2px;
-                                        for choice[i] in root.choices : Rectangle {
-                                            height: 28px;
-                                            border-radius: 4px;
-                                            // Current profile: subtle bg tint
-                                            // always on. Hovered non-current:
-                                            // full hover tint.
-                                            background: (i == root.profile-index)
-                                                ? Theme.bg-nav
-                                                : (choice-ta.has-hover ? Theme.bg-hover : transparent);
-                                            HorizontalLayout {
-                                                padding-left: 10px;
-                                                padding-right: 10px;
-                                                spacing: 6px;
-                                                Text {
-                                                    text: root.choices-display.length > i
-                                                        ? root.choices-display[i]
-                                                        : choice;
-                                                    color: Theme.text-primary;
-                                                    font-size: Theme.font-body;
-                                                    font-weight: (i == root.profile-index) ? 600 : 400;
-                                                    vertical-alignment: center;
-                                                    horizontal-stretch: 1;
-                                                    overflow: elide;
-                                                }
-                                                if i == root.profile-index : Icon {
-                                                    source: @image-url("../assets/icons/check.svg");
-                                                    tint: Theme.accent;
-                                                    size: 14px;
-                                                }
-                                            }
-                                            choice-ta := TouchArea {
-                                                accessible-role: list-item;
-                                                accessible-label: choice;
-                                                mouse-cursor: pointer;
-                                                clicked => {
-                                                    root.set-profile(choice);
-                                                    profile-menu.close();
-                                                }
-                                            }
-                                        }
-                                    }
+                        AppSelect {
+                            a11y-label: root.t.platform-profile;
+                            width-policy: SelectWidthPolicy.trailing;
+                            model: root.choices-display;
+                            current-index: root.profile-index;
+                            enabled: root.choices.length > 0;
+                            selected(_, index) => {
+                                if index >= 0 && index < root.choices.length {
+                                    root.set-profile(root.choices[index]);
                                 }
                             }
                         }
@@ -901,7 +802,12 @@ export component AppWindow inherits Window {
                                 vertical-alignment: center;
                                 overflow: elide;
                             }
-                            btn-ta := TouchArea { clicked => { root.open-tray-extension-page(); } }
+                            btn-ta := TouchArea {
+                                accessible-role: button;
+                                accessible-label: root.t.tray-install-extension;
+                                accessible-action-default => { root.open-tray-extension-page(); }
+                                clicked => { root.open-tray-extension-page(); }
+                            }
                         }
                     }
                 }
@@ -992,9 +898,7 @@ export component AppWindow inherits Window {
                 gpu-advisories: root.gpu-advisories;
                 gpu-reboot-pending: root.gpu-reboot-pending;
                 stale-output-holds-discrete: root.stale-output-holds-discrete;
-                compositor-restart-available: root.compositor-restart-available;
                 reboot-system => { root.reboot-system(); }
-                restart-compositor => { root.compositor-restart-shown = true; }
                 has-igpu: root.has-igpu;
                 set-profile(p) => { root.set-profile(p); }
                 apply-preset(n) => { root.apply-stored-preset(n); }
@@ -1115,6 +1019,17 @@ export component AppWindow inherits Window {
                 has-rapid-charge: root.has-rapid-charge;
                 rapid-charge: root.rapid-charge;
                 set-rapid-charge(v) => { root.set-rapid-charge(v); }
+                auto-profile-options: root.auto-profile-options;
+                automation-preset-options: root.automation-preset-options;
+                custom-profile-option-index: root.custom-profile-option-index;
+                profile-on-ac-index: root.profile-on-ac-index;
+                preset-on-ac-index: root.preset-on-ac-index;
+                profile-on-battery-index: root.profile-on-battery-index;
+                preset-on-battery-index: root.preset-on-battery-index;
+                set-profile-on-ac(i) => { root.set-profile-on-ac(i); }
+                set-preset-on-ac(i) => { root.set-preset-on-ac(i); }
+                set-profile-on-battery(i) => { root.set-profile-on-battery(i); }
+                set-preset-on-battery(i) => { root.set-preset-on-battery(i); }
             }
 
             // Graphics
@@ -1148,7 +1063,6 @@ export component AppWindow inherits Window {
                 nvidia-framebuffer-boot-vga-only: root.nvidia-framebuffer-boot-vga-only;
                 framebuffer-switching: root.framebuffer-switching;
                 stale-output-holds-discrete: root.stale-output-holds-discrete;
-                compositor-restart-available: root.compositor-restart-available;
                 dgpu-deactivation-supported: root.dgpu-deactivation-supported;
                 has-igpu: root.has-igpu;
                 set-gpu-mode(v) => { root.set-gpu-mode(v); }
@@ -1162,7 +1076,6 @@ export component AppWindow inherits Window {
                 set-nvidia-framebuffer-boot-vga-only(v) => {
                     root.set-nvidia-framebuffer-boot-vga-only(v);
                 }
-                restart-compositor => { root.compositor-restart-shown = true; }
                 open-dgpu-consumers => {
                     root.dgpu-consumers-dialog-shown = true;
                     root.dgpu-consumers-dialog-loading = true;
@@ -1233,13 +1146,8 @@ export component AppWindow inherits Window {
                 font-scale-index: root.font-scale-index;
                 theme-index: root.theme-index;
                 tray-icon-style-index: root.tray-icon-style-index;
-                auto-profile-options: root.auto-profile-options;
                 automation-preset-options: root.automation-preset-options;
                 custom-profile-option-index: root.custom-profile-option-index;
-                profile-on-ac-index: root.profile-on-ac-index;
-                preset-on-ac-index: root.preset-on-ac-index;
-                profile-on-battery-index: root.profile-on-battery-index;
-                preset-on-battery-index: root.preset-on-battery-index;
                 app-rules: root.app-rules;
                 rule-profile-options: root.choices-display;
                 set-language(i) => { root.set-language(i); }
@@ -1248,10 +1156,6 @@ export component AppWindow inherits Window {
                 set-font-scale(i) => { root.set-font-scale(i); }
                 set-theme(i) => { root.set-theme(i); }
                 set-tray-icon-style(i) => { root.set-tray-icon-style(i); }
-                set-profile-on-ac(i) => { root.set-profile-on-ac(i); }
-                set-preset-on-ac(i) => { root.set-preset-on-ac(i); }
-                set-profile-on-battery(i) => { root.set-profile-on-battery(i); }
-                set-preset-on-battery(i) => { root.set-preset-on-battery(i); }
                 add-app-rule(p, i, preset-i) => { root.add-app-rule(p, i, preset-i); }
                 remove-app-rule(i) => { root.remove-app-rule(i); }
                 auto-update: root.auto-update;
@@ -1470,17 +1374,6 @@ export component AppWindow inherits Window {
     // declaration-order z-stacking puts them ABOVE the nav rail and page
     // content. Placed before the tooltip overlay so the tooltip still
     // outranks a modal (rare, but correct).
-    restart-compositor-dialog := RestartCompositorDialog {
-        t: root.t;
-        shown: root.compositor-restart-shown;
-        width: root.width;
-        height: root.height;
-        confirm => {
-            root.compositor-restart-shown = false;
-            root.confirm-restart-compositor();
-        }
-        cancel => { root.compositor-restart-shown = false; }
-    }
     dgpu-consumers-dialog := DgpuConsumersDialog {
         t: root.t;
         shown: root.dgpu-consumers-dialog-shown;

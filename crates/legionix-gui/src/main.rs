@@ -627,7 +627,8 @@ mod layout_tests {
                 temperature: "44".into(),
                 capacity: "812 GiB / 1.8 TiB".into(),
                 capacity_frac: 0.44,
-                io: "125 MiB/s / 16 MiB/s".into(),
+                read_rate: "125 MiB/s".into(),
+                write_rate: "16 MiB/s".into(),
                 utilization: "24".into(),
                 utilization_frac: 0.24,
                 temperature_frac: 0.44,
@@ -637,7 +638,8 @@ mod layout_tests {
                 temperature: "61".into(),
                 capacity: "—".into(),
                 capacity_frac: -1.0,
-                io: "— / —".into(),
+                read_rate: "—".into(),
+                write_rate: "—".into(),
                 utilization: "—".into(),
                 utilization_frac: -1.0,
                 temperature_frac: 0.61,
@@ -854,8 +856,10 @@ mod layout_tests {
             ElementHandle::find_by_element_id(app, "DashboardTelemetry::system-metric").collect();
         let mut gpu_cards: Vec<_> =
             ElementHandle::find_by_element_id(app, "DashboardTelemetry::gpu-card").collect();
-        let mut storage_cards: Vec<_> =
-            ElementHandle::find_by_element_id(app, "DashboardTelemetry::storage-card").collect();
+        let storage_card =
+            ElementHandle::find_by_element_id(app, "DashboardTelemetry::storage-card")
+                .next()
+                .expect("Dashboard did not expose the Storage domain card");
         gpu_cards.sort_by(|left, right| {
             left.absolute_position()
                 .x
@@ -866,26 +870,8 @@ mod layout_tests {
             2,
             "shared dashboard columns require the two GPU fixture cards for {case:?}"
         );
-        storage_cards.sort_by(|left, right| {
-            left.absolute_position()
-                .x
-                .total_cmp(&right.absolute_position().x)
-        });
-        assert_eq!(
-            storage_cards.len(),
-            2,
-            "dashboard must render the two storage fixture cards for {case:?}"
-        );
-
-        let left_cards = [
-            &cpu,
-            &gpu_cards[0],
-            &ram_power_group,
-            &ram,
-            &power,
-            &storage_cards[0],
-        ];
-        let right_cards = [&cooling, &gpu_cards[1], &system, &storage_cards[1]];
+        let left_cards = [&cpu, &gpu_cards[0], &ram_power_group, &ram, &power];
+        let right_cards = [&cooling, &gpu_cards[1], &system];
         let left_position = left_cards[0].absolute_position();
         let left_size = left_cards[0].size();
         let right_position = right_cards[0].absolute_position();
@@ -947,27 +933,95 @@ mod layout_tests {
                 <= 0.5,
             "System card must span the full RAM/Power group height for {case:?}"
         );
-        let storage_left_position = storage_cards[0].absolute_position();
-        let storage_right_position = storage_cards[1].absolute_position();
-        let storage_left_size = storage_cards[0].size();
-        let storage_right_size = storage_cards[1].size();
+        let storage_position = storage_card.absolute_position();
+        let storage_size = storage_card.size();
         assert!(
-            storage_left_position.y >= group_position.y + group_size.height
-                && (storage_left_position.y - storage_right_position.y).abs() <= 0.5
-                && (storage_left_size.height - storage_right_size.height).abs() <= 0.5,
-            "Storage cards must form one equal adaptive telemetry row for {case:?}"
+            storage_position.y >= group_position.y + group_size.height
+                && (storage_position.x - left_position.x).abs() <= 0.5
+                && (storage_position.x + storage_size.width
+                    - (right_position.x + right_size.width))
+                    .abs()
+                    <= 0.5,
+            "Storage must be one full-width domain card below the telemetry columns for {case:?}"
+        );
+
+        let mut storage_entries: Vec<_> =
+            ElementHandle::find_by_element_id(app, "StorageTelemetryCard::storage-entry").collect();
+        storage_entries.sort_by(|left, right| {
+            left.absolute_position()
+                .y
+                .total_cmp(&right.absolute_position().y)
+        });
+        assert_eq!(
+            storage_entries.len(),
+            dashboard_storage_fixture().len(),
+            "one Storage card must render every dynamic drive entry for {case:?}"
+        );
+        for pair in storage_entries.windows(2) {
+            let previous_position = pair[0].absolute_position();
+            let previous_size = pair[0].size();
+            let next_position = pair[1].absolute_position();
+            assert!(
+                next_position.y >= previous_position.y + previous_size.height - 0.5,
+                "dynamic Storage entries overlap instead of stacking for {case:?}"
+            );
+        }
+        let separators =
+            ElementHandle::find_by_element_id(app, "StorageTelemetryCard::storage-separator")
+                .collect::<Vec<_>>();
+        assert_eq!(
+            separators.len(),
+            storage_entries.len().saturating_sub(1),
+            "Storage drive entries must be separated inside the shared card for {case:?}"
         );
 
         for metric_id in [
             "StorageTelemetryCard::capacity-meter",
             "StorageTelemetryCard::utilization-meter",
+            "StorageTelemetryCard::temperature-meter",
             "StorageTelemetryCard::io-meter",
         ] {
             let metrics = ElementHandle::find_by_element_id(app, metric_id).collect::<Vec<_>>();
             assert_eq!(
                 metrics.len(),
-                storage_cards.len(),
-                "every storage card must expose {metric_id} for {case:?}"
+                storage_entries.len(),
+                "every storage entry must expose {metric_id} for {case:?}"
+            );
+        }
+        let mut capacity_meters: Vec<_> =
+            ElementHandle::find_by_element_id(app, "StorageTelemetryCard::capacity-meter")
+                .collect();
+        let mut utilization_meters: Vec<_> =
+            ElementHandle::find_by_element_id(app, "StorageTelemetryCard::utilization-meter")
+                .collect();
+        let mut temperature_meters: Vec<_> =
+            ElementHandle::find_by_element_id(app, "StorageTelemetryCard::temperature-meter")
+                .collect();
+        let mut io_meters: Vec<_> =
+            ElementHandle::find_by_element_id(app, "StorageTelemetryCard::io-meter").collect();
+        for meters in [
+            &mut capacity_meters,
+            &mut utilization_meters,
+            &mut temperature_meters,
+            &mut io_meters,
+        ] {
+            meters.sort_by(|left, right| {
+                left.absolute_position()
+                    .y
+                    .total_cmp(&right.absolute_position().y)
+            });
+        }
+        for (((capacity, utilization), temperature), io) in capacity_meters
+            .iter()
+            .zip(utilization_meters)
+            .zip(temperature_meters)
+            .zip(io_meters)
+        {
+            assert!(
+                capacity.absolute_position().y < utilization.absolute_position().y
+                    && utilization.absolute_position().y < temperature.absolute_position().y
+                    && temperature.absolute_position().y < io.absolute_position().y,
+                "Storage metrics must stay capacity, utilization, temperature, then I/O for {case:?}"
             );
         }
         system_metrics.sort_by(|left, right| {
@@ -1514,6 +1568,90 @@ mod layout_tests {
     }
 
     #[test]
+    fn graphics_consumer_actions_share_geometry_across_locales() {
+        use std::{cell::Cell, rc::Rc};
+
+        i_slint_backend_testing::init_no_event_loop();
+        for lang in [Lang::En, Lang::Uk] {
+            let app = AppWindow::new().expect("create headless AppWindow");
+            let text = strings::ui_text(lang);
+            let view_label = text.dgpu_view_holders.to_string();
+            let close_label = text.dgpu_close_all.to_string();
+            app.set_t(text);
+            app.set_text_scale(1.4);
+            app.set_page(5);
+            app.set_gpu_state_available(true);
+            app.set_has_dgpu(true);
+            app.set_has_dgpu_consumers(true);
+            app.set_dgpu_consumers_text(
+                "Browser, video editor, compute worker, and a long localized application name"
+                    .into(),
+            );
+            app.window().set_size(PhysicalSize::new(780, 1_200));
+
+            let opened = Rc::new(Cell::new(0_u32));
+            let opened_from_callback = Rc::clone(&opened);
+            app.on_open_dgpu_consumers_dialog(move || {
+                opened_from_callback.set(opened_from_callback.get() + 1);
+            });
+
+            app.show().expect("show headless Graphics page");
+            for _ in 0..4 {
+                slint::platform::update_timers_and_animations();
+            }
+
+            let view = ElementHandle::find_by_accessible_label(&app, &view_label)
+                .find(|element| {
+                    element.accessible_role()
+                        == Some(i_slint_backend_testing::AccessibleRole::Button)
+                })
+                .unwrap_or_else(|| panic!("missing Graphics view action for {lang:?}"));
+            let close = ElementHandle::find_by_accessible_label(&app, &close_label)
+                .find(|element| {
+                    element.accessible_role()
+                        == Some(i_slint_backend_testing::AccessibleRole::Button)
+                })
+                .unwrap_or_else(|| panic!("missing Graphics force-close action for {lang:?}"));
+            let view_position = view.absolute_position();
+            let close_position = close.absolute_position();
+            let view_size = view.size();
+            let close_size = close.size();
+            assert!(
+                (view_size.width - close_size.width).abs() <= 0.5
+                    && (view_size.height - close_size.height).abs() <= 0.5,
+                "Graphics actions must retain equal geometry for {lang:?}: view=({view_position:?}, {view_size:?}), close=({close_position:?}, {close_size:?})"
+            );
+            let same_row = (view_position.y - close_position.y).abs() <= 0.5;
+            assert!(
+                if same_row {
+                    view_position.x + view_size.width <= close_position.x + 0.5
+                } else {
+                    (view_position.x - close_position.x).abs() <= 0.5
+                        && view_position.y + view_size.height <= close_position.y + 0.5
+                },
+                "Graphics actions must be equal-width siblings in a row or a source-ordered full-width stack for {lang:?}: view=({view_position:?}, {view_size:?}), close=({close_position:?}, {close_size:?})"
+            );
+            assert_element_horizontally_bounded(&app, &view_label, 780.0);
+            assert_element_horizontally_bounded(&app, &close_label, 780.0);
+
+            view.invoke_accessible_default_action();
+            assert!(app.get_dgpu_consumers_dialog_shown());
+            assert!(!app.get_dgpu_close_all_confirming());
+            assert_eq!(opened.get(), 1, "view action callback was not preserved");
+            app.set_dgpu_consumers_dialog_shown(false);
+            app.set_dgpu_consumers_dialog_loading(false);
+            close.invoke_accessible_default_action();
+            assert!(app.get_dgpu_consumers_dialog_shown());
+            assert!(app.get_dgpu_close_all_confirming());
+            assert_eq!(
+                opened.get(),
+                2,
+                "force-close refresh callback was not preserved"
+            );
+        }
+    }
+
+    #[test]
     fn graphics_recovery_replaces_mode_selector_and_keeps_ukrainian_section_order() {
         use std::{cell::Cell, rc::Rc};
 
@@ -1602,6 +1740,39 @@ mod layout_tests {
             "recovery action must disable while discrete graphics are enabling"
         );
         assert_element_horizontally_bounded(&app, recovery_label, 780.0);
+    }
+
+    #[test]
+    fn stale_output_state_remains_advisory_only() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = AppWindow::new().expect("create headless AppWindow");
+        app.set_t(strings::ui_text(Lang::En));
+        app.set_page(5);
+        app.set_gpu_state_available(true);
+        app.set_bridge_available(true);
+        app.set_gpu_mode_options(ModelRc::new(VecModel::from(vec![0, 1, 2])));
+        app.set_gpu_mode_option_labels(ModelRc::new(VecModel::from(vec![
+            "Hybrid".into(),
+            "Integrated only".into(),
+            "Automatic".into(),
+        ])));
+        app.set_stale_output_holds_discrete(true);
+        app.set_gpu_advisories(ModelRc::new(VecModel::from(vec![NoticeEntry {
+            text: "A disconnected output still keeps the discrete GPU active.".into(),
+            tone: 2,
+        }])));
+        app.window().set_size(PhysicalSize::new(780, 1_000));
+        app.show().expect("show headless Graphics page");
+        for _ in 0..4 {
+            slint::platform::update_timers_and_animations();
+        }
+
+        assert!(
+            ElementHandle::find_by_accessible_label(&app, "Restart the desktop").all(|element| {
+                element.accessible_role() != Some(i_slint_backend_testing::AccessibleRole::Button)
+            }),
+            "stale-output state must remain advisory-only"
+        );
     }
 
     #[test]
@@ -1725,6 +1896,20 @@ mod layout_tests {
         for _ in 0..6 {
             slint::platform::update_timers_and_animations();
         }
+        for label in ["Режим від мережі", "Режим на батареї"] {
+            assert!(
+                ElementHandle::find_by_accessible_label(&app, label).all(|element| {
+                    element.accessible_role()
+                        != Some(i_slint_backend_testing::AccessibleRole::Combobox)
+                }),
+                "power-source automation selector remained in Settings: {label}"
+            );
+        }
+
+        app.set_page(2);
+        for _ in 0..6 {
+            slint::platform::update_timers_and_animations();
+        }
         let auto_profile_description = accessible_element(
             &app,
             "Перемикає режим при під'єднанні чи від'єднанні зарядки. Ручний вибір діє до наступної зміни живлення.",
@@ -1734,6 +1919,23 @@ mod layout_tests {
             "AC automation description became an unbounded vertical column: size={:?}",
             auto_profile_description.size()
         );
+        for label in ["Режим від мережі", "Режим на батареї"] {
+            let selectors = ElementHandle::find_by_accessible_label(&app, label)
+                .filter(|element| {
+                    element.accessible_role()
+                        == Some(i_slint_backend_testing::AccessibleRole::Combobox)
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                selectors.len(),
+                1,
+                "Power & Battery must own exactly one selector for {label}"
+            );
+            assert_element_horizontally_bounded(&app, label, 780.0);
+        }
+        assert_element_horizontally_bounded(&app, "Режим від мережі — Активний пресет", 780.0);
+
+        app.set_page(3);
         assert_element_horizontally_bounded(
             &app,
             "Доступне оновлення: v123.456.789-long-prerelease-build\nОпубліковано у дуже довгому локалізованому форматі дати для перевірки переносу",

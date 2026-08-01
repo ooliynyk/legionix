@@ -1,0 +1,26 @@
+import { Theme } from "../theme.slint";
+import { AppCard } from "app-card.slint";
+
+// A collection keeps the same card contract as AppCard. Repeated content is
+// vertical by construction; page code cannot select a horizontal row policy.
+export component CollectionCard inherits AppCard {
+}
+
+// Collection entries own vertical spacing, while CollectionSeparator owns the
+// shared rule geometry. A growing model cannot select a horizontal policy.
+export component CollectionEntry inherits VerticalLayout {
+    in property <int> item-index;
+    in property <int> item-count;
+
+    min-width: 0px;
+    padding-top: Theme.control-gap;
+    padding-bottom: root.item-index + 1 < root.item-count ? Theme.control-gap : 0px;
+    spacing: 8px;
+
+    @children
+}
+
+export component CollectionSeparator inherits Rectangle {
+    height: Theme.border-width;
+    background: Theme.border;
+}

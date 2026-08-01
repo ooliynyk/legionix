@@ -2,23 +2,93 @@
 // card container and a vertically-centred icon wrapper for action rows.
 import { Theme } from "../theme.slint";
 import { Icon } from "icon.slint";
+import { SectionCard } from "section-card.slint";
+import { SettingsNotice } from "settings-notice.slint";
+import { Switch } from "std-widgets.slint";
 
 // Full-width quick-action card container.
-export component QuickActionCard inherits Rectangle {
-    background: Theme.bg-card;
-    border-radius: 10px;
-
-    @children
-}
+export component QuickActionCard inherits SectionCard { }
 
 // Centred icon wrapper for use as a direct child of HorizontalLayout: centres
 // the fixed-size Icon vertically within a taller row.
 export component CenteredIcon inherits VerticalLayout {
     in property <image> source;
     in property <color> tint;
-    in property <length> size: 18px;
+    in property <length> size: Theme.font-nav-glyph;
 
     alignment: center;
     horizontal-stretch: 0;
     Icon { source: root.source; tint: root.tint; size: root.size; }
+}
+
+// Complete quick-toggle card. It keeps switch sizing and dynamic copy inside
+// the reusable component, including the unavailable-capability notice.
+export component QuickToggleCard inherits QuickActionCard {
+    in property <image> icon-source;
+    in property <string> title;
+    in property <string> description;
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    in property <string> notice;
+    callback toggled(bool);
+
+    accessible-role: region;
+    accessible-label: root.title;
+
+    content := VerticalLayout {
+        padding: Theme.card-padding;
+        spacing: Theme.control-gap;
+
+        HorizontalLayout {
+            spacing: Theme.control-gap;
+
+            CenteredIcon {
+                source: root.icon-source;
+                tint: Theme.text-secondary;
+            }
+
+            VerticalLayout {
+                min-width: 0px;
+                spacing: Theme.border-width * 2;
+                alignment: center;
+                horizontal-stretch: 1;
+
+                Text {
+                    min-width: 0px;
+                    text: root.title;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-body;
+                    font-weight: 500;
+                    overflow: elide;
+                }
+
+                if root.description != "" : Text {
+                    min-width: 0px;
+                    text: root.description;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                    overflow: elide;
+                    max-height: Theme.settings-description-max-height;
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+
+                Switch {
+                    accessible-label: root.title;
+                    checked: root.enabled && root.checked;
+                    enabled: root.enabled;
+                    toggled => { root.toggled(self.checked); }
+                }
+            }
+        }
+
+        if root.notice != "" : SettingsNotice {
+            text: root.notice;
+            tone: 2;
+        }
+    }
 }

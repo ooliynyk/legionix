@@ -1,0 +1,83 @@
+import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
+
+// Shared card chrome and identity header. Pages own only the available width;
+// padding, radius and header containment remain part of this component.
+export component AppCard inherits Rectangle {
+    in property <image> icon-source;
+    in property <string> title;
+    in property <string> subtitle: "";
+    in property <string> badge: "";
+
+    accessible-role: region;
+    accessible-label: root.subtitle == "" ? root.title : root.title + ", " + root.subtitle;
+    background: Theme.bg-card;
+    border-radius: Theme.card-radius;
+    min-width: 0px;
+    min-height: card-content.preferred-height;
+
+    card-content := VerticalLayout {
+        min-width: 0px;
+        padding: Theme.card-padding;
+        spacing: 8px;
+
+        VerticalLayout {
+            min-width: 0px;
+            spacing: 3px;
+            HorizontalLayout {
+                min-width: 0px;
+                spacing: 8px;
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+                    Icon {
+                        source: root.icon-source;
+                        tint: Theme.text-secondary;
+                        size: 16px;
+                    }
+                }
+                Text {
+                    min-width: 0px;
+                    text: root.title;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-nav;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                if root.badge != "" : Rectangle {
+                    height: Theme.success-badge-height;
+                    border-width: Theme.border-width;
+                    border-color: Theme.text-success;
+                    border-radius: Theme.success-badge-height / 2;
+                    background: Theme.settings-success-bg;
+                    HorizontalLayout {
+                        padding-left: Theme.success-badge-padding;
+                        padding-right: Theme.success-badge-padding;
+                        Text {
+                            min-width: 0px;
+                            text: root.badge;
+                            color: Theme.text-success;
+                            font-size: Theme.font-small;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+            if root.subtitle != "" : Text {
+                min-width: 0px;
+                text: root.subtitle;
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                vertical-alignment: center;
+                overflow: elide;
+                accessible-label: root.subtitle;
+            }
+        }
+
+        @children
+    }
+}

@@ -1,0 +1,59 @@
+import { Theme } from "../theme.slint";
+import { SectionCard } from "section-card.slint";
+
+// Label, supporting copy, and a trailing form control on the shared card
+// grid. The label column is deliberately shrinkable so controls keep their
+// usable size while translated text elides or wraps inside the card.
+export component FormRow inherits SectionCard {
+    in property <string> title;
+    in property <string> description;
+    in property <bool> show-rail: false;
+
+    accessible-role: region;
+    accessible-label: root.title;
+    min-height: max(
+        Theme.control-height + Theme.card-padding * 2,
+        row-layout.preferred-height,
+    );
+
+    if root.show-rail : Rectangle {
+        x: 0px;
+        y: Theme.card-radius;
+        width: Theme.border-width * 3;
+        height: max(0px, parent.height - Theme.card-radius * 2);
+        border-radius: Theme.card-radius / 6;
+        background: Theme.settings-row-rail;
+    }
+
+    row-layout := HorizontalLayout {
+        padding: Theme.card-padding;
+        spacing: Theme.control-gap;
+
+        VerticalLayout {
+            min-width: 0px;
+            spacing: Theme.border-width * 2;
+            alignment: center;
+            horizontal-stretch: 1;
+
+            Text {
+                min-width: 0px;
+                text: root.title;
+                color: Theme.text-primary;
+                font-size: Theme.font-nav;
+                overflow: elide;
+            }
+
+            if root.description != "" : Text {
+                min-width: 0px;
+                text: root.description;
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+                overflow: elide;
+                max-height: Theme.settings-description-max-height;
+            }
+        }
+
+        @children
+    }
+}

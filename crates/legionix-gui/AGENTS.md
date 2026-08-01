@@ -24,9 +24,20 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
 - Settings owns one page-level `ScrollView` with a `VerticalLayout` viewport;
   tab components must not be direct conditional children of the scroll view,
   and switching tabs resets the document offset to the top.
+- Power & Battery owns both charge-policy controls and AC/battery automatic
+  profile targets. Settings may configure application-triggered rules, but
+  must not duplicate the power-source selectors.
 - Branded selectors shared by Dashboard and Appearance use
   `components/solid-dropdown.slint`. Long fixed catalogs use its bounded
   palette; do not replace them with an unbounded platform ComboBox.
+- Shared UI foundations live in `components/`: `AppButton`/`ActionGroup`,
+  `AppSelect`, `AppCard`/`CollectionCard`/`MetricRow`,
+  `SectionCard`/`FormRow`/`SettingsRow`, `DialogFrame`/`DialogShell`, and
+  `SegmentedTabs`. A page chooses a documented variant or supplies content;
+  it must not reimplement shared chrome, pass arbitrary control dimensions,
+  or introduce a second button, selector, card, tab, collection or modal
+  system. Purpose-built interaction geometry (for example the fan chart) is
+  the narrow exception and remains tokenized.
 - Global action feedback is a short-lived content toast below the header at
   the top right, away from bottom-page actions. Clicking its message body
   copies the complete, unelided message; its only separate control dismisses
@@ -62,6 +73,12 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
 - **Tokens only**: pages/components take colors, spacing, radii and font
   sizes from `theme.slint`. No hardcoded hex/px values in pages — a new
   visual value starts life as a token.
+- **Foundation owns geometry**: standard controls expose safe variant,
+  content and width-policy APIs, not caller-provided pixel geometry. Dynamic
+  collections are vertical by construction. Action groups use equal widths or
+  a full-width stack; dialogs use a documented frame variant. A new local
+  control is allowed only when its interaction cannot be represented by the
+  foundation, with that reason recorded beside the component.
 - **Dark/light**: both palettes live in `theme.slint`, switched by the
   portal-driven preference. A new color is added to both palettes at once.
 - **Text never overflows**: any `Text` whose content is dynamic (i18n,

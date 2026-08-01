@@ -1,5 +1,11 @@
 # Handoff — GPU modes, compositor lifecycle, dGPU power (2026-07-31)
 
+> **Superseded safety decision (2026-08-01):** Legionix must never restart,
+> signal, or otherwise replace a compositor, display manager, or user session.
+> The related UI, D-Bus wiring, and SIGTERM implementation were removed.  The
+> measurements below remain historical evidence only; they are not a supported
+> recovery path or a future implementation plan.
+
 Written at the end of a long session on 82Y5/MACN38WW, CachyOS, kernel
 7.1.2-3-cachyos, NVIDIA open 610.43.02, KDE Plasma 6.7.2 Wayland, SDDM.
 Everything here is committed and pushed; `main` is at the `0.4.23` release.

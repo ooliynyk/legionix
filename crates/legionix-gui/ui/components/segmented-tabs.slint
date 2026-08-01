@@ -1,0 +1,226 @@
+import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
+
+// A compact semantic tab list for two or more caller-owned labels. The
+// selected index is controlled state; activation updates it and then reports
+// the same index so callers can switch their corresponding tab panel.
+export component SegmentedTabs inherits Rectangle {
+    in property <[string]> labels;
+    // Callers may pair a leading icon with each label. An empty model keeps
+    // the original text-only presentation used by the dGPU consumers dialog.
+    in property <[image]> icons: [];
+    in-out property <int> selected-index: 0;
+    callback selected(int);
+
+    private property <int> safe-selected-index:
+        Math.max(0, Math.min(root.selected-index, root.labels.length - 1));
+    private property <length> segment-gap: Theme.control-gap / 2;
+    private property <length> segment-width: root.labels.length > 0
+        ? max(
+            0px,
+            (root.width - root.segment-gap * 2
+                - root.segment-gap * (root.labels.length - 1))
+                / root.labels.length,
+        )
+        : 0px;
+    private property <length> icon-box-size: Theme.control-height * 2 / 3;
+    private property <length> icon-size:
+        min(Theme.font-nav-glyph, root.icon-box-size * 3 / 4);
+    private property <length> label-horizontal-room-with-icon:
+        max(0px, root.segment-width - root.icon-box-size - root.segment-gap * 3);
+    private property <length> label-horizontal-room-without-icon:
+        max(0px, root.segment-width - root.segment-gap * 2);
+
+    // Geometry remains observable for semantic/headless layout regression
+    // tests without callers reaching into the repeated tab delegates.
+    out property <bool> first-label-fits: root.labels.length < 1
+        || first-label-measure.preferred-width
+            <= (root.icons.length > 0
+                ? root.label-horizontal-room-with-icon
+                : root.label-horizontal-room-without-icon);
+    out property <bool> second-label-fits: root.labels.length < 2
+        || second-label-measure.preferred-width
+            <= (root.icons.length > 1
+                ? root.label-horizontal-room-with-icon
+                : root.label-horizontal-room-without-icon);
+    out property <bool> icons-centered: root.icons.length == 0
+        || root.icon-box-size <= root.preferred-height - root.segment-gap * 2;
+    out property <length> first-segment-right:
+        root.labels.length > 0 ? root.segment-gap + root.segment-width : 0px;
+    out property <length> second-segment-x:
+        root.labels.length > 1
+            ? root.segment-gap * 2 + root.segment-width
+            : 0px;
+    out property <length> second-segment-right:
+        root.labels.length > 1
+            ? root.segment-gap * 2 + root.segment-width * 2
+            : 0px;
+
+    min-width: 0px;
+    min-height: Theme.control-height + Theme.control-gap;
+    preferred-height: Theme.control-height + Theme.control-gap;
+    border-radius: Theme.card-radius * 2 / 3;
+    border-width: Theme.border-width;
+    border-color: Theme.border;
+    background: Theme.settings-tabs-bg;
+    forward-focus: tabs-focus;
+
+    accessible-role: tab-list;
+    accessible-orientation: Orientation.horizontal;
+    accessible-item-count: root.labels.length;
+    accessible-delegate-focus: tabs-focus.has-focus
+        ? tabs-focus.focused-index
+        : root.safe-selected-index;
+
+    function activate(index: int) {
+        if (index >= 0 && index < root.labels.length) {
+            root.selected-index = index;
+            root.selected(index);
+        }
+    }
+
+    changed selected-index => {
+        if (!tabs-focus.has-focus) {
+            tabs-focus.focused-index = root.safe-selected-index;
+        }
+    }
+
+    first-label-measure := Text {
+        visible: false;
+        text: root.labels.length > 0 ? root.labels[0] : "";
+        font-size: Theme.font-body;
+        font-weight: 700;
+    }
+
+    second-label-measure := Text {
+        visible: false;
+        text: root.labels.length > 1 ? root.labels[1] : "";
+        font-size: Theme.font-body;
+        font-weight: 700;
+    }
+
+    tabs-focus := FocusScope {
+        property <int> focused-index: root.safe-selected-index;
+
+        x: 0px;
+        width: 0px;
+
+        key-pressed(event) => {
+            if (event.text == Key.LeftArrow) {
+                self.focused-index = self.focused-index > 0
+                    ? self.focused-index - 1
+                    : Math.max(root.labels.length - 1, 0);
+                return accept;
+            }
+            if (event.text == Key.RightArrow) {
+                self.focused-index = self.focused-index + 1 < root.labels.length
+                    ? self.focused-index + 1
+                    : 0;
+                return accept;
+            }
+            if (event.text == Key.Home) {
+                self.focused-index = 0;
+                return accept;
+            }
+            if (event.text == Key.End) {
+                self.focused-index = Math.max(root.labels.length - 1, 0);
+                return accept;
+            }
+            if (event.text == Key.Return || event.text == "\n") {
+                root.activate(self.focused-index);
+                return accept;
+            }
+            return reject;
+        }
+
+        key-released(event) => {
+            if (event.text == " ") {
+                root.activate(self.focused-index);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    HorizontalLayout {
+        padding: root.segment-gap;
+        spacing: root.segment-gap;
+
+        for label[index] in root.labels : segment := Rectangle {
+            min-width: 0px;
+            horizontal-stretch: 1;
+            border-radius: Theme.card-radius / 2;
+            border-width: index == root.safe-selected-index
+                ? Theme.border-width
+                : 0px;
+            border-color: Theme.border;
+            background: index == root.safe-selected-index
+                ? Theme.bg-hover
+                : (tab-touch.has-hover ? Theme.bg-hover-alt : transparent);
+
+            accessible-role: tab;
+            accessible-label: label;
+            accessible-item-index: index;
+            accessible-item-selectable: true;
+            accessible-item-selected: index == root.safe-selected-index;
+            accessible-action-default => {
+                tabs-focus.focused-index = index;
+                root.activate(index);
+            }
+
+            if index < root.icons.length : tab-icon := Rectangle {
+                x: root.segment-gap;
+                y: (parent.height - self.height) / 2;
+                width: root.icon-box-size;
+                height: root.icon-box-size;
+                border-radius: Theme.card-radius / 2;
+                background: index == root.safe-selected-index
+                    ? Theme.settings-tab-icon-bg
+                    : transparent;
+
+                Icon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    source: root.icons[index];
+                    tint: index == root.safe-selected-index
+                        ? Theme.accent
+                        : Theme.text-secondary;
+                    size: root.icon-size;
+                }
+            }
+
+            tab-label := Text {
+                x: index < root.icons.length
+                    ? root.segment-gap * 2 + root.icon-box-size
+                    : root.segment-gap;
+                width: max(0px, parent.width - self.x - root.segment-gap);
+                text: label;
+                color: index == root.safe-selected-index
+                    ? Theme.text-primary
+                    : Theme.text-secondary;
+                font-size: Theme.font-body;
+                font-weight: index == root.safe-selected-index ? 700 : 500;
+                horizontal-alignment: index < root.icons.length ? left : center;
+                vertical-alignment: center;
+                overflow: elide;
+                accessible-role: none;
+            }
+
+            tab-touch := TouchArea {
+                accessible-role: none;
+                mouse-cursor: pointer;
+                clicked => {
+                    tabs-focus.focused-index = index;
+                    tabs-focus.focus();
+                    root.activate(index);
+                }
+            }
+
+            if tabs-focus.has-focus && index == tabs-focus.focused-index : Rectangle {
+                border-radius: parent.border-radius;
+                border-width: Theme.border-width * 2;
+                border-color: Theme.accent;
+            }
+        }
+    }
+}

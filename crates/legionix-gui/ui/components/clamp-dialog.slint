@@ -1,6 +1,6 @@
 import { UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
-import { DialogActionGroup } from "dialog-action-group.slint";
+import { DialogShell } from "dialog-shell.slint";
 
 // Confirmation shown when the user clicks "Apply changes" while at least one
 // slider setpoint lies outside the firmware [min..max]. Explains that those
@@ -13,56 +13,25 @@ export component ClampDialog inherits Rectangle {
     callback apply-only;
     callback apply-save;
     callback cancel;
-    out property <bool> layout-ok:
-        dialog-card.x >= 0px
-        && dialog-card.y >= 0px
-        && dialog-card.x + dialog-card.width <= root.width
-        && dialog-card.y + dialog-card.height <= root.height;
+    out property <bool> layout-ok: shell.layout-ok;
 
-    visible: root.shown;
-    background: #00000090;
+    shell := DialogShell {
+        shown: root.shown;
+        title: root.t.clamp-title;
+        first-text: root.t.preset-cancel;
+        second-text: root.t.clamp-apply-only;
+        primary-text: root.t.clamp-apply-save;
+        primary-enabled: root.preset-name != "";
+        first => { root.cancel(); }
+        second => { root.apply-only(); }
+        primary => { root.apply-save(); }
 
-    dialog-card := Rectangle {
-        width: min(620px, parent.width - 48px);
-        height: dialog-content.preferred-height + 40px;
-        border-radius: 12px;
-        background: Theme.bg-card;
-        border-width: 1px;
-        border-color: Theme.border;
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        drop-shadow-blur: 20px;
-        drop-shadow-color: #000000a0;
-
-        dialog-content := VerticalLayout {
-            x: 20px;
-            y: 20px;
-            width: parent.width - 40px;
-            spacing: 12px;
-
-            Text {
-                text: root.t.clamp-title;
-                color: Theme.text-primary;
-                font-size: Theme.font-heading;
-                font-weight: 600;
-                wrap: word-wrap;
-            }
-            Text {
-                text: root.t.clamp-message;
-                color: Theme.text-secondary;
-                font-size: Theme.font-body;
-                wrap: word-wrap;
-            }
-            Rectangle { height: 8px; }
-            DialogActionGroup {
-                first-text: root.t.preset-cancel;
-                second-text: root.t.clamp-apply-only;
-                primary-text: root.t.clamp-apply-save;
-                primary-enabled: root.preset-name != "";
-                first => { root.cancel(); }
-                second => { root.apply-only(); }
-                primary => { root.apply-save(); }
-            }
+        Text {
+            min-width: 0px;
+            text: root.t.clamp-message;
+            color: Theme.text-secondary;
+            font-size: Theme.font-body;
+            wrap: word-wrap;
         }
     }
 }
