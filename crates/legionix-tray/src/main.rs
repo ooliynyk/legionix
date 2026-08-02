@@ -30,10 +30,7 @@ use legionix_core::firmware::events::{EventSource, FirmwareEvent};
 use legionix_core::i18n::Lang;
 use legionix_core::t;
 use legionix_core::{
-    GuiConfig, attributes,
-    gui_config::ProfileTarget,
-    preset,
-    profile::{ProfileInterface, allows_attribute_writes},
+    GuiConfig, attributes, gui_config::ProfileTarget, preset, profile::allows_attribute_writes,
     sensors,
 };
 
@@ -509,6 +506,26 @@ impl PowerAutomation {
         changed
     }
 
+    /// Consume an AC sample only while the daemon supplied the profile
+    /// observation that makes a transition actionable.  Advancing
+    /// `observed` from a telemetry-only sample would otherwise lose an edge
+    /// that occurred during a transient typed-API outage: once the daemon
+    /// recovers, the next identical sample would look like a baseline rather
+    /// than the transition that still needs applying.
+    fn observe_authoritative(
+        &mut self,
+        profile_state_available: bool,
+        ac: bool,
+        config: &GuiConfig,
+        choices: &[String],
+    ) -> bool {
+        if profile_state_available {
+            self.observe(ac, config, choices)
+        } else {
+            false
+        }
+    }
+
     /// Arm the power transition behind the profile that was visible before
     /// the AC edge. The firmware owns the first profile change; Legionix must
     /// not overwrite it with a fixed sleep-based guess.
@@ -849,14 +866,30 @@ fn profile_state_outcome(
 }
 
 fn failure_outcome_for(profile: &str) -> automation::SwitchOutcome {
-    let landed = ProfileInterface::discover()
-        .and_then(|interface| interface.current())
-        .is_ok_and(|current| current == profile);
-    if landed {
+    // Do not turn a failed daemon command into a direct sysfs/WMI read. The
+    // daemon remains the single authority even while we determine whether a
+    // profile-only outcome was observed.
+    let observed = platform_profile_state().ok().map(|(current, _)| current);
+    profile_outcome_from_observation(profile, observed.as_deref())
+}
+
+fn profile_outcome_from_observation(
+    requested: &str,
+    observed: Option<&str>,
+) -> automation::SwitchOutcome {
+    if observed == Some(requested) {
         automation::SwitchOutcome::ProfileOnly
     } else {
         automation::SwitchOutcome::Failed
     }
+}
+
+/// Read the profile state through the typed daemon boundary. Callers must
+/// preserve their safe unknown state on failure; falling back to a local
+/// platform read would make the tray a second hardware authority.
+fn platform_profile_state() -> Result<(String, Vec<String>), legionix_client::ClientError> {
+    let response = legionix_client::connect_typed()?.platform_profile_state()?;
+    Ok((response.snapshot.active, response.snapshot.choices))
 }
 
 fn switch_profile(request: &SwitchRequest) -> automation::SwitchOutcome {
@@ -1259,12 +1292,16 @@ fn main() {
             }
             let tick_epoch = manual_epoch.load(Ordering::Acquire);
             let snap = tray_sample();
-            let (profile, choices) = match ProfileInterface::discover() {
-                Ok(iface) => (
-                    iface.current().unwrap_or_else(|_| "?".into()),
-                    iface.choices.clone(),
-                ),
-                Err(_) => ("?".into(), vec![]),
+            let (profile, choices, profile_state_available) = match platform_profile_state() {
+                Ok((profile, choices)) => (profile, choices, true),
+                Err(error) => {
+                    // An unavailable or incompatible daemon never grants a
+                    // local hardware fallback. Unknown state safely disables
+                    // profile automation until the authoritative endpoint is
+                    // available again.
+                    log::trace!("tray: typed platform-profile state unavailable: {error}");
+                    ("?".into(), vec![], false)
+                }
             };
             // A driver-backed sysfs notification is the fast path. Several
             // firmware changes can arrive before this tray pass, so consume
@@ -1512,7 +1549,8 @@ fn main() {
             // An engaged app rule outranks it: the AC target then becomes
             // the rule's revert profile instead of an immediate switch.
             if automation_ready && let Some(ac) = snap.ac_online {
-                if power_auto.observe(ac, &config, &choices) {
+                if power_auto.observe_authoritative(profile_state_available, ac, &config, &choices)
+                {
                     power_epoch.fetch_add(1, Ordering::AcqRel);
                     power_auto.wait_for_firmware_profile(
                         last_profile_snapshot.as_deref().unwrap_or(&profile),
@@ -1646,8 +1684,9 @@ mod tests {
     use super::{
         GuiConfig, PowerAutomation, ProfileTarget, RequestKind, SwitchRequest,
         active_custom_target_from, automatic_request_is_stale, available_preset_attrs,
-        profile_state_outcome, startup_target_satisfied, tray_fan_display_label,
-        tray_open_menu_label, tray_preset_menu_label, tray_profile_menu_label, tray_stats_line,
+        profile_outcome_from_observation, profile_state_outcome, startup_target_satisfied,
+        tray_fan_display_label, tray_open_menu_label, tray_preset_menu_label,
+        tray_profile_menu_label, tray_stats_line,
     };
     use crate::automation::SwitchOutcome;
     use legionix_core::attributes::Attribute;
@@ -1826,6 +1865,22 @@ mod tests {
     }
 
     #[test]
+    fn missing_authoritative_profile_observation_fails_closed() {
+        assert_eq!(
+            profile_outcome_from_observation("performance", Some("performance")),
+            SwitchOutcome::ProfileOnly
+        );
+        assert_eq!(
+            profile_outcome_from_observation("performance", Some("balanced")),
+            SwitchOutcome::Failed
+        );
+        assert_eq!(
+            profile_outcome_from_observation("performance", None),
+            SwitchOutcome::Failed
+        );
+    }
+
+    #[test]
     fn custom_preset_payload_omits_temporarily_unavailable_tunables() {
         let stored = BTreeMap::from([("ppt_pl1_spl".into(), 45), ("gpu_nv_ppab".into(), 25)]);
         let live = vec![Attribute {
@@ -1918,6 +1973,28 @@ mod tests {
         );
         automation.manual_override(None);
         assert_eq!(automation.request("low-power", 10), None);
+    }
+
+    #[test]
+    fn typed_profile_outage_does_not_consume_an_ac_edge() {
+        let choices = ["low-power", "balanced", "performance"]
+            .map(String::from)
+            .to_vec();
+        let mut automation = PowerAutomation::default();
+        let config = config();
+
+        // Establish an authoritative baseline on AC.  The cable is then
+        // removed while the typed daemon endpoint is unavailable.  That
+        // telemetry sample must not advance `observed`, otherwise recovery
+        // would treat the battery sample as an initial baseline and silently
+        // drop the configured battery transition.
+        assert!(!automation.observe_authoritative(true, true, &config, &choices));
+        assert!(!automation.observe_authoritative(false, false, &config, &[]));
+        assert!(automation.observe_authoritative(true, false, &config, &choices));
+        assert_eq!(
+            power_request(&mut automation, "balanced", 1),
+            Some(ProfileTarget::new("low-power", ""))
+        );
     }
 
     #[test]

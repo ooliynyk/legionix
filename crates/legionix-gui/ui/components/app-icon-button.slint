@@ -1,6 +1,7 @@
 import { Theme } from "../theme.slint";
 import { Tooltip } from "../tooltip.slint";
 import { Icon } from "icon.slint";
+import { InteractionGate } from "interaction-gate.slint";
 
 export enum AppIconButtonStyle { quiet, outlined, attention }
 export enum AppIconButtonSize { compact, standard }
@@ -11,7 +12,15 @@ export component AppIconButton inherits Rectangle {
     in property <image> source;
     in property <color> tint: Theme.text-secondary;
     in property <string> label;
+    // Stable semantic identity and disclosure state are optional foundation
+    // inputs. Popup triggers use them instead of reimplementing accessibility
+    // behavior at each call site.
+    in property <string> a11y-id: "";
+    in property <string> a11y-label: "";
+    in property <bool> expandable: false;
+    in property <bool> expanded: false;
     in property <bool> enabled: true;
+    in property <bool> modal-control: false;
     in property <AppIconButtonStyle> style: AppIconButtonStyle.quiet;
     in property <AppIconButtonSize> button-size: AppIconButtonSize.standard;
     out property <bool> has-focus: button-focus.has-focus;
@@ -21,6 +30,8 @@ export component AppIconButton inherits Rectangle {
         ? Theme.status-toast-close-size
         : Theme.control-height;
     property <bool> attention: root.style == AppIconButtonStyle.attention;
+    private property <bool> interaction-enabled:
+        root.enabled && (!InteractionGate.modal-active || root.modal-control);
 
     width: root.control-size;
     height: root.control-size;
@@ -35,10 +46,18 @@ export component AppIconButton inherits Rectangle {
     opacity: root.enabled ? 1 : 0.45;
     forward-focus: button-focus;
     accessible-role: button;
-    accessible-label: root.label;
-    accessible-enabled: root.enabled;
+    accessible-id: root.a11y-id;
+    accessible-label: root.a11y-label != "" ? root.a11y-label : root.label;
+    accessible-enabled: root.interaction-enabled;
+    accessible-expandable: root.expandable;
+    accessible-expanded: root.expanded;
+    accessible-action-expand => {
+        if (root.interaction-enabled && root.expandable) {
+            root.clicked();
+        }
+    }
     accessible-action-default => {
-        if (root.enabled) {
+        if (root.interaction-enabled) {
             root.clicked();
         }
     }
@@ -75,8 +94,8 @@ export component AppIconButton inherits Rectangle {
 
     ta := TouchArea {
         accessible-role: none;
-        enabled: root.enabled;
-        mouse-cursor: root.enabled ? pointer : default;
+        enabled: root.interaction-enabled;
+        mouse-cursor: root.interaction-enabled ? pointer : default;
         clicked => {
             button-focus.focus();
             root.clicked();
@@ -97,9 +116,9 @@ export component AppIconButton inherits Rectangle {
 
     button-focus := FocusScope {
         width: 0px;
-        enabled: root.enabled;
+        enabled: root.interaction-enabled;
         key-pressed(event) => {
-            if (event.text == " " || event.text == "\n") {
+            if (root.interaction-enabled && (event.text == " " || event.text == "\n")) {
                 root.clicked();
                 return accept;
             }
@@ -107,7 +126,7 @@ export component AppIconButton inherits Rectangle {
         }
     }
 
-    if root.has-focus && root.enabled : Rectangle {
+    if root.has-focus && root.interaction-enabled : Rectangle {
         border-radius: root.border-radius;
         border-width: Theme.border-width * 2;
         border-color: Theme.accent;

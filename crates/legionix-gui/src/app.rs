@@ -126,7 +126,7 @@ fn automation_preset_index_at(app: &AppWindow, value: &str) -> i32 {
     (0..app.get_automation_preset_options().row_count())
         .find_map(|index| {
             app.get_automation_preset_options()
-                .row_data(index as usize)
+                .row_data(index)
                 .filter(|preset| preset.as_str() == value)
                 .map(|_| index as i32)
         })
@@ -3217,7 +3217,9 @@ pub(crate) fn run_update_check(weak: slint::Weak<AppWindow>, manual: bool) {
                         let first_announcement = !UPDATE_TOAST_SHOWN.swap(true, Ordering::SeqCst);
                         if manual || first_announcement {
                             // An available update is an explicit modal action,
-                            // not a transient tooltip/toast.
+                            // not a transient tooltip/toast. AppWindow's modal
+                            // coordinator queues this request behind any
+                            // already-visible user task.
                             app.set_install_update_shown(true);
                         }
                     } else if manual {
@@ -3572,6 +3574,27 @@ mod tests {
         assert_eq!(automation_preset_at(&app, 0), "");
         assert_eq!(automation_preset_at(&app, 1), "opt");
         assert_eq!(automation_preset_at(&app, 2), "perf opt");
+    }
+
+    #[test]
+    fn modal_coordinator_queues_update_behind_current_user_task() {
+        let app = AppWindow::new().unwrap();
+
+        app.set_dgpu_consumers_dialog_shown(true);
+        assert_eq!(app.get_active_modal_id(), 1);
+
+        // An asynchronous update result must not replace the modal the user
+        // is already working in. Its request remains pending instead.
+        app.set_install_update_shown(true);
+        assert_eq!(app.get_active_modal_id(), 1);
+
+        app.set_dgpu_consumers_dialog_shown(false);
+        assert_eq!(app.get_active_modal_id(), 2);
+
+        // Installer progress is the explicit continuation of update
+        // confirmation and therefore owns the modal slot immediately.
+        app.set_installer_shown(true);
+        assert_eq!(app.get_active_modal_id(), 6);
     }
 
     #[test]

@@ -3,6 +3,7 @@ import { Theme } from "../theme.slint";
 import { Tooltip } from "../tooltip.slint";
 import { Icon } from "./icon.slint";
 import { FormRow } from "form-row.slint";
+import { InteractionGate } from "interaction-gate.slint";
 
 component TrackSlider inherits Rectangle {
     in property <string> label;
@@ -16,6 +17,7 @@ component TrackSlider inherits Rectangle {
     in property <string> unit;
     in property <string> applied-tick-hint;
     in property <bool> dirty;
+    in property <bool> interaction-enabled: true;
     callback edited(int);
 
     height: 64px;
@@ -209,31 +211,43 @@ component TrackSlider inherits Rectangle {
     // Drag/click area. mouse-x is compared to live-x to detect hover of the
     // applied-value handle; when hovered, publish a tooltip explaining it.
     main-ta := TouchArea {
+        enabled: root.interaction-enabled;
         accessible-role: slider;
         accessible-label: root.label;
         accessible-value: root.value;
         accessible-value-minimum: root.fw-min;
         accessible-value-maximum: root.aligned-fw-max;
         accessible-value-step: root.step;
+        accessible-enabled: root.interaction-enabled;
         accessible-action-set-value(v) => {
-            if v.is-float() {
+            if (root.interaction-enabled && v.is-float()) {
                 root.edited(root.guarded(Math.round(v.to-float())));
             }
         }
-        accessible-action-increment => { root.edited(root.guarded(root.value + root.step)); }
-        accessible-action-decrement => { root.edited(root.guarded(root.value - root.step)); }
+        accessible-action-increment => {
+            if (root.interaction-enabled) {
+                root.edited(root.guarded(root.value + root.step));
+            }
+        }
+        accessible-action-decrement => {
+            if (root.interaction-enabled) {
+                root.edited(root.guarded(root.value - root.step));
+            }
+        }
         property <bool> over-live: self.has-hover && (self.mouse-x - root.live-x < 20px) && (self.mouse-x - root.live-x > -20px);
         moved => {
-            if (self.pressed) {
+            if (root.interaction-enabled && self.pressed) {
                 let ratio = (self.mouse-x - 8px) / (parent.width - 16px);
                 let raw = root.min + Math.round(ratio * root.range);
                 root.edited(root.guarded(raw));
             }
         }
         clicked => {
-            let ratio = (self.mouse-x - 8px) / (parent.width - 16px);
-            let raw = root.min + Math.round(ratio * root.range);
-            root.edited(root.guarded(raw));
+            if (root.interaction-enabled) {
+                let ratio = (self.mouse-x - 8px) / (parent.width - 16px);
+                let raw = root.min + Math.round(ratio * root.range);
+                root.edited(root.guarded(raw));
+            }
         }
         changed over-live => {
             if (self.over-live && root.applied-tick-hint != "") {
@@ -254,7 +268,11 @@ export component AttrCard inherits FormRow {
     in property <AttrRow> a;
     in property <string> applied-label;
     in property <string> applied-tick-hint;
+    in property <bool> enabled: true;
+    in property <bool> modal-control: false;
     callback edited(string, int);
+    private property <bool> interaction-enabled:
+        root.enabled && (!InteractionGate.modal-active || root.modal-control);
 
     title: root.a.title;
     description: root.a.desc;
@@ -275,6 +293,7 @@ export component AttrCard inherits FormRow {
             live: root.a.live;
             unit: root.a.unit;
             dirty: root.a.dirty;
+            interaction-enabled: root.interaction-enabled;
             applied-tick-hint: root.applied-tick-hint;
             edited(v) => { root.edited(root.a.name, v); }
         }
@@ -283,6 +302,7 @@ export component AttrCard inherits FormRow {
     Rectangle {
         width: Theme.control-height * 2.5;
         value-ta := TouchArea {
+            enabled: root.interaction-enabled;
             changed has-hover => {
                 if (self.has-hover && root.a.warning != "") {
                     Tooltip.pending-text = root.a.warning;

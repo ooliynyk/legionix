@@ -124,7 +124,10 @@ export global Theme {
     out property <length> select-adaptive-min-width: 220px;
     out property <length> select-trailing-min-width:
         select-adaptive-min-width - control-height - 2 * control-gap;
-    out property <length> tray-color-swatch-size: 28px;
+    // A 5×8 palette must retain the manual HEX field and both actions inside
+    // the minimum-height popup; 24px remains comfortably targetable without
+    // relegating those controls below an inaccessible initial scroll fold.
+    out property <length> tray-color-swatch-size: 24px;
     out property <length> settings-combo-width: 180px;
     out property <length> system-copy-button-size: 36px;
     out property <length> settings-description-max-height: 96px;

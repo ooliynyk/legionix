@@ -14,6 +14,18 @@ export component SystemPage inherits Rectangle {
     callback copy-row(string, string);
     callback copy-all();
 
+    out property <bool> horizontal-overflow:
+        system-scroll.viewport-width
+            > system-scroll.visible-width + Theme.layout-tolerance;
+    out property <bool> layout-ok:
+        !root.horizontal-overflow
+        && system-content.width
+            <= system-scroll.visible-width + Theme.layout-tolerance;
+    out property <length> content-width: system-content.width;
+    out property <length> content-height: system-content.height;
+    out property <length> viewport-width: system-scroll.visible-width;
+    out property <length> viewport-height: system-scroll.visible-height;
+
     // Paint an opaque page-sized surface when this conditional page is
     // created. Merely changing the parent page index does not guarantee that
     // every renderer invalidates pixels left by the previous, denser page.
@@ -34,6 +46,7 @@ export component SystemPage inherits Rectangle {
                 source: @image-url("../../assets/icons/copy.svg");
                 tint: Theme.text-secondary;
                 label: root.t.system-copy-all;
+                a11y-id: "system-copy-all";
                 enabled: root.sysinfo.length > 0;
                 style: AppIconButtonStyle.outlined;
                 clicked => { root.copy-all(); }
@@ -41,12 +54,27 @@ export component SystemPage inherits Rectangle {
         }
 
         system-scroll := ScrollView {
+            // The enclosing VerticalLayout already allocates the padded page
+            // width. Explicitly taking parent.width here bypasses that padding
+            // and lets inventory values escape the right window edge.
+            min-width: 0px;
+            horizontal-stretch: 1;
             vertical-stretch: 1;
             horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+            // The inventory document is width-neutral (`min-width: 0`) and
+            // otherwise forms a cycle with `visible-width`: the document
+            // asks the ScrollView for its visible width while the ScrollView
+            // asks the document for a viewport width. Seed that contract from
+            // the real allocated scroll area so WebAssembly and native
+            // backends both lay out the same viewport.
+            viewport-width: self.width;
 
-            VerticalLayout {
+            system-content := VerticalLayout {
                 width: system-scroll.visible-width;
-                SettingsSystem {
+                horizontal-stretch: 1;
+                system-inventory := SettingsSystem {
+                    width: parent.width;
+                    horizontal-stretch: 1;
                     sysinfo: root.sysinfo;
                     copy-row(key, value) => { root.copy-row(key, value); }
                 }

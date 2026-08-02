@@ -7,8 +7,13 @@ import { Theme } from "../theme.slint";
 import { AppButton } from "action-button.slint";
 import { AppIconButton, AppIconButtonStyle } from "app-icon-button.slint";
 import { ActionGroup, ActionStyle } from "dialog-action-group.slint";
+import { InteractionGate } from "interaction-gate.slint";
 import { MenuActionRow, MenuActionStyle } from "menu-action-row.slint";
-import { PopoverPlacement, PopoverShell, PopoverWidthVariant } from "popover-shell.slint";
+import {
+    PopoverPlacement,
+    PopoverShell,
+    PopoverWidthVariant,
+} from "popover-shell.slint";
 import { PresetTrayColorPicker } from "preset-tray-color-picker.slint";
 import { AppSelect, SelectWidthPolicy } from "solid-dropdown.slint";
 
@@ -17,6 +22,11 @@ export component PerfPresetToolbar inherits HorizontalLayout {
     in property <[string]> presets;
     in property <[string]> preset-source-labels;
     in property <int> selected-preset-index: -1;
+    // A leave-confirmation dialog previews the just-clicked target here
+    // without moving the authoritative `selected-preset-index` until the
+    // user actually confirms discarding the unsaved preset; cancelling
+    // reverts the selector to the still-committed value.
+    in property <int> pending-preset-index: -1;
     in property <int> selection-sync-revision: 0;
     in property <string> selected-preset-name;
     in property <string> active-preset-name;
@@ -29,6 +39,10 @@ export component PerfPresetToolbar inherits HorizontalLayout {
     in property <bool> baseline-source-pending: false;
     in property <bool> preset-editor-ready: false;
     in property <bool> preset-applying: false;
+    // The owning Performance page supplies the top-level window bottom at
+    // its visible edge. This remains correct when a global warning shortens
+    // the page while still allowing a popover to use safe space above it.
+    in property <length> popover-available-height: 0px;
     callback preset-selected(string, int);
     callback apply-preset(string);
     callback create-preset(string, int);
@@ -52,8 +66,31 @@ export component PerfPresetToolbar inherits HorizontalLayout {
         && edit-actions.x + edit-actions.width <= root.width + Theme.layout-tolerance
         && (edit-actions.width == 0px
             || abs(edit-actions.x + edit-actions.width - root.width) <= Theme.layout-tolerance);
+    out property <length> audit-width: root.width;
+    out property <length> audit-combo-width: combo.width;
+    out property <length> audit-combo-min-width: Theme.select-trailing-min-width;
+    out property <length> audit-more-right: more-btn.x + more-btn.width;
+    out property <length> audit-edit-x: edit-actions.x;
+    out property <length> audit-edit-width: edit-actions.width;
+    out property <length> audit-edit-right: edit-actions.x + edit-actions.width;
+    // PopupWindow lives in its own Slint item tree. Project its actual
+    // `is-open` state through the toolbar before feeding shared trigger
+    // controls, which keeps the disclosure state live without cross-tree
+    // generated bindings.
+    out property <bool> new-popup-open: new-popup.is-open;
+    out property <bool> color-popup-open: color-popup.is-open;
+    out property <bool> more-popup-open: more-popup.is-open;
     property <string> rename-draft;
     property <string> tray-color-draft;
+    // Popup-local selection must remain owned by this component. AppSelect
+    // deliberately reports choices to its owner instead of mutating an
+    // input binding itself, so a transient form needs an explicit draft.
+    property <int> new-preset-source-index: 0;
+    private property <bool> interaction-enabled: !InteractionGate.modal-active;
+    // A PopupWindow owns a separate item tree. Nested popover transitions
+    // therefore pass a small intent to this toolbar root: it closes the
+    // source menu and opens the target from a stable parent tree.
+    property <int> pending-menu-popover: 0;
     property <bool> save-needed:
         root.has-dirty
         || root.baseline-source-pending
@@ -65,18 +102,63 @@ export component PerfPresetToolbar inherits HorizontalLayout {
         && (root.has-dirty || root.baseline-source-pending);
 
     spacing: Theme.compact-gap;
-    alignment: start;
+
+    property <int> display-preset-index:
+        root.pending-preset-index >= 0
+            ? root.pending-preset-index
+            : (root.selected-preset-index >= 0 ? root.selected-preset-index : 0);
 
     changed selection-sync-revision => {
-        combo.current-index =
-            root.selected-preset-index >= 0 ? root.selected-preset-index : 0;
+        combo.current-index = root.display-preset-index;
+    }
+
+    // This handler deliberately belongs to the toolbar root. Slint 1.17's
+    // Rust generator cannot safely wire a PopupWindow `is-open` observer
+    // when `show()` originates inside a conditional child component.
+    changed color-picker-activation => {
+        if (root.interaction-enabled) { color-popup.show(); }
+    }
+
+    // Popups live outside the page item tree. Close every open surface as
+    // soon as a modal takes ownership of input, and cancel any deferred
+    // nested transition before it can open a second popup behind the modal.
+    changed interaction-enabled => {
+        if (!root.interaction-enabled) {
+            root.pending-menu-popover = 0;
+            new-popup.close();
+            clone-popup.close();
+            rename-popup.close();
+            color-popup.close();
+            source-popup.close();
+            more-popup.close();
+        }
+    }
+
+    changed pending-menu-popover => {
+        if (!root.interaction-enabled) {
+            root.pending-menu-popover = 0;
+        } else if (root.pending-menu-popover == 1) {
+            more-popup.close();
+            source-popup.show();
+            root.pending-menu-popover = 0;
+        } else if (root.pending-menu-popover == 2) {
+            more-popup.close();
+            root.rename-draft = root.selected-preset-name;
+            rename-popup.show();
+            root.pending-menu-popover = 0;
+        } else if (root.pending-menu-popover == 3) {
+            more-popup.close();
+            clone-popup.show();
+            root.pending-menu-popover = 0;
+        }
     }
 
     combo := AppSelect {
         a11y-label: root.t.preset-selected;
+        a11y-id: "performance-preset-selector";
         width-policy: SelectWidthPolicy.trailing;
         model: root.presets;
-        current-index: root.selected-preset-index >= 0 ? root.selected-preset-index : 0;
+        current-index: root.display-preset-index;
         enabled: !root.preset-applying;
         selected(value, index) => { root.preset-selected(value, index); }
     }
@@ -96,12 +178,14 @@ export component PerfPresetToolbar inherits HorizontalLayout {
             ? root.selected-preset-tray-color
             : Theme.tray-custom-default;
         label: root.t.preset-tray-color + ": " + root.selected-preset-name;
+        a11y-id: "preset-tray-color-trigger";
+        expandable: true;
+        expanded: root.color-popup-open;
         style: AppIconButtonStyle.outlined;
         enabled: root.preset-editor-ready && !root.preset-applying;
         clicked => {
-            root.color-picker-activation += 1;
             root.tray-color-draft = root.selected-preset-tray-color-hex;
-            color-popup.show();
+            root.color-picker-activation += 1;
         }
     }
 
@@ -109,18 +193,31 @@ export component PerfPresetToolbar inherits HorizontalLayout {
         source: @image-url("../../assets/icons/plus.svg");
         tint: Theme.text-primary;
         label: root.t.preset-new;
+        a11y-id: "preset-new-trigger";
+        expandable: true;
+        expanded: root.new-popup-open;
         style: AppIconButtonStyle.outlined;
         enabled: !root.preset-applying;
-        clicked => { new-popup.show(); }
+        clicked => {
+            if (root.interaction-enabled) {
+                root.new-preset-source-index = 0;
+                new-popup.show();
+            }
+        }
     }
 
     more-btn := AppIconButton {
         source: @image-url("../../assets/icons/menu.svg");
         tint: Theme.text-primary;
         label: root.t.preset-actions;
+        a11y-id: "preset-actions-trigger";
+        expandable: true;
+        expanded: root.more-popup-open;
         style: AppIconButtonStyle.outlined;
         enabled: !root.preset-applying;
-        clicked => { more-popup.show(); }
+        clicked => {
+            if (root.interaction-enabled) { more-popup.show(); }
+        }
     }
 
     Rectangle { horizontal-stretch: 1; }
@@ -155,8 +252,13 @@ export component PerfPresetToolbar inherits HorizontalLayout {
 
     new-popup := PopoverShell {
         available-width: root.width;
+        available-height: root.popover-available-height;
+        anchor-y: root.absolute-position.y;
+        anchor-height: root.height;
         anchor-x: new-preset-btn.x;
         placement: PopoverPlacement.anchor-start;
+        semantic-id: "preset-new-form";
+        semantic-label: root.t.preset-new;
         new-content := VerticalLayout {
                 spacing: Theme.compact-gap;
                 Text {
@@ -167,13 +269,23 @@ export component PerfPresetToolbar inherits HorizontalLayout {
                     wrap: word-wrap;
                 }
                 name-input := LineEdit {
+                    enabled: root.interaction-enabled;
+                    accessible-id: "preset-new-name-input";
                     accessible-label: root.t.preset-new;
+                    accessible-enabled: root.interaction-enabled;
                     placeholder-text: root.t.preset-new-placeholder;
                     accepted(value) => {
-                        if (value != "") {
-                            root.create-preset(value, source-combo.current-index);
+                        if (root.interaction-enabled && value != "") {
+                            root.create-preset(value, root.new-preset-source-index);
                             self.text = "";
+                            root.new-preset-source-index = 0;
                             new-popup.close();
+                        }
+                    }
+                    accessible-action-set-value(value) => {
+                        if (root.interaction-enabled) {
+                            self.text = value;
+                            self.edited(value);
                         }
                     }
                 }
@@ -185,23 +297,29 @@ export component PerfPresetToolbar inherits HorizontalLayout {
                 }
                 source-combo := AppSelect {
                     a11y-label: root.t.preset-source;
+                    a11y-id: "preset-new-source-selector";
                     width-policy: SelectWidthPolicy.fill;
                     model: root.preset-source-labels;
-                    current-index: 0;
+                    current-index: root.new-preset-source-index;
+                    selected(_, index) => {
+                        root.new-preset-source-index = index;
+                    }
                 }
                 ActionGroup {
                     first-text: root.t.preset-cancel;
+                    first-a11y-id: "preset-new-cancel";
                     first-style: ActionStyle.secondary;
                     primary-text: root.t.preset-create;
+                    primary-a11y-id: "preset-new-create";
                     primary-enabled: name-input.text != "";
                     first => {
                         name-input.text = "";
                         new-popup.close();
                     }
                     primary => {
-                        root.create-preset(name-input.text, source-combo.current-index);
+                        root.create-preset(name-input.text, root.new-preset-source-index);
                         name-input.text = "";
-                        source-combo.current-index = 0;
+                        root.new-preset-source-index = 0;
                         new-popup.close();
                     }
                 }
@@ -210,7 +328,12 @@ export component PerfPresetToolbar inherits HorizontalLayout {
 
     clone-popup := PopoverShell {
         available-width: root.width;
+        available-height: root.popover-available-height;
+        anchor-y: root.absolute-position.y;
+        anchor-height: root.height;
         placement: PopoverPlacement.end;
+        semantic-id: "preset-clone-form";
+        semantic-label: root.t.preset-clone + ": " + root.selected-preset-name;
         clone-content := VerticalLayout {
                 spacing: Theme.compact-gap;
                 Text {
@@ -221,18 +344,28 @@ export component PerfPresetToolbar inherits HorizontalLayout {
                     wrap: word-wrap;
                 }
                 clone-name := LineEdit {
+                    enabled: root.interaction-enabled;
+                    accessible-id: "preset-clone-name-input";
                     accessible-label: root.t.preset-clone-placeholder;
+                    accessible-enabled: root.interaction-enabled;
                     placeholder-text: root.t.preset-clone-placeholder;
                     accepted(value) => {
-                        if (value != "") {
+                        if (root.interaction-enabled && value != "") {
                             root.clone-preset(root.selected-preset-name, value);
                             self.text = "";
                             clone-popup.close();
                         }
                     }
+                    accessible-action-set-value(value) => {
+                        if (root.interaction-enabled) {
+                            self.text = value;
+                            self.edited(value);
+                        }
+                    }
                 }
                 AppButton {
                     label: root.t.preset-clone-action;
+                    a11y-id: "preset-clone-submit";
                     enabled: clone-name.text != "";
                     clicked => {
                         root.clone-preset(root.selected-preset-name, clone-name.text);
@@ -245,7 +378,12 @@ export component PerfPresetToolbar inherits HorizontalLayout {
 
     rename-popup := PopoverShell {
         available-width: root.width;
+        available-height: root.popover-available-height;
+        anchor-y: root.absolute-position.y;
+        anchor-height: root.height;
         placement: PopoverPlacement.end;
+        semantic-id: "preset-rename-form";
+        semantic-label: root.t.preset-edit-name + ": " + root.selected-preset-name;
         rename-content := VerticalLayout {
                 spacing: Theme.compact-gap;
                 Text {
@@ -256,18 +394,30 @@ export component PerfPresetToolbar inherits HorizontalLayout {
                     wrap: word-wrap;
                 }
                 rename-name := LineEdit {
+                    enabled: root.interaction-enabled;
+                    accessible-id: "preset-rename-name-input";
                     accessible-label: root.t.preset-edit-name-placeholder;
+                    accessible-enabled: root.interaction-enabled;
                     placeholder-text: root.t.preset-edit-name-placeholder;
                     text <=> root.rename-draft;
                     accepted(value) => {
-                        if (value != "" && value != root.selected-preset-name) {
+                        if (root.interaction-enabled
+                            && value != ""
+                            && value != root.selected-preset-name) {
                             root.rename-preset(root.selected-preset-name, value);
                             rename-popup.close();
+                        }
+                    }
+                    accessible-action-set-value(value) => {
+                        if (root.interaction-enabled) {
+                            self.text = value;
+                            self.edited(value);
                         }
                     }
                 }
                 AppButton {
                     label: root.t.preset-edit-name-action;
+                    a11y-id: "preset-rename-submit";
                     enabled: rename-name.text != "" && rename-name.text != root.selected-preset-name;
                     clicked => {
                         root.rename-preset(root.selected-preset-name, rename-name.text);
@@ -279,7 +429,12 @@ export component PerfPresetToolbar inherits HorizontalLayout {
 
     color-popup := PopoverShell {
         available-width: root.width;
+        available-height: root.popover-available-height;
+        anchor-y: root.absolute-position.y;
+        anchor-height: root.height;
         placement: PopoverPlacement.start;
+        semantic-id: "preset-tray-color-region";
+        semantic-label: root.t.preset-tray-color + ": " + root.selected-preset-name;
         // This remains a specialized palette/manual-hex editor rather than a
         // categorical AppSelect; only its surrounding popover is shared.
         color-content := PresetTrayColorPicker {
@@ -296,7 +451,12 @@ export component PerfPresetToolbar inherits HorizontalLayout {
 
     source-popup := PopoverShell {
         available-width: root.width;
+        available-height: root.popover-available-height;
+        anchor-y: root.absolute-position.y;
+        anchor-height: root.height;
         placement: PopoverPlacement.end;
+        semantic-id: "preset-source-region";
+        semantic-label: root.t.preset-load-builtin;
         source-content := VerticalLayout {
                 spacing: Theme.compact-gap;
                 Text {
@@ -308,6 +468,7 @@ export component PerfPresetToolbar inherits HorizontalLayout {
                 }
                 built-in-source := AppSelect {
                     a11y-label: root.t.preset-source;
+                    a11y-id: "preset-source-selector";
                     width-policy: SelectWidthPolicy.fill;
                     model: root.preset-source-labels;
                     current-index: root.preset-source-labels.length > 1 ? 1 : 0;
@@ -323,55 +484,63 @@ export component PerfPresetToolbar inherits HorizontalLayout {
 
     more-popup := PopoverShell {
         available-width: root.width;
+        available-height: root.popover-available-height;
+        anchor-y: root.absolute-position.y;
+        anchor-height: root.height;
         placement: PopoverPlacement.end;
         width-variant: PopoverWidthVariant.menu;
+        semantic-id: "preset-actions-region";
+        semantic-label: root.t.preset-actions;
         menu-content := VerticalLayout {
                 spacing: 0px;
                 if root.preset-source-labels.length > 1
                     && root.preset-editor-ready : MenuActionRow {
+                    accessible-id: "preset-source-trigger";
                     label: root.t.preset-load-builtin;
-                    clicked => {
-                        more-popup.close();
-                        source-popup.show();
-                    }
+                    clicked => { root.pending-menu-popover = 1; }
                 }
                 if root.presets.length > 0 : MenuActionRow {
+                    accessible-id: "preset-rename-trigger";
                     label: root.t.preset-edit-name;
-                    clicked => {
-                        more-popup.close();
-                        root.rename-draft = root.selected-preset-name;
-                        rename-popup.show();
-                    }
+                    clicked => { root.pending-menu-popover = 2; }
                 }
                 if root.presets.length > 0 : MenuActionRow {
+                    accessible-id: "preset-clone-trigger";
                     label: root.t.preset-clone;
-                    clicked => { more-popup.close(); clone-popup.show(); }
+                    clicked => { root.pending-menu-popover = 3; }
                 }
                 if root.presets.length > 0 : MenuActionRow {
                     label: root.t.preset-export-one;
                     clicked => {
-                        more-popup.close();
                         root.export-preset(root.selected-preset-name);
+                        // Closing a PopupWindow can synchronously retire its
+                        // subtree. Dispatch the parent intent first so an
+                        // accessibility default action cannot be accepted
+                        // while silently dropping the export callback.
+                        more-popup.close();
                     }
                 }
                 MenuActionRow {
+                    accessible-id: "preset-import-file-action";
                     label: root.t.preset-import-file;
-                    clicked => { more-popup.close(); root.import-file(); }
+                    clicked => { root.import-file(); more-popup.close(); }
                 }
                 MenuActionRow {
+                    accessible-id: "preset-import-llt-action";
                     label: root.t.preset-import-llt;
-                    clicked => { more-popup.close(); root.import-llt(); }
+                    clicked => { root.import-llt(); more-popup.close(); }
                 }
                 MenuActionRow {
+                    accessible-id: "preset-export-all-action";
                     label: root.t.preset-export-all;
-                    clicked => { more-popup.close(); root.export-all-presets(); }
+                    clicked => { root.export-all-presets(); more-popup.close(); }
                 }
                 if root.presets.length > 0 : MenuActionRow {
                     label: root.t.preset-delete;
                     style: MenuActionStyle.danger;
                     clicked => {
-                        more-popup.close();
                         root.delete-preset(root.selected-preset-name);
+                        more-popup.close();
                     }
                 }
         }

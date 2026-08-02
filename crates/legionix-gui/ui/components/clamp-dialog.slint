@@ -14,6 +14,14 @@ export component ClampDialog inherits Rectangle {
     callback apply-save;
     callback cancel;
     out property <bool> layout-ok: shell.layout-ok;
+    out property <bool> action-layout-ok: shell.action-layout-ok;
+    out property <bool> action-labels-fit: shell.action-labels-fit;
+    out property <bool> actions-stacked: shell.actions-stacked;
+    out property <bool> text-layout-ok:
+        shell.text-layout-ok
+        && message-text.height + Theme.layout-tolerance >= message-text.preferred-height;
+    out property <length> frame-width: shell.frame-width;
+    out property <length> frame-height: shell.frame-height;
 
     shell := DialogShell {
         shown: root.shown;
@@ -22,11 +30,14 @@ export component ClampDialog inherits Rectangle {
         second-text: root.t.clamp-apply-only;
         primary-text: root.t.clamp-apply-save;
         primary-enabled: root.preset-name != "";
+        first-a11y-id: "clamp-cancel";
+        second-a11y-id: "clamp-apply-only";
+        primary-a11y-id: "clamp-apply-save";
         first => { root.cancel(); }
         second => { root.apply-only(); }
         primary => { root.apply-save(); }
 
-        Text {
+        message-text := Text {
             min-width: 0px;
             text: root.t.clamp-message;
             color: Theme.text-secondary;

@@ -6,6 +6,7 @@
 //! Active local sessions are allowed by the shipped policy.
 
 mod gpu_api;
+mod profile_api;
 
 use zbus::fdo::DBusProxy;
 use zbus::message::Header;
@@ -610,6 +611,36 @@ impl Service {
             snapshot
         };
         serde_json::to_string(&snapshot).map_err(|error| fdo::Error::Failed(error.to_string()))
+    }
+
+    /// Versioned, coherent platform-profile state for typed clients.
+    ///
+    /// The active value and advertised choices are read twice under the
+    /// global mutation lock. A concurrent out-of-process profile/provider
+    /// change therefore fails the query instead of pairing values from
+    /// different observations. The response is also rejected unless the
+    /// active profile is present in the firmware-advertised choices.
+    async fn platform_profile_state_v1(&self) -> fdo::Result<String> {
+        let mutation_lock = Arc::clone(&self.mutation_lock);
+        blocking::unblock(move || {
+            let _mutation = mutation_lock
+                .lock()
+                .map_err(|_| fdo::Error::Failed("hardware mutation lock poisoned".into()))?;
+            let first = ProfileInterface::discover().map_err(to_fdo)?;
+            let active_before = first.current().map_err(to_fdo)?;
+            let choices_before = first.choices;
+            let second = ProfileInterface::discover().map_err(to_fdo)?;
+            let active_after = second.current().map_err(to_fdo)?;
+            let response = profile_api::coherent_platform_profile_state_response(
+                active_before,
+                choices_before,
+                active_after,
+                second.choices,
+            )
+            .map_err(fdo::Error::Failed)?;
+            serde_json::to_string(&response).map_err(|error| fdo::Error::Failed(error.to_string()))
+        })
+        .await
     }
 
     /// Writable standard-profile tunables advertised by the safe bridge API.
@@ -1441,7 +1472,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn gpu_state_introspection_keeps_legacy_and_v1_signatures() {
+    fn typed_state_introspection_keeps_legacy_and_v1_signatures() {
         zbus::block_on(async {
             use std::os::unix::net::UnixStream;
 
@@ -1498,6 +1529,14 @@ mod tests {
             ];
             assert_eq!(method_args("GpuState"), expected);
             assert_eq!(method_args("GpuStateV1"), expected);
+            assert_eq!(
+                method_args("Status"),
+                [r#"<arg type="s" direction="out"/>"#]
+            );
+            assert_eq!(
+                method_args("PlatformProfileStateV1"),
+                [r#"<arg type="s" direction="out"/>"#]
+            );
         });
     }
 }

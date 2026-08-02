@@ -6,6 +6,8 @@ Blocking system-D-Bus transport adapter for `dev.legionix.Manager1`.
 
 - Generated proxy declarations and connection construction for the system
   daemon.
+- Strict endpoint-version decoding and typed transport responses; callers do
+  not parse daemon JSON or fall back to local hardware reads.
 
 ## Local contracts
 

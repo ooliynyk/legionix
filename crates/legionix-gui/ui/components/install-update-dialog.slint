@@ -14,44 +14,77 @@ export component InstallUpdateDialog inherits Rectangle {
     callback install-now;
     callback install-later;
 
-    DialogShell {
+    out property <bool> layout-ok: shell.layout-ok;
+    out property <bool> action-layout-ok: shell.action-layout-ok;
+    out property <bool> action-labels-fit: shell.action-labels-fit;
+    out property <bool> actions-stacked: shell.actions-stacked;
+    out property <bool> text-layout-ok:
+        shell.text-layout-ok
+        && update-label.width > 0px
+        && update-label.height + Theme.layout-tolerance >= update-label.preferred-height
+        && version-label.width > 0px
+        && version-label.height + Theme.layout-tolerance >= version-label.preferred-height
+        && published-label.width > 0px
+        && published-label.height + Theme.layout-tolerance >= published-label.preferred-height;
+    out property <length> frame-width: shell.frame-width;
+    out property <length> frame-height: shell.frame-height;
+    out property <length> body-viewport-width: shell.body-viewport-width;
+    out property <length> body-content-width: shell.body-content-width;
+    out property <length> update-label-width: update-label.width;
+    out property <length> update-label-preferred-width: update-label.preferred-width;
+    out property <length> update-label-height: update-label.height;
+    out property <length> update-label-preferred-height: update-label.preferred-height;
+    out property <length> version-label-width: version-label.width;
+    out property <length> version-label-preferred-width: version-label.preferred-width;
+    out property <length> version-label-height: version-label.height;
+    out property <length> version-label-preferred-height: version-label.preferred-height;
+    out property <length> published-label-width: published-label.width;
+    out property <length> published-label-preferred-width: published-label.preferred-width;
+    out property <length> published-label-height: published-label.height;
+    out property <length> published-label-preferred-height: published-label.preferred-height;
+
+    shell := DialogShell {
         shown: root.shown;
         narrow: true;
         title: root.t.updates;
         first-visible: false;
         second-text: root.t.restart-later;
         primary-text: root.t.apply-update;
+        second-a11y-id: "update-later";
+        primary-a11y-id: "update-apply";
         second => { root.install-later(); }
         primary => { root.install-now(); }
 
-        HorizontalLayout {
+        // Stack the metadata instead of letting a long dynamic version take
+        // the complete row and collapse the localized lead label to 0px.
+        VerticalLayout {
             min-width: 0px;
-            spacing: Theme.control-gap;
-            Text {
+            spacing: Theme.control-gap / 2;
+            update-label := Text {
                 min-width: 0px;
+                height: self.preferred-height;
                 text: root.t.update-available-label;
                 color: Theme.text-secondary;
                 font-size: Theme.font-body;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-                overflow: elide;
+                wrap: word-wrap;
             }
-            Text {
+            version-label := Text {
                 min-width: 0px;
+                height: self.preferred-height;
                 text: root.version;
                 color: Theme.accent;
                 font-size: Theme.font-body;
                 font-weight: 700;
-                vertical-alignment: center;
-                overflow: elide;
+                wrap: word-wrap;
             }
         }
-        Text {
+        published-label := Text {
             min-width: 0px;
+            height: self.preferred-height;
             text: root.published;
             color: Theme.text-muted;
             font-size: Theme.font-caption;
-            overflow: elide;
+            wrap: word-wrap;
         }
     }
 }

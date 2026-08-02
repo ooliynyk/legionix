@@ -3126,6 +3126,7 @@ name = "legionix-ui-preview"
 version = "0.1.0"
 dependencies = [
  "console_error_panic_hook",
+ "i-slint-backend-testing",
  "rust-i18n",
  "slint",
  "slint-build",

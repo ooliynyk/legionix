@@ -18,6 +18,10 @@ an active local session to manage settings without passwords.
 - `Status` is the explicit full snapshot and may inventory dGPU holders.
   `Telemetry` is the high-frequency read surface and must not walk
   `/proc/*/fd`; mutations still run their own fresh fail-closed preflight.
+- `PlatformProfileStateV1` is the versioned profile read boundary. It returns
+  one coherent `active + choices` snapshot under the mutation lock and rejects
+  a changing or unadvertised active profile rather than publishing mixed
+  capability state. Legacy `Status` remains unchanged during migration.
 - `ProfileTunables` is read-only. `ApplyProfileTunables` uses the existing
   manage action, runs off the bus loop under the global mutation lock, and
   must preserve core's all-record prevalidation and rollback semantics.

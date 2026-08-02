@@ -1,0 +1,35 @@
+import { Switch } from "std-widgets.slint";
+import { InteractionGate } from "interaction-gate.slint";
+
+// Canonical boolean control. Pages provide intent and inherited checked/
+// enabled state only, without local geometry. Composition keeps the caller's
+// enabled state separate from the effective modal-gated state while the std
+// Switch remains authoritative for keyboard, focus and checked semantics.
+export component AppSwitch inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <bool> modal-control: false;
+    in-out property <bool> checked <=> control.checked;
+    callback toggled;
+    private property <bool> interaction-enabled:
+        root.enabled && (!InteractionGate.modal-active || root.modal-control);
+
+    min-width: control.min-width;
+    min-height: control.min-height;
+    preferred-width: control.preferred-width;
+    preferred-height: control.preferred-height;
+    forward-focus: control;
+
+    control := Switch {
+        width: parent.width;
+        height: parent.height;
+        enabled: root.interaction-enabled;
+        accessible-label: root.label;
+        accessible-enabled: root.interaction-enabled;
+        toggled => {
+            if (root.interaction-enabled) {
+                root.toggled();
+            }
+        }
+    }
+}

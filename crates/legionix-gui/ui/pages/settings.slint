@@ -54,6 +54,21 @@ export component SettingsPage inherits VerticalLayout {
     out property <length> general-tab-right: settings-tabs.first-segment-right;
     out property <length> appearance-tab-x: settings-tabs.second-segment-x;
     out property <length> appearance-tab-right: settings-tabs.second-segment-right;
+    out property <bool> horizontal-overflow:
+        settings-scroll.viewport-width
+            > settings-scroll.visible-width + Theme.layout-tolerance;
+    out property <bool> layout-ok:
+        !root.horizontal-overflow
+        && settings-content.width
+            <= settings-scroll.visible-width + Theme.layout-tolerance
+        && settings-tabs.first-segment-right
+            <= settings-tabs.second-segment-x + Theme.layout-tolerance
+        && settings-tabs.second-segment-right
+            <= settings-tabs.width + Theme.layout-tolerance;
+    out property <length> content-width: settings-content.width;
+    out property <length> content-height: settings-content.height;
+    out property <length> viewport-width: settings-scroll.visible-width;
+    out property <length> viewport-height: settings-scroll.visible-height;
 
     // Export the scroll contract for semantic/headless regression tests.
     out property <length> scroll-viewport-y: settings-scroll.viewport-y;

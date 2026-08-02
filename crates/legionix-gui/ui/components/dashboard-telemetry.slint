@@ -1,4 +1,4 @@
-// Dashboard telemetry grid: the CPU domain card, the per-GPU cards row and
+// Dashboard telemetry grid: the CPU domain card, the per-GPU card grid and
 // the cooling / system-temps / RAM+battery row. Pure presentation — every
 // value arrives as a property from the page.
 import { UiText, FanEntry, TempEntry, GpuEntry, StorageEntry } from "../types.slint";
@@ -25,8 +25,8 @@ export component GpuTelemetryCard inherits AppCard {
             font-size: Theme.font-caption;
             wrap: word-wrap;
         }
-        // The two GPU cards stay side-by-side. Within each card every scale
-        // gets a full row, so localized labels and values stay readable.
+        // Within each card every scale gets a full row, so localized labels
+        // and values stay readable at every collection size.
         gpu-util-meter := MetricRow {
             label: root.t.utilization;
             value: root.gpu.util;
@@ -128,36 +128,48 @@ export component StorageTelemetryCard inherits CollectionCard {
             item-index: i;
             item-count: root.drives.length;
             if i > 0 : storage-separator := CollectionSeparator { }
-            Text {
+            storage-title := Text {
                 min-width: 0px;
                 text: drive.title;
                 color: Theme.text-primary;
                 font-size: Theme.font-body;
                 font-weight: 700;
                 overflow: elide;
+                accessible-role: text;
                 accessible-label: drive.title;
             }
             capacity-meter := MetricRow {
                 label: root.t.capacity;
                 value: drive.capacity;
                 fraction: drive.capacity-frac;
+                accessible-role: text;
+                accessible-label: drive.title + " · " + root.t.capacity + ": " + drive.capacity;
             }
             utilization-meter := MetricRow {
                 label: root.t.utilization;
                 value: drive.utilization;
                 unit: "%";
                 fraction: drive.utilization-frac;
+                accessible-role: text;
+                accessible-label: drive.title + " · " + root.t.utilization + ": "
+                    + drive.utilization + " %";
             }
             temperature-meter := MetricRow {
                 label: root.t.temperature;
                 value: drive.temperature;
                 unit: "°C";
                 fraction: drive.temperature-frac;
+                accessible-role: text;
+                accessible-label: drive.title + " · " + root.t.temperature + ": "
+                    + drive.temperature + " °C";
             }
             io-meter := StorageIoRow {
                 t: root.t;
                 read-rate: drive.read-rate;
                 write-rate: drive.write-rate;
+                accessible-role: text;
+                accessible-label: drive.title + " · " + root.t.read + " | "
+                    + root.t.write + ": " + drive.read-rate + " | " + drive.write-rate;
             }
         }
     }
@@ -188,10 +200,13 @@ export component DashboardTelemetry inherits VerticalLayout {
     in property <float> battery-frac;
     in property <float> cpu-temp-frac;
     in property <float> cpu-freq-frac;
-    out property <bool> gpu-cards-stacked: false;
+    // More than one two-card row is observable as a stacked collection. The
+    // dashboard/browser contract uses this to prove that 3+ discovered GPUs
+    // were not compressed into one horizontal strip.
+    out property <bool> gpu-cards-stacked: root.gpus.length > 2;
     out property <bool> gpu-cards-fit:
         root.gpus.length < 2
-        || gpu-row.preferred-width <= gpu-row.width;
+        || gpu-rows.preferred-width <= gpu-rows.width;
 
     spacing: 14px;
 
@@ -274,7 +289,13 @@ export component DashboardTelemetry inherits VerticalLayout {
             }
         }
 
-        gpu-row := HorizontalLayout {
+        // Dynamic GPUs form a bounded two-column collection. Each even model
+        // index owns one row and, when present, its following sibling. This
+        // preserves the familiar full-width single-GPU and equal-width
+        // dual-GPU layouts while 3+ GPUs add rows instead of shrinking every
+        // card into the same strip. An odd final card keeps a blank peer so
+        // its width remains identical to all preceding GPU cards.
+        gpu-rows := VerticalLayout {
             row: 1;
             col: 0;
             colspan: 2;
@@ -282,16 +303,37 @@ export component DashboardTelemetry inherits VerticalLayout {
             preferred-width: 0px;
             horizontal-stretch: 1;
             spacing: Theme.control-gap;
-            // Do not centre content-sized GPU cards. Equal zero preferred
-            // widths let the row split every available pixel evenly, just
-            // like the paired dashboard cards below it.
-            for g[i] in root.gpus : gpu-card := GpuTelemetryCard {
+
+            for g[i] in root.gpus : gpu-pair := HorizontalLayout {
+                visible: Math.mod(i, 2) == 0;
                 min-width: 0px;
                 preferred-width: 0px;
                 horizontal-stretch: 1;
-                vertical-stretch: 1;
-                t: root.t;
-                gpu: g;
+                spacing: Theme.control-gap;
+
+                gpu-card := GpuTelemetryCard {
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    horizontal-stretch: 1;
+                    vertical-stretch: 1;
+                    t: root.t;
+                    gpu: g;
+                }
+
+                if i + 1 < root.gpus.length : gpu-card-peer := GpuTelemetryCard {
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    horizontal-stretch: 1;
+                    vertical-stretch: 1;
+                    t: root.t;
+                    gpu: root.gpus[i + 1];
+                }
+
+                if i + 1 >= root.gpus.length && root.gpus.length > 1 : gpu-card-peer-space := Rectangle {
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    horizontal-stretch: 1;
+                }
             }
         }
 

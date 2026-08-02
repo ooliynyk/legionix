@@ -1,0 +1,6 @@
+// Slint 1.17 has no window-level inert primitive. AppWindow publishes whether
+// a modal is active here; reusable controls combine it with their caller-owned
+// enabled state and an explicit exemption for controls inside the active modal.
+export global InteractionGate {
+    in-out property <bool> modal-active: false;
+}

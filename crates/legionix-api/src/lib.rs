@@ -5,3 +5,4 @@
 //! adapter maps between its own layer and this stable transport vocabulary.
 
 pub mod gpu;
+pub mod profile;

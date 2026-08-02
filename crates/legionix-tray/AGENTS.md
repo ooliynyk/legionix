@@ -70,6 +70,10 @@ Standalone SNI tray process. No Slint — ksni + tiny-skia, a few MB resident.
   path — a validated per-preset accent while Custom is active, otherwise the
   profile accent, blending into alarm red between 80–92°C. Invalid preset
   colours fall back; never colour one signal without the other.
+- **Profile authority**: read the active profile and advertised choices only
+  through `legionix-client`'s typed platform-profile endpoint. A missing or
+  incompatible daemon is unknown state that pauses automation; never create a
+  local firmware/profile fallback in the tray.
 - **All styles stay in sync**: a new signal (e.g. a new profile accent)
   lands in every renderer in the same change; shared bits go through
   `render::accent` / `segdigits`.

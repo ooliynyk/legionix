@@ -1,13 +1,13 @@
 // Graphics settings are a responsive list of independent policies and
 // runtime controls. Keeping each concern in its own section makes long
 // localized explanations readable and avoids a card-within-card hierarchy.
-import { Switch } from "std-widgets.slint";
 import { NoticeEntry, UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { GpuModeSelector } from "gpu-mode-selector.slint";
 import { GraphicsSection, SectionRule } from "settings-graphics-section.slint";
 import { SettingsNotice } from "settings-notice.slint";
 import { AppButton, AppButtonStyle } from "action-button.slint";
+import { AppSwitch } from "app-switch.slint";
 import {
     ActionGroup,
     ActionGroupStackOrder,
@@ -140,8 +140,10 @@ export component SettingsGpu inherits VerticalLayout {
                 min-width: 0px;
                 horizontal-stretch: 1;
                 first-text: root.t.dgpu-view-holders;
+                first-a11y-id: "dgpu-view-applications";
                 first-style: ActionStyle.secondary;
                 second-text: root.t.dgpu-close-all;
+                second-a11y-id: "dgpu-force-close-applications";
                 second-visible: root.has-dgpu-consumers;
                 second-style: ActionStyle.danger;
                 stack-order: ActionGroupStackOrder.source-order;
@@ -172,8 +174,8 @@ export component SettingsGpu inherits VerticalLayout {
             }
             HorizontalLayout {
                 alignment: end;
-                Switch {
-                    accessible-label: root.t.gpu-framebuffer-boot-vga;
+                AppSwitch {
+                    label: root.t.gpu-framebuffer-boot-vga;
                     checked: root.nvidia-framebuffer-boot-vga-only;
                     enabled: !root.framebuffer-switching;
                     toggled => {
@@ -263,8 +265,8 @@ export component SettingsGpu inherits VerticalLayout {
             }
             HorizontalLayout {
                 alignment: end;
-                Switch {
-                    accessible-label: root.t.dgpu-blacklist;
+                AppSwitch {
+                    label: root.t.dgpu-blacklist;
                     checked: root.nvidia-boot-blacklisted;
                     enabled: !root.gpu-mode-switching
                         && (root.nvidia-boot-blacklisted

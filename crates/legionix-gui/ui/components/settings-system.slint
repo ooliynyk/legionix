@@ -1,20 +1,29 @@
 import { InfoRow } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { SectionCard } from "section-card.slint";
+import { InteractionGate } from "interaction-gate.slint";
 
 // System inventory content is hosted by the top-level System page.
 export component SettingsSystem inherits VerticalLayout {
     in property <[InfoRow]> sysinfo;
+    in property <bool> enabled: true;
+    in property <bool> modal-control: false;
     callback copy-row(string, string);
+    private property <bool> interaction-enabled:
+        root.enabled && (!InteractionGate.modal-active || root.modal-control);
 
     spacing: Theme.control-gap;
     min-width: 0px;
 
     for r[i] in root.sysinfo : SectionCard {
         background: row-touch.has-hover ? Theme.bg-hover : Theme.bg-card;
-        min-height: 62px;
+        // Inventory values may wrap at a compact width or enlarged text scale.
+        // SectionCard only supplies shared chrome, so make this row own the
+        // height of its real content instead of allowing it to paint into the
+        // following dynamic row.
+        min-height: max(62px, row-layout.preferred-height);
 
-        HorizontalLayout {
+        row-layout := HorizontalLayout {
             padding: Theme.card-padding;
             spacing: Theme.control-gap;
 
@@ -48,11 +57,18 @@ export component SettingsSystem inherits VerticalLayout {
             }
         }
         row-touch := TouchArea {
+            enabled: root.interaction-enabled;
             accessible-role: button;
+            accessible-id: "system-info-row-" + i;
             accessible-label: r.key + ": " + r.value;
-            mouse-cursor: pointer;
-            accessible-action-default => { root.copy-row(r.key, r.value); }
-            clicked => { root.copy-row(r.key, r.value); }
+            accessible-enabled: root.interaction-enabled;
+            mouse-cursor: root.interaction-enabled ? pointer : default;
+            accessible-action-default => {
+                if (root.interaction-enabled) { root.copy-row(r.key, r.value); }
+            }
+            clicked => {
+                if (root.interaction-enabled) { root.copy-row(r.key, r.value); }
+            }
         }
     }
 

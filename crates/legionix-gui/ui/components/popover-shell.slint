@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 
 export enum PopoverWidthVariant { form, menu }
@@ -9,15 +10,52 @@ export enum PopoverPlacement { start, anchor-start, end }
 // optional anchor coordinate, and their local form/menu content.
 export component PopoverShell inherits PopupWindow {
     in property <length> available-width;
+    // These values are expressed in top-level window coordinates. A
+    // PopupWindow itself is positioned relative to its opener, so a fixed
+    // menu-height estimate cannot keep it within a page shortened by a
+    // warning/banner. The caller supplies the actual visible window bottom
+    // and toolbar offset; this shell then uses the larger safe side of the
+    // opener and opens upward when that is necessary.
+    in property <length> available-height: 0px;
+    in property <length> anchor-y: 0px;
+    in property <length> anchor-height: Theme.control-height;
     in property <length> anchor-x: 0px;
     in property <PopoverWidthVariant> width-variant: PopoverWidthVariant.form;
     in property <PopoverPlacement> placement: PopoverPlacement.end;
+    // Popups are separate Slint item trees, so callers supply a stable
+    // semantic identity and localized label for the visible content root.
+    in property <string> semantic-id: "";
+    in property <string> semantic-label: "";
+
+    out property <bool> layout-ok:
+        root.x >= 0px
+        && root.x + root.width <= root.available-width + Theme.layout-tolerance
+        && root.anchor-y + root.y >= -Theme.layout-tolerance
+        && root.anchor-y + root.y + root.height
+            <= root.available-height + Theme.layout-tolerance
+        && popover-scroll.viewport-width <= popover-scroll.width + Theme.layout-tolerance;
+    out property <bool> scrolls-vertically:
+        popover-content.preferred-height > popover-scroll.height + Theme.layout-tolerance;
+    out property <length> content-viewport-height: popover-scroll.height;
+    out property <length> content-preferred-height: popover-content.preferred-height;
 
     property <length> edge-gap: Theme.popover-edge-gap;
     property <length> content-padding: root.width-variant == PopoverWidthVariant.menu
         ? Theme.popover-menu-padding
         : Theme.control-gap;
     property <length> bounded-width: max(0px, root.available-width - root.edge-gap);
+    property <length> below-space: max(
+        0px,
+        root.available-height - root.anchor-y - root.anchor-height - root.edge-gap * 2
+    );
+    property <length> above-space: max(0px, root.anchor-y - root.edge-gap * 2);
+    property <bool> open-upward:
+        root.below-space < popover-content.preferred-height
+        && root.above-space > root.below-space;
+    property <length> bounded-height: min(
+        popover-content.preferred-height,
+        root.open-upward ? root.above-space : root.below-space
+    );
 
     close-policy: close-on-click-outside;
     x: root.placement == PopoverPlacement.start
@@ -25,15 +63,22 @@ export component PopoverShell inherits PopupWindow {
         : root.placement == PopoverPlacement.anchor-start
             ? max(0px, min(root.anchor-x, root.available-width - root.width))
             : max(0px, root.available-width - root.width);
-    // Toolbar controls use the canonical control height. Keep one compact
-    // gap below them without exposing arbitrary caller-provided offsets.
-    y: Theme.control-height + root.edge-gap;
+    // PopupWindow coordinates are local to its opener. Keep one compact gap
+    // beside it and use the real page-space capacity calculated above.
+    y: root.open-upward
+        ? -root.height - root.edge-gap
+        : root.anchor-height + root.edge-gap;
     width: root.width-variant == PopoverWidthVariant.menu
         ? min(Theme.popover-menu-max-width, root.bounded-width)
         : root.bounded-width;
-    height: popover-content.preferred-height;
+    height: root.bounded-height;
 
-    Rectangle {
+    popover-region := Rectangle {
+        // Slint 1.17 requires a constant accessible role. A labelled region
+        // is the supported common semantic for both short forms and menus.
+        accessible-role: region;
+        accessible-id: root.semantic-id;
+        accessible-label: root.semantic-label;
         background: Theme.bg-card;
         border-radius: Theme.card-radius;
         border-width: Theme.border-width;
@@ -41,12 +86,19 @@ export component PopoverShell inherits PopupWindow {
         drop-shadow-blur: Theme.card-padding;
         drop-shadow-color: Theme.popup-shadow;
 
-        popover-content := VerticalLayout {
-            min-width: 0px;
+        popover-scroll := ScrollView {
             width: parent.width;
-            padding: root.content-padding;
-            spacing: 0px;
-            @children
+            height: parent.height;
+            horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+            viewport-width: self.width;
+            viewport-height: max(self.height, popover-content.preferred-height);
+
+            popover-content := VerticalLayout {
+                width: popover-scroll.width;
+                padding: root.content-padding;
+                spacing: 0px;
+                @children
+            }
         }
     }
 }

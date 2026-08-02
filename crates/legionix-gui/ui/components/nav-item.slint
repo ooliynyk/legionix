@@ -1,21 +1,35 @@
 import { Theme } from "../theme.slint";
 import { Icon } from "./icon.slint";
+import { InteractionGate } from "interaction-gate.slint";
 
 export component NavItem inherits Rectangle {
     in property <image> icon-source;
     in property <string> label;
     in property <bool> active;
+    in property <bool> enabled: true;
+    in property <bool> modal-control: false;
     callback clicked;
+    private property <bool> interaction-enabled:
+        root.enabled && (!InteractionGate.modal-active || root.modal-control);
+    out property <bool> label-fits:
+        nav-label.height + Theme.layout-tolerance >= nav-label.preferred-height;
 
-    height: 64px;
+    min-width: 0px;
+    height: max(64px, nav-label.preferred-height + 40px);
     border-radius: 8px;
     background: active ? Theme.bg-hover : (ta.has-hover ? Theme.bg-hover-alt : transparent);
 
     ta := TouchArea {
+        enabled: root.interaction-enabled;
         accessible-role: button;
         accessible-label: root.label;
-        accessible-action-default => { root.clicked(); }
-        clicked => { root.clicked(); }
+        accessible-enabled: root.interaction-enabled;
+        accessible-action-default => {
+            if (root.interaction-enabled) { root.clicked(); }
+        }
+        clicked => {
+            if (root.interaction-enabled) { root.clicked(); }
+        }
     }
 
     VerticalLayout {
@@ -32,12 +46,15 @@ export component NavItem inherits Rectangle {
                 size: 22px;
             }
         }
-        Text {
+        nav-label := Text {
+            min-width: 0px;
             text: root.label;
             color: root.active ? Theme.accent : Theme.text-inactive;
             font-size: Theme.font-nav-label;
             font-weight: root.active ? 600 : 500;
             horizontal-alignment: center;
+            vertical-alignment: center;
+            wrap: word-wrap;
             overflow: elide;
         }
     }

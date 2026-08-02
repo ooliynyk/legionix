@@ -2,6 +2,7 @@ import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { Icon } from "icon.slint";
 import { Tooltip } from "../tooltip.slint";
+import { InteractionGate } from "interaction-gate.slint";
 
 component DropdownRow inherits Rectangle {
     in property <string> label;
@@ -11,8 +12,13 @@ component DropdownRow inherits Rectangle {
     in property <bool> reserve-accent: false;
     in property <bool> show-accent: false;
     in property <color> accent: transparent;
+    in property <int> item-index;
+    in property <int> item-count;
+    in property <bool> enabled: true;
     callback clicked;
 
+    min-width: 0px;
+    horizontal-stretch: 1;
     height: Theme.control-height;
     border-radius: 6px;
     background: row-ta.has-hover || root.selected ? Theme.bg-hover : transparent;
@@ -63,10 +69,24 @@ component DropdownRow inherits Rectangle {
     }
 
     row-ta := TouchArea {
+        enabled: root.enabled;
         accessible-role: list-item;
         accessible-label: root.label;
-        accessible-action-default => { root.clicked(); }
-        clicked => { root.clicked(); }
+        accessible-enabled: root.enabled;
+        accessible-item-selectable: true;
+        accessible-item-selected: root.selected;
+        accessible-item-index: root.item-index;
+        accessible-item-count: root.item-count;
+        accessible-action-default => {
+            if (root.enabled) {
+                root.clicked();
+            }
+        }
+        clicked => {
+            if (root.enabled) {
+                root.clicked();
+            }
+        }
         changed has-hover => {
             if self.has-hover && label-text.preferred-width > label-text.width {
                 Tooltip.pending-text = root.label;
@@ -95,10 +115,43 @@ export component AppSelect inherits Rectangle {
     in property <[image]> leading-icons: [];
     in-out property <int> current-index: 0;
     in property <string> a11y-label;
+    // Callers may supply a locale-independent id. Existing callers keep a
+    // deterministic fallback based on their already-unique selector label.
+    in property <string> a11y-id: "";
     in property <bool> enabled: true;
+    in property <bool> modal-control: false;
     in property <bool> accented: false;
     in property <color> accent: transparent;
     in property <bool> dark-accent-text: false;
+    out property <bool> popup-open: dropdown.is-open;
+    out property <bool> popup-options-exposed:
+        root.popup-open && root.interaction-enabled;
+    out property <string> popup-accessible-id:
+        (root.a11y-id == "" ? root.a11y-label : root.a11y-id) + "-options";
+    out property <string> popup-accessible-label: root.a11y-label;
+    out property <bool> popup-layout-ok:
+        !root.popup-open
+        || (root.popup-layout-width > 0px
+            && root.popup-layout-height > 0px
+            && root.popup-layout-width <= root.popup-desired-width
+            && root.popup-layout-height <= root.popup-max-height
+            && root.absolute-position.x + root.popup-layout-x >= 0px
+            && root.absolute-position.y + root.popup-layout-y >= 0px
+            && root.popup-layout-x + root.popup-layout-width == root.width
+            && (root.place-popup-above
+                ? root.popup-layout-y + root.popup-layout-height == -root.popup-gap
+                : root.popup-layout-y == root.height + root.popup-gap));
+    out property <bool> popup-scroll-required:
+        root.popup-content-height > root.popup-layout-height;
+    out property <bool> popup-opens-above: root.place-popup-above;
+    out property <length> popup-layout-x: root.width - root.popup-layout-width;
+    out property <length> popup-layout-y: root.place-popup-above
+        ? -root.popup-layout-height - root.popup-gap
+        : root.height + root.popup-gap;
+    out property <length> popup-layout-width:
+        min(root.popup-desired-width, max(0px, root.absolute-position.x + root.width));
+    out property <length> popup-layout-height:
+        min(root.popup-content-height, root.popup-max-height);
     // Long, fixed catalogs (for example tray artwork) can expose every item
     // in a compact three-column palette without relying on popup scrolling.
     in property <bool> expanded-grid: false;
@@ -106,8 +159,24 @@ export component AppSelect inherits Rectangle {
     // consumes the remaining compact-toolbar/card-control space.
     in property <SelectWidthPolicy> width-policy: SelectWidthPolicy.adaptive;
     callback selected(string, int);
+    private property <bool> visual-enabled: root.enabled && root.model.length > 0;
+    private property <bool> interaction-enabled:
+        root.visual-enabled
+        && (!InteractionGate.modal-active || root.modal-control);
     property <bool> grid-mode: root.expanded-grid && root.model.length > 6;
     property <int> grid-rows: (root.model.length + 2) / 3;
+    private property <length> popup-gap: Theme.popover-menu-padding;
+    private property <length> popup-padding: Theme.popover-menu-padding;
+    private property <length> popup-content-height:
+        (root.grid-mode ? root.grid-rows : root.model.length) * Theme.control-height
+        + root.popup-padding * 2;
+    private property <length> popup-max-height:
+        Theme.control-height * 6 + root.popup-padding * 2;
+    private property <length> popup-desired-width: root.grid-mode
+        ? Theme.settings-appearance-palette-width
+        : min(root.policy-max-width, max(root.width, root.natural-width));
+    private property <bool> place-popup-above:
+        root.absolute-position.y >= root.popup-layout-height + root.popup-gap;
     private property <length> trailing-min-width:
         Theme.select-trailing-min-width;
     private property <length> policy-min-width:
@@ -135,15 +204,39 @@ export component AppSelect inherits Rectangle {
     border-radius: 8px;
     border-width: Theme.border-width;
     border-color: root.accented ? Theme.accent-control-border : Theme.border;
-    background: !root.enabled
+    background: !root.visual-enabled
         ? Theme.bg-button
         : root.accented
             ? root.accent
             : (button-ta.has-hover ? Theme.bg-button-hover : Theme.bg-button);
-    opacity: root.enabled ? 1 : 0.55;
+    opacity: root.visual-enabled ? 1 : 0.55;
     drop-shadow-blur: root.accented ? 5px : 0px;
     drop-shadow-color: root.accented ? Theme.accent-control-shadow : transparent;
     forward-focus: control-focus;
+
+    function open-dropdown() {
+        if (root.interaction-enabled) {
+            dropdown.show();
+        }
+    }
+
+    function choose(label: string, index: int) {
+        if (root.interaction-enabled && index >= 0 && index < root.model.length) {
+            // `current-index` is a controlled input from the owning screen.
+            // Writing it here would sever Slint's caller binding after the
+            // first selection, leaving later backend/locale updates rendered
+            // as a stale label. The owner receives `selected` and publishes
+            // the authoritative index back through that binding.
+            root.selected(label, index);
+            dropdown.close();
+        }
+    }
+
+    changed interaction-enabled => {
+        if (!root.interaction-enabled && root.popup-open) {
+            dropdown.close();
+        }
+    }
 
     HorizontalLayout {
         padding-left: 12px;
@@ -196,38 +289,49 @@ export component AppSelect inherits Rectangle {
     }
 
     control-focus := FocusScope {
-        enabled: root.enabled;
+        enabled: root.interaction-enabled;
         key-pressed(event) => {
+            if (!root.interaction-enabled) {
+                return reject;
+            }
             if event.text == Key.UpArrow && root.current-index > 0 {
-                root.current-index -= 1;
-                root.selected(root.model[root.current-index], root.current-index);
+                root.selected(root.model[root.current-index - 1], root.current-index - 1);
                 return accept;
             }
             if event.text == Key.DownArrow && root.current-index < root.model.length - 1 {
-                root.current-index += 1;
-                root.selected(root.model[root.current-index], root.current-index);
+                root.selected(root.model[root.current-index + 1], root.current-index + 1);
                 return accept;
             }
             if event.text == Key.Return {
-                dropdown.show();
+                root.open-dropdown();
                 return accept;
             }
             return reject;
         }
         button-ta := TouchArea {
-            enabled: root.enabled;
+            enabled: root.interaction-enabled;
             accessible-role: combobox;
+            // Keep the caller's stable identifier on the actionable semantic
+            // node. Giving it only to the popup made automation (and assistive
+            // technology) identify the options list but not the selector that
+            // opens it.
+            accessible-id: root.a11y-id;
             accessible-label: root.a11y-label;
             accessible-value: root.current-index >= 0 && root.current-index < root.model.length
                 ? root.model[root.current-index]
                 : "";
-            accessible-enabled: root.enabled;
-            accessible-expandable: true;
-            accessible-action-expand => { dropdown.show(); }
-            accessible-action-default => { dropdown.show(); }
+            accessible-enabled: root.interaction-enabled;
+            accessible-expandable: root.interaction-enabled;
+            accessible-expanded: root.popup-open;
+            accessible-action-expand => {
+                if (root.interaction-enabled) { root.open-dropdown(); }
+            }
+            accessible-action-default => {
+                if (root.interaction-enabled) { root.open-dropdown(); }
+            }
             clicked => {
                 control-focus.focus();
-                dropdown.show();
+                root.open-dropdown();
             }
             changed has-hover => {
                 if self.has-hover && current-label-text.preferred-width > current-label-text.width {
@@ -246,90 +350,114 @@ export component AppSelect inherits Rectangle {
 
     dropdown := PopupWindow {
         close-policy: close-on-click-outside;
-        x: root.grid-mode ? root.width - self.width : 0px;
-        y: root.grid-mode ? -self.height - 4px : root.height + 4px;
-        width: root.grid-mode
-            ? Theme.settings-appearance-palette-width
-            : min(root.policy-max-width, max(root.width, root.natural-width));
-        height: (root.grid-mode ? root.grid-rows : min(root.model.length, 6))
-            * Theme.control-height + 8px;
-        Rectangle {
+        // End alignment plus the absolute-left clamp keeps the popup inside
+        // the window whenever the selector itself is contained. A bounded
+        // six-row height makes the above/below decision safe at the shipped
+        // minimum window height; oversized list and grid content scrolls.
+        x: root.popup-layout-x;
+        y: root.popup-layout-y;
+        width: root.popup-layout-width;
+        height: root.popup-layout-height;
+        // Keep popup choices out of the accessibility tree until the native
+        // popup is actually open. Slint 1.17 exposes `list`, not a separate
+        // `listbox` role; every option remains a selectable `list-item`.
+        if root.popup-options-exposed : popup-options := Rectangle {
+            accessible-role: list;
+            accessible-id: root.popup-accessible-id;
+            accessible-label: root.popup-accessible-label;
+            accessible-enabled: root.interaction-enabled;
+            accessible-expanded: root.popup-open;
             background: Theme.bg-card;
             border-radius: 8px;
             border-width: Theme.border-width;
             border-color: Theme.border;
             drop-shadow-blur: 14px;
             drop-shadow-color: Theme.popup-shadow;
-            if root.grid-mode : HorizontalLayout {
-                padding: 4px;
-                spacing: 4px;
-                VerticalLayout {
-                    spacing: 0px;
-                    for label[index] in root.model : DropdownRow {
-                        visible: index < root.grid-rows;
-                        height: self.visible ? Theme.control-height : 0px;
-                        label: label;
-                        leading-icon: index < root.leading-icons.length
-                            ? root.leading-icons[index]
-                            : @image-url("");
-                        show-leading-icon: index < root.leading-icons.length;
-                        selected: index == root.current-index;
-                        reserve-accent: root.accented;
-                        show-accent: root.accented && index == root.current-index;
-                        accent: root.accent;
-                        clicked => {
-                            root.current-index = index;
-                            root.selected(label, index);
-                            dropdown.close();
+            if root.grid-mode : ScrollView {
+                grid-content := HorizontalLayout {
+                    min-width: 0px;
+                    width: parent.width;
+                    padding: root.popup-padding;
+                    spacing: root.popup-padding;
+                    VerticalLayout {
+                        min-width: 0px;
+                        horizontal-stretch: 1;
+                        spacing: 0px;
+                        for label[index] in root.model : DropdownRow {
+                            visible: index < root.grid-rows;
+                            height: self.visible ? Theme.control-height : 0px;
+                            label: label;
+                            leading-icon: index < root.leading-icons.length
+                                ? root.leading-icons[index]
+                                : @image-url("");
+                            show-leading-icon: index < root.leading-icons.length;
+                            selected: index == root.current-index;
+                            item-index: index;
+                            item-count: root.model.length;
+                            enabled: root.interaction-enabled;
+                            reserve-accent: root.accented;
+                            show-accent: root.accented && index == root.current-index;
+                            accent: root.accent;
+                            clicked => {
+                                root.choose(label, index);
+                            }
                         }
                     }
-                }
-                VerticalLayout {
-                    spacing: 0px;
-                    for label[index] in root.model : DropdownRow {
-                        visible: index >= root.grid-rows && index < root.grid-rows * 2;
-                        height: self.visible ? Theme.control-height : 0px;
-                        label: label;
-                        leading-icon: index < root.leading-icons.length
-                            ? root.leading-icons[index]
-                            : @image-url("");
-                        show-leading-icon: index < root.leading-icons.length;
-                        selected: index == root.current-index;
-                        reserve-accent: root.accented;
-                        show-accent: root.accented && index == root.current-index;
-                        accent: root.accent;
-                        clicked => {
-                            root.current-index = index;
-                            root.selected(label, index);
-                            dropdown.close();
+                    VerticalLayout {
+                        min-width: 0px;
+                        horizontal-stretch: 1;
+                        spacing: 0px;
+                        for label[index] in root.model : DropdownRow {
+                            visible: index >= root.grid-rows && index < root.grid-rows * 2;
+                            height: self.visible ? Theme.control-height : 0px;
+                            label: label;
+                            leading-icon: index < root.leading-icons.length
+                                ? root.leading-icons[index]
+                                : @image-url("");
+                            show-leading-icon: index < root.leading-icons.length;
+                            selected: index == root.current-index;
+                            item-index: index;
+                            item-count: root.model.length;
+                            enabled: root.interaction-enabled;
+                            reserve-accent: root.accented;
+                            show-accent: root.accented && index == root.current-index;
+                            accent: root.accent;
+                            clicked => {
+                                root.choose(label, index);
+                            }
                         }
                     }
-                }
-                VerticalLayout {
-                    spacing: 0px;
-                    for label[index] in root.model : DropdownRow {
-                        visible: index >= root.grid-rows * 2;
-                        height: self.visible ? Theme.control-height : 0px;
-                        label: label;
-                        leading-icon: index < root.leading-icons.length
-                            ? root.leading-icons[index]
-                            : @image-url("");
-                        show-leading-icon: index < root.leading-icons.length;
-                        selected: index == root.current-index;
-                        reserve-accent: root.accented;
-                        show-accent: root.accented && index == root.current-index;
-                        accent: root.accent;
-                        clicked => {
-                            root.current-index = index;
-                            root.selected(label, index);
-                            dropdown.close();
+                    VerticalLayout {
+                        min-width: 0px;
+                        horizontal-stretch: 1;
+                        spacing: 0px;
+                        for label[index] in root.model : DropdownRow {
+                            visible: index >= root.grid-rows * 2;
+                            height: self.visible ? Theme.control-height : 0px;
+                            label: label;
+                            leading-icon: index < root.leading-icons.length
+                                ? root.leading-icons[index]
+                                : @image-url("");
+                            show-leading-icon: index < root.leading-icons.length;
+                            selected: index == root.current-index;
+                            item-index: index;
+                            item-count: root.model.length;
+                            enabled: root.interaction-enabled;
+                            reserve-accent: root.accented;
+                            show-accent: root.accented && index == root.current-index;
+                            accent: root.accent;
+                            clicked => {
+                                root.choose(label, index);
+                            }
                         }
                     }
                 }
             }
             if !root.grid-mode : ScrollView {
                 VerticalLayout {
-                    padding: 4px;
+                    min-width: 0px;
+                    width: parent.width;
+                    padding: root.popup-padding;
                     spacing: 0px;
                     for label[index] in root.model : DropdownRow {
                         label: label;
@@ -338,13 +466,14 @@ export component AppSelect inherits Rectangle {
                             : @image-url("");
                         show-leading-icon: index < root.leading-icons.length;
                         selected: index == root.current-index;
+                        item-index: index;
+                        item-count: root.model.length;
+                        enabled: root.interaction-enabled;
                         reserve-accent: root.accented;
                         show-accent: root.accented && index == root.current-index;
                         accent: root.accent;
                         clicked => {
-                            root.current-index = index;
-                            root.selected(label, index);
-                            dropdown.close();
+                            root.choose(label, index);
                         }
                     }
                 }

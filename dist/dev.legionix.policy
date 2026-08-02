@@ -5,7 +5,7 @@
   <vendor>legionix</vendor>
 
   <!-- Read-only Status, Telemetry, ProfileTunables, GpuState and versioned
-       typed GpuStateV1 do not require
+       typed GpuStateV1 and PlatformProfileStateV1 do not require
        authorization. DetailedDgpuConsumers is caller-scoped and authorized
        because it includes process details. GPU mutations (RequestGpuMode, ReconcileGpu,
        ReprobeGpuDevices, EnableDiscreteGraphics, DeactivateDgpu and

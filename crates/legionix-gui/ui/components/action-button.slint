@@ -1,10 +1,16 @@
 import { Theme } from "../theme.slint";
+import { InteractionGate } from "interaction-gate.slint";
 
 export enum AppButtonStyle { primary, secondary, danger, quiet }
 
 export component AppButton inherits Rectangle {
     in property <string> label;
+    // The painted caption stays compact while repeated/dynamic actions can
+    // expose a specific accessible name and stable semantic identity.
+    in property <string> a11y-label: "";
+    in property <string> a11y-id: "";
     in property <bool> enabled: true;
+    in property <bool> modal-control: false;
     // A button has exactly one visual contract. Callers cannot combine
     // conflicting booleans such as `primary` and `danger`.
     in property <AppButtonStyle> style: AppButtonStyle.primary;
@@ -13,15 +19,18 @@ export component AppButton inherits Rectangle {
     property <bool> is-danger: root.style == AppButtonStyle.danger;
     property <bool> is-secondary: root.style == AppButtonStyle.secondary;
     property <bool> is-quiet: root.style == AppButtonStyle.quiet;
+    private property <bool> interaction-enabled:
+        root.enabled && (!InteractionGate.modal-active || root.modal-control);
 
     min-width: 0px;
     height: Theme.control-height;
     forward-focus: button-focus;
     accessible-role: button;
-    accessible-label: root.label;
-    accessible-enabled: root.enabled;
+    accessible-id: root.a11y-id;
+    accessible-label: root.a11y-label != "" ? root.a11y-label : root.label;
+    accessible-enabled: root.interaction-enabled;
     accessible-action-default => {
-        if (root.enabled) {
+        if (root.interaction-enabled) {
             root.clicked();
         }
     }
@@ -39,8 +48,8 @@ export component AppButton inherits Rectangle {
                     : (ta.has-hover ? Theme.accent-hover : Theme.accent);
     ta := TouchArea {
         accessible-role: none;
-        enabled: root.enabled;
-        mouse-cursor: root.enabled ? pointer : default;
+        enabled: root.interaction-enabled;
+        mouse-cursor: root.interaction-enabled ? pointer : default;
         clicked => {
             button-focus.focus();
             root.clicked();
@@ -69,9 +78,9 @@ export component AppButton inherits Rectangle {
 
     button-focus := FocusScope {
         width: 0px;
-        enabled: root.enabled;
+        enabled: root.interaction-enabled;
         key-pressed(event) => {
-            if (event.text == " " || event.text == "\n") {
+            if (root.interaction-enabled && (event.text == " " || event.text == "\n")) {
                 root.clicked();
                 return accept;
             }
@@ -79,7 +88,7 @@ export component AppButton inherits Rectangle {
         }
     }
 
-    if root.has-focus && root.enabled : Rectangle {
+    if root.has-focus && root.interaction-enabled : Rectangle {
         border-radius: root.border-radius;
         border-width: Theme.border-width * 2;
         border-color: Theme.accent;

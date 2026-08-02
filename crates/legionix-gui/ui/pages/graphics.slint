@@ -51,6 +51,18 @@ export component GraphicsPage inherits Rectangle {
     callback open-dgpu-consumers();
     callback force-close-dgpu-consumers();
 
+    out property <bool> horizontal-overflow:
+        graphics-scroll.viewport-width
+            > graphics-scroll.visible-width + Theme.layout-tolerance;
+    out property <bool> layout-ok:
+        !root.horizontal-overflow
+        && graphics-content.width
+            <= graphics-scroll.visible-width + Theme.layout-tolerance;
+    out property <length> content-width: graphics-content.width;
+    out property <length> content-height: graphics-content.height;
+    out property <length> viewport-width: graphics-scroll.visible-width;
+    out property <length> viewport-height: graphics-scroll.visible-height;
+
     // Paint an opaque page-sized surface: switching the page index alone does
     // not guarantee every renderer invalidates the previous page's pixels.
     background: Theme.bg-app;
@@ -67,9 +79,9 @@ export component GraphicsPage inherits Rectangle {
             title: root.t.graphics;
         }
 
-        ScrollView {
+        graphics-scroll := ScrollView {
             vertical-stretch: 1;
-            VerticalLayout {
+            graphics-content := VerticalLayout {
                 min-width: 0px;
                 spacing: Theme.control-gap;
                 SettingsGpu {

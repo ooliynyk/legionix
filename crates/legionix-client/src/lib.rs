@@ -6,6 +6,8 @@
 //! the raw proxy remains temporarily for unmigrated call sites.
 
 use legionix_api::gpu::{GPU_STATE_V1_VERSION, GpuStateQuery, GpuStateResponse};
+use legionix_api::profile::{PLATFORM_PROFILE_STATE_V1_VERSION, PlatformProfileStateResponse};
+use std::collections::BTreeSet;
 use thiserror::Error;
 use zbus::blocking::{Connection, fdo::DBusProxy};
 use zbus::proxy;
@@ -18,6 +20,7 @@ use zbus::proxy;
 pub trait Manager {
     fn status(&self) -> zbus::Result<String>;
     fn telemetry(&self) -> zbus::Result<String>;
+    fn platform_profile_state_v1(&self) -> zbus::Result<String>;
     fn set_profile(&self, profile: &str) -> zbus::Result<()>;
     fn apply_profile_state(
         &self,
@@ -68,6 +71,12 @@ pub enum ClientError {
     Protocol { detail: String },
     #[error("Legionix GPU API version {received} is unsupported (expected {expected})")]
     IncompatibleVersion { received: u16, expected: u16 },
+    #[error("Legionix platform-profile API payload is invalid: {detail}")]
+    PlatformProfileProtocol { detail: String },
+    #[error(
+        "Legionix platform-profile API version {received} is unsupported (expected {expected})"
+    )]
+    PlatformProfileIncompatibleVersion { received: u16, expected: u16 },
 }
 
 /// Typed application client. The legacy D-Bus `String` wire is an internal
@@ -88,6 +97,19 @@ impl Client {
                 detail: error.to_string(),
             })?;
         decode_gpu_state_response(&payload)
+    }
+
+    /// Query the active platform profile and its firmware-advertised choices
+    /// through one coherent application endpoint.
+    pub fn platform_profile_state(&self) -> Result<PlatformProfileStateResponse, ClientError> {
+        let payload =
+            self.proxy
+                .platform_profile_state_v1()
+                .map_err(|error| ClientError::Transport {
+                    operation: "PlatformProfileStateV1",
+                    detail: error.to_string(),
+                })?;
+        decode_platform_profile_state_response(&payload)
     }
 }
 
@@ -131,28 +153,92 @@ fn connect_proxy() -> Result<ManagerProxyBlocking<'static>, ClientError> {
 }
 
 fn decode_gpu_state_response(payload: &str) -> Result<GpuStateResponse, ClientError> {
+    decode_gpu_api_version(payload)?;
+    serde_json::from_str::<GpuStateResponse>(payload).map_err(|error| ClientError::Protocol {
+        detail: error.to_string(),
+    })
+}
+
+fn decode_platform_profile_state_response(
+    payload: &str,
+) -> Result<PlatformProfileStateResponse, ClientError> {
+    decode_platform_profile_api_version(payload)?;
+    let response =
+        serde_json::from_str::<PlatformProfileStateResponse>(payload).map_err(|error| {
+            ClientError::PlatformProfileProtocol {
+                detail: error.to_string(),
+            }
+        })?;
+    validate_platform_profile_snapshot(&response)?;
+    Ok(response)
+}
+
+fn parse_api_version(payload: &str) -> Result<u16, serde_json::Error> {
     // Check the endpoint schema version before deserializing its full model.
-    // A future peer can legitimately add enum values the current client does
-    // not know; that is an incompatibility, not evidence of corrupt JSON.
+    // A future peer can legitimately add values the current client does not
+    // know; that is an incompatibility, not evidence of corrupt JSON.
     #[derive(serde::Deserialize)]
     struct VersionEnvelope {
         api_version: u16,
     }
 
-    let envelope = serde_json::from_str::<VersionEnvelope>(payload).map_err(|error| {
-        ClientError::Protocol {
-            detail: error.to_string(),
-        }
+    serde_json::from_str::<VersionEnvelope>(payload).map(|envelope| envelope.api_version)
+}
+
+fn decode_gpu_api_version(payload: &str) -> Result<(), ClientError> {
+    let received = parse_api_version(payload).map_err(|error| ClientError::Protocol {
+        detail: error.to_string(),
     })?;
-    if envelope.api_version != GPU_STATE_V1_VERSION {
+    if received != GPU_STATE_V1_VERSION {
         return Err(ClientError::IncompatibleVersion {
-            received: envelope.api_version,
+            received,
             expected: GPU_STATE_V1_VERSION,
         });
     }
-    serde_json::from_str::<GpuStateResponse>(payload).map_err(|error| ClientError::Protocol {
-        detail: error.to_string(),
-    })
+    Ok(())
+}
+
+fn decode_platform_profile_api_version(payload: &str) -> Result<(), ClientError> {
+    let received =
+        parse_api_version(payload).map_err(|error| ClientError::PlatformProfileProtocol {
+            detail: error.to_string(),
+        })?;
+    if received != PLATFORM_PROFILE_STATE_V1_VERSION {
+        return Err(ClientError::PlatformProfileIncompatibleVersion {
+            received,
+            expected: PLATFORM_PROFILE_STATE_V1_VERSION,
+        });
+    }
+    Ok(())
+}
+
+fn validate_platform_profile_snapshot(
+    response: &PlatformProfileStateResponse,
+) -> Result<(), ClientError> {
+    let snapshot = &response.snapshot;
+    let invalid = if snapshot.active.is_empty() {
+        Some("active profile is empty")
+    } else if snapshot.choices.is_empty() {
+        Some("advertised profile choices are empty")
+    } else if snapshot.choices.iter().any(String::is_empty) {
+        Some("an advertised profile choice is empty")
+    } else if snapshot.choices.iter().collect::<BTreeSet<_>>().len() != snapshot.choices.len() {
+        Some("advertised profile choices contain duplicates")
+    } else if !snapshot
+        .choices
+        .iter()
+        .any(|choice| choice == &snapshot.active)
+    {
+        Some("active profile is not advertised")
+    } else {
+        None
+    };
+    match invalid {
+        Some(detail) => Err(ClientError::PlatformProfileProtocol {
+            detail: detail.into(),
+        }),
+        None => Ok(()),
+    }
 }
 
 /// Connect if the daemon owns its well-known name.  This intentionally keeps
@@ -242,5 +328,82 @@ mod tests {
             response.snapshot.driver_removal_block,
             Some(legionix_api::gpu::DriverRemovalBlock::HoldersUnverified)
         ));
+    }
+
+    #[test]
+    fn decodes_a_current_platform_profile_state_response() {
+        let payload = serde_json::json!({
+            "api_version": PLATFORM_PROFILE_STATE_V1_VERSION,
+            "snapshot": {
+                "active": "balanced",
+                "choices": ["low-power", "balanced", "performance"],
+            },
+        })
+        .to_string();
+
+        let response =
+            decode_platform_profile_state_response(&payload).expect("valid typed response");
+        assert_eq!(response.snapshot.active, "balanced");
+        assert_eq!(response.snapshot.choices.len(), 3);
+    }
+
+    #[test]
+    fn rejects_a_platform_profile_payload_without_required_state() {
+        let missing_snapshot = format!(r#"{{"api_version":{PLATFORM_PROFILE_STATE_V1_VERSION}}}"#);
+        let missing_choices = format!(
+            r#"{{"api_version":{PLATFORM_PROFILE_STATE_V1_VERSION},"snapshot":{{"active":"balanced"}}}}"#
+        );
+
+        assert!(matches!(
+            decode_platform_profile_state_response(&missing_snapshot),
+            Err(ClientError::PlatformProfileProtocol { .. })
+        ));
+        assert!(matches!(
+            decode_platform_profile_state_response(&missing_choices),
+            Err(ClientError::PlatformProfileProtocol { .. })
+        ));
+    }
+
+    #[test]
+    fn rejects_a_future_platform_profile_api_before_full_decode() {
+        let payload = serde_json::json!({
+            "api_version": PLATFORM_PROFILE_STATE_V1_VERSION + 1,
+            "snapshot": {
+                "active": { "future_profile_shape": true },
+                "choices": "future_capability_encoding",
+            },
+        })
+        .to_string();
+
+        assert_eq!(
+            decode_platform_profile_state_response(&payload),
+            Err(ClientError::PlatformProfileIncompatibleVersion {
+                received: PLATFORM_PROFILE_STATE_V1_VERSION + 1,
+                expected: PLATFORM_PROFILE_STATE_V1_VERSION,
+            })
+        );
+    }
+
+    #[test]
+    fn rejects_an_incoherent_platform_profile_snapshot() {
+        for choices in [
+            serde_json::json!([]),
+            serde_json::json!(["low-power", "performance"]),
+            serde_json::json!(["balanced", "balanced"]),
+        ] {
+            let payload = serde_json::json!({
+                "api_version": PLATFORM_PROFILE_STATE_V1_VERSION,
+                "snapshot": {
+                    "active": "balanced",
+                    "choices": choices,
+                },
+            })
+            .to_string();
+
+            assert!(matches!(
+                decode_platform_profile_state_response(&payload),
+                Err(ClientError::PlatformProfileProtocol { .. })
+            ));
+        }
     }
 }

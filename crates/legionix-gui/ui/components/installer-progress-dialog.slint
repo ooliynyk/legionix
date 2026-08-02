@@ -17,6 +17,39 @@ export component InstallerProgressDialog inherits Rectangle {
     callback restart-now();
     callback copy-log();
 
+    out property <bool> layout-ok: shell.layout-ok;
+    out property <bool> action-layout-ok: shell.action-layout-ok;
+    out property <bool> action-labels-fit: shell.action-labels-fit;
+    out property <bool> actions-stacked: shell.actions-stacked;
+    out property <bool> text-layout-ok:
+        shell.text-layout-ok
+        && installer-title.width + Theme.layout-tolerance >= installer-title.preferred-width
+        && step-label-text.width + Theme.layout-tolerance >= step-label-text.preferred-width
+        && current-step-label.width > 0px
+        && current-step-label.height + Theme.layout-tolerance
+            >= current-step-label.preferred-height
+        && log-tail-label.width + Theme.layout-tolerance >= log-tail-label.preferred-width;
+    out property <length> frame-width: shell.frame-width;
+    out property <length> frame-height: shell.frame-height;
+    out property <length> body-viewport-width: shell.body-viewport-width;
+    out property <length> body-content-width: shell.body-content-width;
+    out property <length> installer-title-width: installer-title.width;
+    out property <length> installer-title-preferred-width: installer-title.preferred-width;
+    out property <length> installer-title-height: installer-title.height;
+    out property <length> installer-title-preferred-height: installer-title.preferred-height;
+    out property <length> step-counter-width: step-label-text.width;
+    out property <length> step-counter-preferred-width: step-label-text.preferred-width;
+    out property <length> step-counter-height: step-label-text.height;
+    out property <length> step-counter-preferred-height: step-label-text.preferred-height;
+    out property <length> current-step-width: current-step-label.width;
+    out property <length> current-step-preferred-width: current-step-label.preferred-width;
+    out property <length> current-step-height: current-step-label.height;
+    out property <length> current-step-preferred-height: current-step-label.preferred-height;
+    out property <length> log-tail-label-width: log-tail-label.width;
+    out property <length> log-tail-label-preferred-width: log-tail-label.preferred-width;
+    out property <length> log-tail-label-height: log-tail-label.height;
+    out property <length> log-tail-label-preferred-height: log-tail-label.preferred-height;
+
     // A tiny pulsing indicator to make it obvious the process is alive even
     // when a phase takes a while (e.g. DKMS build). Slint's `animate` on
     // opacity + a bouncing width feels less mechanical than a spinner.
@@ -52,6 +85,7 @@ export component InstallerProgressDialog inherits Rectangle {
     shell := DialogShell {
         shown: root.shown;
         workspace: true;
+        accessible-title: root.t.installer-title;
         first-text: root.t.installer-copy-log;
         first-enabled: root.log-tail != "";
         second-visible: root.finished;
@@ -64,6 +98,9 @@ export component InstallerProgressDialog inherits Rectangle {
         primary-text: root.reboot-required
             ? root.t.installer-reboot-now
             : root.t.installer-restart-now;
+        first-a11y-id: "installer-copy-log";
+        second-a11y-id: "installer-close";
+        primary-a11y-id: "installer-restart-now";
         first => { root.copy-log(); }
         second => { root.close(); }
         primary => { root.restart-now(); }
@@ -85,7 +122,7 @@ export component InstallerProgressDialog inherits Rectangle {
                         : #3b82f6;
                     opacity: root.finished ? 1.0 : (0.35 + 0.65 * abs(root.pulse - 0.5) * 2);
                 }
-                Text {
+                installer-title := Text {
                     min-width: 0px;
                     text: root.t.installer-title;
                     color: Theme.text-primary;
@@ -100,15 +137,16 @@ export component InstallerProgressDialog inherits Rectangle {
             HorizontalLayout {
                 min-width: 0px;
                 spacing: 6px;
-                Text {
+                step-label-text := Text {
                     text: "\{root.step}/\{root.step-total} ·";
                     color: Theme.text-muted;
                     font-size: Theme.font-body;
                     vertical-alignment: center;
                 }
-                Text {
+                current-step-label := Text {
                     min-width: 0px;
                     text: root.step-label != "" ? root.step-label : root.t.installer-running;
+                    accessible-label: self.text;
                     color: Theme.text-primary;
                     font-size: Theme.font-body;
                     font-weight: 500;
@@ -144,7 +182,7 @@ export component InstallerProgressDialog inherits Rectangle {
 
             // Log tail. Dark inset box with monospace-y text; ScrollView so
             // the user can inspect what actually ran if a step feels stuck.
-            Text {
+            log-tail-label := Text {
                 text: root.t.installer-log-tail;
                 color: Theme.text-muted;
                 font-size: Theme.font-small;
@@ -215,6 +253,45 @@ export component InstallerProgressDialog inherits Rectangle {
                     border-radius: 3px;
                     background: #253044;
                     visible: log-viewport.content-height > log-viewport.height;
+                    accessible-role: slider;
+                    accessible-label: root.t.installer-log-tail;
+                    accessible-value: -root.log-viewport-y / 1px;
+                    accessible-value-minimum: 0;
+                    accessible-value-maximum: max(
+                        0px,
+                        log-viewport.content-height - log-viewport.height
+                    ) / 1px;
+                    accessible-value-step: max(1px, log-viewport.height / 4) / 1px;
+                    accessible-action-set-value(value) => {
+                        if (value.is-float()) {
+                            let max-scroll = max(
+                                0px,
+                                log-viewport.content-height - log-viewport.height
+                            );
+                            let offset = max(
+                                0px,
+                                min(max-scroll, value.to-float() * 1px)
+                            );
+                            root.manual-log-viewport-y = -offset;
+                            root.log-following = offset >= max-scroll - 4px;
+                        }
+                    }
+                    accessible-action-increment => {
+                        let max-scroll = max(
+                            0px,
+                            log-viewport.content-height - log-viewport.height
+                        );
+                        let step = max(1px, log-viewport.height / 4);
+                        let offset = min(max-scroll, -root.log-viewport-y + step);
+                        root.manual-log-viewport-y = -offset;
+                        root.log-following = offset >= max-scroll - 4px;
+                    }
+                    accessible-action-decrement => {
+                        let step = max(1px, log-viewport.height / 4);
+                        let offset = max(0px, -root.log-viewport-y - step);
+                        root.manual-log-viewport-y = -offset;
+                        root.log-following = false;
+                    }
                     thumb := Rectangle {
                         width: parent.width;
                         height: max(

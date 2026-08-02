@@ -2,13 +2,18 @@
 // firmware tables and merge mechanics never cross the Slint boundary.
 import { UiText, FanCurvePoint } from "../types.slint";
 import { Theme } from "../theme.slint";
+import { InteractionGate } from "interaction-gate.slint";
 
 export component FanCurveChart inherits Rectangle {
     in property <UiText> t;
     in property <[FanCurvePoint]> points;
     in-out property <bool> editing: false;
     in-out property <bool> dirty: false;
+    in property <bool> enabled: true;
+    in property <bool> modal-control: false;
     callback edit-stage(int, int);
+    private property <bool> interaction-enabled:
+        root.enabled && (!InteractionGate.modal-active || root.modal-control);
 
     out property <bool> tooltip-visible: chart.tooltip-index >= 0;
     out property <int> tooltip-point-index: chart.tooltip-index;
@@ -236,12 +241,14 @@ export component FanCurveChart inherits Rectangle {
             // while pressed so the captured coordinate system does not jump
             // when the rendered point snaps to another firmware RPM level.
             property <length> captured-y: 0px;
+            enabled: root.interaction-enabled;
             accessible-role: slider;
             accessible-label: root.t.fan-curve-temperature + " #" + point.index;
             accessible-value: point.level;
             accessible-value-minimum: 1;
             accessible-value-maximum: 10;
             accessible-value-step: 1;
+            accessible-enabled: root.interaction-enabled;
             width: Theme.fan-curve-hit-size;
             height: Theme.fan-curve-hit-size;
             x: chart.point-x(i) - self.width / 2;
@@ -269,7 +276,9 @@ export component FanCurveChart inherits Rectangle {
                 }
             }
             pointer-event(ev) => {
-                if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) {
+                if (root.interaction-enabled
+                    && ev.button == PointerEventButton.left
+                    && ev.kind == PointerEventKind.down) {
                     self.captured-y = self.y;
                     chart.active-index = i;
                     chart.hover-index = i;
@@ -283,7 +292,7 @@ export component FanCurveChart inherits Rectangle {
                 }
             }
             moved => {
-                if (self.pressed && chart.active-index == i) {
+                if (root.interaction-enabled && self.pressed && chart.active-index == i) {
                     let level = chart.drag-level-at(
                         self.mouse-y + self.y,
                         point.level,
@@ -295,7 +304,7 @@ export component FanCurveChart inherits Rectangle {
                 }
             }
             accessible-action-set-value(v) => {
-                if (v.is-float()) {
+                if (root.interaction-enabled && v.is-float()) {
                     let level = max(1, min(10, Math.round(v.to-float())));
                     root.edit-stage(point.index - 1, level);
                     root.dirty = true;
@@ -303,14 +312,14 @@ export component FanCurveChart inherits Rectangle {
             }
             accessible-action-increment => {
                 let level = point.level;
-                if (level < 10) {
+                if (root.interaction-enabled && level < 10) {
                     root.edit-stage(point.index - 1, level + 1);
                     root.dirty = true;
                 }
             }
             accessible-action-decrement => {
                 let level = point.level;
-                if (level > 1) {
+                if (root.interaction-enabled && level > 1) {
                     root.edit-stage(point.index - 1, level - 1);
                     root.dirty = true;
                 }

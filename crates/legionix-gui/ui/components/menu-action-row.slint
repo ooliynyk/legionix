@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { InteractionGate } from "interaction-gate.slint";
 
 export enum MenuActionStyle { normal, danger }
 
@@ -8,9 +9,12 @@ export enum MenuActionStyle { normal, danger }
 export component MenuActionRow inherits Rectangle {
     in property <string> label;
     in property <bool> enabled: true;
+    in property <bool> modal-control: false;
     in property <MenuActionStyle> style: MenuActionStyle.normal;
     out property <bool> has-focus: row-focus.has-focus;
     callback clicked;
+    private property <bool> interaction-enabled:
+        root.enabled && (!InteractionGate.modal-active || root.modal-control);
 
     min-width: 0px;
     height: max(Theme.control-height, row-label.preferred-height + Theme.control-gap);
@@ -20,9 +24,9 @@ export component MenuActionRow inherits Rectangle {
     forward-focus: row-focus;
     accessible-role: button;
     accessible-label: root.label;
-    accessible-enabled: root.enabled;
+    accessible-enabled: root.interaction-enabled;
     accessible-action-default => {
-        if (root.enabled) {
+        if (root.interaction-enabled) {
             root.clicked();
         }
     }
@@ -41,8 +45,8 @@ export component MenuActionRow inherits Rectangle {
 
     row-touch := TouchArea {
         accessible-role: none;
-        enabled: root.enabled;
-        mouse-cursor: root.enabled ? pointer : default;
+        enabled: root.interaction-enabled;
+        mouse-cursor: root.interaction-enabled ? pointer : default;
         clicked => {
             row-focus.focus();
             root.clicked();
@@ -51,9 +55,9 @@ export component MenuActionRow inherits Rectangle {
 
     row-focus := FocusScope {
         width: 0px;
-        enabled: root.enabled;
+        enabled: root.interaction-enabled;
         key-pressed(event) => {
-            if (event.text == " " || event.text == "\n") {
+            if (root.interaction-enabled && (event.text == " " || event.text == "\n")) {
                 root.clicked();
                 return accept;
             }
@@ -61,7 +65,7 @@ export component MenuActionRow inherits Rectangle {
         }
     }
 
-    if root.has-focus && root.enabled : Rectangle {
+    if root.has-focus && root.interaction-enabled : Rectangle {
         border-radius: root.border-radius;
         border-width: Theme.border-width * 2;
         border-color: Theme.accent;

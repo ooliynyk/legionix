@@ -1,9 +1,11 @@
-import { Switch, LineEdit } from "std-widgets.slint";
+import { LineEdit } from "std-widgets.slint";
 import { AppRuleRow, UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { AppButton } from "action-button.slint";
+import { AppSwitch } from "app-switch.slint";
 import { AppIconButton, AppIconButtonSize } from "app-icon-button.slint";
 import { ActionGroup } from "dialog-action-group.slint";
+import { InteractionGate } from "interaction-gate.slint";
 import { SettingsRow } from "settings-row.slint";
 import { SettingsNotice } from "settings-notice.slint";
 import { Tooltip } from "../tooltip.slint";
@@ -70,13 +72,22 @@ export component SettingsGeneral inherits VerticalLayout {
     callback set-update-check-interval(int);
     callback check-updates();
     callback apply-update();
+    // Rule creation is a local form. Keep its draft state at this boundary
+    // rather than asking AppSelect to imperatively overwrite an externally
+    // controlled binding.
+    property <int> new-rule-profile-index: 0;
+    property <int> new-rule-preset-index: 0;
 
     spacing: Theme.control-gap;
 
     if root.update-available : SectionCard {
         background: Theme.settings-warning-bg;
         border-color: Theme.action-attention;
-        VerticalLayout {
+        min-height: max(
+            Theme.control-height + Theme.card-padding * 2,
+            available-update-layout.preferred-height,
+        );
+        available-update-layout := VerticalLayout {
             padding: Theme.card-padding;
             spacing: Theme.control-gap;
             Text {
@@ -97,7 +108,15 @@ export component SettingsGeneral inherits VerticalLayout {
     }
 
     SectionCard {
-        VerticalLayout {
+        // A SectionCard supplies shared chrome, but its generic minimum does
+        // not infer the height of arbitrary children. Own the settings
+        // document height here so wrapped translations and stacked actions
+        // cannot paint into the following SettingsRow on compact viewports.
+        min-height: max(
+            Theme.control-height + Theme.card-padding * 2,
+            updates-layout.preferred-height,
+        );
+        updates-layout := VerticalLayout {
             padding: Theme.card-padding;
             spacing: Theme.control-gap;
             Text { text: root.t.updates; color: Theme.text-primary; font-size: Theme.font-nav; overflow: elide; }
@@ -109,7 +128,7 @@ export component SettingsGeneral inherits VerticalLayout {
                     alignment: center;
                     Text { text: root.t.auto-update; color: Theme.text-primary; font-size: Theme.font-body; overflow: elide; }
                 }
-                Switch { accessible-label: root.t.auto-update; checked: root.auto-update; toggled => { root.set-auto-update(self.checked); } }
+                AppSwitch { label: root.t.auto-update; checked: root.auto-update; toggled => { root.set-auto-update(self.checked); } }
             }
             HorizontalLayout {
                 spacing: 12px;
@@ -167,7 +186,7 @@ export component SettingsGeneral inherits VerticalLayout {
     SettingsRow {
         title: root.t.start-on-login;
         description: root.t.start-desc;
-        Switch { accessible-label: root.t.start-on-login; checked: root.autostart; toggled => { root.set-autostart(self.checked); } }
+        AppSwitch { label: root.t.start-on-login; checked: root.autostart; toggled => { root.set-autostart(self.checked); } }
     }
 
     SettingsRow {
@@ -248,6 +267,8 @@ export component SettingsGeneral inherits VerticalLayout {
                         source: @image-url("../../assets/icons/x.svg");
                         tint: Theme.text-muted;
                         label: root.t.app-rules-remove;
+                        a11y-id: "app-rule-remove-" + i;
+                        a11y-label: root.t.app-rules-remove + ": " + r.pattern;
                         button-size: AppIconButtonSize.compact;
                         clicked => { root.remove-app-rule(i); }
                     }
@@ -269,17 +290,27 @@ export component SettingsGeneral inherits VerticalLayout {
                 spacing: Theme.control-gap;
                 new-rule := LineEdit {
                     min-width: 0px;
+                    enabled: !InteractionGate.modal-active;
+                    accessible-id: "app-rule-pattern-input";
                     accessible-label: root.t.app-rules-placeholder;
+                    accessible-enabled: !InteractionGate.modal-active;
                     placeholder-text: root.t.app-rules-placeholder;
+                    accessible-action-set-value(value) => {
+                        if (!InteractionGate.modal-active) {
+                            self.text = value;
+                            self.edited(value);
+                        }
+                    }
                 }
                 AppButton {
                     label: root.t.app-rules-add;
+                    a11y-id: "app-rule-add";
                     enabled: new-rule.text != "";
                     clicked => {
                         root.add-app-rule(
                             new-rule.text,
-                            new-rule-profile.current-index,
-                            new-rule-preset.current-index);
+                            root.new-rule-profile-index,
+                            root.new-rule-preset-index);
                         new-rule.text = "";
                     }
                 }
@@ -289,16 +320,27 @@ export component SettingsGeneral inherits VerticalLayout {
                 spacing: Theme.control-gap;
                 new-rule-profile := AppSelect {
                     a11y-label: root.t.platform-profile;
+                    a11y-id: "new-rule-profile-selector";
                     width-policy: SelectWidthPolicy.fill;
                     model: root.rule-profile-options;
+                    current-index: root.new-rule-profile-index;
+                    selected(_, index) => {
+                        root.new-rule-profile-index = index;
+                        root.new-rule-preset-index = 0;
+                    }
                 }
                 new-rule-preset := AppSelect {
                     a11y-label: root.t.preset-active;
-                    visible: new-rule-profile.current-index + 1
+                    a11y-id: "new-rule-preset-selector";
+                    visible: root.new-rule-profile-index + 1
                         == root.custom-profile-option-index
                         && root.automation-preset-options.length > 1;
                     width-policy: SelectWidthPolicy.fill;
                     model: root.automation-preset-options;
+                    current-index: root.new-rule-preset-index;
+                    selected(_, index) => {
+                        root.new-rule-preset-index = index;
+                    }
                 }
             }
         }

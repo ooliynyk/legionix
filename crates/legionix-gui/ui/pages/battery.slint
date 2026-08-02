@@ -1,10 +1,11 @@
-import { Switch, ScrollView } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
 import { UiText } from "../types.slint";
 import { Theme } from "../theme.slint";
 import { Tooltip } from "../tooltip.slint";
 import { AppSelect, SelectWidthPolicy } from "../components/solid-dropdown.slint";
 import { SectionCard } from "../components/section-card.slint";
 import { SettingsRow } from "../components/settings-row.slint";
+import { AppSwitch } from "../components/app-switch.slint";
 
 // Reusable little stat cell — "label" over "value" on a rounded background.
 component StatCell inherits SectionCard {
@@ -144,6 +145,17 @@ export component BatteryPage inherits VerticalLayout {
     callback set-profile-on-battery(int);
     callback set-preset-on-battery(int);
 
+    out property <bool> metrics-compact: root.compact-metrics;
+    out property <bool> horizontal-overflow:
+        page-scroll.viewport-width > page-scroll.visible-width + Theme.layout-tolerance;
+    out property <bool> layout-ok:
+        !root.horizontal-overflow
+        && battery-content.width <= page-scroll.visible-width + Theme.layout-tolerance;
+    out property <length> content-width: battery-content.width;
+    out property <length> content-height: battery-content.height;
+    out property <length> viewport-width: page-scroll.visible-width;
+    out property <length> viewport-height: page-scroll.visible-height;
+
     private property <bool> compact-metrics:
         root.width < Theme.settings-combo-width * 4;
 
@@ -151,9 +163,9 @@ export component BatteryPage inherits VerticalLayout {
     spacing: Theme.page-spacing;
 
     Text { text: root.t.battery; color: Theme.text-primary; font-size: Theme.font-heading; font-weight: 700; overflow: elide; }
-    ScrollView {
+    page-scroll := ScrollView {
         vertical-stretch: 1;
-        VerticalLayout {
+        battery-content := VerticalLayout {
             spacing: 16px;
 
             // Hero card — big battery icon + charge %, status, rate.
@@ -346,8 +358,8 @@ export component BatteryPage inherits VerticalLayout {
             SettingsRow {
                 title: root.t.conservation;
                 description: root.t.conservation-desc;
-                Switch {
-                    accessible-label: root.t.conservation;
+                AppSwitch {
+                    label: root.t.conservation;
                     checked: root.conservation;
                     toggled => { root.set-conservation(self.checked); }
                 }
@@ -355,8 +367,8 @@ export component BatteryPage inherits VerticalLayout {
             if root.has-rapid-charge : SettingsRow {
                 title: root.t.rapid-charge;
                 description: root.t.rapid-charge-desc;
-                Switch {
-                    accessible-label: root.t.rapid-charge;
+                AppSwitch {
+                    label: root.t.rapid-charge;
                     checked: root.rapid-charge;
                     toggled => { root.set-rapid-charge(self.checked); }
                 }

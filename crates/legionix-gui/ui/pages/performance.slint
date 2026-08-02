@@ -17,6 +17,7 @@ export component PerformancePage inherits VerticalLayout {
     in property <int> active-preset-index: -1;
     in property <string> active-preset-name;
     in property <int> selected-preset-index: -1;
+    in property <int> pending-preset-index: -1;
     in property <int> preset-selection-sync-revision: 0;
     in property <string> selected-preset-name;
     in property <color> selected-preset-tray-color: Theme.tray-custom-default;
@@ -52,6 +53,23 @@ export component PerformancePage inherits VerticalLayout {
     out property <bool> preset-toolbar-layout-ok: preset-toolbar.layout-ok;
     out property <bool> preset-apply-enabled: preset-toolbar.apply-enabled;
     out property <int> preset-color-picker-activation: preset-toolbar.color-picker-activation;
+    out property <length> toolbar-width: preset-toolbar.audit-width;
+    out property <length> toolbar-combo-width: preset-toolbar.audit-combo-width;
+    out property <length> toolbar-combo-min-width: preset-toolbar.audit-combo-min-width;
+    out property <length> toolbar-more-right: preset-toolbar.audit-more-right;
+    out property <length> toolbar-edit-x: preset-toolbar.audit-edit-x;
+    out property <length> toolbar-edit-width: preset-toolbar.audit-edit-width;
+    out property <length> toolbar-edit-right: preset-toolbar.audit-edit-right;
+    out property <bool> horizontal-overflow:
+        page-scroll.viewport-width > page-scroll.visible-width + Theme.layout-tolerance;
+    out property <bool> layout-ok:
+        !root.horizontal-overflow
+        && performance-content.width <= page-scroll.visible-width + Theme.layout-tolerance
+        && root.preset-toolbar-layout-ok;
+    out property <length> content-width: performance-content.width;
+    out property <length> content-height: performance-content.height;
+    out property <length> viewport-width: page-scroll.visible-width;
+    out property <length> viewport-height: page-scroll.visible-height;
 
     // Rust collapses firmware records into this one ten-point UI model.
     in property <bool> bridge-available: false;
@@ -78,6 +96,7 @@ export component PerformancePage inherits VerticalLayout {
         presets: root.presets;
         preset-source-labels: root.preset-source-labels;
         selected-preset-index: root.selected-preset-index;
+        pending-preset-index: root.pending-preset-index;
         selection-sync-revision: root.preset-selection-sync-revision;
         selected-preset-name: root.selected-preset-name;
         selected-preset-tray-color: root.selected-preset-tray-color;
@@ -90,6 +109,7 @@ export component PerformancePage inherits VerticalLayout {
         baseline-source-pending: root.baseline-source-pending;
         preset-editor-ready: root.preset-editor-ready;
         preset-applying: root.preset-applying;
+        popover-available-height: root.absolute-position.y + root.height;
         preset-selected(v, index) => { root.preset-selection-requested(v, index); }
         apply-preset(n) => { root.apply-preset(n); }
         create-preset(n, source) => { root.create-preset(n, source); }
@@ -105,8 +125,13 @@ export component PerformancePage inherits VerticalLayout {
         import-file => { root.import-file(); }
         import-llt => { root.import-llt(); }
     }
-    ScrollView {
-        VerticalLayout {
+    page-scroll := ScrollView {
+        min-width: 0px;
+        horizontal-stretch: 1;
+        vertical-stretch: 1;
+        viewport-width: self.width;
+        performance-content := VerticalLayout {
+            width: page-scroll.visible-width;
             spacing: 10px;
             fan-curve-editor := FanCurveEditor {
                 t: root.t;

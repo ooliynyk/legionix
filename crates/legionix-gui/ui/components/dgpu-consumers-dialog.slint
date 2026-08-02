@@ -17,7 +17,10 @@ import { SegmentedTabs } from "segmented-tabs.slint";
 component DetailLine inherits VerticalLayout {
     in property <string> label;
     in property <string> value;
+    in property <bool> shown: true;
 
+    visible: root.shown;
+    height: root.shown ? self.preferred-height : 0px;
     spacing: 2px;
     Text {
         min-width: 0px;
@@ -46,8 +49,12 @@ component ConfirmationRow inherits Rectangle {
     border-radius: Theme.card-radius;
     border-width: Theme.border-width;
     border-color: Theme.border;
+    min-height: max(
+        Theme.control-height + Theme.card-padding * 2,
+        confirmation-content.preferred-height,
+    );
 
-    VerticalLayout {
+    confirmation-content := VerticalLayout {
         padding: Theme.card-padding;
         spacing: 2px;
         Text {
@@ -76,19 +83,54 @@ component ConsumerRow inherits Rectangle {
     in property <bool> details-expanded: false;
     in property <string> pending-close-token: "";
     in property <bool> action-running: false;
+    // Tokens/indexes are model-owned selectors. They never affect painted
+    // content, but make repeated process actions unambiguous for assistive
+    // technology and browser-level semantic tests.
+    in property <string> semantic-key;
     callback request-close(string);
     callback confirm-close(string);
     callback cancel-close;
     callback copy-command(string);
     callback toggle-details(string);
 
+    private property <string> entry-context: root.entry.name
+        + (root.entry.pid > 0
+            ? " (" + root.t.dgpu-pid + " " + root.entry.pid + ")"
+            : "");
+    // Explicit `visible` per row instead of an empty-value sentinel: a
+    // legitimately empty holder-pids/open-nodes value must still render its
+    // label, only `can-close` (or the session/system PID projection) decides
+    // whether the row exists at all.
+    private property <[{visible: bool, label: string, value: string}]> detail-rows: [
+        { visible: root.entry.can-close, label: root.t.dgpu-executable, value: root.entry.executable },
+        { visible: root.entry.can-close, label: root.t.dgpu-cgroup, value: root.entry.cgroup },
+        {
+            visible: root.entry.can-close || (root.system-tab && root.entry.pid > 0),
+            label: root.t.dgpu-holder-pids,
+            value: root.entry.holder-pids,
+        },
+        { visible: root.entry.can-close, label: root.t.dgpu-open-nodes, value: root.entry.open-nodes },
+        {
+            visible: root.entry.protection-reason != "",
+            label: root.t.dgpu-protection-reason,
+            value: root.entry.protection-reason,
+        },
+    ];
+
     min-width: 0px;
     background: Theme.bg-hover-alt;
     border-radius: Theme.card-radius;
     border-width: Theme.border-width;
     border-color: Theme.border;
+    // Rows gain warning, confirmation and disclosure sections dynamically.
+    // Measure the actual composed content so a long process name or an open
+    // confirmation cannot paint its action controls into the next section.
+    min-height: max(
+        Theme.control-height + Theme.card-padding * 2,
+        consumer-content.preferred-height,
+    );
 
-    VerticalLayout {
+    consumer-content := VerticalLayout {
         padding: Theme.card-padding;
         spacing: Theme.control-gap / 2;
         VerticalLayout {
@@ -120,7 +162,11 @@ component ConsumerRow inherits Rectangle {
             border-radius: 8px;
             border-width: Theme.border-width;
             border-color: Theme.text-warn;
-            VerticalLayout {
+            // This conditional surface has a warning plus a responsive
+            // ActionGroup. Give the parent row its actual preferred height so
+            // the regular row actions begin after, never through, it.
+            min-height: close-confirmation-content.preferred-height;
+            close-confirmation-content := VerticalLayout {
                 padding: Theme.control-gap / 2;
                 spacing: Theme.control-gap / 2;
                 Text {
@@ -131,8 +177,13 @@ component ConsumerRow inherits Rectangle {
                     wrap: word-wrap;
                 }
                 ActionGroup {
+                    modal-control: true;
                     first-text: root.t.preset-cancel;
+                    first-a11y-label: root.t.preset-cancel + ": " + root.entry-context;
+                    first-a11y-id: "dgpu-cancel-close-" + root.semantic-key;
                     primary-text: root.t.dgpu-close-confirm;
+                    primary-a11y-label: root.t.dgpu-close-confirm + ": " + root.entry-context;
+                    primary-a11y-id: "dgpu-confirm-close-" + root.semantic-key;
                     primary-style: ActionStyle.danger;
                     actions-enabled: !root.action-running;
                     first => { root.cancel-close(); }
@@ -142,7 +193,10 @@ component ConsumerRow inherits Rectangle {
         }
 
         ActionGroup {
+            modal-control: true;
             first-text: root.t.dgpu-close-app;
+            first-a11y-label: root.t.dgpu-close-app + ": " + root.entry-context;
+            first-a11y-id: "dgpu-request-close-" + root.semantic-key;
             first-visible: root.entry.can-close && !root.system-tab
                 && root.pending-close-token != root.entry.token;
             first-enabled: !root.action-running;
@@ -150,35 +204,41 @@ component ConsumerRow inherits Rectangle {
             second-text: root.details-expanded
                 ? root.t.dgpu-hide-details
                 : root.t.dgpu-details;
+            second-a11y-label: (root.details-expanded
+                ? root.t.dgpu-hide-details
+                : root.t.dgpu-details) + ": " + root.entry-context;
+            second-a11y-id: "dgpu-toggle-details-" + root.semantic-key;
             primary-visible: false;
             stack-order: ActionGroupStackOrder.source-order;
             first => { root.request-close(root.entry.token); }
             second => { root.toggle-details(root.entry.token); }
         }
 
+        // Keep the primary detail action in the first visible part of an
+        // expanded row. Long cgroup/device-node fields and command lines must
+        // not push Copy full command below the dialog's initial scroll fold.
+        if root.details-expanded && root.entry.has-command : AppButton {
+            modal-control: true;
+            horizontal-stretch: 1;
+            label: root.t.dgpu-copy-command;
+            a11y-label: root.t.dgpu-copy-command + ": " + root.entry-context;
+            a11y-id: "dgpu-copy-command-" + root.semantic-key;
+            style: AppButtonStyle.secondary;
+            clicked => { root.copy-command(root.entry.command); }
+        }
+
         if root.details-expanded : VerticalLayout {
             spacing: Theme.control-gap / 2;
-            if root.entry.can-close : DetailLine {
-                label: root.t.dgpu-executable;
-                value: root.entry.executable;
-            }
-            if root.entry.can-close : DetailLine {
-                label: root.t.dgpu-cgroup;
-                value: root.entry.cgroup;
-            }
-            // Same-user session/system groups expose only this bounded PID
-            // projection. They remain read-only and have no selector token.
-            if root.entry.can-close || (root.system-tab && root.entry.pid > 0) : DetailLine {
-                label: root.t.dgpu-holder-pids;
-                value: root.entry.holder-pids;
-            }
-            if root.entry.can-close : DetailLine {
-                label: root.t.dgpu-open-nodes;
-                value: root.entry.open-nodes;
-            }
-            if root.entry.protection-reason != "" : DetailLine {
-                label: root.t.dgpu-protection-reason;
-                value: root.entry.protection-reason;
+            // A flat list of static `if ... : DetailLine` siblings this long
+            // hit a Slint accessibility-introspection ceiling where only the
+            // first couple of conditional siblings stayed reachable by label
+            // once a preceding sibling (the relocated copy-command action)
+            // pushed the count higher. A single Repeater over one row model
+            // does not share that ceiling.
+            for row in root.detail-rows : DetailLine {
+                label: row.label;
+                value: row.value;
+                shown: row.visible;
             }
             if root.entry.can-close : VerticalLayout {
                 spacing: 2px;
@@ -197,21 +257,13 @@ component ConsumerRow inherits Rectangle {
                     font-size: Theme.font-small;
                     wrap: word-wrap;
                 }
-                // Keep the action before a potentially multi-line command. This
-                // preserves its usable height when a long command consumes the
-                // remaining detail area in a narrow, scaled dialog.
-                if root.entry.has-command : AppButton {
-                    horizontal-stretch: 1;
-                    label: root.t.dgpu-copy-command;
-                    style: AppButtonStyle.secondary;
-                    clicked => { root.copy-command(root.entry.command); }
-                }
                 if root.entry.has-command : Text {
                     min-width: 0px;
                     text: root.entry.command;
                     color: Theme.text-primary;
                     font-size: Theme.font-small;
                     wrap: word-wrap;
+                    accessible-role: text;
                     accessible-label: root.entry.command;
                 }
             }
@@ -246,28 +298,121 @@ export component DgpuConsumersDialog inherits Rectangle {
     callback request-close-all;
     callback confirm-close-all;
     callback copy-command(string);
-    out property <bool> layout-ok: frame.layout-ok;
+    private property <length> frame-right:
+        frame.frame-absolute-x + frame.frame-width;
+    private property <length> frame-bottom:
+        frame.frame-absolute-y + frame.frame-height;
+    out property <bool> content-bounds-ok:
+        dialog-content.absolute-position.x + Theme.layout-tolerance
+            >= frame.frame-absolute-x
+        && dialog-content.absolute-position.y + Theme.layout-tolerance
+            >= frame.frame-absolute-y
+        && dialog-content.absolute-position.x + dialog-content.width
+            <= root.frame-right + Theme.layout-tolerance
+        && dialog-content.absolute-position.y + dialog-content.height
+            <= root.frame-bottom + Theme.layout-tolerance
+        && dialog-header.absolute-position.x + Theme.layout-tolerance
+            >= frame.frame-absolute-x
+        && dialog-header.absolute-position.y + Theme.layout-tolerance
+            >= frame.frame-absolute-y
+        && dialog-header.absolute-position.x + dialog-header.width
+            <= root.frame-right + Theme.layout-tolerance
+        && dialog-header.absolute-position.y + dialog-header.height
+            <= root.frame-bottom + Theme.layout-tolerance
+        && title-text.absolute-position.x + Theme.layout-tolerance
+            >= frame.frame-absolute-x
+        && title-text.absolute-position.y + Theme.layout-tolerance
+            >= frame.frame-absolute-y
+        && title-text.absolute-position.x + title-text.width
+            <= root.frame-right + Theme.layout-tolerance
+        && title-text.absolute-position.y + title-text.height
+            <= root.frame-bottom + Theme.layout-tolerance
+        && header-actions.absolute-position.x + Theme.layout-tolerance
+            >= frame.frame-absolute-x
+        && header-actions.absolute-position.y + Theme.layout-tolerance
+            >= frame.frame-absolute-y
+        && header-actions.absolute-position.x + header-actions.width
+            <= root.frame-right + Theme.layout-tolerance
+        && header-actions.absolute-position.y + header-actions.height
+            <= root.frame-bottom + Theme.layout-tolerance
+        && (root.close-all-confirming
+            || (tabs-slot.absolute-position.x + Theme.layout-tolerance
+                    >= frame.frame-absolute-x
+                && tabs-slot.absolute-position.y + Theme.layout-tolerance
+                    >= frame.frame-absolute-y
+                && tabs-slot.absolute-position.x + tabs-slot.width
+                    <= root.frame-right + Theme.layout-tolerance
+                && tabs-slot.absolute-position.y + tabs-slot.height
+                    <= root.frame-bottom + Theme.layout-tolerance))
+        && body-slot.absolute-position.x + Theme.layout-tolerance
+            >= frame.frame-absolute-x
+        && body-slot.absolute-position.y + Theme.layout-tolerance
+            >= frame.frame-absolute-y
+        && body-slot.absolute-position.x + body-slot.width
+            <= root.frame-right + Theme.layout-tolerance
+        && body-slot.absolute-position.y + body-slot.height
+            <= root.frame-bottom + Theme.layout-tolerance
+        && (root.loading
+            || (consumer-scroll.absolute-position.x + Theme.layout-tolerance
+                    >= frame.frame-absolute-x
+                && consumer-scroll.absolute-position.y + Theme.layout-tolerance
+                    >= frame.frame-absolute-y
+                && consumer-scroll.absolute-position.x + consumer-scroll.width
+                    <= root.frame-right + Theme.layout-tolerance
+                && consumer-scroll.absolute-position.y + consumer-scroll.height
+                    <= root.frame-bottom + Theme.layout-tolerance))
+        && (!(root.close-all-confirming && root.user-consumers.length > 0)
+            || (close-all-actions.absolute-position.x + Theme.layout-tolerance
+                    >= frame.frame-absolute-x
+                && close-all-actions.absolute-position.y + Theme.layout-tolerance
+                    >= frame.frame-absolute-y
+                && close-all-actions.absolute-position.x + close-all-actions.width
+                    <= root.frame-right + Theme.layout-tolerance
+                && close-all-actions.absolute-position.y + close-all-actions.height
+                    <= root.frame-bottom + Theme.layout-tolerance));
+    out property <bool> scroll-content-layout-ok:
+        root.loading
+        || (consumer-scroll.viewport-width <= consumer-scroll.width + Theme.layout-tolerance
+            && consumer-content.width <= consumer-scroll.width + Theme.layout-tolerance);
+    out property <bool> layout-ok:
+        frame.layout-ok
+        && root.content-bounds-ok
+        && root.scroll-content-layout-ok;
+    out property <bool> action-layout-ok: header-actions.layout-ok;
+    out property <bool> action-labels-fit: header-actions.labels-fit;
+    out property <bool> actions-stacked: header-actions.responsive-stacked;
+    out property <bool> text-layout-ok:
+        title-text.height + Theme.layout-tolerance >= title-text.preferred-height;
+    out property <length> frame-width: frame.frame-width;
+    out property <length> frame-height: frame.frame-height;
+    out property <bool> tabs-layout-ok: true;
+
+    changed close-all-confirming => {
+        if (root.close-all-confirming) {
+            root.tabs-layout-ok = true;
+        }
+    }
 
     frame := DialogFrame {
         shown: root.shown;
         variant: DialogFrameVariant.wide;
 
-        VerticalLayout {
+        dialog-content := VerticalLayout {
             // DialogFrame owns the safe outer footprint; this inventory owns
-            // the full frame content area so its one inner ScrollView receives
-            // the remaining height instead of being measured as an
-            // unconstrained preferred-size child.
-            width: parent.width;
-            height: parent.height;
-            vertical-stretch: 1;
+            // the full painted card. Its card-content layout boundary assigns
+            // projected roots the card's geometry; do not override it here,
+            // because that would reintroduce a preferred-height binding loop.
             padding: Theme.card-padding + Theme.control-gap / 2;
             spacing: Theme.control-gap;
+            accessible-role: groupbox;
+            accessible-id: "dgpu-consumers-dialog";
+            accessible-label: root.t.dgpu-group;
 
             // A stacked title/action header remains usable when long
             // Ukrainian labels or a narrow window cannot share one row.
-            VerticalLayout {
+            dialog-header := VerticalLayout {
                 spacing: Theme.control-gap / 2;
-                Text {
+                title-text := Text {
                     min-width: 0px;
                     text: root.t.dgpu-group;
                     color: Theme.text-primary;
@@ -275,40 +420,52 @@ export component DgpuConsumersDialog inherits Rectangle {
                     font-weight: 700;
                     wrap: word-wrap;
                 }
-                DialogActionGroup {
+                header-actions := DialogActionGroup {
                     first-text: root.t.dgpu-refresh-holders;
+                    first-a11y-id: "dgpu-refresh";
                     first-visible: !root.close-all-confirming;
                     first-enabled: !root.loading;
                     primary-text: root.t.dgpu-close;
+                    primary-a11y-id: "dgpu-close";
                     actions-enabled: !root.action-running;
                     first => { root.refresh(); }
                     primary => { root.close(); }
                 }
             }
 
-            if !root.close-all-confirming : SegmentedTabs {
-                labels: [
-                    root.t.dgpu-apps-tab + " (" + root.user-consumers.length + ")",
-                    root.t.dgpu-system-holders-tab + " (" + root.system-consumers.length + ")",
-                ];
-                selected-index <=> root.active-tab;
-                selected(index) => {
-                    root.active-tab = index;
-                    root.pending-close-token = "";
-                    root.close-all-confirming = false;
-                    root.expanded-command-token = "";
-                }
-            }
-
-            if root.loading : Text {
+            // Keep an always-addressable slot so the containment contract can
+            // cover tabs in their normal state without referring outside a
+            // conditional Slint element scope.
+            tabs-slot := Rectangle {
                 min-width: 0px;
-                vertical-stretch: 1;
-                text: root.t.dgpu-holders-loading;
-                color: Theme.text-secondary;
-                font-size: Theme.font-body;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                wrap: word-wrap;
+                height: root.close-all-confirming
+                    ? 0px
+                    : Theme.control-height + Theme.control-gap;
+                if !root.close-all-confirming : consumer-tabs := SegmentedTabs {
+                    modal-control: true;
+                    width: parent.width;
+                    height: parent.height;
+                    init => {
+                        root.tabs-layout-ok = self.first-label-fits && self.second-label-fits;
+                    }
+                    changed first-label-fits => {
+                        root.tabs-layout-ok = self.first-label-fits && self.second-label-fits;
+                    }
+                    changed second-label-fits => {
+                        root.tabs-layout-ok = self.first-label-fits && self.second-label-fits;
+                    }
+                    labels: [
+                        root.t.dgpu-apps-tab + " (" + root.user-consumers.length + ")",
+                        root.t.dgpu-system-holders-tab + " (" + root.system-consumers.length + ")",
+                    ];
+                    selected-index <=> root.active-tab;
+                    selected(index) => {
+                        root.active-tab = index;
+                        root.pending-close-token = "";
+                        root.close-all-confirming = false;
+                        root.expanded-command-token = "";
+                    }
+                }
             }
 
             if !root.loading && root.close-all-confirming : Rectangle {
@@ -316,7 +473,8 @@ export component DgpuConsumersDialog inherits Rectangle {
                 border-radius: 8px;
                 border-width: Theme.border-width;
                 border-color: Theme.text-warn;
-                VerticalLayout {
+                min-height: close-all-warning-content.preferred-height;
+                close-all-warning-content := VerticalLayout {
                     padding: Theme.control-gap / 2;
                     spacing: Theme.control-gap / 2;
                     Text {
@@ -336,11 +494,33 @@ export component DgpuConsumersDialog inherits Rectangle {
                 }
             }
 
-            if !root.loading : ScrollView {
+            // The body slot is the only flexible child. It keeps both the
+            // loading state and the scroll viewport inside the card instead
+            // of letting a projected ScrollView inherit window dimensions.
+            body-slot := Rectangle {
+                min-width: 0px;
                 vertical-stretch: 1;
-                VerticalLayout {
+                if root.loading : Text {
+                    width: parent.width;
+                    height: parent.height;
                     min-width: 0px;
-                    spacing: Theme.control-gap;
+                    text: root.t.dgpu-holders-loading;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-body;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+                consumer-scroll := ScrollView {
+                    visible: !root.loading;
+                    width: parent.width;
+                    height: parent.height;
+                    horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                    viewport-width: self.width;
+                    viewport-height: max(self.height, consumer-content.preferred-height);
+                    consumer-content := VerticalLayout {
+                        width: consumer-scroll.width;
+                        spacing: Theme.control-gap;
                     if !root.close-all-confirming && !root.scan-complete : Text {
                         min-width: 0px;
                         text: root.t.dgpu-protection-scan-incomplete;
@@ -390,6 +570,7 @@ export component DgpuConsumersDialog inherits Rectangle {
                         for entry in root.user-consumers : ConsumerRow {
                             t: root.t;
                             entry: entry;
+                            semantic-key: entry.token;
                             details-expanded: root.expanded-command-token == entry.token;
                             pending-close-token: root.pending-close-token;
                             action-running: root.action-running;
@@ -409,6 +590,7 @@ export component DgpuConsumersDialog inherits Rectangle {
                         for entry[i] in root.system-consumers : ConsumerRow {
                             t: root.t;
                             entry: entry;
+                            semantic-key: "system-" + i;
                             system-tab: true;
                             // Protected entries deliberately have no token;
                             // use their stable row index for disclosure only.
@@ -422,13 +604,20 @@ export component DgpuConsumersDialog inherits Rectangle {
                             }
                         }
                     }
+                    }
                 }
             }
 
-            if !root.loading && root.close-all-confirming
-                && root.user-consumers.length > 0 : ActionGroup {
+            close-all-actions := ActionGroup {
+                modal-control: true;
+                visible: !root.loading && root.close-all-confirming
+                    && root.user-consumers.length > 0;
                 first-text: root.t.preset-cancel;
+                first-a11y-id: "dgpu-cancel-close-all";
+                first-visible: self.visible;
                 primary-text: root.t.dgpu-close-all-confirm;
+                primary-a11y-id: "dgpu-confirm-close-all";
+                primary-visible: self.visible;
                 primary-style: ActionStyle.danger;
                 actions-enabled: !root.action-running;
                 first => { root.cancel-close(); }

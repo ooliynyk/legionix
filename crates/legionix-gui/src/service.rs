@@ -7,10 +7,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
+use legionix_api::profile::PlatformProfileSnapshot;
 use legionix_client as client;
 use legionix_core::firmware::attributes::Attribute;
 use legionix_core::i18n::Lang;
-use legionix_core::profile::ProfileInterface;
 use legionix_core::{attributes, baseline, labels, preset, sensors, system, t};
 
 use crate::{AppWindow, AttrRow, FanEntry, GpuEntry, InfoRow, StorageEntry, TempEntry};
@@ -158,6 +158,24 @@ fn translate_profile(name: &str, lang: Lang) -> String {
     }
 }
 
+/// Read one coherent platform-profile observation through the typed daemon
+/// boundary. Callers intentionally receive an error instead of falling back
+/// to sysfs: the daemon is the sole application-level authority for this
+/// state, and preserving the last UI value is safer than mixing authorities.
+pub(crate) fn platform_profile_snapshot() -> Result<PlatformProfileSnapshot, client::ClientError> {
+    client::connect_typed()?
+        .platform_profile_state()
+        .map(|response| response.snapshot)
+}
+
+fn profile_choice_index(choices: &[String], profile: &str, offset: i32) -> i32 {
+    choices
+        .iter()
+        .position(|choice| choice == profile)
+        .map(|index| index as i32 + offset)
+        .unwrap_or_else(|| if offset == 0 { -1 } else { 0 })
+}
+
 fn fan_display_label(
     fan: Option<&sensors::FanReading>,
     fallback_index: usize,
@@ -240,8 +258,13 @@ fn refresh_with(app: &AppWindow, sampling: &'static AtomicBool, sample: fn() -> 
     let weak = app.as_weak();
     std::thread::spawn(move || {
         let snap = sample();
+        // Both the telemetry and the profile observation cross D-Bus.  Keep
+        // them on this worker: `upgrade_in_event_loop` must only project an
+        // already-acquired snapshot into Slint properties, never wait for a
+        // daemon lock or a system-bus timeout on the render/event loop.
+        let profile_state = platform_profile_snapshot();
         let _ = weak.upgrade_in_event_loop(move |app| {
-            apply_snapshot(&app, snap);
+            apply_snapshot(&app, snap, profile_state);
             sampling.store(false, Ordering::Release);
         });
     });
@@ -257,7 +280,11 @@ pub fn refresh_telemetry(app: &AppWindow) {
     refresh_with(app, &TELEMETRY_SAMPLING, telemetry_snapshot);
 }
 
-fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
+fn apply_snapshot(
+    app: &AppWindow,
+    snap: sensors::Snapshot,
+    profile_state: Result<PlatformProfileSnapshot, client::ClientError>,
+) {
     app.set_cpu_temp(fmt(snap.cpu_temp_c));
     app.set_nvme_temp(fmt(snap.nvme_temp_c));
     app.set_battery(fmt(snap.battery_percent));
@@ -619,91 +646,101 @@ fn apply_snapshot(app: &AppWindow, snap: sensors::Snapshot) {
         })
         .collect();
     app.set_gpus(ModelRc::new(VecModel::from(gpu_entries)));
-    if let Ok(iface) = ProfileInterface::discover() {
-        if let Ok(current) = iface.current() {
-            let idx = iface
+    match profile_state {
+        Ok(profile_state) => {
+            let current_index =
+                profile_choice_index(&profile_state.choices, &profile_state.active, 0);
+            debug_assert!(
+                current_index >= 0,
+                "typed client validates the active profile choice"
+            );
+            app.set_profile(profile_state.active.as_str().into());
+            app.set_profile_index(current_index);
+            let lang = crate::i18n::effective_lang();
+            let choices: Vec<SharedString> = profile_state
                 .choices
                 .iter()
-                .position(|c| c == &current)
-                .unwrap_or(0) as i32;
-            app.set_profile(current.into());
-            app.set_profile_index(idx);
-        }
-        let lang = crate::i18n::effective_lang();
-        let choices: Vec<SharedString> = iface.choices.iter().map(|c| c.as_str().into()).collect();
-        let choices_display: Vec<SharedString> = iface
-            .choices
-            .iter()
-            .map(|c| translate_profile(c, lang).into())
-            .collect();
-        // Power-source automation UI: option 0 disables, the rest mirror the
-        // profile choices; stored values resolve back to an index so a stale
-        // config entry (profile no longer offered) degrades to "off".
-        let config = legionix_core::GuiConfig::load();
-        let profile_index_of = |value: &str| -> i32 {
-            if value.is_empty() {
-                0
-            } else {
-                iface
+                .map(|choice| choice.as_str().into())
+                .collect();
+            let choices_display: Vec<SharedString> = profile_state
+                .choices
+                .iter()
+                .map(|choice| translate_profile(choice, lang).into())
+                .collect();
+            // Power-source automation UI: option 0 disables, the rest mirror the
+            // profile choices; stored values resolve back to an index so a stale
+            // config entry (profile no longer offered) degrades to "off".
+            let config = legionix_core::GuiConfig::load();
+            let profile_index_of = |value: &str| -> i32 {
+                if value.is_empty() {
+                    0
+                } else {
+                    profile_choice_index(&profile_state.choices, value, 1)
+                }
+            };
+            app.set_profile_on_ac_index(profile_index_of(&config.profile_on_ac));
+            app.set_profile_on_battery_index(profile_index_of(&config.profile_on_battery));
+            app.set_tray_icon_style_index(legionix_core::gui_config::tray_icon_style_index(
+                &config.tray_icon_style,
+            ) as i32);
+            let mut auto_profile_options: Vec<SharedString> = vec![app.get_t().auto_profile_off];
+            auto_profile_options.extend(choices_display.iter().cloned());
+            app.set_auto_profile_options(ModelRc::new(VecModel::from(auto_profile_options)));
+            let custom_profile_option = profile_state
+                .choices
+                .iter()
+                .position(|choice| choice == "custom")
+                .map(|index| index as i32 + 1)
+                .unwrap_or(-1);
+            app.set_custom_profile_option_index(custom_profile_option);
+            app.set_custom_profile_available(
+                profile_state
                     .choices
                     .iter()
-                    .position(|c| c == value)
-                    .map(|p| p as i32 + 1)
-                    .unwrap_or(0)
-            }
-        };
-        app.set_profile_on_ac_index(profile_index_of(&config.profile_on_ac));
-        app.set_profile_on_battery_index(profile_index_of(&config.profile_on_battery));
-        app.set_tray_icon_style_index(legionix_core::gui_config::tray_icon_style_index(
-            &config.tray_icon_style,
-        ) as i32);
-        let mut auto_profile_options: Vec<SharedString> = vec![app.get_t().auto_profile_off];
-        auto_profile_options.extend(choices_display.iter().cloned());
-        app.set_auto_profile_options(ModelRc::new(VecModel::from(auto_profile_options)));
-        let custom_profile_option = iface
-            .choices
-            .iter()
-            .position(|choice| choice == "custom")
-            .map(|index| index as i32 + 1)
-            .unwrap_or(-1);
-        app.set_custom_profile_option_index(custom_profile_option);
-        app.set_custom_profile_available(iface.choices.iter().any(|choice| choice == "custom"));
-        let preset_names = preset::Store::load()
-            .unwrap_or_default()
-            .presets
-            .into_iter()
-            .map(|preset| preset.name)
-            .collect::<Vec<_>>();
-        let automation_preset_options = std::iter::once(app.get_t().auto_profile_off)
-            .chain(
+                    .any(|choice| choice == "custom"),
+            );
+            let preset_names = preset::Store::load()
+                .unwrap_or_default()
+                .presets
+                .into_iter()
+                .map(|preset| preset.name)
+                .collect::<Vec<_>>();
+            let automation_preset_options = std::iter::once(app.get_t().auto_profile_off)
+                .chain(
+                    preset_names
+                        .iter()
+                        .map(|name| SharedString::from(name.as_str())),
+                )
+                .collect::<Vec<_>>();
+            app.set_automation_preset_options(ModelRc::new(VecModel::from(
+                automation_preset_options,
+            )));
+            let preset_index_of = |value: &str| -> i32 {
                 preset_names
                     .iter()
-                    .map(|name| SharedString::from(name.as_str())),
-            )
-            .collect::<Vec<_>>();
-        app.set_automation_preset_options(ModelRc::new(VecModel::from(automation_preset_options)));
-        let preset_index_of = |value: &str| -> i32 {
-            preset_names
+                    .position(|name| name == value)
+                    .map(|index| index as i32 + 1)
+                    .unwrap_or(0)
+            };
+            app.set_preset_on_ac_index(preset_index_of(&config.preset_on_ac));
+            app.set_preset_on_battery_index(preset_index_of(&config.preset_on_battery));
+            let app_rules: Vec<crate::AppRuleRow> = config
+                .app_profile_rules
                 .iter()
-                .position(|name| name == value)
-                .map(|index| index as i32 + 1)
-                .unwrap_or(0)
-        };
-        app.set_preset_on_ac_index(preset_index_of(&config.preset_on_ac));
-        app.set_preset_on_battery_index(preset_index_of(&config.preset_on_battery));
-        let app_rules: Vec<crate::AppRuleRow> = config
-            .app_profile_rules
-            .iter()
-            .map(|rule| crate::AppRuleRow {
-                pattern: rule.pattern.as_str().into(),
-                profile: translate_profile(&rule.profile, lang).into(),
-                preset: rule.preset.as_str().into(),
-            })
-            .collect();
-        app.set_app_rules(ModelRc::new(VecModel::from(app_rules)));
+                .map(|rule| crate::AppRuleRow {
+                    pattern: rule.pattern.as_str().into(),
+                    profile: translate_profile(&rule.profile, lang).into(),
+                    preset: rule.preset.as_str().into(),
+                })
+                .collect();
+            app.set_app_rules(ModelRc::new(VecModel::from(app_rules)));
 
-        app.set_choices(ModelRc::new(VecModel::from(choices)));
-        app.set_choices_display(ModelRc::new(VecModel::from(choices_display)));
+            app.set_choices(ModelRc::new(VecModel::from(choices)));
+            app.set_choices_display(ModelRc::new(VecModel::from(choices_display)));
+        }
+        Err(error) => {
+            log::debug!("platform-profile refresh unavailable; preserving prior UI state: {error}");
+        }
     }
 }
 
@@ -1007,11 +1044,11 @@ pub fn load_sysinfo(app: &AppWindow, lang: Lang) {
     app.set_sysinfo(ModelRc::new(VecModel::from(rows)));
 }
 
-fn firmware_reconciled_preset_store() -> (preset::Store, Vec<Attribute>, String) {
+fn firmware_reconciled_preset_store() -> Result<(preset::Store, Vec<Attribute>, String), String> {
+    let profile = platform_profile_snapshot()
+        .map_err(|error| format!("platform-profile state unavailable: {error}"))?
+        .active;
     let live: Vec<Attribute> = attributes::list().unwrap_or_default();
-    let profile = ProfileInterface::discover()
-        .and_then(|interface| interface.current())
-        .unwrap_or_default();
     let fan_curve = legionix_core::profile::allows_attribute_writes(&profile)
         .then(|| legionix_core::wmi_bridge::get_fan_curve().ok())
         .flatten();
@@ -1029,7 +1066,7 @@ fn firmware_reconciled_preset_store() -> (preset::Store, Vec<Attribute>, String)
         store.active,
         store.effective_active
     );
-    (store, live, profile)
+    Ok((store, live, profile))
 }
 
 fn apply_effective_preset_state(
@@ -1067,7 +1104,15 @@ fn apply_effective_preset_state(
 /// currently selected or being edited in the UI.
 pub fn refresh_effective_preset(app: &AppWindow) {
     let previous = app.get_active_preset_name().to_string();
-    let (store, live, profile) = firmware_reconciled_preset_store();
+    let (store, live, profile) = match firmware_reconciled_preset_store() {
+        Ok(state) => state,
+        Err(error) => {
+            log::debug!(
+                "effective preset refresh skipped without authoritative profile state: {error}"
+            );
+            return;
+        }
+    };
     let active_name = apply_effective_preset_state(app, &store, &live);
     if previous != active_name {
         log::info!(
@@ -1094,7 +1139,18 @@ pub fn load_presets(app: &AppWindow) {
         });
     }
     load_baseline_sources(app);
-    let (store, live, _) = firmware_reconciled_preset_store();
+    let (store, live) = match firmware_reconciled_preset_store() {
+        Ok((store, live, _)) => (store, live),
+        Err(error) => {
+            log::debug!(
+                "preset reconciliation skipped without authoritative profile state: {error}"
+            );
+            (
+                preset::Store::load().unwrap_or_default(),
+                attributes::list().unwrap_or_default(),
+            )
+        }
+    };
     let names_raw: Vec<String> = store.presets.iter().map(|p| p.name.clone()).collect();
     let names: Vec<SharedString> = names_raw.iter().map(|name| name.as_str().into()).collect();
     let active_name = apply_effective_preset_state(app, &store, &live);
@@ -1501,7 +1557,7 @@ mod tests {
     use super::{
         GpuRuntimeState, battery_power_is_active, camera_privacy_state, fan_curve_presentation,
         fan_display_label, fmt_binary_bytes, fraction_of_limit, gpu_runtime_state, gpu_sort_key,
-        reconcile_preset_selection, validate_profile_state_response,
+        profile_choice_index, reconcile_preset_selection, validate_profile_state_response,
     };
 
     #[test]
@@ -1512,6 +1568,15 @@ mod tests {
         assert_eq!(fraction_of_limit(None, Some(80.0)), -1.0);
         assert_eq!(fraction_of_limit(Some(1.0), Some(0.0)), -1.0);
         assert_eq!(fraction_of_limit(Some(f32::NAN), Some(80.0)), -1.0);
+    }
+
+    #[test]
+    fn profile_choice_indices_do_not_invent_a_missing_choice() {
+        let choices = vec!["low-power".into(), "balanced".into(), "custom".into()];
+        assert_eq!(profile_choice_index(&choices, "balanced", 0), 1);
+        assert_eq!(profile_choice_index(&choices, "custom", 1), 3);
+        assert_eq!(profile_choice_index(&choices, "missing", 0), -1);
+        assert_eq!(profile_choice_index(&choices, "missing", 1), 0);
     }
 
     #[test]

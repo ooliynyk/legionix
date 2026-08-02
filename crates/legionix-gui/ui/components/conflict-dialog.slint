@@ -10,18 +10,30 @@ export component ConflictDialog inherits Rectangle {
     callback rename;
     callback skip;
     out property <bool> layout-ok: shell.layout-ok;
+    out property <bool> action-layout-ok: shell.action-layout-ok;
+    out property <bool> action-labels-fit: shell.action-labels-fit;
+    out property <bool> actions-stacked: shell.actions-stacked;
+    out property <bool> text-layout-ok:
+        shell.text-layout-ok
+        && message-text.height + Theme.layout-tolerance >= message-text.preferred-height;
+    out property <length> frame-width: shell.frame-width;
+    out property <length> frame-height: shell.frame-height;
 
     shell := DialogShell {
         shown: root.shown;
+        wide: true;
         title: root.t.preset-conflict-title;
         first-text: root.t.preset-skip;
         second-text: root.t.preset-rename;
         primary-text: root.t.preset-overwrite;
+        first-a11y-id: "conflict-skip";
+        second-a11y-id: "conflict-rename";
+        primary-a11y-id: "conflict-overwrite";
         first => { root.skip(); }
         second => { root.rename(); }
         primary => { root.overwrite(); }
 
-        Text {
+        message-text := Text {
             min-width: 0px;
             text: root.message;
             color: Theme.text-secondary;

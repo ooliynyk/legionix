@@ -14,6 +14,14 @@ export component PresetLeaveDialog inherits Rectangle {
     callback discard;
     callback cancel;
     out property <bool> layout-ok: shell.layout-ok;
+    out property <bool> action-layout-ok: shell.action-layout-ok;
+    out property <bool> action-labels-fit: shell.action-labels-fit;
+    out property <bool> actions-stacked: shell.actions-stacked;
+    out property <bool> text-layout-ok:
+        shell.text-layout-ok
+        && message-text.height + Theme.layout-tolerance >= message-text.preferred-height;
+    out property <length> frame-width: shell.frame-width;
+    out property <length> frame-height: shell.frame-height;
 
     shell := DialogShell {
         shown: root.shown;
@@ -26,11 +34,14 @@ export component PresetLeaveDialog inherits Rectangle {
                 ? root.t.preset-save
                 : root.t.apply-preset;
         actions-enabled: !root.busy;
+        first-a11y-id: "preset-leave-cancel";
+        second-a11y-id: "preset-leave-discard";
+        primary-a11y-id: "preset-leave-resolve";
         first => { root.cancel(); }
         second => { root.discard(); }
         primary => { root.primary(); }
 
-        Text {
+        message-text := Text {
             min-width: 0px;
             text: root.need-save && root.need-apply
                 ? root.t.preset-leave-message-both

@@ -19,13 +19,27 @@ export component DialogFrame inherits Rectangle {
     out property <length> frame-y: card.y;
     out property <length> frame-width: card.width;
     out property <length> frame-height: card.height;
+    out property <length> frame-absolute-x: card.absolute-position.x;
+    out property <length> frame-absolute-y: card.absolute-position.y;
     out property <bool> layout-ok:
         card.x >= 0px
         && card.y >= 0px
         && card.x + card.width <= root.width
-        && card.y + card.height <= root.height;
+        && card.y + card.height <= root.height
+        && card.absolute-position.x + Theme.layout-tolerance
+            >= root.absolute-position.x
+        && card.absolute-position.y + Theme.layout-tolerance
+            >= root.absolute-position.y
+        && card.absolute-position.x + card.width
+            <= root.absolute-position.x + root.width + Theme.layout-tolerance
+        && card.absolute-position.y + card.height
+            <= root.absolute-position.y + root.height + Theme.layout-tolerance;
 
-    property <length> viewport-margin: Theme.page-padding;
+    // The wide variant exists precisely for content that needs most of a
+    // narrow window's available width; a full page margin would claw back
+    // the room the variant was chosen for.
+    property <length> viewport-margin:
+        root.variant == DialogFrameVariant.wide ? Theme.card-padding : Theme.page-padding;
     property <length> max-card-height:
         max(0px, root.height - root.viewport-margin * 2);
     property <length> preferred-card-width:
@@ -61,7 +75,7 @@ export component DialogFrame inherits Rectangle {
         );
         height: root.fixed-card-height > 0px
             ? min(root.fixed-card-height, root.max-card-height)
-            : min(root.max-card-height, self.preferred-height);
+            : min(root.max-card-height, card-content.preferred-height);
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         background: Theme.bg-card;
@@ -71,6 +85,14 @@ export component DialogFrame inherits Rectangle {
         drop-shadow-blur: Theme.card-padding;
         drop-shadow-color: Theme.popup-shadow;
 
-        @children
+        // Slint keeps projected children in their consumer's expression
+        // context, so a child using `parent.width` otherwise resolves against
+        // the modal/AppWindow rather than this card. A real layout at the slot
+        // boundary assigns the card's bounds to every projected root.
+        card-content := VerticalLayout {
+            width: parent.width;
+            height: parent.height;
+            @children
+        }
     }
 }

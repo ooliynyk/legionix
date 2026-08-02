@@ -8,12 +8,18 @@ import { DialogFrame, DialogFrameVariant } from "dialog-frame.slint";
 export component DialogShell inherits Rectangle {
     in property <bool> shown: false;
     in property <string> title;
+    // Some workspaces render a richer title row inside the body. They still
+    // supply its localized text here for the modal's semantic identity.
+    in property <string> accessible-title: root.title;
     // Workspaces (such as installer progress) use the shell's bounded working
     // height; compact prompts shrink to their body content.
     in property <bool> workspace: false;
     // Short two-action prompts use the shell's narrow preset. Callers select a
     // documented layout variant rather than passing arbitrary card geometry.
     in property <bool> narrow: false;
+    // Multi-action prompts whose longest localized label cannot share the
+    // compact width even stacked use the shell's wide preset.
+    in property <bool> wide: false;
 
     in property <string> first-text;
     in property <string> second-text;
@@ -25,13 +31,62 @@ export component DialogShell inherits Rectangle {
     in property <bool> first-enabled: true;
     in property <bool> second-enabled: true;
     in property <bool> primary-enabled: true;
+    // Stable semantic identities let assistive technology and browser E2E
+    // tests address an action by intent rather than a translated label.
+    in property <string> first-a11y-id: "";
+    in property <string> second-a11y-id: "";
+    in property <string> primary-a11y-id: "";
     callback first;
     callback second;
     callback primary;
 
+    out property <bool> content-bounds-ok:
+        shell-content.absolute-position.x + Theme.layout-tolerance
+            >= frame.frame-absolute-x
+        && shell-content.absolute-position.y + Theme.layout-tolerance
+            >= frame.frame-absolute-y
+        && shell-content.absolute-position.x + shell-content.width
+            <= frame.frame-absolute-x + frame.frame-width + Theme.layout-tolerance
+        && shell-content.absolute-position.y + shell-content.height
+            <= frame.frame-absolute-y + frame.frame-height + Theme.layout-tolerance
+        && title-text.absolute-position.x + Theme.layout-tolerance
+            >= frame.frame-absolute-x
+        && title-text.absolute-position.x + title-text.width
+            <= frame.frame-absolute-x + frame.frame-width + Theme.layout-tolerance
+        && body-scroll.absolute-position.x + Theme.layout-tolerance
+            >= frame.frame-absolute-x
+        && body-scroll.absolute-position.x + body-scroll.width
+            <= frame.frame-absolute-x + frame.frame-width + Theme.layout-tolerance
+        && actions.absolute-position.x + Theme.layout-tolerance
+            >= frame.frame-absolute-x
+        && actions.absolute-position.x + actions.width
+            <= frame.frame-absolute-x + frame.frame-width + Theme.layout-tolerance
+        && title-text.absolute-position.y + title-text.height
+            <= body-scroll.absolute-position.y + Theme.layout-tolerance
+        && body-scroll.absolute-position.y + body-scroll.height
+            <= actions.absolute-position.y + Theme.layout-tolerance
+        && actions.absolute-position.y + actions.height
+            <= frame.frame-absolute-y + frame.frame-height + Theme.layout-tolerance;
     out property <bool> layout-ok:
         frame.layout-ok
-        && body-scroll.viewport-width <= body-scroll.width;
+        && root.content-bounds-ok
+        && body-scroll.viewport-width <= body-scroll.width + Theme.layout-tolerance;
+    out property <bool> action-layout-ok: actions.layout-ok;
+    out property <bool> action-labels-fit: actions.labels-fit;
+    out property <bool> actions-stacked: actions.responsive-stacked;
+    out property <bool> text-layout-ok:
+        root.title == ""
+        || (title-text.width >= 0px
+            && title-text.height + Theme.layout-tolerance
+                >= title-text.preferred-height);
+    out property <length> frame-x: frame.frame-x;
+    out property <length> frame-y: frame.frame-y;
+    out property <length> frame-width: frame.frame-width;
+    out property <length> frame-height: frame.frame-height;
+    out property <length> body-viewport-width: body-scroll.width;
+    out property <length> body-content-width: body-layout.width;
+    out property <bool> body-scrolls-vertically:
+        body-layout.preferred-height > body-scroll.height + Theme.layout-tolerance;
 
     property <length> available-card-height: min(
         root.workspace ? 460px : max(0px, root.height - Theme.page-padding * 2),
@@ -54,12 +109,16 @@ export component DialogShell inherits Rectangle {
             ? DialogFrameVariant.narrow
             : root.workspace
                 ? DialogFrameVariant.workspace
-                : DialogFrameVariant.compact;
+                : root.wide
+                    ? DialogFrameVariant.wide
+                    : DialogFrameVariant.compact;
 
         shell-content := VerticalLayout {
-            width: parent.width;
             padding: Theme.card-padding;
             spacing: Theme.control-gap;
+            accessible-role: groupbox;
+            accessible-label: root.accessible-title;
+            accessible-id: "dialog-shell";
 
             title-text := Text {
                 min-width: 0px;
@@ -99,6 +158,9 @@ export component DialogShell inherits Rectangle {
                 first-enabled: root.first-enabled;
                 second-enabled: root.second-enabled;
                 primary-enabled: root.primary-enabled;
+                first-a11y-id: root.first-a11y-id;
+                second-a11y-id: root.second-a11y-id;
+                primary-a11y-id: root.primary-a11y-id;
                 first => { root.first(); }
                 second => { root.second(); }
                 primary => { root.primary(); }

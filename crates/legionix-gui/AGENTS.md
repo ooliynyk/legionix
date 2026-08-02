@@ -31,7 +31,7 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
   `components/solid-dropdown.slint`. Long fixed catalogs use its bounded
   palette; do not replace them with an unbounded platform ComboBox.
 - Shared UI foundations live in `components/`: `AppButton`/`AppIconButton`/
-  `ActionGroup`, `AppSelect`, `CardSurface`/`AppCard`/`CollectionCard`/
+  `AppSwitch`/`ActionGroup`, `AppSelect`, `CardSurface`/`AppCard`/`CollectionCard`/
   `MetricRow`, `SectionCard`/`FormRow`/`SettingsRow`, `PageHeader`,
   `PopoverShell`/`MenuActionRow`, `Divider`, `DialogFrame`/`DialogShell`, and
   `SegmentedTabs`. A page chooses a documented variant or supplies content;
@@ -95,7 +95,10 @@ process lifecycle (spawns `legionix-tray`, never renders the tray itself).
   unchanged in both locales; do not alternate them with translated initials.
 - **Profile notifications**: translate the firmware profile name and include
   the active preset whenever Custom is active; a preset-only change while
-  remaining in Custom is a new notification state.
+  remaining in Custom is a new notification state. All GUI reads of the active
+  platform profile and advertised choices use the typed
+  `legionix-client::Client` state endpoint; never rediscover the sysfs profile
+  interface or parse its D-Bus wire representation in the GUI.
 - **Preset tray colour**: the Performance preset toolbar owns the
   presentation-only colour picker. Palette, manual `#RRGGBB`, and reset update
   only the selected preset metadata; they never apply or switch a profile.

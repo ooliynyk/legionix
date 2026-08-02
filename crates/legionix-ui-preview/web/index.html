@@ -11,13 +11,14 @@
       body { display: grid; place-items: center; }
       canvas {
         /*
-         * Slint publishes the Window's preferred size as inline canvas
-         * geometry. The visual lab must still follow the browser viewport so
-         * ResizeObserver can exercise the production minimum and HiDPI
-         * layouts instead of clipping a fixed 980x800 surface.
+         * The browser audit chooses a CSS viewport equal to the requested
+         * Slint logical surface multiplied by devicePixelRatio. Keeping the
+         * canvas exactly viewport-sized lets Slint recover that logical size
+         * on both 1x and HiDPI displays; CSS-only 780px at 2x would otherwise
+         * exercise an unreachable 390px native window.
          */
-        width: clamp(780px, 100vw, 1180px) !important;
-        height: clamp(600px, 100vh, 900px) !important;
+        width: 100vw !important;
+        height: 100vh !important;
         outline: 1px solid #2a2a30;
         box-shadow: 0 24px 80px #000a;
       }
@@ -27,6 +28,14 @@
     <canvas id="canvas"></canvas>
     <script type="module">
       import init, {
+        audit_action_json,
+        audit_actions_json,
+        audit_cases_json,
+        audit_control_action_json,
+        audit_control_capabilities_json,
+        audit_controls_json,
+        audit_force_disabled_control_action_json,
+        audit_reset_fixture,
         audit_set_dgpu_dialog,
         audit_set_dgpu_dialog_mode,
         audit_set_graphics_recovery,
@@ -49,6 +58,63 @@
       // can deliberately yield via an exception, so initialization is not a
       // reliable promise-completion boundary even though the component is live.
       window.legionixAudit = {
+        actions: () => safely(() => JSON.parse(audit_actions_json()), []),
+        cases: () => safely(() => JSON.parse(audit_cases_json()), []),
+        controlCapabilities: () => safely(
+          () => JSON.parse(audit_control_capabilities_json()),
+          {
+            available: false,
+            actual_control_actions: false,
+            forced_disabled_actual_control_actions: false,
+            capability_gap: initError ?? "control audit unavailable",
+          },
+        ),
+        controls: () => safely(
+          () => JSON.parse(audit_controls_json()),
+          { available: false, error: initError ?? "control audit unavailable", controls: [] },
+        ),
+        activateControl: (identity, action = "default", value = "") => safely(
+          () => JSON.parse(audit_control_action_json(identity, action, value)),
+          {
+            ok: false,
+            identity,
+            action,
+            error: initError ?? "control activation failed",
+          },
+        ),
+        forceActivateDisabledControl: (identity, action = "default", value = "") => safely(
+          () => JSON.parse(audit_force_disabled_control_action_json(identity, action, value)),
+          {
+            ok: false,
+            identity,
+            action,
+            error: initError ?? "forced disabled control activation failed",
+          },
+        ),
+        action: (
+          name,
+          {
+            value = 0,
+            secondaryValue = 0,
+            enabled = false,
+            text = "",
+            secondaryText = "",
+          } = {},
+        ) =>
+          safely(
+            () => JSON.parse(
+              audit_action_json(name, value, secondaryValue, enabled, text, secondaryText),
+            ),
+            { ok: false, action: name, error: initError ?? "audit action failed", state: null },
+          ),
+        setModalFixture: (kind, variant = "default") =>
+          window.legionixAudit.action("set_modal_fixture", {
+            text: kind,
+            secondaryText: variant,
+          }),
+        setDgpuFixture: (variant) =>
+          window.legionixAudit.action("set_dgpu_fixture", { text: variant }),
+        resetFixture: () => safely(() => audit_reset_fixture(), false),
         setState: (page, languageIndex, fontIndex) =>
           safely(() => {
             audit_set_state(page, languageIndex, fontIndex);

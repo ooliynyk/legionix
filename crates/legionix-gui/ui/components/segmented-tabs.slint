@@ -1,5 +1,6 @@
 import { Theme } from "../theme.slint";
 import { Icon } from "icon.slint";
+import { InteractionGate } from "interaction-gate.slint";
 
 // A compact semantic tab list for two or more caller-owned labels. The
 // selected index is controlled state; activation updates it and then reports
@@ -10,7 +11,11 @@ export component SegmentedTabs inherits Rectangle {
     // the original text-only presentation used by the dGPU consumers dialog.
     in property <[image]> icons: [];
     in-out property <int> selected-index: 0;
+    in property <bool> enabled: true;
+    in property <bool> modal-control: false;
     callback selected(int);
+    private property <bool> interaction-enabled:
+        root.enabled && (!InteractionGate.modal-active || root.modal-control);
 
     private property <int> safe-selected-index:
         Math.max(0, Math.min(root.selected-index, root.labels.length - 1));
@@ -66,6 +71,7 @@ export component SegmentedTabs inherits Rectangle {
     forward-focus: tabs-focus;
 
     accessible-role: tab-list;
+    accessible-enabled: root.interaction-enabled;
     accessible-orientation: Orientation.horizontal;
     accessible-item-count: root.labels.length;
     accessible-delegate-focus: tabs-focus.has-focus
@@ -73,7 +79,7 @@ export component SegmentedTabs inherits Rectangle {
         : root.safe-selected-index;
 
     function activate(index: int) {
-        if (index >= 0 && index < root.labels.length) {
+        if (root.interaction-enabled && index >= 0 && index < root.labels.length) {
             root.selected-index = index;
             root.selected(index);
         }
@@ -104,8 +110,12 @@ export component SegmentedTabs inherits Rectangle {
 
         x: 0px;
         width: 0px;
+        enabled: root.interaction-enabled;
 
         key-pressed(event) => {
+            if (!root.interaction-enabled) {
+                return reject;
+            }
             if (event.text == Key.LeftArrow) {
                 self.focused-index = self.focused-index > 0
                     ? self.focused-index - 1
@@ -134,7 +144,7 @@ export component SegmentedTabs inherits Rectangle {
         }
 
         key-released(event) => {
-            if (event.text == " ") {
+            if (root.interaction-enabled && event.text == " ") {
                 root.activate(self.focused-index);
                 return accept;
             }
@@ -160,12 +170,15 @@ export component SegmentedTabs inherits Rectangle {
 
             accessible-role: tab;
             accessible-label: label;
+            accessible-enabled: root.interaction-enabled;
             accessible-item-index: index;
             accessible-item-selectable: true;
             accessible-item-selected: index == root.safe-selected-index;
             accessible-action-default => {
-                tabs-focus.focused-index = index;
-                root.activate(index);
+                if (root.interaction-enabled) {
+                    tabs-focus.focused-index = index;
+                    root.activate(index);
+                }
             }
 
             if index < root.icons.length : tab-icon := Rectangle {
@@ -207,16 +220,19 @@ export component SegmentedTabs inherits Rectangle {
             }
 
             tab-touch := TouchArea {
+                enabled: root.interaction-enabled;
                 accessible-role: none;
-                mouse-cursor: pointer;
+                mouse-cursor: root.interaction-enabled ? pointer : default;
                 clicked => {
-                    tabs-focus.focused-index = index;
-                    tabs-focus.focus();
-                    root.activate(index);
+                    if (root.interaction-enabled) {
+                        tabs-focus.focused-index = index;
+                        tabs-focus.focus();
+                        root.activate(index);
+                    }
                 }
             }
 
-            if tabs-focus.has-focus && index == tabs-focus.focused-index : Rectangle {
+            if root.interaction-enabled && tabs-focus.has-focus && index == tabs-focus.focused-index : Rectangle {
                 border-radius: parent.border-radius;
                 border-width: Theme.border-width * 2;
                 border-color: Theme.accent;

@@ -27,13 +27,23 @@ fn translated_profile(name: &str, lang: Lang) -> String {
     }
 }
 
-fn profile_notice(profile: String, fallback_preset: Option<&str>) -> ProfileNotice {
+fn profile_notice(profile: String) -> ProfileNotice {
+    let store = legionix_core::preset::Store::load().ok();
+    profile_notice_from_store(profile, store.as_ref())
+}
+
+fn profile_notice_from_store(
+    profile: String,
+    store: Option<&legionix_core::preset::Store>,
+) -> ProfileNotice {
     let preset = if legionix_core::profile::allows_attribute_writes(&profile) {
-        legionix_core::preset::Store::load()
-            .ok()
+        store
+            // `Store::active()` is the firmware-reconciled preset, not the
+            // user's configured/desired selection.  Notifications must not
+            // turn a matching AC/battery automation target into a claim that
+            // the preset was actually applied.
             .and_then(|store| store.active().map(|preset| preset.name.clone()))
             .filter(|name| !name.is_empty())
-            .or_else(|| fallback_preset.map(str::to_owned))
             .unwrap_or_default()
     } else {
         String::new()
@@ -131,28 +141,15 @@ pub fn spawn_state_watcher(weak: slint::Weak<crate::AppWindow>) {
             let snap = crate::service::snapshot();
             let lang = crate::i18n::effective_lang();
 
-            let profile = match legionix_core::profile::ProfileInterface::discover() {
-                Ok(iface) => match iface.current() {
-                    Ok(profile) => {
-                        let config = legionix_core::gui_config::GuiConfig::load();
-                        let fallback = snap.ac_online.and_then(|ac| {
-                            let target = if ac {
-                                config.profile_on_ac_target()
-                            } else {
-                                config.profile_on_battery_target()
-                            };
-                            (target.profile == profile && !target.preset.is_empty())
-                                .then_some(target.preset)
-                        });
-                        Some(profile_notice(profile, fallback.as_deref()))
-                    }
-                    Err(e) => {
-                        log::debug!("state watcher: read profile failed: {e}");
-                        None
-                    }
-                },
-                Err(e) => {
-                    log::debug!("state watcher: discover profile iface failed: {e}");
+            let profile = match crate::service::platform_profile_snapshot() {
+                Ok(profile_state) => {
+                    let profile = profile_state.active;
+                    Some(profile_notice(profile))
+                }
+                Err(error) => {
+                    log::debug!(
+                        "state watcher: typed platform-profile state unavailable; preserving prior state: {error}"
+                    );
                     None
                 }
             };
@@ -225,8 +222,11 @@ pub fn spawn_state_watcher(weak: slint::Weak<crate::AppWindow>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{ProfileNotice, profile_notice_body};
+    use std::collections::BTreeMap;
+
+    use super::{ProfileNotice, profile_notice_body, profile_notice_from_store};
     use legionix_core::i18n::Lang;
+    use legionix_core::preset::{Preset, Store};
 
     #[test]
     fn profile_notifications_translate_profile_and_include_custom_preset() {
@@ -250,6 +250,41 @@ mod tests {
         assert_eq!(
             profile_notice_body(&balanced, Lang::Uk),
             "Профіль: Збалансований"
+        );
+    }
+
+    #[test]
+    fn profile_notice_never_labels_a_configured_but_unverified_preset_as_active() {
+        let gaming = Preset {
+            name: "Gaming".into(),
+            attrs: BTreeMap::new(),
+            fan_table: None,
+            fan_full_speed: None,
+            tray_color: None,
+        };
+        let desired_but_unverified = Store {
+            active: Some("Gaming".into()),
+            effective_active: None,
+            presets: vec![gaming.clone()],
+        };
+        assert_eq!(
+            profile_notice_from_store("custom".into(), Some(&desired_but_unverified)),
+            ProfileNotice {
+                profile: "custom".into(),
+                preset: String::new(),
+            }
+        );
+
+        let verified = Store {
+            effective_active: Some("Gaming".into()),
+            ..desired_but_unverified
+        };
+        assert_eq!(
+            profile_notice_from_store("custom".into(), Some(&verified)),
+            ProfileNotice {
+                profile: "custom".into(),
+                preset: "Gaming".into(),
+            }
         );
     }
 }

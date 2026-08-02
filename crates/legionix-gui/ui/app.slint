@@ -1,10 +1,11 @@
-import { Slider, Switch, ScrollView, Palette } from "std-widgets.slint";
+import { Slider, ScrollView, Palette } from "std-widgets.slint";
 import {
     AppRuleRow, AttrRow, InfoRow, UiText, FanEntry, TempEntry, GpuEntry, StorageEntry, DgpuConsumerEntry,
     FanCurvePoint, NoticeEntry,
 } from "types.slint";
 import { Theme } from "theme.slint";
 import { Tooltip } from "tooltip.slint";
+import { InteractionGate } from "components/interaction-gate.slint";
 import { Icon } from "components/icon.slint";
 import { NavItem } from "components/nav-item.slint";
 import { AppButton } from "components/action-button.slint";
@@ -52,10 +53,63 @@ export component AppWindow inherits Window {
     // and Slint MCP. They are intentionally independent from screenshots.
     out property <length> layout-viewport-width: root.width;
     out property <length> layout-viewport-height: root.height;
+    out property <bool> dashboard-layout-ok: false;
+    out property <bool> dashboard-horizontal-overflow: false;
+    out property <length> dashboard-content-width: 0px;
+    out property <length> dashboard-content-height: 0px;
+    out property <length> dashboard-viewport-width: 0px;
+    out property <length> dashboard-viewport-height: 0px;
+    out property <length> dashboard-scroll-viewport-y: 0px;
+    out property <length> dashboard-scroll-bottom-y: 0px;
     out property <bool> dashboard-action-layout-ok: true;
     out property <bool> dashboard-gpu-cards-stacked: false;
+    out property <bool> performance-layout-ok: false;
+    out property <bool> performance-horizontal-overflow: false;
+    out property <length> performance-content-width: 0px;
+    out property <length> performance-content-height: 0px;
+    out property <length> performance-viewport-width: 0px;
+    out property <length> performance-viewport-height: 0px;
+    out property <length> performance-toolbar-width: 0px;
+    out property <length> performance-toolbar-combo-width: 0px;
+    out property <length> performance-toolbar-combo-min-width: 0px;
+    out property <length> performance-toolbar-more-right: 0px;
+    out property <length> performance-toolbar-edit-x: 0px;
+    out property <length> performance-toolbar-edit-width: 0px;
+    out property <length> performance-toolbar-edit-right: 0px;
+    out property <bool> battery-layout-ok: false;
+    out property <bool> battery-horizontal-overflow: false;
+    out property <bool> battery-metrics-compact: false;
+    out property <length> battery-content-width: 0px;
+    out property <length> battery-content-height: 0px;
+    out property <length> battery-viewport-width: 0px;
+    out property <length> battery-viewport-height: 0px;
     in-out property <int> settings-active-tab: 0;
     out property <bool> graphics-page-shows-dgpu: root.page == 5 && root.has-dgpu;
+    out property <bool> settings-layout-ok: false;
+    out property <bool> settings-horizontal-overflow: false;
+    out property <length> settings-content-width: 0px;
+    out property <length> settings-content-height: 0px;
+    out property <length> settings-viewport-width: 0px;
+    out property <length> settings-viewport-height: 0px;
+    out property <bool> system-layout-ok: false;
+    out property <bool> system-horizontal-overflow: false;
+    out property <length> system-content-width: 0px;
+    out property <length> system-content-height: 0px;
+    out property <length> system-viewport-width: 0px;
+    out property <length> system-viewport-height: 0px;
+    out property <bool> graphics-layout-ok: false;
+    out property <bool> graphics-horizontal-overflow: false;
+    out property <length> graphics-content-width: 0px;
+    out property <length> graphics-content-height: 0px;
+    out property <length> graphics-viewport-width: 0px;
+    out property <length> graphics-viewport-height: 0px;
+    out property <bool> navigation-labels-fit:
+        dashboard-nav.label-fits
+        && performance-nav.label-fits
+        && graphics-nav.label-fits
+        && settings-nav.label-fits
+        && battery-nav.label-fits
+        && system-nav.label-fits;
     out property <bool> settings-tab-layout-ok: false;
     out property <bool> settings-general-label-fits: false;
     out property <bool> settings-appearance-label-fits: false;
@@ -68,7 +122,84 @@ export component AppWindow inherits Window {
         conflict-dialog.layout-ok
         && clamp-dialog.layout-ok
         && preset-leave-dialog.layout-ok
+        && install-update-dialog.layout-ok
+        && installer-progress-dialog.layout-ok
         && dgpu-consumers-dialog.layout-ok;
+    out property <bool> conflict-dialog-layout-ok: conflict-dialog.layout-ok;
+    out property <bool> conflict-dialog-action-layout-ok: conflict-dialog.action-layout-ok;
+    out property <bool> conflict-dialog-action-labels-fit: conflict-dialog.action-labels-fit;
+    out property <bool> conflict-dialog-text-layout-ok: conflict-dialog.text-layout-ok;
+    out property <bool> conflict-dialog-actions-stacked: conflict-dialog.actions-stacked;
+    out property <length> conflict-dialog-frame-width: conflict-dialog.frame-width;
+    out property <length> conflict-dialog-frame-height: conflict-dialog.frame-height;
+    out property <bool> clamp-dialog-layout-ok: clamp-dialog.layout-ok;
+    out property <bool> clamp-dialog-action-layout-ok: clamp-dialog.action-layout-ok;
+    out property <bool> clamp-dialog-action-labels-fit: clamp-dialog.action-labels-fit;
+    out property <bool> clamp-dialog-text-layout-ok: clamp-dialog.text-layout-ok;
+    out property <bool> clamp-dialog-actions-stacked: clamp-dialog.actions-stacked;
+    out property <length> clamp-dialog-frame-width: clamp-dialog.frame-width;
+    out property <length> clamp-dialog-frame-height: clamp-dialog.frame-height;
+    out property <bool> preset-leave-dialog-layout-ok: preset-leave-dialog.layout-ok;
+    out property <bool> preset-leave-dialog-action-layout-ok: preset-leave-dialog.action-layout-ok;
+    out property <bool> preset-leave-dialog-action-labels-fit: preset-leave-dialog.action-labels-fit;
+    out property <bool> preset-leave-dialog-text-layout-ok: preset-leave-dialog.text-layout-ok;
+    out property <bool> preset-leave-dialog-actions-stacked: preset-leave-dialog.actions-stacked;
+    out property <length> preset-leave-dialog-frame-width: preset-leave-dialog.frame-width;
+    out property <length> preset-leave-dialog-frame-height: preset-leave-dialog.frame-height;
+    out property <bool> update-dialog-layout-ok: install-update-dialog.layout-ok;
+    out property <bool> update-dialog-action-layout-ok: install-update-dialog.action-layout-ok;
+    out property <bool> update-dialog-action-labels-fit: install-update-dialog.action-labels-fit;
+    out property <bool> update-dialog-text-layout-ok: install-update-dialog.text-layout-ok;
+    out property <bool> update-dialog-actions-stacked: install-update-dialog.actions-stacked;
+    out property <length> update-dialog-frame-width: install-update-dialog.frame-width;
+    out property <length> update-dialog-frame-height: install-update-dialog.frame-height;
+    out property <length> update-dialog-body-viewport-width: install-update-dialog.body-viewport-width;
+    out property <length> update-dialog-body-content-width: install-update-dialog.body-content-width;
+    out property <length> update-dialog-update-label-width: install-update-dialog.update-label-width;
+    out property <length> update-dialog-update-label-preferred-width: install-update-dialog.update-label-preferred-width;
+    out property <length> update-dialog-update-label-height: install-update-dialog.update-label-height;
+    out property <length> update-dialog-update-label-preferred-height: install-update-dialog.update-label-preferred-height;
+    out property <length> update-dialog-version-label-width: install-update-dialog.version-label-width;
+    out property <length> update-dialog-version-label-preferred-width: install-update-dialog.version-label-preferred-width;
+    out property <length> update-dialog-version-label-height: install-update-dialog.version-label-height;
+    out property <length> update-dialog-version-label-preferred-height: install-update-dialog.version-label-preferred-height;
+    out property <length> update-dialog-published-label-width: install-update-dialog.published-label-width;
+    out property <length> update-dialog-published-label-preferred-width: install-update-dialog.published-label-preferred-width;
+    out property <length> update-dialog-published-label-height: install-update-dialog.published-label-height;
+    out property <length> update-dialog-published-label-preferred-height: install-update-dialog.published-label-preferred-height;
+    out property <bool> installer-dialog-layout-ok: installer-progress-dialog.layout-ok;
+    out property <bool> installer-dialog-action-layout-ok: installer-progress-dialog.action-layout-ok;
+    out property <bool> installer-dialog-action-labels-fit: installer-progress-dialog.action-labels-fit;
+    out property <bool> installer-dialog-text-layout-ok: installer-progress-dialog.text-layout-ok;
+    out property <bool> installer-dialog-actions-stacked: installer-progress-dialog.actions-stacked;
+    out property <length> installer-dialog-frame-width: installer-progress-dialog.frame-width;
+    out property <length> installer-dialog-frame-height: installer-progress-dialog.frame-height;
+    out property <length> installer-dialog-body-viewport-width: installer-progress-dialog.body-viewport-width;
+    out property <length> installer-dialog-body-content-width: installer-progress-dialog.body-content-width;
+    out property <length> installer-dialog-title-width: installer-progress-dialog.installer-title-width;
+    out property <length> installer-dialog-title-preferred-width: installer-progress-dialog.installer-title-preferred-width;
+    out property <length> installer-dialog-title-height: installer-progress-dialog.installer-title-height;
+    out property <length> installer-dialog-title-preferred-height: installer-progress-dialog.installer-title-preferred-height;
+    out property <length> installer-dialog-step-counter-width: installer-progress-dialog.step-counter-width;
+    out property <length> installer-dialog-step-counter-preferred-width: installer-progress-dialog.step-counter-preferred-width;
+    out property <length> installer-dialog-step-counter-height: installer-progress-dialog.step-counter-height;
+    out property <length> installer-dialog-step-counter-preferred-height: installer-progress-dialog.step-counter-preferred-height;
+    out property <length> installer-dialog-current-step-width: installer-progress-dialog.current-step-width;
+    out property <length> installer-dialog-current-step-preferred-width: installer-progress-dialog.current-step-preferred-width;
+    out property <length> installer-dialog-current-step-height: installer-progress-dialog.current-step-height;
+    out property <length> installer-dialog-current-step-preferred-height: installer-progress-dialog.current-step-preferred-height;
+    out property <length> installer-dialog-log-tail-label-width: installer-progress-dialog.log-tail-label-width;
+    out property <length> installer-dialog-log-tail-label-preferred-width: installer-progress-dialog.log-tail-label-preferred-width;
+    out property <length> installer-dialog-log-tail-label-height: installer-progress-dialog.log-tail-label-height;
+    out property <length> installer-dialog-log-tail-label-preferred-height: installer-progress-dialog.log-tail-label-preferred-height;
+    out property <bool> dgpu-dialog-layout-ok: dgpu-consumers-dialog.layout-ok;
+    out property <bool> dgpu-dialog-action-layout-ok: dgpu-consumers-dialog.action-layout-ok;
+    out property <bool> dgpu-dialog-action-labels-fit: dgpu-consumers-dialog.action-labels-fit;
+    out property <bool> dgpu-dialog-text-layout-ok: dgpu-consumers-dialog.text-layout-ok;
+    out property <bool> dgpu-dialog-actions-stacked: dgpu-consumers-dialog.actions-stacked;
+    out property <bool> dgpu-dialog-tabs-layout-ok: dgpu-consumers-dialog.tabs-layout-ok;
+    out property <length> dgpu-dialog-frame-width: dgpu-consumers-dialog.frame-width;
+    out property <length> dgpu-dialog-frame-height: dgpu-consumers-dialog.frame-height;
     out property <length> settings-scroll-viewport-y: 0px;
     out property <length> settings-scroll-bottom-y: 0px;
     out property <bool> performance-preset-layout-ok: true;
@@ -229,6 +360,23 @@ export component AppWindow inherits Window {
     in property <bool> preset-live-dirty: false;
     in-out property <int> page: 0;
     changed page => { root.set-page-hint(self.page); }
+    // Exactly one modal owns input and accessibility at a time. Boolean
+    // requests remain queued so an asynchronous update announcement can wait
+    // behind the user's current task instead of replacing it. The installer
+    // is the only modal allowed to outrank an existing task because it is the
+    // explicit continuation of the update confirmation.
+    // 0 none, 1 dGPU consumers, 2 update, 3 preset leave, 4 clamp,
+    // 5 import conflict, 6 installer progress.
+    out property <int> active-modal-id:
+        root.installer-shown ? 6
+        : root.conflict-shown ? 5
+        : root.clamp-shown ? 4
+        : root.preset-leave-shown ? 3
+        : root.dgpu-consumers-dialog-shown ? 1
+        : root.install-update-shown ? 2
+        : 0;
+    out property <bool> modal-active: root.active-modal-id != 0;
+    changed modal-active => { InteractionGate.modal-active = self.modal-active; }
 
     callback set-page-hint(int);
     callback open-logs();
@@ -265,7 +413,10 @@ export component AppWindow inherits Window {
     callback import-llt();
     out property <bool> preset-leave-dialog-visible: root.preset-leave-shown;
     property <bool> preset-leave-shown: false;
-    property <bool> preset-leave-action-running: false;
+    // The pending preset-leave action is a domain-owned state. Expose it as
+    // an input/output property so the host can accurately reflect an async
+    // save/apply operation and keep every modal action inert until completion.
+    in-out property <bool> preset-leave-action-running: false;
     property <int> preset-leave-pending-page: -1;
     property <string> preset-leave-pending-name;
     property <int> preset-leave-pending-index: -1;
@@ -295,6 +446,9 @@ export component AppWindow inherits Window {
     }
 
     function request-page(target: int) {
+        if root.modal-active {
+            return;
+        }
         if target == root.page {
             return;
         }
@@ -679,12 +833,14 @@ export component AppWindow inherits Window {
                                 source: @image-url("../assets/icons/download.svg");
                                 tint: Theme.accent;
                                 label: root.t.update-available-label;
+                                a11y-id: "header-update-available";
                                 button-size: AppIconButtonSize.compact;
                                 clicked => { root.install-update-shown = true; }
                             }
                         }
                         AppSelect {
                             a11y-label: root.t.platform-profile;
+                            a11y-id: "global-profile-selector";
                             width-policy: SelectWidthPolicy.trailing;
                             model: root.choices-display;
                             current-index: root.profile-index;
@@ -712,37 +868,37 @@ export component AppWindow inherits Window {
                 padding: 8px;
                 spacing: 4px;
                 Rectangle { height: 8px; }
-                NavItem {
+                dashboard-nav := NavItem {
                     icon-source: @image-url("../assets/icons/layout-dashboard.svg");
                     label: root.t.dashboard;
                     active: root.page == 0;
                     clicked => { root.request-page(0); }
                 }
-                NavItem {
+                performance-nav := NavItem {
                     icon-source: @image-url("../assets/icons/sliders-horizontal.svg");
                     label: root.t.performance;
                     active: root.page == 1;
                     clicked => { root.request-page(1); }
                 }
-                NavItem {
+                graphics-nav := NavItem {
                     icon-source: @image-url("../assets/icons/gpu.svg");
                     label: root.t.graphics;
                     active: root.page == 5;
                     clicked => { root.request-page(5); }
                 }
-                NavItem {
+                settings-nav := NavItem {
                     icon-source: @image-url("../assets/icons/settings.svg");
                     label: root.t.settings;
                     active: root.page == 3;
                     clicked => { root.request-page(3); }
                 }
-                NavItem {
+                battery-nav := NavItem {
                     icon-source: @image-url("../assets/icons/battery.svg");
                     label: root.t.battery;
                     active: root.page == 2;
                     clicked => { root.request-page(2); }
                 }
-                NavItem {
+                system-nav := NavItem {
                     icon-source: @image-url("../assets/icons/info-circle.svg");
                     label: root.t.system;
                     active: root.page == 4;
@@ -758,6 +914,8 @@ export component AppWindow inherits Window {
             horizontal-stretch: 1;
             background: Theme.bg-app;
             VerticalLayout {
+                width: parent.width;
+                height: parent.height;
                 // shown when no StatusNotifier host is running (no tray icon)
                 if !root.tray-available : Rectangle {
                     background: Theme.bg-warn;
@@ -791,6 +949,7 @@ export component AppWindow inherits Window {
                 }
                 page-viewport := Rectangle {
                     min-width: 0px;
+                    horizontal-stretch: 1;
                     vertical-stretch: 1;
                     // Conditional pages replace one another inside this paint
                     // boundary. A transparent, unclipped viewport let pixels
@@ -806,8 +965,30 @@ export component AppWindow inherits Window {
             // Dashboard
             if root.page == 0 : dashboard-page := DashboardPage {
                 init => {
+                    root.dashboard-layout-ok = self.layout-ok;
+                    root.dashboard-horizontal-overflow = self.horizontal-overflow;
+                    root.dashboard-content-width = self.content-width;
+                    root.dashboard-content-height = self.content-height;
+                    root.dashboard-viewport-width = self.viewport-width;
+                    root.dashboard-viewport-height = self.viewport-height;
+                    root.dashboard-scroll-viewport-y = self.scroll-viewport-y;
+                    root.dashboard-scroll-bottom-y = self.scroll-bottom-y;
                     root.dashboard-action-layout-ok = self.action-layout-ok;
                     root.dashboard-gpu-cards-stacked = self.gpu-cards-stacked;
+                }
+                changed layout-ok => { root.dashboard-layout-ok = self.layout-ok; }
+                changed horizontal-overflow => {
+                    root.dashboard-horizontal-overflow = self.horizontal-overflow;
+                }
+                changed content-width => { root.dashboard-content-width = self.content-width; }
+                changed content-height => { root.dashboard-content-height = self.content-height; }
+                changed viewport-width => { root.dashboard-viewport-width = self.viewport-width; }
+                changed viewport-height => { root.dashboard-viewport-height = self.viewport-height; }
+                changed scroll-viewport-y => {
+                    root.dashboard-scroll-viewport-y = self.scroll-viewport-y;
+                }
+                changed scroll-bottom-y => {
+                    root.dashboard-scroll-bottom-y = self.scroll-bottom-y;
                 }
                 changed action-layout-ok => { root.dashboard-action-layout-ok = self.action-layout-ok; }
                 changed gpu-cards-stacked => {
@@ -892,7 +1073,45 @@ export component AppWindow inherits Window {
             // Performance
             if root.page == 1 : performance-page := PerformancePage {
                 init => {
+                    root.performance-layout-ok = self.layout-ok;
+                    root.performance-horizontal-overflow = self.horizontal-overflow;
+                    root.performance-content-width = self.content-width;
+                    root.performance-content-height = self.content-height;
+                    root.performance-viewport-width = self.viewport-width;
+                    root.performance-viewport-height = self.viewport-height;
+                    root.performance-toolbar-width = self.toolbar-width;
+                    root.performance-toolbar-combo-width = self.toolbar-combo-width;
+                    root.performance-toolbar-combo-min-width = self.toolbar-combo-min-width;
+                    root.performance-toolbar-more-right = self.toolbar-more-right;
+                    root.performance-toolbar-edit-x = self.toolbar-edit-x;
+                    root.performance-toolbar-edit-width = self.toolbar-edit-width;
+                    root.performance-toolbar-edit-right = self.toolbar-edit-right;
                     root.performance-preset-layout-ok = self.preset-toolbar-layout-ok;
+                }
+                changed layout-ok => { root.performance-layout-ok = self.layout-ok; }
+                changed horizontal-overflow => {
+                    root.performance-horizontal-overflow = self.horizontal-overflow;
+                }
+                changed content-width => { root.performance-content-width = self.content-width; }
+                changed content-height => { root.performance-content-height = self.content-height; }
+                changed viewport-width => { root.performance-viewport-width = self.viewport-width; }
+                changed viewport-height => { root.performance-viewport-height = self.viewport-height; }
+                changed toolbar-width => { root.performance-toolbar-width = self.toolbar-width; }
+                changed toolbar-combo-width => {
+                    root.performance-toolbar-combo-width = self.toolbar-combo-width;
+                }
+                changed toolbar-combo-min-width => {
+                    root.performance-toolbar-combo-min-width = self.toolbar-combo-min-width;
+                }
+                changed toolbar-more-right => {
+                    root.performance-toolbar-more-right = self.toolbar-more-right;
+                }
+                changed toolbar-edit-x => { root.performance-toolbar-edit-x = self.toolbar-edit-x; }
+                changed toolbar-edit-width => {
+                    root.performance-toolbar-edit-width = self.toolbar-edit-width;
+                }
+                changed toolbar-edit-right => {
+                    root.performance-toolbar-edit-right = self.toolbar-edit-right;
                 }
                 changed preset-toolbar-layout-ok => {
                     root.performance-preset-layout-ok = self.preset-toolbar-layout-ok;
@@ -912,6 +1131,7 @@ export component AppWindow inherits Window {
                 active-preset-index: root.active-preset-index;
                 active-preset-name: root.active-preset-name;
                 selected-preset-index: root.selected-preset-index;
+                pending-preset-index: root.preset-leave-pending-index;
                 preset-selection-sync-revision: root.preset-selection-sync-revision;
                 selected-preset-name: root.selected-preset-name;
                 selected-preset-tray-color: root.selected-preset-tray-color;
@@ -972,7 +1192,25 @@ export component AppWindow inherits Window {
             }
 
             // Battery
-            if root.page == 2 : BatteryPage {
+            if root.page == 2 : battery-page := BatteryPage {
+                init => {
+                    root.battery-layout-ok = self.layout-ok;
+                    root.battery-horizontal-overflow = self.horizontal-overflow;
+                    root.battery-metrics-compact = self.metrics-compact;
+                    root.battery-content-width = self.content-width;
+                    root.battery-content-height = self.content-height;
+                    root.battery-viewport-width = self.viewport-width;
+                    root.battery-viewport-height = self.viewport-height;
+                }
+                changed layout-ok => { root.battery-layout-ok = self.layout-ok; }
+                changed horizontal-overflow => {
+                    root.battery-horizontal-overflow = self.horizontal-overflow;
+                }
+                changed metrics-compact => { root.battery-metrics-compact = self.metrics-compact; }
+                changed content-width => { root.battery-content-width = self.content-width; }
+                changed content-height => { root.battery-content-height = self.content-height; }
+                changed viewport-width => { root.battery-viewport-width = self.viewport-width; }
+                changed viewport-height => { root.battery-viewport-height = self.viewport-height; }
                 t: root.t;
                 battery: root.battery;
                 battery-frac: root.battery-frac;
@@ -1011,7 +1249,23 @@ export component AppWindow inherits Window {
             }
 
             // Graphics
-            if root.page == 5 : GraphicsPage {
+            if root.page == 5 : graphics-page := GraphicsPage {
+                init => {
+                    root.graphics-layout-ok = self.layout-ok;
+                    root.graphics-horizontal-overflow = self.horizontal-overflow;
+                    root.graphics-content-width = self.content-width;
+                    root.graphics-content-height = self.content-height;
+                    root.graphics-viewport-width = self.viewport-width;
+                    root.graphics-viewport-height = self.viewport-height;
+                }
+                changed layout-ok => { root.graphics-layout-ok = self.layout-ok; }
+                changed horizontal-overflow => {
+                    root.graphics-horizontal-overflow = self.horizontal-overflow;
+                }
+                changed content-width => { root.graphics-content-width = self.content-width; }
+                changed content-height => { root.graphics-content-height = self.content-height; }
+                changed viewport-width => { root.graphics-viewport-width = self.viewport-width; }
+                changed viewport-height => { root.graphics-viewport-height = self.viewport-height; }
                 t: root.t;
                 gpu-state-available: root.gpu-state-available;
                 bridge-available: root.bridge-available;
@@ -1079,6 +1333,12 @@ export component AppWindow inherits Window {
             // Settings
             if root.page == 3 : settings-page := SettingsPage {
                 init => {
+                    root.settings-layout-ok = self.layout-ok;
+                    root.settings-horizontal-overflow = self.horizontal-overflow;
+                    root.settings-content-width = self.content-width;
+                    root.settings-content-height = self.content-height;
+                    root.settings-viewport-width = self.viewport-width;
+                    root.settings-viewport-height = self.viewport-height;
                     root.settings-tab-layout-ok = self.tab-layout-ok;
                     root.settings-general-label-fits = self.general-label-fits;
                     root.settings-appearance-label-fits = self.appearance-label-fits;
@@ -1091,6 +1351,14 @@ export component AppWindow inherits Window {
                 changed tab-layout-ok => {
                     root.settings-tab-layout-ok = self.tab-layout-ok;
                 }
+                changed layout-ok => { root.settings-layout-ok = self.layout-ok; }
+                changed horizontal-overflow => {
+                    root.settings-horizontal-overflow = self.horizontal-overflow;
+                }
+                changed content-width => { root.settings-content-width = self.content-width; }
+                changed content-height => { root.settings-content-height = self.content-height; }
+                changed viewport-width => { root.settings-viewport-width = self.viewport-width; }
+                changed viewport-height => { root.settings-viewport-height = self.viewport-height; }
                 changed general-label-fits => {
                     root.settings-general-label-fits = self.general-label-fits;
                 }
@@ -1149,7 +1417,31 @@ export component AppWindow inherits Window {
             }
 
             // System
-            if root.page == 4 : SystemPage {
+            if root.page == 4 : system-page := SystemPage {
+                // This page is a Rectangle inside the shell's non-layout
+                // clipping viewport. Its inventory content intentionally has
+                // no intrinsic page width, so leaving the root at preferred
+                // size creates a zero-width cycle and publishes 0x0 audit
+                // geometry. Bind the conditional page to the real viewport,
+                // as the rendered page contract requires.
+                width: page-viewport.width;
+                height: page-viewport.height;
+                init => {
+                    root.system-layout-ok = self.layout-ok;
+                    root.system-horizontal-overflow = self.horizontal-overflow;
+                    root.system-content-width = self.content-width;
+                    root.system-content-height = self.content-height;
+                    root.system-viewport-width = self.viewport-width;
+                    root.system-viewport-height = self.viewport-height;
+                }
+                changed layout-ok => { root.system-layout-ok = self.layout-ok; }
+                changed horizontal-overflow => {
+                    root.system-horizontal-overflow = self.horizontal-overflow;
+                }
+                changed content-width => { root.system-content-width = self.content-width; }
+                changed content-height => { root.system-content-height = self.content-height; }
+                changed viewport-width => { root.system-viewport-width = self.viewport-width; }
+                changed viewport-height => { root.system-viewport-height = self.viewport-height; }
                 t: root.t;
                 sysinfo: root.sysinfo;
                 copy-row(key, value) => { root.copy-sysinfo-row(key, value); }
@@ -1164,7 +1456,7 @@ export component AppWindow inherits Window {
     // Startup reconciliation is deliberately visible: the initial dashboard
     // must never look authoritative while firmware/profile/preset read-back is
     // still in flight.
-    if root.hardware-sync-visible : Rectangle {
+    if root.hardware-sync-visible : hardware-sync-overlay := Rectangle {
         width: min(360px, root.width - 2 * Theme.status-toast-margin);
         height: 92px;
         x: root.width - self.width - Theme.status-toast-margin;
@@ -1178,6 +1470,9 @@ export component AppWindow inherits Window {
         border-color: Theme.accent;
         drop-shadow-blur: 14px;
         drop-shadow-color: Theme.popup-shadow;
+        accessible-role: groupbox;
+        accessible-id: "hardware-sync-overlay";
+        accessible-label: root.hardware-sync-title;
         VerticalLayout {
             padding: Theme.card-padding;
             spacing: 7px;
@@ -1193,12 +1488,16 @@ export component AppWindow inherits Window {
                 color: Theme.text-secondary;
                 font-size: Theme.font-small;
                 overflow: elide;
+                accessible-role: text;
+                accessible-id: "hardware-sync-detail";
+                accessible-label: root.hardware-sync-detail;
             }
             sync-progress := Rectangle {
                 height: 5px;
                 border-radius: 3px;
                 background: Theme.bg-hover;
                 accessible-role: progress-indicator;
+                accessible-id: "hardware-sync-progress";
                 accessible-label: root.hardware-sync-title;
                 accessible-value: root.hardware-sync-progress;
                 accessible-value-minimum: 0.0;
@@ -1274,21 +1573,29 @@ export component AppWindow inherits Window {
         }
         TouchArea {
             width: parent.width - Theme.card-padding - Theme.status-toast-close-size;
+            enabled: !root.modal-active;
             accessible-role: button;
+            accessible-id: "status-toast-action";
             accessible-label: root.status-action-kind == 1
                 ? root.t.open-settings
                 : root.t.status-copy;
             accessible-action-default => {
-                if root.status-action-kind == 1 {
-                    root.settings-active-tab = 0;
-                    root.request-page(3);
-                } else {
-                    root.copy-status();
+                if !root.modal-active {
+                    if root.status-action-kind == 1 {
+                        root.settings-active-tab = 0;
+                        root.request-page(3);
+                    } else {
+                        root.copy-status();
+                    }
                 }
             }
-            mouse-cursor: pointer;
+            mouse-cursor: root.modal-active ? default : pointer;
             changed pressed => {
-                if self.pressed {
+                if root.modal-active {
+                    status-toast.swipe-offset-x = 0px;
+                    status-toast.swipe-dragging = false;
+                    status-toast.swipe-dismissed = false;
+                } else if self.pressed {
                     status-toast.swipe-start-x = self.mouse-x;
                     status-toast.swipe-dragging = false;
                     status-toast.swipe-dismissed = false;
@@ -1304,7 +1611,7 @@ export component AppWindow inherits Window {
                 }
             }
             moved => {
-                if self.pressed {
+                if !root.modal-active && self.pressed {
                     let delta = self.mouse-x - status-toast.swipe-start-x;
                     if abs(delta) >= 12px {
                         status-toast.swipe-dragging = true;
@@ -1313,7 +1620,9 @@ export component AppWindow inherits Window {
                 }
             }
             clicked => {
-                if status-toast.swipe-dragging || status-toast.swipe-dismissed {
+                if root.modal-active {
+                    // Background feedback stays visible but inert behind a modal.
+                } else if status-toast.swipe-dragging || status-toast.swipe-dismissed {
                     // Horizontal swipe already dismissed the toast.
                     status-toast.swipe-dismissed = false;
                 } else if root.status-action-kind == 1 {
@@ -1330,8 +1639,14 @@ export component AppWindow inherits Window {
             source: @image-url("../assets/icons/x.svg");
             tint: Theme.text-secondary;
             label: root.t.status-dismiss;
+            a11y-id: "status-toast-close";
             button-size: AppIconButtonSize.compact;
-            clicked => { root.status-text = ""; }
+            enabled: !root.modal-active;
+            clicked => {
+                if !root.modal-active {
+                    root.status-text = "";
+                }
+            }
         }
     }
 
@@ -1341,7 +1656,7 @@ export component AppWindow inherits Window {
     // outranks a modal (rare, but correct).
     dgpu-consumers-dialog := DgpuConsumersDialog {
         t: root.t;
-        shown: root.dgpu-consumers-dialog-shown;
+        shown: root.active-modal-id == 1;
         loading: root.dgpu-consumers-dialog-loading;
         action-running: root.dgpu-consumers-action-running;
         scan-complete: root.dgpu-consumers-scan-complete;
@@ -1379,14 +1694,14 @@ export component AppWindow inherits Window {
     conflict-dialog := ConflictDialog {
         t: root.t;
         message: root.conflict-message;
-        shown: root.conflict-shown;
+        shown: root.active-modal-id == 5;
         overwrite => { root.conflict-overwrite(); }
         rename => { root.conflict-rename(); }
         skip => { root.conflict-skip(); }
     }
     clamp-dialog := ClampDialog {
         t: root.t;
-        shown: root.clamp-shown;
+        shown: root.active-modal-id == 4;
         preset-name: root.clamp-preset-name;
         apply-only => {
             root.clamp-apply();
@@ -1412,7 +1727,7 @@ export component AppWindow inherits Window {
     }
     preset-leave-dialog := PresetLeaveDialog {
         t: root.t;
-        shown: root.preset-leave-shown;
+        shown: root.active-modal-id == 3;
         need-save: root.preset-leave-save-needed;
         need-apply: root.preset-leave-apply-needed;
         busy: root.preset-leave-action-running;
@@ -1420,9 +1735,9 @@ export component AppWindow inherits Window {
         discard => { root.discard-preset-leave(); }
         cancel => { root.cancel-preset-leave(); }
     }
-    InstallUpdateDialog {
+    install-update-dialog := InstallUpdateDialog {
         t: root.t;
-        shown: root.install-update-shown;
+        shown: root.active-modal-id == 2;
         version: root.update-version;
         published: root.update-published;
         install-now => { root.install-update-now(); }
@@ -1441,7 +1756,7 @@ export component AppWindow inherits Window {
             root.installer-log-is-following = self.log-is-following;
         }
         t: root.t;
-        shown: root.installer-shown;
+        shown: root.active-modal-id == 6;
         step: root.installer-step;
         step-total: root.installer-step-total;
         step-label: root.installer-step-label;

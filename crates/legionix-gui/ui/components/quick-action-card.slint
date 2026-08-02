@@ -4,10 +4,23 @@ import { Theme } from "../theme.slint";
 import { Icon } from "icon.slint";
 import { SectionCard } from "section-card.slint";
 import { SettingsNotice } from "settings-notice.slint";
-import { Switch } from "std-widgets.slint";
+import { AppSwitch } from "app-switch.slint";
 
-// Full-width quick-action card container.
-export component QuickActionCard inherits SectionCard { }
+// Full-width quick-action card container. The card derives its minimum height
+// from whatever action content it hosts, so optional notices, selectors and
+// locale-dependent wrapped copy can add rows without escaping the surface.
+export component QuickActionCard inherits SectionCard {
+    min-width: 0px;
+    min-height: max(
+        Theme.control-height + Theme.card-padding * 2,
+        action-content.preferred-height,
+    );
+
+    action-content := VerticalLayout {
+        min-width: 0px;
+        @children
+    }
+}
 
 // Centred icon wrapper for use as a direct child of HorizontalLayout: centres
 // the fixed-size Icon vertically within a taller row.
@@ -77,8 +90,8 @@ export component QuickToggleCard inherits QuickActionCard {
                 alignment: center;
                 horizontal-stretch: 0;
 
-                Switch {
-                    accessible-label: root.title;
+                AppSwitch {
+                    label: root.title;
                     checked: root.enabled && root.checked;
                     enabled: root.enabled;
                     toggled => { root.toggled(self.checked); }
