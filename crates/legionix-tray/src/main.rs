@@ -1081,6 +1081,33 @@ fn init_logging() {
     }
 }
 
+/// Exit once the desktop session's bus goes away (logout).
+///
+/// The tray is started by XDG autostart, so nothing stops it at logout. If it
+/// keeps running, its next D-Bus call (the portal colour-scheme query) lands on
+/// the bus that systemd restarts after logout and auto-activates
+/// xdg-desktop-portal with no graphical session. That orphaned portal starts
+/// without its desktop backend and is reused by the next login: apps then
+/// stall on portal timeouts and lose the dark/light preference until reboot.
+/// The next login's autostart launches a fresh tray.
+fn exit_when_session_bus_closes(connection: zbus::blocking::Connection) {
+    std::thread::spawn(move || {
+        wait_for_bus_close(connection);
+        log::info!("desktop session ended, exiting");
+        std::process::exit(0);
+    });
+}
+
+/// Block until the connection's socket is closed by the other side.
+fn wait_for_bus_close(connection: zbus::blocking::Connection) {
+    for message in zbus::blocking::MessageIterator::from(connection) {
+        if let Err(zbus::Error::InputOutput(error)) = message {
+            log::info!("session bus connection lost: {error}");
+            return;
+        }
+    }
+}
+
 fn main() {
     init_logging();
 
@@ -1103,6 +1130,10 @@ fn main() {
             None
         }
     };
+
+    if let Some(connection) = session_bus_guard.as_ref() {
+        exit_when_session_bus_closes(connection.clone());
+    }
 
     let _listener = match single_instance::acquire() {
         Some(l) => l,
@@ -2225,5 +2256,41 @@ mod tests {
             automation.request("custom", 22),
             Some(ProfileTarget::new("custom", "Gaming"))
         );
+    }
+
+    #[test]
+    fn bus_close_watch_returns_when_the_bus_goes_away() {
+        let (server_side, client_side) = std::os::unix::net::UnixStream::pair().unwrap();
+        let guid = zbus::Guid::generate();
+        let server = std::thread::spawn(move || {
+            zbus::blocking::connection::Builder::unix_stream(server_side)
+                .server(guid)
+                .unwrap()
+                .p2p()
+                .build()
+                .unwrap()
+        });
+        let client = zbus::blocking::connection::Builder::unix_stream(client_side)
+            .p2p()
+            .build()
+            .unwrap();
+        let server = server.join().unwrap();
+
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            super::wait_for_bus_close(client);
+            let _ = done_tx.send(());
+        });
+        // Still connected: the watcher must keep waiting.
+        assert!(
+            done_rx
+                .recv_timeout(std::time::Duration::from_millis(300))
+                .is_err()
+        );
+
+        server.close().unwrap();
+        done_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("watcher must return once the bus closes");
     }
 }
