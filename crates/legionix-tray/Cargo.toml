@@ -19,3 +19,7 @@ serde_json.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+# p2p lets tests open an in-process bus connection without a dbus-daemon.
+zbus = { workspace = true, features = ["blocking-api", "p2p"] }
